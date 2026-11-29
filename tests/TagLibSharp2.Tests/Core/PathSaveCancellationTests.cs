@@ -10,6 +10,7 @@ using TagLibSharp2.Asf;
 using TagLibSharp2.Audible;
 using TagLibSharp2.Core;
 using TagLibSharp2.Dsf;
+using TagLibSharp2.Image;
 using TagLibSharp2.Mp4;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Musepack;
@@ -21,6 +22,7 @@ using TagLibSharp2.Tests.Audible;
 using TagLibSharp2.Tests.Mpeg;
 using TagLibSharp2.WavPack;
 using TagLibSharp2.Xiph;
+using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Core;
 
@@ -233,10 +235,13 @@ public sealed class PathSaveCancellationTests
 		yield return ["oggflac", "Failed to render Ogg FLAC file"];
 		yield return ["m4a", "Failed to render MP4 file"];
 		yield return ["mpg", "The original data is not the MPEG stream that was read"];
+		foreach (var image in new[] { "jpeg", "png", "gif", "tiff", "dng", "bmp", "pcx", "netpbm", "svg" })
+			yield return new object[] { image, "The source ended before the requested bytes were copied" };
 	}
 
 	static readonly string[] Kinds = [
-		"vorbis", "opus", "oggflac", "mp3", "flac", "asf", "dsf", "ape", "wv", "mpc", "aac", "mpg", "aa", "m4a", "wav", "aiff"
+		"vorbis", "opus", "oggflac", "mp3", "flac", "asf", "dsf", "ape", "wv", "mpc", "aac", "mpg", "aa", "m4a", "wav", "aiff",
+		"jpeg", "png", "gif", "tiff", "dng", "bmp", "pcx", "netpbm", "svg"
 	];
 
 	static CancellationToken Cancelled ()
@@ -308,6 +313,7 @@ public sealed class PathSaveCancellationTests
 			Mp4File mp4 => mp4.SaveToFileAsync (path, fs, token),
 			WavFile wav => wav.SaveToFileAsync (path, fs, token),
 			AiffFile aiff => aiff.SaveToFileAsync (path, fs, token),
+			StillImageFile image => image.SaveToFileAsync (path, fs, token),
 			_ => throw new InvalidOperationException (file.GetType ().FullName)
 		};
 
@@ -334,6 +340,15 @@ public sealed class PathSaveCancellationTests
 		"wav" => Wav (8),
 		"aiff" => Aiff (8, ssndSize: 8),
 		"aiff-huge" => Aiff (8, ssndSize: 0x80000000),
+		"jpeg" => Jpeg (),
+		"png" => Png (),
+		"gif" => Gif (),
+		"tiff" => TiffImage (2, 3),
+		"dng" => TiffImage (2, 3, dng: true),
+		"bmp" => Bmp (4, 2),
+		"pcx" => Pcx (0, 0, 1, 1, planes: 1),
+		"netpbm" => "P4\n1 1\n"u8.ToArray (),
+		"svg" => "<svg width=\"2\" height=\"3\"></svg>"u8.ToArray (),
 		_ => throw new InvalidOperationException (kind)
 	};
 
