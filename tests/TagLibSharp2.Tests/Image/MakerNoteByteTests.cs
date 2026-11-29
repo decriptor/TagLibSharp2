@@ -138,7 +138,7 @@ public partial class MakerNoteByteTests
 	{
 		if (!ExiftoolPresent ())
 			Assert.Inconclusive ("exiftool is not on PATH.");
-		var sample = CorpusSample (name);
+		var sample = Corpus.Sample (name);
 		var before = ExiftoolVerbose (sample);
 		StringAssert.Contains (before, "PreviewImage", before);
 		var original = File.ReadAllBytes (sample);
@@ -279,7 +279,7 @@ public partial class MakerNoteByteTests
 	{
 		if (!ExiftoolPresent ())
 			Assert.Inconclusive ("exiftool is not on PATH.");
-		var sample = CorpusSample ("sample_panasonic.jpg");
+		var sample = Corpus.Sample ("sample_panasonic.jpg");
 
 		var before = Exiftool (sample);
 		var edited = Path.GetTempFileName ();
@@ -579,24 +579,6 @@ public partial class MakerNoteByteTests
 			? new[] { (byte)(tag >> 8), (byte)tag, (byte)0, (byte)type }
 			: new[] { (byte)tag, (byte)(tag >> 8), (byte)type, (byte)0 };
 		return Bytes.Count (tiff, needle);
-	}
-
-	static string CorpusSample (string name)
-	{
-		var roots = Environment.GetEnvironmentVariable ("TAGLIBSHARP2_TEST_CORPUS");
-		if (!string.IsNullOrEmpty (roots)) {
-			foreach (var root in roots.Split (':', StringSplitOptions.RemoveEmptyEntries)) {
-				var path = Path.Combine (root, name);
-				if (File.Exists (path))
-					return path;
-				path = Path.Combine (root, "tests", "TaglibSharp.Tests", "samples", name);
-				if (File.Exists (path))
-					return path;
-			}
-		}
-
-		Assert.Inconclusive ($"Set TAGLIBSHARP2_TEST_CORPUS to a directory that contains {name}.");
-		return "";
 	}
 
 	static bool ExiftoolPresent ()
