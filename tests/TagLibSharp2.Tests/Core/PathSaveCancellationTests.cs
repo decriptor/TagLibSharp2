@@ -147,6 +147,34 @@ public sealed class PathSaveCancellationTests
 	}
 
 	[TestMethod]
+	public void WriteStream_CancelledCopy_LeavesNoTempFile ()
+	{
+		var dir = Path.Combine (Path.GetTempPath (), "tls-" + Guid.NewGuid ().ToString ("N"));
+		Directory.CreateDirectory (dir);
+		var destination = Path.Combine (dir, "out.bin");
+		try {
+			File.WriteAllBytes (destination, [1, 2, 3]);
+
+			FileWriteResult save;
+			try {
+				save = AtomicFileWriter.WriteStream (destination, fileSystem: null, _ => throw new OperationCanceledException ());
+			} catch (OperationCanceledException) {
+				var temps = Directory.GetFiles (dir).Where (path => Path.GetFileName (path).StartsWith (".taglib_", StringComparison.Ordinal)).ToList ();
+				Assert.Fail ("The cancel escaped the path save and left " + (temps.Count == 0 ? "no temp name" : string.Join (", ", temps)));
+				return;
+			}
+
+			Assert.IsFalse (save.IsSuccess);
+			Assert.AreEqual ("Operation was cancelled", save.Error);
+			CollectionAssert.AreEqual (new byte[] { 1, 2, 3 }, File.ReadAllBytes (destination));
+			var left = Directory.GetFiles (dir).Where (path => Path.GetFileName (path).StartsWith (".taglib_", StringComparison.Ordinal)).ToList ();
+			Assert.IsEmpty (left, string.Join (", ", left));
+		} finally {
+			Directory.Delete (dir, true);
+		}
+	}
+
+	[TestMethod]
 	public void WriteStream_ShortCopy_ReturnsTheSourceEndedMessageAndLeavesTheDestination ()
 	{
 		var fs = new MockFileSystem ();
@@ -436,92 +464,5 @@ public sealed class PathSaveCancellationTests
 		Assert.ThrowsExactly<NotSupportedException> (() => source.Write (new byte[1], 0, 1));
 		source.Flush ();
 		Assert.AreEqual (1, source.Read (new byte[1], 0, 1));
-	}
-
-	sealed class ProbeFileSystem : IFileSystem
-	{
-		public MockFileSystem Store { get; } = new ();
-
-		public bool Seekable { get; set; } = true;
-
-		public string? OpenReadFault { get; set; }
-
-		public void Add (string path, byte[] data) => Store.AddFile (path, data);
-
-		public bool FileExists (string path) => Store.FileExists (path);
-
-		public Stream OpenRead (string path)
-		{
-			if (OpenReadFault == "denied")
-				throw new UnauthorizedAccessException ("Access denied");
-			if (OpenReadFault == "io")
-				throw new IOException ("disk fault");
-
-			var stream = Store.OpenRead (path);
-			if (Seekable)
-				return stream;
-			return new UnseekableStream (stream);
-		}
-
-		public Stream OpenReadWrite (string path) => Store.OpenReadWrite (path);
-
-		public Stream Create (string path) => Store.Create (path);
-
-		public byte[] ReadAllBytes (string path) => Store.ReadAllBytes (path);
-
-		public Task<byte[]> ReadAllBytesAsync (string path, CancellationToken cancellationToken = default) =>
-			Store.ReadAllBytesAsync (path, cancellationToken);
-
-		public void WriteAllBytes (string path, ReadOnlySpan<byte> data) => Store.WriteAllBytes (path, data);
-
-		public Task WriteAllBytesAsync (string path, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default) =>
-			Store.WriteAllBytesAsync (path, data, cancellationToken);
-
-		public void Delete (string path) => Store.Delete (path);
-
-		public void Move (string sourcePath, string destinationPath) => Store.Move (sourcePath, destinationPath);
-
-		public string? GetDirectoryName (string path) => Store.GetDirectoryName (path);
-
-		public string GetFileName (string path) => Store.GetFileName (path);
-
-		public string CombinePath (string path1, string path2) => Store.CombinePath (path1, path2);
-	}
-
-	sealed class UnseekableStream : Stream
-	{
-		readonly Stream _inner;
-
-		public UnseekableStream (Stream inner) => _inner = inner;
-
-		public override bool CanRead => _inner.CanRead;
-
-		public override bool CanSeek => false;
-
-		public override bool CanWrite => false;
-
-		public override long Length => throw new NotSupportedException ();
-
-		public override long Position {
-			get => throw new NotSupportedException ();
-			set => throw new NotSupportedException ();
-		}
-
-		public override void Flush () => _inner.Flush ();
-
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-
-		public override void SetLength (long value) => throw new NotSupportedException ();
-
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-
-		protected override void Dispose (bool disposing)
-		{
-			if (disposing)
-				_inner.Dispose ();
-			base.Dispose (disposing);
-		}
 	}
 }

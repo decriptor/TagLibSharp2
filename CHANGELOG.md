@@ -97,6 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A path save that is cancelled while it writes the temp file no longer leaves that temp file beside the destination; the save fails with "Operation was cancelled" and the destination is left as it was.
 - MP4 `Genre` reads the legacy `gnre` atom (a 1-based ID3v1 code: 25 is Soundtrack, 99 Easy Listening, 74 Acid Punk) when `©gen` is empty (#123). Setting `Genre` writes `©gen` and removes `gnre`.
 - MP4 setters remove every atom their getter reads, so readers that show all of them (ffprobe joins them with `;`) show only the new value. Aliases read as a fallback and removed on set: `gnre` (Genre), `©cpy` (Copyright), `©com` (Composer) and `©swr` (EncoderSettings) from QuickTime user data, `titl`, `albm` and `dscp` (Title, Album, Description) as ExifTool reads them inside `ilst`, and `©st3` (Subtitle). `©aut`, `©inf`, `©des` and `grup` are not aliases and are kept. 3GPP's own `titl`/`albm`/`dscp` FullBoxes directly under `udta` are not read.
 - MP4 saves keep `ilst` children the library does not map (for example `orch`, `©ope`, `©url`, `stik`, `purd` and the iTunes Store ids), a malformed cover or freeform atom, and freeform names that contain `:` (such as the CDDB `UFID…` atom of iTunes rips). Before, a save dropped them, even with no edit. The meta's other children (`hdlr`, `keys`, `free` padding) are written back as their original bytes.
