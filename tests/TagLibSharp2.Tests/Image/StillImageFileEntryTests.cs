@@ -30,6 +30,20 @@ public partial class StillImageFileEntryTests
 		file.Dispose ();
 	}
 
+	[TestMethod]
+	public void SaveToFileAsync_WritesTheRenderedBytes ()
+	{
+		var data = TitledPng ("Door");
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/photo.png", data);
+		var opened = MediaFile.Read ("/photo.png", fs);
+		var file = (StillImageFile)opened.File!;
+		file.Tag!.Comment = "async";
+		var wrote = file.SaveToFileAsync ().GetAwaiter ().GetResult ();
+		Assert.IsTrue (wrote.IsSuccess, wrote.Error);
+		Assert.AreEqual ("async", MediaFile.Read ("/photo.png", fs).Tag!.Comment);
+		Assert.AreEqual ("Door", MediaFile.Read ("/photo.png", fs).Tag!.Title);
+	}
 
 	[TestMethod]
 	public void ReadAsync_OpensAnImageAndHonoursCancellationDuringTheBodyRead ()
@@ -107,6 +121,21 @@ public partial class StillImageFileEntryTests
 		CollectionAssert.AreEqual (data, file.Render ().ToArray ());
 	}
 
+	[TestMethod]
+	public void SaveToFile_WritesTheRenderedBytes ()
+	{
+		var data = MinimalPng (PngChunk ("IDAT", [0x07]));
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/photo.png", data);
+		var opened = MediaFile.Read ("/photo.png", fs);
+		Assert.IsTrue (opened.IsSuccess, opened.Error);
+		var file = (StillImageFile)opened.File!;
+		file.Tag!.Title = "Saved";
+		var wrote = file.SaveToFile ();
+		Assert.IsTrue (wrote.IsSuccess, wrote.Error);
+		Assert.AreEqual ("Saved", MediaFile.Read ("/photo.png", fs).Tag!.Title);
+		CollectionAssert.AreEqual (new byte[] { 0x07 }, PngPayload (fs.ReadAllBytes ("/photo.png"), "IDAT"));
+	}
 
 	public static IEnumerable<object[]> Images ()
 	{
@@ -147,6 +176,21 @@ public partial class StillImageFileEntryTests
 		Assert.IsTrue (StillImageFile.IsValidFormat (data));
 	}
 
+	[TestMethod]
+	public void ReadFromFile_ThenSave_WritesBackToTheSource ()
+	{
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/a.png", Png (Text ("Title", "Old")));
+		var file = StillImageFile.ReadFromFile ("/a.png", fs).File!;
+		file.Tag!.Title = "New";
+		Assert.IsTrue (file.SaveToFile ().IsSuccess);
+		Assert.AreEqual ("New", StillImageFile.ReadFromFile ("/a.png", fs).File!.Tag!.Title);
+
+		var again = StillImageFile.ReadFromFileAsync ("/a.png", fs).GetAwaiter ().GetResult ().File!;
+		again.Tag!.Title = "Async";
+		Assert.IsTrue (again.SaveToFileAsync ().GetAwaiter ().GetResult ().IsSuccess);
+		Assert.AreEqual ("Async", StillImageFile.ReadFromFile ("/a.png", fs).File!.Tag!.Title);
+	}
 
 	[TestMethod]
 	public void Failures_ReturnAResultWithTheirOwnReason ()

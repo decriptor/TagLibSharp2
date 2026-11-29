@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
+using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 

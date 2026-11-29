@@ -68,6 +68,36 @@ public sealed class ImagePathSaveCancellationTests
 	}
 
 	[TestMethod]
+	[DataRow (
+		"jpeg",
+		"The JPEG marker list before the scan is truncated or malformed, so the comment cannot be spliced in.")]
+	[DataRow (
+		"png",
+		"The PNG chunk list does not reach IEND, so the text cannot be spliced in.")]
+	[DataRow (
+		"gif",
+		"The GIF block list is truncated or holds an unknown block, so the comment cannot be spliced in.")]
+	public async Task PathSave_SpliceFailure_BeatsAnAlreadyCancelledToken (string format, string expected)
+	{
+		var (file, fs) = OpenTruncated (format);
+		fs.ArmOpenTracking = true;
+		if (format == "png")
+			file.Tag!.Title = "PathSave";
+		else
+			file.Tag!.Comment = "PathSave";
+
+		var save = await file.SaveToFileAsync ("/out." + format, fs, Cancelled ());
+
+		Assert.IsFalse (save.IsSuccess);
+		Assert.AreEqual (expected, save.Error);
+		Assert.IsFalse (fs.FileExists ("/out." + format));
+		Assert.AreEqual (0, fs.CreateCalls);
+		Assert.IsNotNull (fs.SaveOpen);
+		Assert.IsTrue (fs.SaveOpen.WasDisposed);
+		CollectionAssert.AreEqual (fs.Original, fs.Store.ReadAllBytes ("/in." + format));
+	}
+
+	[TestMethod]
 	[DataRow ("jpeg")]
 	[DataRow ("png")]
 	[DataRow ("gif")]

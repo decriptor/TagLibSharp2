@@ -4,7 +4,8 @@
 namespace TagLibSharp2.Image.Png;
 
 /// <summary>
-/// The PNG text keywords of the tag's fields (PNG 3rd ed. §11.3.3.2 predefined keywords), and exiftool's "Artist".
+/// The PNG text keywords of the tag's fields (PNG 3rd ed. §11.3.3.2 predefined keywords), and the keywords other
+/// writers copy a field into: exiftool's "Artist", and ImageMagick's <c>exif:*</c> text.
 /// </summary>
 static class PngKeywords
 {
@@ -29,4 +30,19 @@ static class PngKeywords
 		ImageStores.Comment => "Comment",
 		_ => "Title"
 	};
+
+	/// <summary>A text keyword that copies a changed field (ImageMagick writes these as plain tEXt).</summary>
+	public static bool IsMirror (string keyword, ImageTag tag)
+	{
+		foreach (var field in MirrorFields.All) {
+			if (!tag.Changed (field.Store))
+				continue;
+			foreach (var text in field.Text) {
+				if (string.Equals (text, keyword, StringComparison.Ordinal))
+					return true;
+			}
+		}
+
+		return false;
+	}
 }

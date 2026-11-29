@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
+using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Gif;
 using TagLibSharp2.Image.Png;
 using TagLibSharp2.Image.Svg;
