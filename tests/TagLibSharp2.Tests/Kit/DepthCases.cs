@@ -55,6 +55,8 @@ public static class DepthCases
 			"ID3v2.4 CHAP embedded in CHAP (ID3v2 Chapter Frame Addendum §3.1)", Id3Chapters),
 		new ("mp3-id3v2-ctoc", MediaFormat.Mp3, ".mp3",
 			"ID3v2.4 CTOC embedded in CTOC (ID3v2 Chapter Frame Addendum §3.2)", Id3Tocs),
+		new ("tiff-subifd", MediaFormat.Tiff, ".tif",
+			"TIFF/DNG SubIFD (tag 330) nested in SubIFD", TiffSubIfds),
 	];
 
 	/// <summary>Finds a case by name.</summary>
@@ -201,6 +203,71 @@ public static class DepthCases
 	static byte[] Id3Chapters (int depth) => Mp3File (Nesting.Id3v2ChapterChain (depth, "Deepest"));
 
 	static byte[] Id3Tocs (int depth) => Mp3File (Nesting.Id3v2TocChain (depth, "Contents"));
+
+	/// <summary>
+	/// Little-endian TIFF whose first IFD is a reduced-resolution preview pointing at a chain of SubIFDs.
+	/// The outermost IFD also stores width and height, so a depth cap still opens the file.
+	/// </summary>
+	static byte[] TiffSubIfds (int depth)
+	{
+		if (depth < 1)
+			depth = 1;
+		const int outerSize = 2 + (4 * 12) + 4;
+		const int middleSize = 2 + 12 + 4;
+		const int leafSize = 2 + (2 * 12) + 4;
+		var total = depth == 1 ? 8 + leafSize : 8 + outerSize + ((depth - 2) * middleSize) + leafSize;
+		var data = new byte[total];
+		data[0] = (byte)'I';
+		data[1] = (byte)'I';
+		data[2] = 42;
+		System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (4), 8);
+		if (depth == 1) {
+			WriteLeaf (data, 8);
+			return data;
+		}
+
+		var leafAt = 8 + outerSize + ((depth - 2) * middleSize);
+		WriteCount (data, 8, 4);
+		WriteLong (data, 10, 254, 1);
+		WriteShort (data, 22, 256, 7);
+		WriteShort (data, 34, 257, 11);
+		WriteLong (data, 46, 330, 8 + outerSize);
+		for (var level = 0; level < depth - 2; level++) {
+			var at = 8 + outerSize + (level * middleSize);
+			var child = level + 1 < depth - 2 ? at + middleSize : leafAt;
+			WriteCount (data, at, 1);
+			WriteLong (data, at + 2, 330, child);
+		}
+
+		WriteLeaf (data, leafAt);
+		return data;
+
+		static void WriteLeaf (byte[] data, int at)
+		{
+			WriteCount (data, at, 2);
+			WriteShort (data, at + 2, 256, 7);
+			WriteShort (data, at + 14, 257, 11);
+		}
+
+		static void WriteCount (byte[] data, int at, int count) =>
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at), (ushort)count);
+
+		static void WriteShort (byte[] data, int at, int tag, int value)
+		{
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at), (ushort)tag);
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at + 2), 3);
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (at + 4), 1);
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at + 8), (ushort)value);
+		}
+
+		static void WriteLong (byte[] data, int at, int tag, int value)
+		{
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at), (ushort)tag);
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at + 2), 4);
+			System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (at + 4), 1);
+			System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (at + 8), value);
+		}
+	}
 
 	static byte[] Mp3File (byte[] frames)
 	{
