@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 
 namespace TagLibSharp2.Tests.Image;
@@ -74,4 +75,14 @@ public class TiffValueArrayTests
 		Assert.IsFalse (reader.TryValueArray (reader.Entry (8, 0), out _));
 	}
 
+	// Half the bytes still fits (two arrays can). One more value, from either side of the sum, does not.
+	[TestMethod]
+	public void HalfTheBytesStillFits_OneMoreDoesNot ()
+	{
+		Assert.IsFalse (ValueBudget.PastHalf (0, 100, 200));
+		Assert.IsTrue (ValueBudget.PastHalf (0, 101, 200));
+		Assert.IsFalse (ValueBudget.PastHalf (50, 50, 200));
+		Assert.IsTrue (ValueBudget.PastHalf (50, 51, 200));
+		Assert.IsTrue (ValueBudget.PastHalf (101, 0, 200));
+	}
 }

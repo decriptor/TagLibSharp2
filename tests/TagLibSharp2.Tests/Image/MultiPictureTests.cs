@@ -36,7 +36,7 @@ public class MultiPictureTests
 	public void Jpeg_MultiPictureIndex_StillPointsAtEachImage (string edit, Action<Tag> apply)
 	{
 		var input = MpfJpeg (
-			[],
+			JpegExif (ExifTiff ([(0x010F, "Canon")], [])),
 			Concat (JpegApp (0xED, "Photoshop 3.0\0", "8BIM"), JpegSegment (0xFE, "c"u8.ToArray ())),
 			SecondImage (),
 			out var second);

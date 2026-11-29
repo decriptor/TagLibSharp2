@@ -108,7 +108,7 @@ public partial class PngTextTests
 		tag.Artist = "N";
 
 		Assert.IsNull (PngRewriter.Plan (data, tag, out var error));
-		Assert.AreEqual ("The eXIf block holds Exif, so the edit of Artist is refused until that copy can be removed.", error);
+		Assert.AreEqual ("The eXIf block is not a TIFF structure, so its copy of Artist cannot be updated.", error);
 	}
 
 	[TestMethod]
