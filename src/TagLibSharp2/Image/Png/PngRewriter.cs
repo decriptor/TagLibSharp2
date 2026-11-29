@@ -10,8 +10,8 @@ namespace TagLibSharp2.Image.Png;
 
 /// <summary>
 /// Reads a PNG's text fields and splices edited text into its chunk list: new text before the pixel data, changed
-/// keywords dropped, and the XMP copy of a changed field updated. A field edit is refused when the file has an
-/// eXIf chunk or a raw exif profile. Every other chunk, and anything after IEND, is copied as it is.
+/// keywords dropped, and the XMP and Exif copies of a changed field updated. Every other chunk, and anything after
+/// IEND, is copied as it is.
 /// </summary>
 static class PngRewriter
 {
@@ -137,7 +137,6 @@ static class PngRewriter
 		error = null;
 		var plan = new ImagePlan ();
 		var mirrors = !tag.DropUnmapped && MirrorFields.AnyChanged (tag);
-		var editedFields = ExifEditor.EditedFields (tag);
 		// One inflation budget for every compressed copy in the file, as when it is read.
 		var budget = PngText.MaxInflatedText;
 		long outIdot = -1;
@@ -151,11 +150,6 @@ static class PngRewriter
 				outIdot = plan.Length;
 			if (chunk.Start == layout.Idat)
 				outIdat = plan.Length;
-			if (editedFields is not null && ExifCarrierName (data, chunk) is string carrier) {
-				error = ExifEditor.Reason (carrier, editedFields);
-				return null;
-			}
-
 			if (IsDropped (data, chunk, tag))
 				continue;
 			byte[]? edited = null;
@@ -178,20 +172,6 @@ static class PngRewriter
 		plan.Copy (tail, data.Length - tail);
 		DropStaleIdot (plan, data, layout, outIdot, outIdat, copiedIdot);
 		return plan;
-	}
-
-	// An eXIf chunk, or ImageMagick's raw exif / APP1 profile. The payload is not decoded.
-	static string? ExifCarrierName (ReadOnlySpan<byte> data, PngChunk chunk)
-	{
-		var type = data.Slice (chunk.Start + 4, 4);
-		if (type.SequenceEqual ("eXIf"u8))
-			return "eXIf";
-		if (!PngChunks.IsTextChunk (type) || chunk.Length < 12)
-			return null;
-		var payload = data.Slice (chunk.Start + 8, chunk.Length - 12);
-		if (!PngText.TryKeyword (payload, out var keyword, out _))
-			return null;
-		return keyword is RawExifKeyword or RawApp1Keyword ? keyword : null;
 	}
 
 	static byte[] ChangedFields (ImageTag tag)
@@ -251,8 +231,8 @@ static class PngRewriter
 		return PngKeywords.IsMirror (keyword, tag);
 	}
 
-	// A changed field is also changed in the XMP packet that copies it. An Exif block refuses the edit before this
-	// runs. A chunk with a bad CRC is not read by PNG decoders and is copied as it is.
+	// A changed field is also changed in the XMP packet and the Exif profile that copy it, so that no reader shows
+	// the old value from there. A chunk with a bad CRC is not read by PNG decoders and is copied as it is.
 	static bool TryMirrorChunk (ReadOnlySpan<byte> whole, ImageTag tag, ref int budget, out byte[]? edited, out string? error)
 	{
 		edited = null;
@@ -261,9 +241,13 @@ static class PngRewriter
 		if (!PngChunks.CrcMatches (whole))
 			return true;
 		var payload = whole.Slice (8, whole.Length - 12);
+		if (type.SequenceEqual ("eXIf"u8)) {
+			var carrier = new ExifCarrier ("eXIf", exif => PngChunks.Chunk ("eXIf"u8, exif));
+			return carrier.TryEdit (payload, tag, out edited, out error);
+		}
 		if (!PngChunks.IsTextChunk (type) || !PngText.TryKeyword (payload, out var keyword, out var rest))
 			return true;
-		if (keyword is not (XmpKeyword or RawXmpKeyword))
+		if (keyword is not (XmpKeyword or RawXmpKeyword or RawExifKeyword or RawApp1Keyword))
 			return true;
 		// Text no reader can decode (not zlib, or a broken international header) holds no copy: it is kept. Text that
 		// would pass the inflation budget may hold one, and cannot be checked.
@@ -311,9 +295,14 @@ static class PngRewriter
 		if (!RawProfile.TryDecode (Polyfills.Latin1.GetString (body), out var name, out var profile))
 			return true;
 
+		byte[] Encode (byte[] bytes) => text.Build (Polyfills.Latin1.GetBytes (RawProfile.Encode (name, bytes)));
+		if (text.Keyword != RawXmpKeyword) {
+			var carrier = new ExifCarrier (text.Keyword, Encode);
+			return carrier.TryEdit (profile, tag, out edited, out error);
+		}
 		if (!TryMirrorXmp (Encoding.UTF8.GetString (profile), tag, out var packet, out error))
 			return false;
-		edited = packet is null ? null : text.Build (Polyfills.Latin1.GetBytes (RawProfile.Encode (name, Encoding.UTF8.GetBytes (packet))));
+		edited = packet is null ? null : Encode (Encoding.UTF8.GetBytes (packet));
 		return true;
 	}
 }

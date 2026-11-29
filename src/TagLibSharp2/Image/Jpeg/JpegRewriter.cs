@@ -378,17 +378,16 @@ static class JpegRewriter
 		return length > 0;
 	}
 
-	// A Comment edit updates the XMP exif:UserComment copy. An APP1 Exif block refuses the edit instead of leaving
-	// the old block in place. Extended XMP is spread over several segments and keyed by a digest of its content; when
+	// A Comment edit also changes the copies of the comment in APP1: Exif UserComment and XPComment, and XMP
+	// exif:UserComment. Extended XMP is spread over several segments and keyed by a digest of its content; when
 	// it may hold the comment, the save is refused rather than leave a stale copy.
 	static bool TryMirrorApp1 (ReadOnlySpan<byte> payload, ImageTag tag, out byte[]? edited, out string? error)
 	{
 		edited = null;
 		error = null;
-		// APP1 "Exif\0\0" (CIPA DC-008 §4.7.2). The TIFF is not opened: any such block refuses the edit.
 		if (payload.StartsWith ("Exif\0\0"u8)) {
-			error = ExifEditor.Reason ("JPEG Exif", "Comment");
-			return false;
+			var carrier = new ExifCarrier ("JPEG Exif", exif => SegmentBytes (0xE1, exif));
+			return carrier.TryEdit (payload, tag, out edited, out error);
 		}
 		if (TryXmpSignature (payload, out var signature))
 			return TryMirrorXmp (payload, signature, tag, out edited, out error);

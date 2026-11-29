@@ -140,19 +140,12 @@ public partial class ImageSaveContractTests
 		_ = dropped;
 		var name = "a." + (format == "jpeg" ? "jpg" : format);
 		var file = Open (input, name);
-		// PNG Year is the field an edit writes. GIF and JPEG store only the comment.
+		// PNG Year has no copy in XMP or Exif (a Comment edit also changes Exif UserComment); GIF and JPEG store
+		// only the comment.
 		if (format == "png")
 			file.Tag!.Year = "2024";
 		else
 			file.Tag!.Comment = "edited";
-		// Any Exif block refuses the edit. The block stays, and the new text is not written.
-		if (carrier is "APP1 Exif" or "eXIf" or "raw profile exif") {
-			var save = file.SaveToFile ("/" + name, new MockFileSystem ());
-			Assert.IsFalse (save.IsSuccess, carrier);
-			StringAssert.Contains (save.Error, "holds Exif");
-			CollectionAssert.AreEqual (input, file.Render ().ToArray ());
-			return;
-		}
 
 		var output = file.Render ().ToArray ();
 
