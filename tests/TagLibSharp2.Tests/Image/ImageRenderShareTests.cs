@@ -36,6 +36,24 @@ public class ImageRenderShareTests
 		Assert.AreEqual (Small (format).Length, first.Count, format);
 	}
 
+	[TestMethod]
+	[DataRow ("jpeg")]
+	[DataRow ("png")]
+	[DataRow ("gif")]
+	public void EditedRender_AllocatesItsOwnBuffer (string format)
+	{
+		var opened = StillImageFile.Read (Small (format));
+		Assert.IsTrue (opened.IsSuccess, opened.Error);
+		var file = opened.File!;
+		Assert.IsTrue (MemoryMarshal.TryGetArray (file.Render (), out ArraySegment<byte> original), format);
+
+		file.Tag!.Comment = "edited";
+		var edited = file.Render ();
+
+		Assert.IsTrue (MemoryMarshal.TryGetArray (edited, out ArraySegment<byte> copy), format);
+		Assert.AreNotSame (original.Array, copy.Array, format);
+		Assert.IsFalse (edited.Span.SequenceEqual (original.AsSpan ()), format);
+	}
 
 	// A 256 KiB BMP. The second render of an unedited file must not allocate another copy of it.
 	[TestMethod]

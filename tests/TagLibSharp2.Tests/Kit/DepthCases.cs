@@ -16,7 +16,8 @@ namespace TagLibSharp2.Tests.Kit;
 /// <param name="Extension">Extension for the path hint and the saved file.</param>
 /// <param name="Structure">What repeats, for the test name and the report.</param>
 /// <param name="Build">Builds the file at a depth.</param>
-public sealed record DepthCase (string Name, MediaFormat Format, string Extension, string Structure, Func<int, byte[]> Build);
+/// <param name="Edit">The edit to save; null sets <see cref="DepthCases.LongTitle"/> and checks it reads back.</param>
+public sealed record DepthCase (string Name, MediaFormat Format, string Extension, string Structure, Func<int, byte[]> Build, Action<Tag>? Edit = null);
 
 /// <summary>
 /// Every structure in a supported format whose depth the file controls.
@@ -57,7 +58,37 @@ public static class DepthCases
 			"ID3v2.4 CTOC embedded in CTOC (ID3v2 Chapter Frame Addendum §3.2)", Id3Tocs),
 		new ("tiff-subifd", MediaFormat.Tiff, ".tif",
 			"TIFF/DNG SubIFD (tag 330) nested in SubIFD", TiffSubIfds),
+		new ("jpeg-xmp-gainmap-clear", MediaFormat.Jpeg, ".jpg",
+			"XMP elements nested in a gain-map property (hdrgm:GainMapMax), saved with Clear", JpegDeepXmp, t => t.Clear ()),
+		new ("jpeg-xmp-comment", MediaFormat.Jpeg, ".jpg",
+			"XMP elements nested next to exif:UserComment, saved with a Comment edit", JpegDeepXmp, t => t.Comment = "edited"),
 	];
+
+	// One APP1 segment holds at most 65,533 bytes, so the nesting stops where the packet would no longer fit.
+	static byte[] JpegDeepXmp (int depth)
+	{
+		const string Head = "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>" +
+			"<rdf:Description rdf:about='' xmlns:hdrgm='http://ns.adobe.com/hdr-gain-map/1.0/' xmlns:exif='http://ns.adobe.com/exif/1.0/' hdrgm:Version='1.0'>" +
+			"<exif:UserComment>old</exif:UserComment><hdrgm:GainMapMax>";
+		const string Tail = "</hdrgm:GainMapMax></rdf:Description></rdf:RDF></x:xmpmeta>";
+		var levels = Math.Min (depth, (65_533 - Head.Length - Tail.Length) / 7);
+		var xmp = new System.Text.StringBuilder (Head);
+		for (var n = 0; n < levels; n++)
+			xmp.Append ("<a>");
+		for (var n = 0; n < levels; n++)
+			xmp.Append ("</a>");
+		xmp.Append (Tail);
+		var payload = System.Text.Encoding.ASCII.GetBytes (xmp.ToString ());
+		var app1 = new byte[4 + payload.Length];
+		app1[0] = 0xFF;
+		app1[1] = 0xE1;
+		app1[2] = (byte)((payload.Length + 2) >> 8);
+		app1[3] = (byte)(payload.Length + 2);
+		payload.CopyTo (app1, 4);
+		byte[] frame = [0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00];
+		byte[] scan = [0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0x12, 0x34, 0xFF, 0xD9];
+		return [0xFF, 0xD8, .. app1, 0xFF, 0xFE, 0x00, 0x05, (byte)'o', (byte)'l', (byte)'d', .. frame, .. scan];
+	}
 
 	/// <summary>Finds a case by name.</summary>
 	public static DepthCase Find (string name) =>
@@ -204,6 +235,16 @@ public static class DepthCases
 
 	static byte[] Id3Tocs (int depth) => Mp3File (Nesting.Id3v2TocChain (depth, "Contents"));
 
+	static byte[] Mp3File (byte[] frames)
+	{
+		// MPEG-1 Layer III, 128 kbps, 44.1 kHz: 417-byte frames (ISO/IEC 11172-3 §2.4.2.3).
+		var frame = new byte[417];
+		frame[0] = 0xFF;
+		frame[1] = 0xFB;
+		frame[2] = 0x90;
+		return Nesting.Concat (Nesting.Id3v2Tag (frames), frame, frame);
+	}
+
 	/// <summary>
 	/// Little-endian TIFF whose first IFD is a reduced-resolution preview pointing at a chain of SubIFDs.
 	/// The outermost IFD also stores width and height, so a depth cap still opens the file.
@@ -268,16 +309,6 @@ public static class DepthCases
 			System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (at + 8), value);
 		}
 	}
-
-	static byte[] Mp3File (byte[] frames)
-	{
-		// MPEG-1 Layer III, 128 kbps, 44.1 kHz: 417-byte frames (ISO/IEC 11172-3 §2.4.2.3).
-		var frame = new byte[417];
-		frame[0] = 0xFF;
-		frame[1] = 0xFB;
-		frame[2] = 0x90;
-		return Nesting.Concat (Nesting.Id3v2Tag (frames), frame, frame);
-	}
 }
 
 /// <summary>
@@ -327,8 +358,12 @@ public static class DepthProbe
 			line += $" path={Outcome (opened)}";
 			if (opened.IsSuccess) {
 				step = "edit";
-				if (opened.Tag is not null)
-					opened.Tag.Title = DepthCases.LongTitle;
+				if (opened.Tag is not null) {
+					if (depthCase.Edit is not null)
+						depthCase.Edit (opened.Tag);
+					else
+						opened.Tag.Title = DepthCases.LongTitle;
+				}
 				line += $" edit={(opened.Tag is null ? "no-tag" : "ok")}";
 
 				step = "save";
@@ -339,7 +374,7 @@ public static class DepthProbe
 				if (write.IsSuccess) {
 					var again = MediaFile.Read (saved, files);
 					line += $" reread={Outcome (again)}";
-					if (again.IsSuccess && opened.Tag is not null && again.Tag?.Title != DepthCases.LongTitle)
+					if (again.IsSuccess && opened.Tag is not null && depthCase.Edit is null && again.Tag?.Title != DepthCases.LongTitle)
 						line += " title-lost";
 				}
 			}

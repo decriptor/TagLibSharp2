@@ -26,6 +26,18 @@ public class JpegCommentTests
 		Assert.AreEqual (8, file.ImageProperties!.Value.Width);
 		file.Tag.Comment = "old";
 		CollectionAssert.AreEqual (data, file.Render ().ToArray ());
+
+		file.Tag.Comment = "門";
+		var rendered = file.Render ().ToArray ();
+		CollectionAssert.AreEqual (scan, rendered.Skip (rendered.Length - scan.Length).ToArray ());
+		Assert.AreEqual ("門", Open (rendered, "photo.jpg").Tag!.Comment);
+		Assert.AreEqual (8, Open (rendered, "photo.jpg").ImageProperties!.Value.Width);
+
+		var longComment = new string ('B', 65534);
+		file.Tag.Comment = longComment;
+		var split = file.Render ().ToArray ();
+		CollectionAssert.AreEqual (scan, split.Skip (split.Length - scan.Length).ToArray ());
+		Assert.AreEqual (longComment, Open (split, "photo.jpg").Tag!.Comment);
 	}
 
 	static byte[] Jpeg (string comment, byte[] scan)

@@ -20,7 +20,12 @@ public sealed class ImagePathSaveTests
 {
 	[TestMethod]
 	[DataRow ("noop", "E8B358D41E5ED04327921256E0EC031B72CC47AE60BBCF45B0EB7C739D88967E")]
+	[DataRow ("comment", "0E5079562AE988F2A93272CCC5DD0E82BD92727095EF7359A9AD6CDD7743CDEC")]
 	[DataRow ("comment-same", "E8B358D41E5ED04327921256E0EC031B72CC47AE60BBCF45B0EB7C739D88967E")]
+	[DataRow ("comment-null", "062950C028B973C6C06C3A17B0F838301A5539EAF7D1C9938378B46541A53078")]
+	[DataRow ("clear", "062950C028B973C6C06C3A17B0F838301A5539EAF7D1C9938378B46541A53078")]
+	[DataRow ("xmp-comment", "234F5E081BF9BCFF60BFF5A985102CF3C64DA5FE37B0951E3E1C73077469DA53")]
+	[DataRow ("mpf-comment", "1C29BCB8D4CBF18C45909542F66327247C0FE6A0D7223CCF869EB16322A1FD9A")]
 	public void JpegPathSave_BytesEqualRender (string op, string expectedHash)
 	{
 		var data = JpegInput (op);
@@ -58,21 +63,100 @@ public sealed class ImagePathSaveTests
 	}
 
 	/// <summary>The scan is 80 KB of 0x11. The hash is the path save of that edit at 1322374a.</summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task JpegPathSave_OverOneChunk_CopiesTheScanInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedScan (80 * 1024);
+		fs.ResetSourceLengthGets ();
+		var rendered = file.Render ().ToArray ();
+
+		var save = saveAsync
+			? await file.SaveToFileAsync ("/out.jpg", fs)
+			: file.SaveToFile ("/out.jpg", fs);
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		Assert.AreEqual (1, fs.SourceLengthGets);
+		var written = fs.Bytes ("/out.jpg");
+		CollectionAssert.AreEqual (rendered, written);
+		Assert.AreEqual ("45C76CF7112DCCD5B2595DE1CFA0374CCD05E60FF8B1A0A7B147B3FB160A3937", Convert.ToHexString (SHA256.HashData (written)));
+	}
 
 	/// <summary>
 	/// SOS, the entropy bytes and EOI are one range. Twelve of those bytes are SOS and EOI, so 65524
 	/// entropy bytes make a range of one chunk. The hash is that edit's Render at 1322374a.
 	/// </summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task JpegPathSave_ScanRangeOfOneChunk_CopiesInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedScan (65524);
+		const string expected = "0789A82CD7EDB1141E9DF9809F92C7470E96865DD9F135345B5814E35140C4F1";
+		await AssertEditedRangeCopiedInChunks (file, fs, "/out.jpg", saveAsync, 65563, expected);
+	}
 
 	/// <summary>One entropy byte more makes the scan range one byte past a chunk.</summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task JpegPathSave_ScanRangeOneBytePastOneChunk_CopiesInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedScan (65525);
+		const string expected = "B0F6D0E18A3A25868EA7A2803561336258F7BE6140CADCF132039882171AF7F1";
+		await AssertEditedRangeCopiedInChunks (file, fs, "/out.jpg", saveAsync, 65564, expected);
+	}
 
 	/// <summary>
 	/// A path save stays under a fixed ceiling at three scan sizes. Render of the same edit grows with the scan.
 	/// </summary>
+	[TestMethod]
+	[DoNotParallelize]
+	public void JpegPathSave_AllocationStaysUnderTheCeilingWhileRenderGrows ()
+	{
+		const int n = 1024 * 1024;
+		const long ceiling = 256 * 1024;
+		// SOI 2 + SOF0 13 + COM "PathSave" 12 + SOS 10 + EOI 2.
+		const int framing = 39;
+		var saves = new long[3];
+		var renders = new long[3];
+		for (var size = 0; size < 3; size++) {
+			var scanLength = n << size;
+			var (file, fs) = OpenEditedScan (scanLength);
+			var path = $"/out-{scanLength}.jpg";
+			var warm = file.SaveToFile (path, fs);
+			Assert.IsTrue (warm.IsSuccess, warm.Error);
+			_ = file.Render ();
+
+			FileWriteResult save = default;
+			saves[size] = LeastAllocated (() => save = file.SaveToFile (path, fs));
+			Assert.IsTrue (save.IsSuccess, save.Error);
+			Assert.AreEqual (scanLength + framing, fs.Bytes (path).Length);
+			Assert.IsLessThanOrEqualTo (ceiling, saves[size]);
+
+			ReadOnlyMemory<byte> rendered = default;
+			renders[size] = LeastAllocated (() => rendered = file.Render ());
+			GC.KeepAlive (rendered);
+		}
+
+		var high = Math.Max (saves[0], Math.Max (saves[1], saves[2]));
+		var low = Math.Min (saves[0], Math.Min (saves[1], saves[2]));
+		Assert.IsLessThan (64 * 1024, high - low, $"path save allocated {saves[0]}, {saves[1]}, {saves[2]}");
+		Assert.IsGreaterThanOrEqualTo (n, renders[2] - renders[0], $"render allocated {renders[0]} then {renders[2]}");
+	}
 
 	[TestMethod]
 	[DataRow ("noop", "52B843CD828B9210F16992640E8C8BA9704B65E8F1C6F1D46492DCF130D6A55B")]
+	[DataRow ("title", "E9CF8A0A5A10EBA6CBF52534CB14F8F4E91764FE6CA2CA1D43E12AD83F0BD060")]
+	[DataRow ("comment", "9C0BB256C7E77EDFB89A1B83F2058F7C775881C389EA783A93752E7C10B01DEA")]
 	[DataRow ("comment-same", "0B09E5A56B0EDE41FCF1C6C6E835F80CD87AE103BBE932F4F6E2E315FB7E4B59")]
+	[DataRow ("comment-null", "67C719D3156D1CC53B47E4BCD0374DE29B16AEAB7747C9762BFD85172905891A")]
+	[DataRow ("clear", "67C719D3156D1CC53B47E4BCD0374DE29B16AEAB7747C9762BFD85172905891A")]
+	[DataRow ("xmp-title", "33C2B1D6DE01593E899AE1BD9A30E42388AB253C6A6E533289248A2C47F91BD3")]
+	[DataRow ("raw-title", "927B1D44F059523F1CC166920FA476701A8EDC234BEDFF816FC74F035E89BA80")]
+	[DataRow ("idot-title", "F777A6B4481C719D125F9A369F3CCC412B754A0D072982B68776D5CC5679A1FF")]
+	[DataRow ("idot-comment", "CD31C8775AC912BECDB0EDABC7C0396431472F9649ACF506738B233712C23C77")]
 	public void PngPathSave_BytesEqualRender (string op, string expectedHash)
 	{
 		var data = PngInput (op);
@@ -92,14 +176,99 @@ public sealed class ImagePathSaveTests
 	}
 
 	/// <summary>The IDAT chunk is 80 KB. The hash is the path save of that title edit at 1322374a.</summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task PngPathSave_OverOneChunk_CopiesTheImageDataInChunks (bool saveAsync)
+	{
+		var payload = new byte[80 * 1024 - 12];
+		var data = Concat (
+			PngSignature,
+			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
+			Text ("Title", "Old"),
+			PngChunk ("IDAT", payload),
+			PngChunk ("IEND", []));
+		var fs = new ChunkBoundedFileSystem (data.Length + ChunkBoundedFileSystem.MaxChunk);
+		fs.Add ("/in.png", data);
+		fs.MaxRead = data.Length;
+		var read = StillImageFile.ReadFromFile ("/in.png", fs);
+		fs.MaxRead = ChunkBoundedFileSystem.MaxChunk;
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		fs.ResetSourceLengthGets ();
+		read.File!.Tag!.Title = "PathSave";
+		var rendered = read.File.Render ().ToArray ();
+
+		var save = saveAsync
+			? await read.File.SaveToFileAsync ("/out.png", fs)
+			: read.File.SaveToFile ("/out.png", fs);
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		Assert.AreEqual (1, fs.SourceLengthGets);
+		var written = fs.Bytes ("/out.png");
+		CollectionAssert.AreEqual (rendered, written);
+		const string expected = "6911679D573A41B74F5D62F67F8E7861D80EF89E84BC57A7A43229FB2D2C7E24";
+		Assert.AreEqual (expected, Convert.ToHexString (SHA256.HashData (written)));
+	}
 
 	/// <summary>
 	/// The IDAT chunk and IEND are one range. A payload of 65512 leaves that range at one chunk.
 	/// The hash is that title edit's Render at 1322374a.
 	/// </summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task PngPathSave_ImageRangeOfOneChunk_CopiesInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedPng (65512);
+		const string expected = "D11C553A3DF6AE66BC3F86FAB1BB822287AE291E1D94C2EE76ADBBC0A827B7E7";
+		await AssertEditedRangeCopiedInChunks (file, fs, "/out.png", saveAsync, 65595, expected);
+	}
 
 	/// <summary>One payload byte more makes the IDAT and IEND range one byte past a chunk.</summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task PngPathSave_ImageRangeOneBytePastOneChunk_CopiesInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedPng (65513);
+		const string expected = "60CBAB68F8587CEE857A432094822F613C1AA69888C645DDA24BBA7CA163018B";
+		await AssertEditedRangeCopiedInChunks (file, fs, "/out.png", saveAsync, 65596, expected);
+	}
 
+	[TestMethod]
+	[DoNotParallelize]
+	public void PngPathSave_AllocationStaysUnderTheCeilingWhileRenderGrows ()
+	{
+		const int n = 1024 * 1024;
+		const long ceiling = 256 * 1024;
+		// Signature 8 + IHDR 25 + tEXt "PathSave" 26 + IDAT overhead 12 + IEND 12.
+		const int framing = 83;
+		var saves = new long[3];
+		var renders = new long[3];
+		for (var size = 0; size < 3; size++) {
+			var payloadLength = n << size;
+			var (file, fs) = OpenEditedPng (payloadLength);
+			var path = $"/out-{payloadLength}.png";
+			var warm = file.SaveToFile (path, fs);
+			Assert.IsTrue (warm.IsSuccess, warm.Error);
+			_ = file.Render ();
+
+			FileWriteResult save = default;
+			saves[size] = LeastAllocated (() => save = file.SaveToFile (path, fs));
+			Assert.IsTrue (save.IsSuccess, save.Error);
+			Assert.AreEqual (payloadLength + framing, fs.Bytes (path).Length);
+			Assert.IsLessThanOrEqualTo (ceiling, saves[size]);
+
+			ReadOnlyMemory<byte> rendered = default;
+			renders[size] = LeastAllocated (() => rendered = file.Render ());
+			GC.KeepAlive (rendered);
+		}
+
+		var high = Math.Max (saves[0], Math.Max (saves[1], saves[2]));
+		var low = Math.Min (saves[0], Math.Min (saves[1], saves[2]));
+		Assert.IsLessThan (64 * 1024, high - low, $"path save allocated {saves[0]}, {saves[1]}, {saves[2]}");
+		Assert.IsGreaterThanOrEqualTo (n, renders[2] - renders[0], $"render allocated {renders[0]} then {renders[2]}");
+	}
 
 	[TestMethod]
 	[DataRow ("tiff", "59753EFEE53644237F9F0F4299A3B7178C949D9447626418365C7D4E15005DBC")]
@@ -121,7 +290,11 @@ public sealed class ImagePathSaveTests
 
 	[TestMethod]
 	[DataRow ("noop", "5B86097573C47754ABA72DC155E0C91A7862DD79EE5E83CA5A0C0D0CB533F4AE")]
+	[DataRow ("comment", "675CA34F2FA30837B29FEEE2FA9EF5A9788FF5759D567A80B93765CD9C3048D2")]
 	[DataRow ("comment-same", "5B86097573C47754ABA72DC155E0C91A7862DD79EE5E83CA5A0C0D0CB533F4AE")]
+	[DataRow ("comment-null", "C08F79AFFAC974D0C787A60E8E07EC2434A587AA7A1AEAAF030A89792307C272")]
+	[DataRow ("clear", "C08F79AFFAC974D0C787A60E8E07EC2434A587AA7A1AEAAF030A89792307C272")]
+	[DataRow ("xmp-comment", "8A5AF0623A623754A1F5FA84B55846FF5AF5DB7E568C7C487780E0FBB77DD391")]
 	public void GifPathSave_BytesEqualRender (string op, string expectedHash)
 	{
 		var data = GifInput (op);
@@ -141,14 +314,93 @@ public sealed class ImagePathSaveTests
 	}
 
 	/// <summary>The image block is 80 KB. The hash is the path save of that comment edit at 1322374a.</summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task GifPathSave_OverOneChunk_CopiesTheImageInChunks (bool saveAsync)
+	{
+		var data = Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (80 * 1024), [0x3B]);
+		var fs = new ChunkBoundedFileSystem (data.Length + ChunkBoundedFileSystem.MaxChunk);
+		fs.Add ("/in.gif", data);
+		fs.MaxRead = data.Length;
+		var read = StillImageFile.ReadFromFile ("/in.gif", fs);
+		fs.MaxRead = ChunkBoundedFileSystem.MaxChunk;
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		fs.ResetSourceLengthGets ();
+		read.File!.Tag!.Comment = "PathSave";
+		var rendered = read.File.Render ().ToArray ();
+
+		var save = saveAsync
+			? await read.File.SaveToFileAsync ("/out.gif", fs)
+			: read.File.SaveToFile ("/out.gif", fs);
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		Assert.AreEqual (1, fs.SourceLengthGets);
+		var written = fs.Bytes ("/out.gif");
+		CollectionAssert.AreEqual (rendered, written);
+		const string expected = "742A2C24C2F5A7CC72B01607DCB6B3517A46B7FD146388CF59F68A8AE175D287";
+		Assert.AreEqual (expected, Convert.ToHexString (SHA256.HashData (written)));
+	}
 
 	/// <summary>
 	/// The image descriptor through its terminator, plus the trailer, are one range.
 	/// An image block of 65535 leaves that range at one chunk. The hash is that comment edit's Render at 1322374a.
 	/// </summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task GifPathSave_ImageRangeOfOneChunk_CopiesInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedGif (65535);
+		const string expected = "685707F53F93F751577058C2EE4FB3B5AEFDC772DD11902075DC5ADD89089161";
+		await AssertEditedRangeCopiedInChunks (file, fs, "/out.gif", saveAsync, 65561, expected);
+	}
 
 	/// <summary>One image byte more makes that range one byte past a chunk.</summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task GifPathSave_ImageRangeOneBytePastOneChunk_CopiesInChunks (bool saveAsync)
+	{
+		var (file, fs) = OpenEditedGif (65536);
+		const string expected = "9BC4E3D57E9C451D715CA2D1D26E68CFB543A01D0C087AD6C166480774E8C93B";
+		await AssertEditedRangeCopiedInChunks (file, fs, "/out.gif", saveAsync, 65562, expected);
+	}
 
+	[TestMethod]
+	[DoNotParallelize]
+	public void GifPathSave_AllocationStaysUnderTheCeilingWhileRenderGrows ()
+	{
+		const int n = 1024 * 1024;
+		const long ceiling = 256 * 1024;
+		// Screen 13 + comment extension for "PathSave" 12 + trailer 1.
+		const int framing = 26;
+		var saves = new long[3];
+		var renders = new long[3];
+		for (var size = 0; size < 3; size++) {
+			var imageLength = n << size;
+			var (file, fs) = OpenEditedGif (imageLength);
+			var path = $"/out-{imageLength}.gif";
+			var warm = file.SaveToFile (path, fs);
+			Assert.IsTrue (warm.IsSuccess, warm.Error);
+			_ = file.Render ();
+
+			FileWriteResult save = default;
+			saves[size] = LeastAllocated (() => save = file.SaveToFile (path, fs));
+			Assert.IsTrue (save.IsSuccess, save.Error);
+			Assert.AreEqual (imageLength + framing, fs.Bytes (path).Length);
+			Assert.IsLessThanOrEqualTo (ceiling, saves[size]);
+
+			ReadOnlyMemory<byte> rendered = default;
+			renders[size] = LeastAllocated (() => rendered = file.Render ());
+			GC.KeepAlive (rendered);
+		}
+
+		var high = Math.Max (saves[0], Math.Max (saves[1], saves[2]));
+		var low = Math.Min (saves[0], Math.Min (saves[1], saves[2]));
+		Assert.IsLessThan (64 * 1024, high - low, $"path save allocated {saves[0]}, {saves[1]}, {saves[2]}");
+		Assert.IsGreaterThanOrEqualTo (n, renders[2] - renders[0], $"render allocated {renders[0]} then {renders[2]}");
+	}
 
 	[TestMethod]
 	[DataRow ("A838D2A6E158A95650468B27AE71DADC92C08B08C5173C822A932E7B7703E774")]

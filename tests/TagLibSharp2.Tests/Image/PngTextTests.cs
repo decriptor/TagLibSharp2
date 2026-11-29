@@ -7,7 +7,9 @@ using System.Text;
 using System.Xml.Linq;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
+using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
+using TagLibSharp2.Image.Xmp;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
@@ -39,7 +41,84 @@ public partial class PngTextTests
 		Assert.AreEqual (Mib, MediaFile.ReadFromData (many, "a.png").Tag!.Title!.Length);
 	}
 
+	[TestMethod]
+	public void Png_RoundTripsMappedText_AndLeavesPixelsAndUntouchedChunks ()
+	{
+		var idat = new byte[] { 0x01, 0x02, 0x03, 0x04 };
+		var software = Text ("Software", "camera");
+		var data = MinimalPng (
+			Text ("Title", "Door"),
+			Text ("Author", "Ada"),
+			software,
+			PngChunk ("IDAT", idat));
+		var file = Open (data, "photo.png");
+		Assert.IsNotNull (file.Tag);
+		Assert.AreEqual ("Door", file.Tag.Title);
+		Assert.AreEqual ("Ada", file.Tag.Artist);
 
+		file.Tag.Album = "Not stored";
+		file.Tag.Genre = "Rock";
+		file.Tag.Track = 4;
+		Assert.IsNull (file.Tag.Album);
+		Assert.IsNull (file.Tag.Genre);
+		Assert.IsNull (file.Tag.Track);
+		CollectionAssert.AreEqual (data, file.Render ().ToArray ());
+
+		file.Tag.Description = "A door";
+		file.Tag.Copyright = "Ada";
+		file.Tag.Year = "2020-01-02";
+		file.Tag.Comment = "hi";
+		file.Tag.Title = "Tür";
+		var rendered = file.Render ().ToArray ();
+		AssertPng (rendered);
+		CollectionAssert.AreEqual (idat, PngPayload (rendered, "IDAT"));
+		CollectionAssert.AreEqual (software, PngTextChunk (rendered, "tEXt", "Software"));
+
+		var again = Open (rendered, "photo.png");
+		Assert.AreEqual ("Tür", again.Tag!.Title);
+		Assert.AreEqual ("Ada", again.Tag.Artist);
+		Assert.AreEqual ("A door", again.Tag.Description);
+		Assert.AreEqual ("Ada", again.Tag.Copyright);
+		Assert.AreEqual ("2020-01-02", again.Tag.Year);
+		Assert.AreEqual ("hi", again.Tag.Comment);
+		Assert.IsNull (again.Tag.Album);
+		Assert.IsFalse (HasPngChunk (rendered, "iTXt"));
+
+		again.Tag.Title = null;
+		var cleared = again.Render ().ToArray ();
+		Assert.IsNull (Open (cleared, "photo.png").Tag!.Title);
+		Assert.AreEqual ("Ada", Open (cleared, "photo.png").Tag!.Artist);
+		CollectionAssert.AreEqual (idat, PngPayload (cleared, "IDAT"));
+	}
+
+	[TestMethod]
+	public void Png_UnicodeAndCompressedText_RoundTrip ()
+	{
+		var title = Encoding.Latin1.GetBytes ("Door");
+		var zlib = Zlib (title, CompressionLevel.SmallestSize);
+		var compressed = new byte[1 + 1 + "Title".Length + zlib.Length];
+		Encoding.ASCII.GetBytes ("Title").CopyTo (compressed, 0);
+		compressed["Title".Length + 1] = 0;
+		zlib.CopyTo (compressed, "Title".Length + 2);
+		var ztxt = PngChunk ("zTXt", compressed);
+		var data = MinimalPng (ztxt, PngChunk ("IDAT", [0x09]));
+		var file = Open (data, "photo.png");
+		Assert.AreEqual ("Door", file.Tag!.Title);
+
+		file.Tag.Comment = "note";
+		var kept = file.Render ().ToArray ();
+		CollectionAssert.AreEqual (ztxt, PngTextChunk (kept, "zTXt", "Title"));
+		Assert.AreEqual ("Door", Open (kept, "photo.png").Tag!.Title);
+		Assert.AreEqual ("note", Open (kept, "photo.png").Tag!.Comment);
+
+		file.Tag.Title = "門";
+		var replaced = file.Render ().ToArray ();
+		Assert.IsFalse (HasPngChunk (replaced, "zTXt"));
+		CollectionAssert.AreEqual (new byte[] { 0xE9, 0x96, 0x80 }, TextBytes (replaced, "iTXt", "Title"));
+		Assert.AreEqual ("門", Open (replaced, "photo.png").Tag!.Title);
+		Assert.AreEqual ("note", Open (replaced, "photo.png").Tag!.Comment);
+		CollectionAssert.AreEqual (new byte[] { 0x09 }, PngPayload (replaced, "IDAT"));
+	}
 
 	[TestMethod]
 	public void Png_CompressedTextOverTheCap_IsLeftUnread ()
@@ -62,6 +141,20 @@ public partial class PngTextTests
 		Assert.AreEqual ("門", Open (data, "photo.png").Tag!.Title);
 	}
 
+	[TestMethod]
+	public void Png_NewText_IsWrittenBeforeThePixelData ()
+	{
+		var data = MinimalPng (PngChunk ("IDAT", [0x0A, 0x0B]));
+		var file = Open (data, "photo.png");
+		file.Tag!.Title = "Door";
+		var rendered = file.Render ().ToArray ();
+
+		var text = ChunkAt (rendered, "tEXt");
+		var pixels = ChunkAt (rendered, "IDAT");
+		Assert.IsTrue (text >= 0 && pixels > text, $"text {text} idat {pixels}");
+		Assert.AreEqual ("Door", Open (rendered, "photo.png").Tag!.Title);
+		CollectionAssert.AreEqual (new byte[] { 0x0A, 0x0B }, PngPayload (rendered, "IDAT"));
+	}
 
 	[TestMethod]
 	public void Png_TextWithABadCrc_IsNotLoaded ()
@@ -174,11 +267,51 @@ public partial class PngTextTests
 		Assert.AreEqual ("From exiftool", Open (Png (Text ("Artist", "From exiftool")), "a.png").Tag!.Artist);
 		Assert.AreEqual ("Author wins", Open (Png (Text ("Artist", "From exiftool"), Text ("Author", "Author wins")), "a.png").Tag!.Artist);
 		Assert.AreEqual ("Author wins", Open (Png (Text ("Author", "Author wins"), Text ("Artist", "From exiftool")), "a.png").Tag!.Artist);
+
+		var file = Open (Png (Text ("Artist", "From exiftool")), "a.png");
+		file.Tag!.Artist = null;
+		var output = file.Render ().ToArray ();
+		Assert.AreEqual (0, PngTexts (output, "Artist").Count, "null clears the exiftool keyword");
+		Assert.IsNull (Open (output, "a.png").Tag!.Artist);
 	}
 
+	[TestMethod]
+	public void Edit_ImageMagickExifTextKeyword_IsDroppedWithTheField ()
+	{
+		var file = Open (Png (Text ("exif:Artist", "Old"), Text ("exif:ImageDescription", "Old"), Text ("exif:Make", "Canon")), "a.png");
+		file.Tag!.Artist = "New";
+		var output = file.Render ().ToArray ();
+		Assert.AreEqual (0, PngTexts (output, "exif:Artist").Count);
+		Assert.AreSequenceEqual (["Old"], PngTexts (output, "exif:ImageDescription"));
+		Assert.AreSequenceEqual (["Canon"], PngTexts (output, "exif:Make"));
+	}
 
 	static byte[] ManyCompressedPackets (int n, int spaces) =>
 		Png ([Text ("Title", "Old"), .. Enumerable.Range (0, n).Select (_ => Xmp (XmpPacket (Alt ("dc:title", "Old") + new string (' ', spaces)), compressed: true))]);
 
 	// One 1 MiB inflation budget for the whole file, shared by every compressed copy, as when it is read.
+	[TestMethod]
+	[DoNotParallelize]
+	public void Edit_CompressedCopies_ShareOneInflationBudget ()
+	{
+		var bombs = ManyCompressedPackets (10, 1_000_000);
+		var file = Open (bombs, "a.png");
+		file.Tag!.Title = "New";
+		_ = file.SaveToFile ("/a.png", new MockFileSystem ());
+		var result = default (FileWriteResult);
+		var allocated = Bounds.AllocatedBytes (() => result = file.SaveToFile ("/a.png", new MockFileSystem ()));
+		Assert.IsFalse (result.IsSuccess);
+		StringAssert.Contains (result.Error, "all compressed text");
+		Assert.IsTrue (allocated < 24L * 1024 * 1024, $"ten 1 MB packets cost {allocated} bytes");
+
+		string? error = null;
+		Bounds.AssertLinearAllocation (n => ManyCompressedPackets (n, 2000), data => {
+			var png = Open (data, "a.png");
+			png.Tag!.Title = "New";
+			var save = png.SaveToFile ("/a.png", new MockFileSystem ());
+			if (!save.IsSuccess)
+				error = save.Error;
+		}, 20, runs: 3);
+		Assert.IsNull (error, error);
+	}
 }

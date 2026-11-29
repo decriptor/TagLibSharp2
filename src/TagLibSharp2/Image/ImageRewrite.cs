@@ -10,13 +10,11 @@ using TagLibSharp2.Image.Png;
 namespace TagLibSharp2.Image;
 
 /// <summary>
-/// Reads the text blocks an image format already defines: PNG tEXt, zTXt and iTXt, the GIF comment extension,
-/// and the JPEG COM marker. A text edit is not written yet.
+/// Reads and splices the text blocks an image format already defines: PNG tEXt, zTXt and iTXt, the GIF comment
+/// extension, and the JPEG COM marker before the scan. Pixel bytes are copied through.
 /// </summary>
 static class ImageRewrite
 {
-	internal const string EditNotSupported = "Editing the text of a JPEG, PNG, or GIF is not supported yet.";
-
 	internal static ImageTag? CreateTag (ReadOnlySpan<byte> data, MediaFormat format)
 	{
 		var stores = format switch {
@@ -52,7 +50,7 @@ static class ImageRewrite
 		return builder.ToArray ();
 	}
 
-	/// <summary>A plan for a format whose path save copies original ranges. False when a text edit is not supported yet.</summary>
+	/// <summary>A plan for a format whose path save copies original ranges. False when the container cannot be updated.</summary>
 	internal static bool TryPlan (
 		ReadOnlySpan<byte> data,
 		MediaFormat format,
@@ -61,17 +59,12 @@ static class ImageRewrite
 		[NotNullWhen (false)] out string? error)
 	{
 		error = null;
-		if (format is MediaFormat.Png or MediaFormat.Gif or MediaFormat.Jpeg) {
-			if (tag is null || !tag.AffectsFile) {
-				plan = ImagePlan.Whole (data.Length);
-				return true;
-			}
-
-			plan = null;
-			error = EditNotSupported;
-			return false;
-		}
-
+		if (format == MediaFormat.Png)
+			return TryEditedPlan (data, tag, PngRewriter.Plan, PngRewriter.SpliceError, out plan, out error);
+		if (format == MediaFormat.Gif)
+			return TryEditedPlan (data, tag, GifRewriter.Plan, GifRewriter.SpliceError, out plan, out error);
+		if (format == MediaFormat.Jpeg)
+			return TryEditedPlan (data, tag, JpegRewriter.Plan, JpegRewriter.SpliceError, out plan, out error);
 		if (CopiesWholeFile (format)) {
 			plan = ImagePlan.Whole (data.Length);
 			return true;
@@ -81,6 +74,31 @@ static class ImageRewrite
 		error = "The image container could not be updated.";
 		return false;
 	}
+
+	/// <summary>
+	/// An unchanged file is one range of the original. An edit is that format's plan, or its splice error.
+	/// </summary>
+	static bool TryEditedPlan (
+		ReadOnlySpan<byte> data,
+		ImageTag? tag,
+		RewriterPlan build,
+		string spliceError,
+		[NotNullWhen (true)] out ImagePlan? plan,
+		[NotNullWhen (false)] out string? error)
+	{
+		error = null;
+		if (tag is null || !tag.AffectsFile) {
+			plan = ImagePlan.Whole (data.Length);
+			return true;
+		}
+
+		plan = build (data, tag, out error);
+		if (plan is null && error is null)
+			error = spliceError;
+		return plan is not null;
+	}
+
+	delegate ImagePlan? RewriterPlan (ReadOnlySpan<byte> data, ImageTag tag, out string? error);
 
 	/// <summary>These formats have no metadata rewriter, so the plan is the original file.</summary>
 	static bool CopiesWholeFile (MediaFormat format) =>

@@ -13,10 +13,9 @@ namespace TagLibSharp2.Image;
 /// or <see cref="MediaFile"/>.
 /// </summary>
 /// <remarks>
-/// PNG text keywords, the GIF comment, and the JPEG COM marker are read
-/// through <see cref="Tag"/>. Editing that text is not supported yet.
-/// <see cref="Render"/> copies every byte, including the pixels. A path save
-/// copies those bytes in 64 KB pieces.
+/// PNG text keywords, the GIF comment, and the JPEG COM marker can be edited
+/// through <see cref="Tag"/>. <see cref="Render"/> copies every other byte,
+/// including the pixels. A path save copies those pixels in 64 KB pieces.
 /// BMP, PCX, Netpbm, TIFF, DNG, and SVG have no text
 /// block here yet, so <see cref="Tag"/> is null and <see cref="Render"/> is
 /// the file that was read.
@@ -169,8 +168,9 @@ public sealed class StillImageFile : IMediaFile
 	public MediaFormat Format { get; }
 
 	/// <summary>
-	/// The file bytes. Pixel data is not rewritten. A text edit is not supported yet, so these are the bytes
-	/// that were read, and <see cref="SaveToFile(string, IFileSystem?)"/> fails instead of writing, with the reason.
+	/// The file bytes after any text edit. Pixel data is not rewritten.
+	/// A container that cannot be updated safely is returned unchanged.
+	/// <see cref="SaveToFile(string, IFileSystem?)"/> fails instead of writing that unchanged file, with the reason.
 	/// </summary>
 	public ReadOnlyMemory<byte> Render ()
 	{
@@ -179,8 +179,8 @@ public sealed class StillImageFile : IMediaFile
 		return plan.MaterializeShared (_data);
 	}
 
-	/// <summary>Writes the file to <paramref name="path"/>.</summary>
-	/// <remarks>Fails, and does not write, when the text has been edited. Editing text is not supported yet.</remarks>
+	/// <summary>Writes the edited file to <paramref name="path"/>.</summary>
+	/// <remarks>Fails, and does not write, when a text edit cannot be spliced into the container.</remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
 #if NETSTANDARD2_0 || NETSTANDARD2_1

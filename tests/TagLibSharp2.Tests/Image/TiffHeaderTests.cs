@@ -54,3 +54,21 @@ public partial class TiffHeaderTests
 		Assert.AreEqual (0, past);
 	}
 }
+
+/// <summary>The walks' counted list: indexes past its count are refused, read or written, though its array is larger.</summary>
+[TestClass]
+[TestCategory ("Unit")]
+public class CountedListTests
+{
+	[TestMethod]
+	public void Index_PastTheCount_IsRefused ()
+	{
+		var list = new TagLibSharp2.Image.Tiff.CountedList<int> ();
+		list.Add (5);
+
+		Assert.AreEqual (5, list[0]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => list[1]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => list[1] = 2);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => list[-1]);
+	}
+}
