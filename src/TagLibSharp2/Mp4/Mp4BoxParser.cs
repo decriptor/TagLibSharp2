@@ -30,6 +30,14 @@ internal static class Mp4BoxParser
 	};
 
 	/// <summary>
+	/// The deepest nesting of container boxes whose children are parsed. ISO 14496-12 §4.2 lets any box hold boxes
+	/// and sets no limit, and the file controls the depth (#174). The boxes the library reads sit a few levels
+	/// down, so a container nested deeper is kept as its bytes: it renders as it was read, and nothing recurses
+	/// once per level.
+	/// </summary>
+	internal const int MaxContainerDepth = 32;
+
+	/// <summary>
 	/// Parses a single box from the data at the specified offset.
 	/// Follows ISO 14496-12 box header parsing exactly.
 	/// </summary>
@@ -42,16 +50,35 @@ internal static class Mp4BoxParser
 		if (offset >= data.Length || offset < 0)
 			return Mp4BoxReadResult.Failure ();
 
-		var remaining = data.Slice (offset);
+		// The box's bytes are copied once; every box under it is a view of that copy.
+		var measured = Measure (data.Slice (offset), maxSize);
+		if (measured.BoxSize == 0)
+			return Mp4BoxReadResult.Failure ();
+		var owned = data.Slice (offset, (int)measured.BoxSize).ToArray ();
+		return ParseBox (owned, 0, maxSize, depth: 0);
+	}
 
+	readonly struct BoxMeasure (long boxSize, int headerSize, bool usesExtendedSize, string type)
+	{
+		public long BoxSize { get; } = boxSize;
+
+		public int HeaderSize { get; } = headerSize;
+
+		public bool UsesExtendedSize { get; } = usesExtendedSize;
+
+		public string Type { get; } = type;
+	}
+
+	// The header of the box at the start of remaining, or a BoxSize of 0 when it is not a box that fits.
+	static BoxMeasure Measure (ReadOnlySpan<byte> remaining, long maxSize)
+	{
 		// Minimum box size is 8 bytes (size + type)
 		if (remaining.Length < 8)
-			return Mp4BoxReadResult.Failure ();
+			return default;
 
 		// Read basic header: size (4 bytes) + type (4 bytes)
-		var size32 = BinaryData.FromByteArray (remaining.Slice (0, 4).ToArray ()).ToUInt32BE ();
-		var typeBytes = remaining.Slice (4, 4);
-		var type = Polyfills.Latin1.GetString (typeBytes);
+		var size32 = BinaryPrimitives.ReadUInt32BigEndian (remaining);
+		var type = Polyfills.Latin1.GetString (remaining.Slice (4, 4));
 
 		long boxSize;
 		int headerSize;
@@ -61,10 +88,9 @@ internal static class Mp4BoxParser
 		if (size32 == 1) {
 			// Extended 64-bit size
 			if (remaining.Length < 16)
-				return Mp4BoxReadResult.Failure ();
+				return default;
 
-			var largeSize = BinaryData.FromByteArray (remaining.Slice (8, 8).ToArray ()).ToUInt64BE ();
-			boxSize = (long)largeSize;
+			boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian (remaining.Slice (8));
 			headerSize = 16;
 			usesExtendedSize = true;
 		} else if (size32 == 0) {
@@ -81,42 +107,54 @@ internal static class Mp4BoxParser
 
 		// Validate size per ISO 14496-12 (must be at least header size)
 		if (boxSize < headerSize)
-			return Mp4BoxReadResult.Failure ();
+			return default;
 
 		// Check bounds
 		if (maxSize > 0 && boxSize > maxSize)
-			return Mp4BoxReadResult.Failure ();
+			return default;
 
 		if (boxSize > remaining.Length)
+			return default;
+
+		return new BoxMeasure (boxSize, headerSize, usesExtendedSize, type);
+	}
+
+	// data holds the box at offset; the box is at nesting depth (0 for the box a caller asked for).
+	static Mp4BoxReadResult ParseBox (ReadOnlyMemory<byte> data, int offset, long maxSize, int depth)
+	{
+		if (offset >= data.Length || offset < 0)
 			return Mp4BoxReadResult.Failure ();
 
-		// Extract box data (everything after header)
-		var dataSize = (int)(boxSize - headerSize);
-		var boxData = dataSize > 0
-			? new BinaryData (remaining.Slice (headerSize, dataSize))
-			: BinaryData.Empty;
+		var measured = Measure (data.Span.Slice (offset), maxSize);
+		if (measured.BoxSize == 0)
+			return Mp4BoxReadResult.Failure ();
+
+		// Everything after the header, as a view: it is copied only when the box's Data is read.
+		var headerSize = measured.HeaderSize;
+		var type = measured.Type;
+		var boxData = data.Slice (offset + headerSize, (int)(measured.BoxSize - headerSize));
 
 		// Parse children if this is a container box
 		IReadOnlyList<Mp4Box>? children = null;
 		BinaryData? unparsedTail = null;
 		BinaryData? headerPrefix = null;
-		if (IsContainerBox (type)) {
+		if (IsContainerBox (type) && depth < MaxContainerDepth) {
 			// ISO meta is a FullBox. QuickTime meta starts with a child box and has no prefix.
-			var childData = boxData.Span;
+			var childData = boxData;
 			var prefix = 0;
 			if (type == "meta" && IsIsoMeta (boxData.Span)) {
-				headerPrefix = boxData.Slice (0, 4);
-				childData = boxData.Slice (4).Span;
+				headerPrefix = new BinaryData (boxData.Span.Slice (0, 4));
+				childData = boxData.Slice (4);
 				prefix = 4;
 			}
 
-			children = ParseChildren (childData, out var consumed);
+			children = ParseChildren (childData, depth + 1, out var consumed);
 			if (consumed < childData.Length)
-				unparsedTail = boxData.Slice (prefix + consumed);
+				unparsedTail = new BinaryData (boxData.Span.Slice (prefix + consumed));
 		}
 
-		var box = new Mp4Box (type, boxData, children, usesExtendedSize, unparsedTail, headerPrefix);
-		return new Mp4BoxReadResult (box, (int)boxSize);
+		var box = new Mp4Box (type, boxData, children, measured.UsesExtendedSize, unparsedTail, headerPrefix);
+		return new Mp4BoxReadResult (box, (int)measured.BoxSize);
 	}
 
 	/// <summary>
@@ -181,13 +219,16 @@ internal static class Mp4BoxParser
 	/// <param name="data">The container's data (excluding container header).</param>
 	/// <param name="bytesConsumed">Bytes covered by successfully parsed children. The remainder is unread.</param>
 	/// <returns>List of parsed child boxes.</returns>
-	public static IReadOnlyList<Mp4Box> ParseChildren (ReadOnlySpan<byte> data, out int bytesConsumed)
+	public static IReadOnlyList<Mp4Box> ParseChildren (ReadOnlySpan<byte> data, out int bytesConsumed) =>
+		ParseChildren (data.ToArray (), depth: 1, out bytesConsumed);
+
+	static List<Mp4Box> ParseChildren (ReadOnlyMemory<byte> data, int depth, out int bytesConsumed)
 	{
 		var children = new List<Mp4Box> ();
 		var offset = 0;
 
 		while (offset < data.Length) {
-			var result = ParseBox (data, offset, data.Length - offset);
+			var result = ParseBox (data, offset, data.Length - offset, depth);
 			if (!result.IsSuccess)
 				break;
 

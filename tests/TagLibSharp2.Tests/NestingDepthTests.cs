@@ -24,10 +24,7 @@ public class NestingDepthTests
 	static readonly TimeSpan Timeout = TimeSpan.FromMinutes (3);
 
 	// Remove an entry when the fix lands; the row then runs and must pass.
-	static readonly Dictionary<string, string> KnownOverflows = new (StringComparer.Ordinal) {
-		["mp4-udta"] = "MP4 ParseBox/ParseChildren recurse once per nested container box (overflow at ~1,600 levels) and copy each payload (1 GiB by ~500 levels).",
-		["mp4-track-layout"] = "MP4 ParseBox/ParseChildren recurse once per nested mdia box; CollectTrackLayout recurses on the same path.",
-	};
+	static readonly Dictionary<string, string> KnownOverflows = new (StringComparer.Ordinal);
 
 	public static IEnumerable<TestDataRow<string>> Cases =>
 		DepthCases.All.Select (c => new TestDataRow<string> (c.Name) {
