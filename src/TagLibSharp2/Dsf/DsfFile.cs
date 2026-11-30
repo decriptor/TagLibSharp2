@@ -49,12 +49,8 @@ public sealed class DsfAudioProperties : Core.IMediaProperties
 
 	internal DsfAudioProperties (DsfFmtChunk fmtChunk)
 	{
-		// Handle potential overflow in Duration calculation gracefully
-		try {
-			Duration = fmtChunk.Duration;
-		} catch (OverflowException) {
-			Duration = TimeSpan.MaxValue;
-		}
+		// A duration past TimeSpan.MaxValue is TimeSpan.MaxValue (DsfFmtChunk.Duration, #175).
+		Duration = fmtChunk.Duration;
 		SampleRate = (int)fmtChunk.SampleRate;
 		Channels = (int)fmtChunk.ChannelCount;
 		BitsPerSample = (int)fmtChunk.BitsPerSample;

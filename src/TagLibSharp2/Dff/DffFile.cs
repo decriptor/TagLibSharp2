@@ -109,14 +109,8 @@ public sealed class DffAudioProperties : Core.IMediaProperties
 		Bitrate = sampleRate > 0 ? (int)((long)sampleRate * channelCount / 1000) : 0;
 
 		// Calculate duration
-		if (sampleRate > 0 && sampleCount > 0) {
-			try {
-				var seconds = (double)sampleCount / sampleRate;
-				Duration = TimeSpan.FromSeconds (seconds);
-			} catch (OverflowException) {
-				Duration = TimeSpan.MaxValue;
-			}
-		}
+		if (sampleRate > 0 && sampleCount > 0)
+			Duration = Durations.FromSeconds ((double)sampleCount / sampleRate);
 
 		// Classify DSD rate
 		DsdRate = sampleRate switch {
@@ -353,14 +347,8 @@ public sealed class DffFile : IMediaFile
 			return DffFileReadResult.Failure ("Invalid DFF file: missing DSD or DST audio data chunk");
 
 		// Calculate duration
-		if (file.SampleRate > 0 && file._sampleCount > 0) {
-			try {
-				var seconds = (double)file._sampleCount / file.SampleRate;
-				file.Duration = TimeSpan.FromSeconds (seconds);
-			} catch (OverflowException) {
-				file.Duration = TimeSpan.MaxValue;
-			}
-		}
+		if (file.SampleRate > 0 && file._sampleCount > 0)
+			file.Duration = Durations.FromSeconds ((double)file._sampleCount / file.SampleRate);
 
 		// Create properties object
 		file.Properties = new DffAudioProperties (

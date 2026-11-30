@@ -59,7 +59,7 @@ public readonly record struct AudioProperties (
 		int channels)
 	{
 		var duration = sampleRate > 0
-			? TimeSpan.FromSeconds ((double)totalSamples / sampleRate)
+			? Durations.FromSeconds ((double)totalSamples / sampleRate)
 			: TimeSpan.Zero;
 
 		// Calculate bitrate: (samples * bits * channels) / duration in seconds / 1000
@@ -85,7 +85,7 @@ public readonly record struct AudioProperties (
 		int bitrateNominal)
 	{
 		var duration = sampleRate > 0
-			? TimeSpan.FromSeconds ((double)totalSamples / sampleRate)
+			? Durations.FromSeconds ((double)totalSamples / sampleRate)
 			: TimeSpan.Zero;
 
 		// Use nominal bitrate if available, otherwise 0 (VBR without average)
@@ -121,7 +121,7 @@ public readonly record struct AudioProperties (
 		var totalSamples = granulePosition > preSkip ? granulePosition - preSkip : 0;
 
 		var duration = totalSamples > 0
-			? TimeSpan.FromSeconds ((double)totalSamples / OutputSampleRate)
+			? Durations.FromSeconds ((double)totalSamples / OutputSampleRate)
 			: TimeSpan.Zero;
 
 		// Calculate bitrate from file size and duration

@@ -84,6 +84,19 @@ internal static class OggWindow
 		var window = (int)Math.Min (stream.Length, MaxPageBytes);
 		stream.Position = stream.Length - window;
 		var tail = StreamBytes.ReadAtMost (stream, window);
+		return LastPage (tail).ToArray ();
+	}
+
+	/// <summary>
+	/// The Ogg page that ends at the end of <paramref name="data"/>, or empty when the tail is not a page. Only the
+	/// last maximum page of bytes is searched, as <see cref="ReadLastPage"/> reads them.
+	/// </summary>
+	public static ReadOnlySpan<byte> LastPage (ReadOnlySpan<byte> data)
+	{
+		if (data.Length < 27)
+			return [];
+
+		var tail = data.Slice (data.Length - Math.Min (data.Length, MaxPageBytes));
 		for (var i = tail.Length - 27; i >= 0; i--) {
 			if (tail[i] != (byte)'O' || tail[i + 1] != (byte)'g' || tail[i + 2] != (byte)'g' || tail[i + 3] != (byte)'S')
 				continue;
@@ -92,14 +105,26 @@ internal static class OggWindow
 
 			// The rightmost header is the last page. A cut-off body still has its granule.
 			if (!complete)
-				return tail.AsSpan (i).ToArray ();
-			return tail.AsSpan (i, length).ToArray ();
+				return tail.Slice (i);
+			return tail.Slice (i, length);
 		}
 
 		return [];
 	}
 
-	static bool TryDeclaredPageLength (byte[] data, int offset, out int length, out bool complete)
+	/// <summary>
+	/// The granule position a stream's duration comes from: <see cref="OggPageHelper.FindLastGranulePosition(ReadOnlySpan{byte})"/>
+	/// over the header pages (the first <paramref name="headerBytes"/> of <paramref name="data"/>) and the last
+	/// page. A stream read holds only those pages, so a read of the whole file in memory takes the same ones and
+	/// reports the same duration (#175).
+	/// </summary>
+	public static ulong DurationGranule (ReadOnlySpan<byte> data, int headerBytes)
+	{
+		var headers = data.Slice (0, Math.Min (Math.Max (headerBytes, 0), data.Length));
+		return OggPageHelper.FindLastGranulePosition (headers, LastPage (data));
+	}
+
+	static bool TryDeclaredPageLength (ReadOnlySpan<byte> data, int offset, out int length, out bool complete)
 	{
 		length = 0;
 		complete = false;

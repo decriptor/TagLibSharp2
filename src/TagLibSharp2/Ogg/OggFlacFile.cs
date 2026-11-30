@@ -369,7 +369,7 @@ public sealed class OggFlacFile : IMediaFile
 		}
 
 		var durationSeconds = (double)TotalSamples / SampleRate;
-		var duration = TimeSpan.FromSeconds (durationSeconds);
+		var duration = Durations.FromSeconds (durationSeconds);
 
 		var bitrate = 0;
 		var length = _fileLength > 0 ? _fileLength : _originalData.Length;

@@ -136,8 +136,15 @@ internal static class OggPageHelper
 	/// from the page with the EOS flag, or the last valid page if no EOS is found.
 	/// Per RFC 3533, the EOS flag marks the last page of a logical stream.
 	/// </remarks>
-	public static ulong FindLastGranulePosition (ReadOnlySpan<byte> data)
+	public static ulong FindLastGranulePosition (ReadOnlySpan<byte> data) => FindLastGranulePosition (data, []);
+
+	/// <summary>
+	/// <see cref="FindLastGranulePosition(ReadOnlySpan{byte})"/> over <paramref name="first"/> followed by
+	/// <paramref name="second"/>, as if they were one buffer.
+	/// </summary>
+	internal static ulong FindLastGranulePosition (ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
 	{
+		var data = new JoinedBytes (first, second);
 		// Scan from the beginning to find all pages
 		// Track both the last valid granule and the EOS page's granule
 		ulong lastGranulePosition = 0;
@@ -198,6 +205,23 @@ internal static class OggPageHelper
 
 		// Prefer EOS page's granule if found, otherwise use last valid
 		return foundEos ? eosGranulePosition : lastGranulePosition;
+	}
+
+	// Two spans read as one buffer, so a scan over both does not have to join them.
+	readonly ref struct JoinedBytes
+	{
+		readonly ReadOnlySpan<byte> _first;
+		readonly ReadOnlySpan<byte> _second;
+
+		public JoinedBytes (ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
+		{
+			_first = first;
+			_second = second;
+		}
+
+		public int Length => _first.Length + _second.Length;
+
+		public byte this[int index] => index < _first.Length ? _first[index] : _second[index - _first.Length];
 	}
 
 	/// <summary>
