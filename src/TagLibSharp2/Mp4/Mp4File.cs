@@ -1728,7 +1728,10 @@ public sealed class Mp4File : IMediaFile
 		return new BinaryData (bytes);
 	}
 
-	static void PatchChunkOffsets (Span<byte> box, int threshold, int delta, ChunkAdjust adjust = default)
+	// depth is the box's nesting below the box the walk started at. As the parser does, the walk does not look
+	// inside a container nested past Mp4BoxParser.MaxContainerDepth (#174): ISO 14496-12 §4.2 sets no limit, and the
+	// boxes that hold chunk offsets sit a few levels down.
+	static void PatchChunkOffsets (Span<byte> box, int threshold, int delta, ChunkAdjust adjust = default, int depth = 0)
 	{
 		if (!TryMeasureBox (box, out var size, out var header))
 			return;
@@ -1751,18 +1754,20 @@ public sealed class Mp4File : IMediaFile
 			PatchSaio (payload, threshold, delta);
 		else if (type.SequenceEqual ("iloc"u8))
 			_ = PatchIloc (payload, threshold, delta);
+		else if (depth >= Mp4BoxParser.MaxContainerDepth)
+			return;
 		else if (type.SequenceEqual ("trak"u8))
-			PatchTrakOffsets (payload, threshold, delta);
+			PatchTrakOffsets (payload, threshold, delta, depth);
 		else if (adjust.InTrak && type.SequenceEqual ("stbl"u8))
-			PatchStblOffsets (payload, threshold, delta, adjust);
+			PatchStblOffsets (payload, threshold, delta, adjust, depth);
 		else if (type.SequenceEqual ("meta"u8)) {
 			// ISO meta keeps version and flags in front of its children.
 			if (Mp4BoxParser.IsIsoMeta (payload))
-				WalkBoxes (payload.Slice (4), threshold, delta, adjust);
+				WalkBoxes (payload.Slice (4), threshold, delta, adjust, depth);
 			else
-				WalkBoxes (payload, threshold, delta, adjust);
+				WalkBoxes (payload, threshold, delta, adjust, depth);
 		} else if (IsOffsetContainer (type))
-			WalkBoxes (payload, threshold, delta, adjust);
+			WalkBoxes (payload, threshold, delta, adjust, depth);
 	}
 
 	static bool HoldsShiftedFileOffset (string type) =>
@@ -1772,11 +1777,11 @@ public sealed class Mp4File : IMediaFile
 	/// One stsc table applies to the chunk offset box in the same sample table.
 	/// No rows keeps the trak-level rule: skip only when the trak is entirely external.
 	/// </summary>
-	static void PatchTrakOffsets (Span<byte> payload, int threshold, int delta)
+	static void PatchTrakOffsets (Span<byte> payload, int threshold, int delta, int depth)
 	{
 		var external = new List<bool> ();
 		var references = new List<int> ();
-		CollectTrackLayout (payload, external, references, null);
+		CollectTrackLayout (payload, external, references, null, depth + 1);
 		var trakExternal = ReferencedEntriesAreExternal (external, references);
 		// No sample entries and an external dref: the chunks are not in this file.
 		if (trakExternal && references.Count == 0)
@@ -1786,15 +1791,15 @@ public sealed class Mp4File : IMediaFile
 			InTrak = true,
 			TrakExternal = trakExternal,
 			External = external,
-		});
+		}, depth);
 	}
 
-	static void PatchStblOffsets (Span<byte> payload, int threshold, int delta, ChunkAdjust adjust)
+	static void PatchStblOffsets (Span<byte> payload, int threshold, int delta, ChunkAdjust adjust, int depth)
 	{
 		var references = new List<int> ();
 		var rows = new List<StscRow> ();
 		// dref lives in dinf, not in this stbl. A dref found here must not shift the trak's indexes.
-		CollectTrackLayout (payload, new List<bool> (), references, rows);
+		CollectTrackLayout (payload, new List<bool> (), references, rows, depth + 1);
 		if (rows.Count > 0 && references.Count > 0) {
 			adjust = new ChunkAdjust {
 				InTrak = true,
@@ -1808,7 +1813,7 @@ public sealed class Mp4File : IMediaFile
 			return;
 		}
 
-		WalkBoxes (payload, threshold, delta, adjust);
+		WalkBoxes (payload, threshold, delta, adjust, depth);
 	}
 
 	static bool HasExternalEntry (List<bool>? external)
@@ -1866,7 +1871,8 @@ public sealed class Mp4File : IMediaFile
 		return true;
 	}
 
-	static void CollectTrackLayout (ReadOnlySpan<byte> payload, List<bool> external, List<int> references, List<StscRow>? rows)
+	// depth is the nesting of the boxes in payload; the walk stops where the parser stops (#174).
+	static void CollectTrackLayout (ReadOnlySpan<byte> payload, List<bool> external, List<int> references, List<StscRow>? rows, int depth)
 	{
 		var offset = 0;
 		while (offset + 8 <= payload.Length) {
@@ -1887,8 +1893,8 @@ public sealed class Mp4File : IMediaFile
 				ReadStsdReferences (body, references);
 			else if (rows is not null && type.SequenceEqual ("stsc"u8))
 				ReadStscRows (body, rows);
-			else if (IsTrackLayoutParent (type))
-				CollectTrackLayout (body, external, references, rows);
+			else if (IsTrackLayoutParent (type) && depth < Mp4BoxParser.MaxContainerDepth)
+				CollectTrackLayout (body, external, references, rows, depth + 1);
 
 			offset += size;
 		}
@@ -1978,7 +1984,8 @@ public sealed class Mp4File : IMediaFile
 		}
 	}
 
-	static void WalkBoxes (Span<byte> payload, int threshold, int delta, ChunkAdjust adjust)
+	// The boxes in payload are children of a box at depth.
+	static void WalkBoxes (Span<byte> payload, int threshold, int delta, ChunkAdjust adjust, int depth)
 	{
 		var offset = 0;
 		while (offset + 8 <= payload.Length) {
@@ -1994,7 +2001,7 @@ public sealed class Mp4File : IMediaFile
 				continue;
 			}
 
-			PatchChunkOffsets (payload.Slice (offset, size), threshold, delta, adjust);
+			PatchChunkOffsets (payload.Slice (offset, size), threshold, delta, adjust, depth + 1);
 			offset += size;
 		}
 	}

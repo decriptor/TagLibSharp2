@@ -41,6 +41,11 @@ public class Mp4Box
 
 	readonly List<Mp4Box> _children = new (4);
 
+	// A parsed box keeps a view of the bytes it was parsed from, and copies them only when Data is read: a
+	// container's bytes are its children's too (#174).
+	readonly ReadOnlyMemory<byte> _source;
+	BinaryData? _data;
+
 	internal Mp4Box (
 		string type,
 		BinaryData data,
@@ -48,9 +53,32 @@ public class Mp4Box
 		bool usesExtendedSize = false,
 		BinaryData? unparsedTail = null,
 		BinaryData? headerPrefix = null)
+		: this (type, data.Length, children, usesExtendedSize, unparsedTail, headerPrefix)
+	{
+		_data = data;
+	}
+
+	internal Mp4Box (
+		string type,
+		ReadOnlyMemory<byte> source,
+		IReadOnlyList<Mp4Box>? children,
+		bool usesExtendedSize,
+		BinaryData? unparsedTail,
+		BinaryData? headerPrefix)
+		: this (type, source.Length, children, usesExtendedSize, unparsedTail, headerPrefix)
+	{
+		_source = source;
+	}
+
+	Mp4Box (
+		string type,
+		int dataLength,
+		IReadOnlyList<Mp4Box>? children,
+		bool usesExtendedSize,
+		BinaryData? unparsedTail,
+		BinaryData? headerPrefix)
 	{
 		Type = type;
-		Data = data;
 		UsesExtendedSize = usesExtendedSize;
 		UnparsedTail = unparsedTail ?? BinaryData.Empty;
 		HeaderPrefix = headerPrefix ?? BinaryData.Empty;
@@ -60,7 +88,7 @@ public class Mp4Box
 				_children.Add (child);
 		}
 
-		TotalSize = CalculateTotalSize ();
+		TotalSize = (usesExtendedSize ? ExtendedHeaderSize : HeaderSize) + dataLength;
 	}
 
 	/// <summary>
@@ -93,7 +121,7 @@ public class Mp4Box
 	/// For container boxes (like moov, trak), this contains the raw child box data.
 	/// For leaf boxes (like ftyp, meta data), this contains the actual box content.
 	/// </remarks>
-	public BinaryData Data { get; }
+	public BinaryData Data => _data ??= BinaryData.WrapUnsafe (_source.ToArray ());
 
 	/// <summary>
 	/// Gets the child boxes if this is a container box.
@@ -193,15 +221,6 @@ public class Mp4Box
 
 		result.Add (contentData);
 		return result.ToBinaryData ();
-	}
-
-	/// <summary>
-	/// Calculates the total size of this box including header.
-	/// </summary>
-	long CalculateTotalSize ()
-	{
-		var headerSize = UsesExtendedSize ? ExtendedHeaderSize : HeaderSize;
-		return headerSize + Data.Length;
 	}
 
 	/// <inheritdoc/>
