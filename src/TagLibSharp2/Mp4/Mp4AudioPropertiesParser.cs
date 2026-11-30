@@ -220,8 +220,7 @@ public static class Mp4AudioPropertiesParser
 	/// <see cref="TimeSpan.FromSeconds(double)"/> that saturates instead of throwing. A version 1 header holds a
 	/// 64-bit duration, and a small timescale can put it past <see cref="TimeSpan.MaxValue"/> (ISO 14496-12 §8.2.2).
 	/// </summary>
-	internal static TimeSpan FromSeconds (double seconds) =>
-		seconds >= 922_337_203_685d ? TimeSpan.MaxValue : TimeSpan.FromSeconds (seconds);
+	internal static TimeSpan FromSeconds (double seconds) => Durations.FromSeconds (seconds);
 
 	/// <summary>
 	/// Parses duration from mdhd (media header) box.

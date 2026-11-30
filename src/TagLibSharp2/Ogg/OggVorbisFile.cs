@@ -221,9 +221,8 @@ public sealed class OggVorbisFile : IMediaFile
 			}
 		}
 
-		// Find the last page to get total samples from granule position
-		// Use shared helper which properly finds EOS page per RFC 3533
-		var totalSamples = OggPageHelper.FindLastGranulePosition (data);
+		// The header pages and the last page give the granule position, on every entry point (#175).
+		var totalSamples = OggWindow.DurationGranule (data, packetsResult.BytesConsumed);
 
 		// Create audio properties
 		var properties = AudioProperties.FromVorbis (totalSamples, sampleRate, channels, bitrateNominal);

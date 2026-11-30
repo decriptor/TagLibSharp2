@@ -156,7 +156,7 @@ public sealed class DsfFmtChunk
 				return TimeSpan.Zero;
 
 			var seconds = (double)SampleCount / SampleRate;
-			return TimeSpan.FromSeconds (seconds);
+			return Core.Durations.FromSeconds (seconds);
 		}
 	}
 

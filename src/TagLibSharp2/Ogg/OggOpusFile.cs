@@ -271,8 +271,8 @@ public sealed class OggOpusFile : IMediaFile
 			}
 		}
 
-		// Find the last page to get total samples from granule position
-		var granulePosition = OggPageHelper.FindLastGranulePosition (data);
+		// The header pages and the last page give the granule position, on every entry point (#175).
+		var granulePosition = OggWindow.DurationGranule (data, packetsResult.BytesConsumed);
 
 		// Create audio properties (Opus always outputs at 48kHz)
 		var properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length);

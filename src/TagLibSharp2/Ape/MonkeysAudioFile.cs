@@ -454,7 +454,7 @@ public sealed class MonkeysAudioFile : IMediaFile
 			: 0UL;
 
 		var durationSeconds = (double)totalBlocks / SampleRate;
-		var duration = TimeSpan.FromSeconds (durationSeconds);
+		var duration = Durations.FromSeconds (durationSeconds);
 
 		// Calculate bitrate from file size if we have original data
 		var bitrate = 0;
