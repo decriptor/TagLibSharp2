@@ -4114,7 +4114,8 @@ public static class TestBuilders
 			string? title = null,
 			string? artist = null,
 			string? album = null,
-			int sampleRate = 2822400)
+			int sampleRate = 2822400,
+			int audioBytes = 4096)
 		{
 			// Build ID3v2 tag
 			var tagBuilder = new BinaryDataBuilder ();
@@ -4133,7 +4134,7 @@ public static class TestBuilders
 
 			// Build DSF with tag
 			var builder = new BinaryDataBuilder ();
-			var dataChunkSize = (ulong)12 + 4096;
+			var dataChunkSize = (ulong)12 + (ulong)audioBytes;
 			var audioSize = (ulong)DsdChunkSize + FmtChunkSize + dataChunkSize;
 			var totalFileSize = audioSize + (ulong)id3Tag.Length;
 
@@ -4159,7 +4160,7 @@ public static class TestBuilders
 			// data chunk
 			builder.AddStringLatin1 ("data");
 			builder.AddUInt64LE (dataChunkSize);
-			for (var i = 0; i < 4096; i++)
+			for (var i = 0; i < audioBytes; i++)
 				builder.Add ((byte)0x69);
 
 			// ID3v2 tag at end
@@ -4184,7 +4185,8 @@ public static class TestBuilders
 		/// </summary>
 		public static byte[] CreateMinimal (
 			int sampleRate = 2822400,
-			int channels = 2)
+			int channels = 2,
+			int audioBytes = 4096)
 		{
 			var builder = new BinaryDataBuilder ();
 
@@ -4199,7 +4201,7 @@ public static class TestBuilders
 			var propContentSize = 4 + (12 + fsChunkDataSize) + (12 + chnlChunkDataSize) + (12 + cmprChunkDataSize);
 			var propChunkSize = 12 + propContentSize; // PROP header + content
 
-			var dsdChunkSize = 12 + 4096; // DSD header + minimal audio data
+			var dsdChunkSize = 12 + audioBytes; // DSD header + audio data
 			var formSize = 4 + fverChunkSize + propChunkSize + dsdChunkSize; // "DSD " + all chunks
 
 			// FRM8 container
@@ -4248,8 +4250,8 @@ public static class TestBuilders
 
 			// DSD chunk (audio data)
 			builder.AddStringLatin1 ("DSD ");
-			builder.AddUInt64BE (4096);
-			for (var i = 0; i < 4096; i++)
+			builder.AddUInt64BE ((ulong)audioBytes);
+			for (var i = 0; i < audioBytes; i++)
 				builder.Add ((byte)0x69);
 
 			return builder.ToArray ();
