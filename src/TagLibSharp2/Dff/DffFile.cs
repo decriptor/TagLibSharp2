@@ -218,7 +218,13 @@ public sealed class DffFile : IMediaFile
 	/// <summary>
 	/// Parses a DFF file from binary data.
 	/// </summary>
-	public static DffFileReadResult Read (ReadOnlySpan<byte> data)
+	public static DffFileReadResult Read (ReadOnlySpan<byte> data) => Parse (data, audioElided: false);
+
+	// The chunk parser of every read. With audioElided, data is the stream walk's copy: each DSD and DST chunk is
+	// its 12-byte header alone, in its place, and its sound stays in the source. Such a chunk is passed over with
+	// its declared size as a span read passes over it; one that ran past the file ended the walk, so it is last
+	// here too.
+	static DffFileReadResult Parse (ReadOnlySpan<byte> data, bool audioElided)
 	{
 		if (data.Length < MinHeaderSize)
 			return DffFileReadResult.Failure ($"Data too short for DFF file: {data.Length} bytes");
@@ -235,7 +241,7 @@ public sealed class DffFile : IMediaFile
 			return DffFileReadResult.Failure ("Invalid DFF file: expected DSD form type");
 
 		var file = new DffFile {
-			_originalData = data.ToArray ()
+			_originalData = audioElided ? null : data.ToArray ()
 		};
 
 		// Parse chunks
@@ -254,7 +260,8 @@ public sealed class DffFile : IMediaFile
 			var chunkId = System.Text.Encoding.ASCII.GetString (data.Slice (offset, 4));
 			var chunkSize = BinaryPrimitives.ReadUInt64BigEndian (data.Slice (offset + 4, 8));
 			var availableData = (ulong)(data.Length - offset - 12);
-			var chunkExtendsData = chunkSize > availableData;
+			var elided = audioElided && chunkId is "DSD " or "DST ";
+			var chunkExtendsData = !elided && chunkSize > availableData;
 
 			// FVER must be the first chunk per DSDIFF spec
 			if (isFirstChunk && chunkId != "FVER")
@@ -312,7 +319,9 @@ public sealed class DffFile : IMediaFile
 			isFirstChunk = false;
 
 			// Move to next chunk (IFF chunks are padded to even byte boundaries)
-			if (chunkExtendsData) {
+			if (elided) {
+				offset += 12;
+			} else if (chunkExtendsData) {
 				// Declared size runs past the buffer, so this is the last chunk present.
 				offset += 12 + (int)availableData;
 			} else {
@@ -384,7 +393,6 @@ public sealed class DffFile : IMediaFile
 
 		using var kept = new MemoryStream ();
 		StreamBytes.Append (kept, head);
-		using var audioHeaders = new MemoryStream ();
 		long pos = 16;
 		var length = stream.Length;
 		while (pos + 12 <= length) {
@@ -395,12 +403,14 @@ public sealed class DffFile : IMediaFile
 
 			var id = System.Text.Encoding.ASCII.GetString (chunkHeader, 0, 4);
 			var size = BinaryPrimitives.ReadUInt64BigEndian (chunkHeader.AsSpan (4));
-			var dataEnd = pos + 12 + (long)size;
+			// The size is a 64-bit unsigned count (DSDIFF 1.5 §2.2). It is compared with the bytes left before any
+			// cast, so a size near 2^64 cannot wrap the end back onto this chunk and stall the walk: a chunk that
+			// does not fit ends past the file.
+			var dataEnd = size <= (ulong)(length - pos - 12) ? pos + 12 + (long)size : length + 1;
 			var pad = (size & 1) == 1 ? 1 : 0;
 			if (id is "DSD " or "DST ") {
-				StreamBytes.Append (audioHeaders, chunkHeader);
-				if (dataEnd < pos)
-					break;
+				// The header alone, in its place (see Parse); the sound is not copied.
+				StreamBytes.Append (kept, chunkHeader);
 				pos = dataEnd + pad;
 				if (pos > length)
 					pos = length;
@@ -408,7 +418,7 @@ public sealed class DffFile : IMediaFile
 			}
 
 			var chunkEnd = dataEnd + pad;
-			if (chunkEnd < pos || dataEnd > length) {
+			if (dataEnd > length) {
 				var rest = (int)Math.Min (length - pos, int.MaxValue);
 				stream.Position = pos;
 				StreamBytes.Append (kept, StreamBytes.ReadAtMost (stream, rest));
@@ -423,14 +433,7 @@ public sealed class DffFile : IMediaFile
 			pos = chunkEnd;
 		}
 
-		var audio = audioHeaders.ToArray ();
-		if (audio.Length > 0)
-			StreamBytes.Append (kept, audio);
-
-		var result = Read (kept.ToArray ());
-		if (result.IsSuccess && result.File is not null)
-			result.File._originalData = null;
-		return WithSource (result, sourcePath, fileSystem);
+		return WithSource (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length), audioElided: true), sourcePath, fileSystem);
 	}
 
 	static DffFileReadResult WithSource (DffFileReadResult result, string? sourcePath, IFileSystem? fileSystem)
