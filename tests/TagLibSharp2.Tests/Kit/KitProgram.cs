@@ -47,13 +47,16 @@ public static class KitProgram
 		if (args.Length == 3 && args[0] == "kit-depth"
 			&& int.TryParse (args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var depth))
 			return OnSmallStack (() => DepthProbe.Run (DepthCases.Find (args[1]), depth, Console.Out));
+		if (args.Length == 3 && args[0] == "kit-dff-chunk"
+			&& ulong.TryParse (args[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var chunkSize))
+			return Dff.DffChunkSizeTests.ReadEveryWay (args[1], chunkSize);
 		if (args.Length == 2 && args[0] == "kit-selftest")
 			return OnSmallStack (() => SelfTest (args[1]));
 		if (args.Length == 2 && args[0] == "kit-exif-cross"
 			&& int.TryParse (args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var tables))
 			return Image.ExifPlainTests.CrossInChild (tables);
 
-		Console.Error.WriteLine ("usage: TagLibSharp2.Tests kit-depth <case> <depth> | kit-selftest ok|overflow|stack|throw|allocate|hang | kit-exif-cross <s>");
+		Console.Error.WriteLine ("usage: TagLibSharp2.Tests kit-depth <case> <depth> | kit-dff-chunk <id> <hex size> | kit-selftest ok|overflow|stack|throw|allocate|hang | kit-exif-cross <s>");
 		Console.Error.WriteLine ($"cases: {string.Join (", ", DepthCases.All.Select (c => c.Name))}");
 		return UsageExitCode;
 	}
