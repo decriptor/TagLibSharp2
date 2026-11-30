@@ -241,13 +241,12 @@ internal readonly struct AacTail
 	/// </summary>
 	static bool ItemsAreValid (AacTailSource source, long itemsStart, long itemsSize, uint count, byte[] scratch)
 	{
-		const int minItemSize = ApeTagItem.MinHeaderSize + ApeTagItem.MinKeyLength + 1;
-		if (itemsSize < 0 || (ulong)count * minItemSize > (ulong)itemsSize)
+		if (itemsSize < 0 || ApeTag.ItemBudgetError (count, itemsSize) is not null)
 			return false;
 
 		long offset = 0;
-		uint parsed = 0;
-		while (offset < itemsSize && parsed < count) {
+		var parsed = 0;
+		while (ApeTag.MoreItems (offset, itemsSize, parsed, count)) {
 			var remaining = itemsSize - offset;
 			var head = source.ReadInto (itemsStart + offset, scratch, (int)Math.Min (ApeTagItem.MeasureWindow, remaining));
 			if (!ApeTagItem.TryMeasure (head, remaining, out var consumed) || consumed <= 0)
@@ -256,7 +255,7 @@ internal readonly struct AacTail
 			parsed++;
 		}
 
-		return parsed == count || (offset == itemsSize && parsed > 0);
+		return ApeTag.CountMismatchError (count, parsed, offset, itemsSize) is null;
 	}
 
 	// The first byte of a Lyrics3 v2 or v1 block that ends right before ID3v1, or -1.

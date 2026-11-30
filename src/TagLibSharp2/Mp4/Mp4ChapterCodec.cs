@@ -1529,7 +1529,7 @@ internal static class Mp4ChapterCodec
 	/// </summary>
 	static bool TryItemRanges (Mp4Box box, Exclusion ranges, int depth)
 	{
-		if (depth > 32)
+		if (depth > Mp4BoxParser.MaxContainerDepth)
 			return false;
 
 		var tail = box.UnparsedTail.Span;

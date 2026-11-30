@@ -814,6 +814,15 @@ public sealed class ApeTag : Tag
 	// Pictures (Cover Art)
 	// ═══════════════════════════════════════════════════════════════
 
+	/// <summary>
+	/// The one picture rule of an APEv2 item, used by <see cref="Pictures"/>: a binary item whose key starts with "Cover Art" (any case).
+	/// A text or external-locator item under such a key is not a picture.
+	/// </summary>
+	internal static bool IsPictureItem (string key, ApeItemType type) =>
+		type == ApeItemType.Binary && key.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase);
+
+	static bool IsPictureItem (ApeTagItem item) => IsPictureItem (item.Key, item.ItemType);
+
 	/// <inheritdoc/>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override IPicture[] Pictures {
@@ -821,19 +830,18 @@ public sealed class ApeTag : Tag
 			var pictures = new List<IPicture> ();
 
 			// Check standard cover art keys
-			if (_items.TryGetValue (Keys.CoverArtFront, out var front) && front.BinaryValue is not null)
-				pictures.Add (ApePicture.FromBinaryData (Keys.CoverArtFront, front.BinaryValue));
+			if (_items.TryGetValue (Keys.CoverArtFront, out var front) && IsPictureItem (front))
+				pictures.Add (ApePicture.FromBinaryData (Keys.CoverArtFront, front.BinaryValue!));
 
-			if (_items.TryGetValue (Keys.CoverArtBack, out var back) && back.BinaryValue is not null)
-				pictures.Add (ApePicture.FromBinaryData (Keys.CoverArtBack, back.BinaryValue));
+			if (_items.TryGetValue (Keys.CoverArtBack, out var back) && IsPictureItem (back))
+				pictures.Add (ApePicture.FromBinaryData (Keys.CoverArtBack, back.BinaryValue!));
 
 			// Check for other cover art keys
 			foreach (var kvp in _items) {
-				if (kvp.Key.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase) &&
+				if (IsPictureItem (kvp.Value) &&
 					!string.Equals (kvp.Key, Keys.CoverArtFront, StringComparison.OrdinalIgnoreCase) &&
-					!string.Equals (kvp.Key, Keys.CoverArtBack, StringComparison.OrdinalIgnoreCase) &&
-					kvp.Value.BinaryValue is not null) {
-					pictures.Add (ApePicture.FromBinaryData (kvp.Key, kvp.Value.BinaryValue));
+					!string.Equals (kvp.Key, Keys.CoverArtBack, StringComparison.OrdinalIgnoreCase)) {
+					pictures.Add (ApePicture.FromBinaryData (kvp.Key, kvp.Value.BinaryValue!));
 				}
 			}
 
@@ -1101,13 +1109,8 @@ public sealed class ApeTag : Tag
 			return ApeTagParseResult.Failure ("Invalid APE tag layout");
 		}
 
-		// An item is the 8-byte header, a key of at least 2 bytes, and a NUL (11), not one byte.
-		// A count above int.MaxValue cannot fit that budget inside an int-sized item region.
-		const int minItemSize = ApeTagItem.MinHeaderSize + ApeTagItem.MinKeyLength + 1;
-		if ((ulong)footer.ItemCount * (ulong)minItemSize > (ulong)itemsSize) {
-			return ApeTagParseResult.Failure (
-				$"APE item count ({footer.ItemCount}) exceeds item data ({itemsSize} bytes)");
-		}
+		if (ItemBudgetError (footer.ItemCount, itemsSize) is { } budget)
+			return ApeTagParseResult.Failure (budget);
 
 		// Do not size the dictionary from ItemCount. A count that fits the 11-byte minimum
 		// can still allocate more than a megabyte; 0xFF payloads fail in the item parser either way.
@@ -1119,7 +1122,7 @@ public sealed class ApeTag : Tag
 		var offset = 0;
 		var itemsParsed = 0;
 
-		while (offset < itemsData.Length && itemsParsed < footer.ItemCount) {
+		while (MoreItems (offset, itemsData.Length, itemsParsed, footer.ItemCount)) {
 			var itemResult = ApeTagItem.Parse (itemsData[offset..]);
 
 			if (!itemResult.IsSuccess) {
@@ -1131,13 +1134,38 @@ public sealed class ApeTag : Tag
 			itemsParsed++;
 		}
 
-		if (itemsParsed != footer.ItemCount && (offset != itemsData.Length || itemsParsed == 0)) {
-			return ApeTagParseResult.Failure (
-				$"Item count mismatch: expected {footer.ItemCount}, parsed {itemsParsed}");
-		}
+		if (CountMismatchError (footer.ItemCount, itemsParsed, offset, itemsData.Length) is { } mismatch)
+			return ApeTagParseResult.Failure (mismatch);
 
 		return ApeTagParseResult.Success (new ApeTag (items));
 	}
+
+	// The item-region rules of Parse, shared with AacTail so both stop at the same item.
+
+	/// <summary>
+	/// An item is the 8-byte header, a key of at least 2 bytes, and a NUL (11), not one byte. A count above
+	/// int.MaxValue cannot fit that budget inside an int-sized item region.
+	/// </summary>
+	internal static string? ItemBudgetError (uint count, long itemsSize)
+	{
+		const int minItemSize = ApeTagItem.MinHeaderSize + ApeTagItem.MinKeyLength + 1;
+		return (ulong)count * (ulong)minItemSize > (ulong)itemsSize
+			? $"APE item count ({count}) exceeds item data ({itemsSize} bytes)"
+			: null;
+	}
+
+	/// <summary>Whether another item is read: bytes remain and fewer than the declared count were read.</summary>
+	internal static bool MoreItems (long offset, long length, int parsed, uint count) =>
+		offset < length && parsed < count;
+
+	/// <summary>
+	/// Fewer items than declared are accepted only when they fill the item region exactly; bytes after the last
+	/// declared item are not items.
+	/// </summary>
+	internal static string? CountMismatchError (uint count, int parsed, long offset, long length) =>
+		parsed != count && (offset != length || parsed == 0)
+			? $"Item count mismatch: expected {count}, parsed {parsed}"
+			: null;
 
 	/// <summary>
 	/// Clears all items from the tag.

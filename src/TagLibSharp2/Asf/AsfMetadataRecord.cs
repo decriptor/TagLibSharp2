@@ -35,7 +35,7 @@ internal sealed class AsfMetadataRecord
 		RawName = rawName;
 		Type = type;
 		Data = data;
-		Name = TrimTerminator (Encoding.Unicode.GetString (rawName));
+		Name = DecodeName (rawName);
 	}
 
 	/// <summary>The Reserved WORD (Metadata Object) or Language List Index (Metadata Library Object).</summary>
@@ -45,6 +45,9 @@ internal sealed class AsfMetadataRecord
 
 	/// <summary>The name bytes as stored, so an unchanged record renders the same bytes.</summary>
 	public byte[] RawName { get; }
+
+	/// <summary>A record name as <see cref="Name"/> reads it: UTF-16LE without its terminator.</summary>
+	internal static string DecodeName (byte[] rawName) => TrimTerminator (Encoding.Unicode.GetString (rawName));
 
 	public ushort Type { get; }
 
@@ -107,13 +110,8 @@ internal sealed class AsfMetadataRecord
 		var count = BinaryPrimitives.ReadUInt16LittleEndian (content);
 		var offset = 2;
 		for (var i = 0; i < count; i++) {
-			if (content.Length - offset < HeaderSize)
-				return false;
 			var record = content.Slice (offset);
-			var nameLength = BinaryPrimitives.ReadUInt16LittleEndian (record.Slice (4));
-			var dataLength = BinaryPrimitives.ReadUInt32LittleEndian (record.Slice (8));
-			var available = record.Length - HeaderSize;
-			if (nameLength > available || dataLength > (uint)(available - nameLength))
+			if (!TryMeasure (record, record.Length, out var nameLength, out var dataLength))
 				return false;
 
 			records.Add (new AsfMetadataRecord (
@@ -127,6 +125,26 @@ internal sealed class AsfMetadataRecord
 
 		return true;
 	}
+
+	/// <summary>
+	/// The layout rule of one record (ASF spec §4.7, §4.8): a 12-byte header, then the name and data it declares,
+	/// inside the <paramref name="room"/> bytes from the record to the end of the object. <paramref name="head"/>
+	/// holds the record's first bytes, its header when they are in the room. Shared with the picture skip.
+	/// </summary>
+	internal static bool TryMeasure (ReadOnlySpan<byte> head, long room, out int nameLength, out uint dataLength)
+	{
+		nameLength = 0;
+		dataLength = 0;
+		if (room < HeaderSize)
+			return false;
+		nameLength = BinaryPrimitives.ReadUInt16LittleEndian (head.Slice (4));
+		dataLength = BinaryPrimitives.ReadUInt32LittleEndian (head.Slice (8));
+		var available = room - HeaderSize;
+		return nameLength <= available && dataLength <= (ulong)(available - nameLength);
+	}
+
+	/// <summary>The size of a record's fixed header: language, stream, name length, type, data length.</summary>
+	internal const int RecordHeaderSize = HeaderSize;
 
 	/// <summary>
 	/// Renders a whole Metadata Object or Metadata Library Object: GUID, size, record count, records.

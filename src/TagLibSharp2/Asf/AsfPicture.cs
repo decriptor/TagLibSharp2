@@ -30,6 +30,12 @@ public sealed class AsfPicture : Picture
 	/// </summary>
 	public const string AttributeName = "WM/Picture";
 
+	/// <summary>
+	/// The one picture-name rule, used by <see cref="AsfTag.Pictures"/> and the picture skip: the attribute is
+	/// <c>WM/Picture</c>, in any case.
+	/// </summary>
+	internal static bool IsPictureName (string name) => string.Equals (name, AttributeName, StringComparison.OrdinalIgnoreCase);
+
 	readonly string _mimeType;
 	readonly PictureType _pictureType;
 	readonly string _description;

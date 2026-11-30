@@ -38,6 +38,50 @@ internal static class Mp4BoxParser
 	internal const int MaxContainerDepth = 32;
 
 	/// <summary>
+	/// Measures one box at <paramref name="start"/> inside a container that ends at <paramref name="containerEnd"/>.
+	/// </summary>
+	/// <remarks>
+	/// ISO/IEC 14496-12 §4.2: a size of 1 is followed by a 64-bit largesize, and a size of 0
+	/// extends to the end of the enclosing container. The largesize is unsigned. A size that
+	/// does not fit in a signed end (<c>start + size</c> would wrap) is rejected here, so a measured
+	/// end is never less than <paramref name="start"/>.
+	/// A size that fits but passes <paramref name="containerEnd"/> is still returned; the caller
+	/// decides whether that box is truncated or malformed.
+	/// </remarks>
+	internal static bool TryMeasureAt (ReadOnlySpan<byte> probe, long start, long containerEnd, out string type, out long boxEnd, out int headerSize)
+	{
+		type = "";
+		boxEnd = start;
+		headerSize = Mp4Box.HeaderSize;
+		if (probe.Length < Mp4Box.HeaderSize || start < 0 || containerEnd < start)
+			return false;
+
+		var size32 = BinaryPrimitives.ReadUInt32BigEndian (probe);
+		type = new string ([(char)probe[4], (char)probe[5], (char)probe[6], (char)probe[7]]);
+		if (size32 == 1) {
+			if (probe.Length < Mp4Box.ExtendedHeaderSize)
+				return false;
+			headerSize = Mp4Box.ExtendedHeaderSize;
+			var boxSize = BinaryPrimitives.ReadUInt64BigEndian (probe.Slice (8, 8));
+			if (boxSize < (ulong)headerSize || boxSize > (ulong)long.MaxValue - (ulong)start)
+				return false;
+			boxEnd = start + (long)boxSize;
+			return true;
+		}
+
+		if (size32 == 0) {
+			boxEnd = containerEnd;
+			return true;
+		}
+
+		if (size32 < (uint)Mp4Box.HeaderSize || (ulong)size32 > (ulong)long.MaxValue - (ulong)start)
+			return false;
+
+		boxEnd = start + size32;
+		return true;
+	}
+
+	/// <summary>
 	/// Parses a single box from the data at the specified offset.
 	/// Follows ISO 14496-12 box header parsing exactly.
 	/// </summary>
@@ -171,26 +215,33 @@ internal static class Mp4BoxParser
 	/// True when <paramref name="payload"/> is version and flags followed by a child box.
 	/// A child box at offset 0 is QuickTime meta and is not a FullBox.
 	/// </summary>
-	internal static bool IsIsoMeta (ReadOnlySpan<byte> payload)
+	internal static bool IsIsoMeta (ReadOnlySpan<byte> payload) => IsIsoMeta (payload, payload.Length);
+
+	/// <summary>
+	/// <see cref="IsIsoMeta(ReadOnlySpan{byte})"/> when only the first bytes of the payload are at hand:
+	/// <paramref name="head"/> holds at least its first 20 bytes (or all of a shorter payload), and
+	/// <paramref name="payloadLength"/> is its full length, against which a child's size is checked.
+	/// </summary>
+	internal static bool IsIsoMeta (ReadOnlySpan<byte> head, long payloadLength)
 	{
-		if (payload.Length < 12 || LooksLikeBox (payload))
+		if (payloadLength < 12 || LooksLikeBox (head, payloadLength))
 			return false;
-		return LooksLikeBox (payload.Slice (4));
+		return LooksLikeBox (head.Slice (4), payloadLength - 4);
 	}
 
-	static bool LooksLikeBox (ReadOnlySpan<byte> data)
+	static bool LooksLikeBox (ReadOnlySpan<byte> data, long length)
 	{
-		if (data.Length < 8)
+		if (length < 8)
 			return false;
 
 		var size = BinaryPrimitives.ReadUInt32BigEndian (data);
 		if (size == 1) {
-			if (data.Length < 16)
+			if (length < 16)
 				return false;
 			var large = BinaryPrimitives.ReadUInt64BigEndian (data.Slice (8));
-			if (large < 16 || large > (ulong)data.Length)
+			if (large < 16 || large > (ulong)length)
 				return false;
-		} else if (size < 8 || size > (uint)data.Length) {
+		} else if (size < 8 || size > (ulong)length) {
 			return false;
 		}
 

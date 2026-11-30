@@ -78,40 +78,13 @@ public sealed class AsfExtendedContentDescription
 		var descriptors = new List<AsfDescriptor> (descriptorCount);
 
 		for (int i = 0; i < descriptorCount; i++) {
-			// Read name length
-			if (offset + 2 > data.Length)
-				return AsfExtendedContentDescriptionParseResult.Failure ($"Truncated at descriptor {i} name length");
+			if (DescriptorError (data[offset..], data.Length - offset, i, out var nameLength, out var valueLength) is { } error)
+				return AsfExtendedContentDescriptionParseResult.Failure (error);
 
-			var nameLength = BinaryPrimitives.ReadUInt16LittleEndian (data[offset..]);
-			offset += 2;
-
-			// Read name
-			if (offset + nameLength > data.Length)
-				return AsfExtendedContentDescriptionParseResult.Failure ($"Truncated at descriptor {i} name");
-
-			var name = ReadUtf16String (data.Slice (offset, nameLength));
-			offset += nameLength;
-
-			// Read value type
-			if (offset + 2 > data.Length)
-				return AsfExtendedContentDescriptionParseResult.Failure ($"Truncated at descriptor {i} type");
-
-			var type = (AsfAttributeType)BinaryPrimitives.ReadUInt16LittleEndian (data[offset..]);
-			offset += 2;
-
-			// Read value length
-			if (offset + 2 > data.Length)
-				return AsfExtendedContentDescriptionParseResult.Failure ($"Truncated at descriptor {i} value length");
-
-			var valueLength = BinaryPrimitives.ReadUInt16LittleEndian (data[offset..]);
-			offset += 2;
-
-			// Read value
-			if (offset + valueLength > data.Length)
-				return AsfExtendedContentDescriptionParseResult.Failure ($"Truncated at descriptor {i} value");
-
-			var valueData = data.Slice (offset, valueLength).ToArray ();
-			offset += valueLength;
+			var name = ReadUtf16String (data.Slice (offset + 2, nameLength));
+			var type = (AsfAttributeType)BinaryPrimitives.ReadUInt16LittleEndian (data[(offset + 2 + nameLength)..]);
+			var valueData = data.Slice (offset + 6 + nameLength, valueLength).ToArray ();
+			offset += 6 + nameLength + valueLength;
 
 			var descriptor = CreateDescriptor (name, type, valueData);
 			descriptors.Add (descriptor);
@@ -174,7 +147,34 @@ public sealed class AsfExtendedContentDescription
 		return new BinaryData (result);
 	}
 
-	static string ReadUtf16String (ReadOnlySpan<byte> data)
+	/// <summary>
+	/// The layout rule of one descriptor (ASF spec §3.11): a 16-bit name length, the name, a 16-bit type, a 16-bit
+	/// value length and the value, each inside the <paramref name="room"/> bytes from the descriptor to the end of
+	/// the object. <paramref name="head"/> holds the first bytes of the descriptor, at least up to the value length
+	/// when they are in the room. Null when it fits; otherwise the error <see cref="Parse"/> fails with. Shared with
+	/// the picture skip, which reads only the head.
+	/// </summary>
+	internal static string? DescriptorError (ReadOnlySpan<byte> head, long room, int index, out int nameLength, out int valueLength)
+	{
+		nameLength = 0;
+		valueLength = 0;
+		if (room < 2)
+			return $"Truncated at descriptor {index} name length";
+		nameLength = BinaryPrimitives.ReadUInt16LittleEndian (head);
+		if (2 + nameLength > room)
+			return $"Truncated at descriptor {index} name";
+		if (4 + nameLength > room)
+			return $"Truncated at descriptor {index} type";
+		if (6 + nameLength > room)
+			return $"Truncated at descriptor {index} value length";
+		valueLength = BinaryPrimitives.ReadUInt16LittleEndian (head[(4 + nameLength)..]);
+		if (6 + nameLength + valueLength > room)
+			return $"Truncated at descriptor {index} value";
+		return null;
+	}
+
+	/// <summary>A descriptor name: UTF-16LE, with one trailing NUL character removed.</summary>
+	internal static string ReadUtf16String (ReadOnlySpan<byte> data)
 	{
 		if (data.Length == 0)
 			return string.Empty;
