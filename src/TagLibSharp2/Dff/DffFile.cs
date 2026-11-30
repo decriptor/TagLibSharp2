@@ -127,8 +127,22 @@ public sealed class DffAudioProperties : Core.IMediaProperties
 /// <summary>
 /// Represents a DFF (DSDIFF) audio file.
 /// </summary>
-public sealed class DffFile : IMediaFile
+public sealed class DffFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	private const int MinHeaderSize = 20; // FRM8(4) + size(8) + DSD (4) + some content
 	private static readonly byte[] Frm8Magic = { 0x46, 0x52, 0x4D, 0x38 }; // "FRM8"
 	private static readonly byte[] DsdFormType = { 0x44, 0x53, 0x44, 0x20 }; // "DSD "
@@ -370,8 +384,13 @@ public sealed class DffFile : IMediaFile
 	/// <summary>
 	/// Reads metadata chunks and records audio chunk sizes. DSD and DST payloads are not copied.
 	/// </summary>
-	internal static DffFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static DffFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static DffFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek) {
 			var copied = Read (StreamBytes.ReadToEnd (stream));
 			if (sourcePath is not null && copied.IsSuccess && copied.File is not null)
@@ -420,18 +439,37 @@ public sealed class DffFile : IMediaFile
 				break;
 			}
 
+			// A chunk too long for one copy ends the walk, on both reads.
 			var chunkLen = chunkEnd - pos;
 			if (chunkLen > int.MaxValue)
 				break;
+
+			if (options.SkipPictures && id == "ID3 ") {
+				stream.Position = pos + 12;
+				var stripped = Id3v2Tag.CopyWithoutPictures (stream, dataEnd).Bytes;
+				if (stream.Position < chunkEnd)
+					PictureSkip.Discard (stream, chunkEnd - stream.Position);
+				var chunk = new byte[12 + stripped.Length + (stripped.Length & 1)];
+				chunkHeader.AsSpan (0, 4).CopyTo (chunk);
+				BinaryPrimitives.WriteUInt64BigEndian (chunk.AsSpan (4), (ulong)stripped.Length);
+				stripped.CopyTo (chunk, 12);
+				StreamBytes.Append (kept, chunk);
+				pos = chunkEnd;
+				continue;
+			}
+
 			stream.Position = pos;
 			StreamBytes.Append (kept, StreamBytes.ReadAtMost (stream, (int)chunkLen));
 			pos = chunkEnd;
 		}
 
-		var parsed = Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length), audioElided: true);
-		if (parsed.IsSuccess && parsed.File is not null)
-			parsed.File.Source.Record (length);
-		return WithSource (parsed, sourcePath, fileSystem);
+		var result = Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length), audioElided: true);
+		if (result.IsSuccess && result.File is not null) {
+			result.File.Source.Record (length);
+			if (options.SkipPictures)
+				result.File.MarkPicturesSkipped ();
+		}
+		return WithSource (result, sourcePath, fileSystem);
 	}
 
 	static DffFileReadResult WithSource (DffFileReadResult result, string? sourcePath, IFileSystem? fileSystem)
@@ -614,7 +652,9 @@ public sealed class DffFile : IMediaFile
 	/// </summary>
 	/// <exception cref="ObjectDisposedException">The object has been disposed.</exception>
 	/// <exception cref="InvalidOperationException">
-	/// The file was read from a stream, so there is no source to read its sound from; or its source can no longer be
+	/// The file was read from a stream, or with
+	/// <see cref="MediaFile.ReadFromData(ReadOnlyMemory{byte}, MediaReadOptions, string?)"/> and
+	/// <see cref="MediaReadOptions.SkipPictures"/>, so there is no source to read its sound from; or its source can no longer be
 	/// read.
 	/// </exception>
 	public BinaryData Render ()
@@ -686,6 +726,8 @@ public sealed class DffFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
 			return mismatch;
@@ -715,6 +757,8 @@ public sealed class DffFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
@@ -742,6 +786,8 @@ public sealed class DffFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default));
 	}
@@ -755,6 +801,8 @@ public sealed class DffFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
@@ -773,6 +821,8 @@ public sealed class DffFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 	}
@@ -789,6 +839,8 @@ public sealed class DffFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));

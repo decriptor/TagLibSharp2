@@ -51,6 +51,17 @@ public interface IMediaFile : IDisposable
 	Tag? Tag { get; }
 
 	/// <summary>
+	/// Gets whether picture bytes were loaded.
+	/// False after <see cref="MediaReadOptions.SkipPictures"/>. An empty
+	/// <see cref="Tag.Pictures"/> list then means the pictures were not read,
+	/// not that the file has no cover. Saving the file fails.
+	/// <see cref="Tag.TagType"/> and <see cref="Tag.IsEmpty"/> describe the tag
+	/// that remains after picture frames are left out, so a tag that held only
+	/// pictures reads as absent.
+	/// </summary>
+	bool PicturesLoaded { get; }
+
+	/// <summary>
 	/// Gets the audio properties (duration, bitrate, sample rate, channels) for this file.
 	/// </summary>
 	/// <remarks>

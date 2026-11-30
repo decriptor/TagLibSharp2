@@ -81,8 +81,27 @@ public readonly struct OggFlacFileReadResult : IEquatable<OggFlacFileReadResult>
 /// <summary>
 /// Represents an Ogg FLAC (.oga/.ogg) file.
 /// </summary>
-public sealed class OggFlacFile : IMediaFile
+public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+		// PICTURE blocks (type 6, RFC 9639 §8.8) are kept as raw blocks, not in Tag.Pictures; a read that holds
+		// them already (bytes in memory) drops them here, so its render leaves them out as the stream walk does.
+		_metadataBlocks.RemoveAll (block => block.Type == PictureBlockType);
+	}
+
+	const byte PictureBlockType = 6;
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -90,7 +109,7 @@ public sealed class OggFlacFile : IMediaFile
 
 	// RFC 9639 section 8.1: the length after the 4-byte header is 24 bits. Do not wrap it.
 	private const int MaxFlacBlockDataLength = 0xFFFFFF;
-	private const int MaxFlacMetadataPacketSize = 4 + MaxFlacBlockDataLength;
+	internal const int MaxFlacMetadataPacketSize = 4 + MaxFlacBlockDataLength;
 
 	private static readonly byte[] OggMagic = "OggS"u8.ToArray ();
 	private static readonly byte[] FlacMagic = "FLAC"u8.ToArray ();
@@ -271,15 +290,22 @@ public sealed class OggFlacFile : IMediaFile
 	/// <summary>
 	/// Reads header pages and stops at the first FLAC audio page. Cluster-sized audio is not copied.
 	/// </summary>
-	internal static OggFlacFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static OggFlacFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static OggFlacFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek) {
 			var copied = Read (StreamBytes.ReadToEnd (stream));
 			return WithSource (copied, sourcePath, fileSystem, sourcePath is null ? null : stream.CanSeek ? stream.Length : null);
 		}
 
-		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac);
+		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures);
 		var result = Recorded (Parse (headers), stream.Length);
+		if (options.SkipPictures && result.IsSuccess && result.File is not null)
+			result.File.MarkPicturesSkipped ();
 		return WithSource (result, sourcePath, fileSystem, stream.Length);
 	}
 
@@ -751,6 +777,9 @@ public sealed class OggFlacFile : IMediaFile
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("Ogg FLAC", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -768,6 +797,8 @@ public sealed class OggFlacFile : IMediaFile
 	/// </summary>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
@@ -798,6 +829,8 @@ public sealed class OggFlacFile : IMediaFile
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (_sourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
 
@@ -819,6 +852,9 @@ public sealed class OggFlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("Ogg FLAC", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -838,6 +874,8 @@ public sealed class OggFlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
@@ -852,6 +890,8 @@ public sealed class OggFlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (_sourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead.");
 

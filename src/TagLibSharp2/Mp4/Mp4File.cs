@@ -30,8 +30,21 @@ namespace TagLibSharp2.Mp4;
 /// Reference: ISO 14496-12 (MP4 base format), ISO 14496-14 (MP4 file format).
 /// </para>
 /// </remarks>
-public sealed class Mp4File : IMediaFile
+public sealed class Mp4File : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
 	bool _disposed;
 
 	/// <summary>
@@ -1434,10 +1447,22 @@ public sealed class Mp4File : IMediaFile
 	/// <summary>
 	/// Reads an MP4 file from a stream. <c>mdat</c> payloads are not copied.
 	/// </summary>
-	internal static Mp4FileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static Mp4FileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static Mp4FileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return WithSource (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem);
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
+
+		if (options.SkipPictures) {
+			var keptAt = new List<long> ();
+			var reduced = Mp4PictureSkip.Read (stream, keptAt);
+			var skipped = WithSource (Read (reduced, stream, keptAt), sourcePath, fileSystem);
+			if (skipped.IsSuccess && skipped.File is not null)
+				skipped.File.MarkPicturesSkipped ();
+			return skipped;
+		}
 
 		if (stream.Position != 0)
 			stream.Position = 0;
@@ -1508,7 +1533,6 @@ public sealed class Mp4File : IMediaFile
 
 		return boxSize >= headerSize;
 	}
-
 
 	static string FourCC (ReadOnlySpan<byte> data) =>
 		new ([(char)data[0], (char)data[1], (char)data[2], (char)data[3]]);
@@ -2792,6 +2816,9 @@ public sealed class Mp4File : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		var rendered = Render (originalData, out var error);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure (error ?? "Failed to render MP4 file");
@@ -2814,6 +2841,9 @@ public sealed class Mp4File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		var rendered = Render (originalData.Span, out var error);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure (error ?? "Failed to render MP4 file"));
@@ -2835,6 +2865,8 @@ public sealed class Mp4File : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -2854,6 +2886,8 @@ public sealed class Mp4File : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -2872,6 +2906,8 @@ public sealed class Mp4File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -3193,6 +3229,8 @@ public sealed class Mp4File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

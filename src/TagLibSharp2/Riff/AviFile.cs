@@ -37,10 +37,24 @@ namespace TagLibSharp2.Riff;
 /// <item>Multimedia Programming Interface and Data Specifications 1.0 (IBM and Microsoft, 1991), RIFF and the INFO list</item>
 /// </list>
 /// </remarks>
-public sealed class AviFile : IMediaFile
+public sealed class AviFile : IMediaFile, IPictureSkippable
 {
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
+
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (((IMediaFile)this).Tag);
+	}
 
 	/// <summary>
 	/// A tag chunk larger than this is not read. An INFO list or an ID3v2 tag (at most 256 MiB) fits.
@@ -211,10 +225,13 @@ public sealed class AviFile : IMediaFile
 	/// RIFF form are copied; <c>movi</c>, <c>idx1</c>, <c>JUNK</c> and any <c>AVIX</c> form stay in the stream.
 	/// A later save reloads the file from <paramref name="sourcePath"/>.
 	/// </summary>
-	internal static AviFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static AviFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static AviFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return WithSource (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem);
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 
 		if (stream.Position != 0)
 			stream.Position = 0;
@@ -239,9 +256,13 @@ public sealed class AviFile : IMediaFile
 			if (IsKept (probe, probed) && size <= MaxTagChunkBytes) {
 				var length = Math.Min (next, limit) - position;
 				stream.Position = position;
-				var bytes = StreamBytes.ReadAtMost (stream, (int)length);
+				byte[] bytes;
+				if (options.SkipPictures && IsId3Chunk (probe))
+					bytes = ReadId3Chunk (stream, size);
+				else
+					bytes = StreamBytes.ReadAtMost (stream, (int)length);
 				StreamBytes.Append (kept, bytes);
-				if (bytes.Length < length)
+				if (!options.SkipPictures && bytes.Length < length)
 					break;
 			}
 
@@ -251,7 +272,31 @@ public sealed class AviFile : IMediaFile
 		}
 
 		var parsed = WithSource (Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
+		if (options.SkipPictures && parsed.IsSuccess && parsed.File is not null)
+			parsed.File.MarkPicturesSkipped ();
 		return parsed;
+	}
+
+	static bool IsId3Chunk (byte[] probe)
+	{
+		var id = BinaryPrimitives.ReadUInt32LittleEndian (probe);
+		return id == AviChunks.Id32 || id == AviChunks.Id3Lower;
+	}
+
+	static byte[] ReadId3Chunk (Stream stream, uint size)
+	{
+		var header = StreamBytes.ReadAtMost (stream, RiffChunk.HeaderSize);
+		var bodyEnd = stream.Position + size;
+		var body = TagLibSharp2.Id3.Id3v2.Id3v2Tag.CopyWithoutPictures (stream, bodyEnd).Bytes;
+		if (stream.Position < bodyEnd)
+			PictureSkip.Discard (stream, bodyEnd - stream.Position);
+		if ((size & 1) == 1)
+			PictureSkip.Discard (stream, 1);
+		var chunk = new byte[RiffChunk.HeaderSize + body.Length + (body.Length & 1)];
+		header.AsSpan (0, Math.Min (header.Length, 4)).CopyTo (chunk);
+		BinaryPrimitives.WriteUInt32LittleEndian (chunk.AsSpan (4), (uint)body.Length);
+		body.CopyTo (chunk, RiffChunk.HeaderSize);
+		return chunk;
 	}
 
 	/// <summary>
@@ -426,6 +471,9 @@ public sealed class AviFile : IMediaFile
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -442,6 +490,8 @@ public sealed class AviFile : IMediaFile
 	/// <remarks>Sample bytes are copied in chunks. <see cref="Render"/> and the span overloads still build one buffer.</remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -453,6 +503,8 @@ public sealed class AviFile : IMediaFile
 	/// <returns>The write result.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -472,6 +524,9 @@ public sealed class AviFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
@@ -492,6 +547,8 @@ public sealed class AviFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -543,6 +600,8 @@ public sealed class AviFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

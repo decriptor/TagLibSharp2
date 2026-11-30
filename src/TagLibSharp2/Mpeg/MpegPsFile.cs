@@ -135,8 +135,22 @@ public readonly struct MpegPsFileReadResult : IEquatable<MpegPsFileReadResult>
 /// header or a time stamp). See <see cref="Duration"/> for how the length is measured.
 /// </para>
 /// </remarks>
-public sealed class MpegPsFile : IMediaFile
+public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	const int Id3v1Size = 128;
 
 	IFileSystem? _sourceFileSystem;
@@ -314,7 +328,7 @@ public sealed class MpegPsFile : IMediaFile
 			var head = data.Slice (tagLength, (int)Math.Min (window, streamEnd - tagLength));
 			var tailStart = TailStart (tagLength, streamEnd, window);
 			var tail = data.Slice ((int)tailStart, (int)(streamEnd - tailStart));
-			var result = Build (data.Slice (0, tagLength), head, trailer, appended, tail, length, tailStart, window, out var again);
+			var result = Build (data.Slice (0, tagLength), head, trailer, appended, tail, length, tailStart, window, tagLength, out var again);
 			if (!again)
 				return result;
 			window = MpegPsScanner.LargeWindow;
@@ -325,33 +339,54 @@ public sealed class MpegPsFile : IMediaFile
 	/// Reads a stream by its tags and the windows at both ends of the MPEG stream.
 	/// A stream that cannot seek is copied once.
 	/// </summary>
-	internal static MpegPsFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static MpegPsFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static MpegPsFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return WithSource (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem);
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 
 		var length = stream.Length;
 		var first = ReadAt (stream, 0, (int)Math.Min (Id3v2Header.HeaderSize, length));
 		var tagLength = TagLength (first, length);
-		var tag = tagLength > 0 ? ReadAt (stream, 0, tagLength) : [];
-		if (tag.Length != tagLength)
+		byte[] tag;
+		if (tagLength <= 0) {
+			tag = [];
+		} else if (options.SkipPictures) {
+			stream.Position = 0;
+			tag = Id3v2Tag.CopyWithoutPictures (stream, tagLength).Bytes;
+		} else {
+			tag = ReadAt (stream, 0, tagLength);
+		}
+		if (options.SkipPictures ? tagLength > length : tag.Length != tagLength)
 			return MpegPsFileReadResult.Failure ("The stream ended inside the ID3v2 tag");
 		var trailer = new TrailerLocator (length, tagLength);
 		while (trailer.Next (out var offset, out var count))
 			trailer.Supply (ReadAt (stream, offset, count));
 
-		var appended = trailer.AppendedLength > 0
-			? ReadAt (stream, trailer.AppendedEnd - trailer.AppendedLength, trailer.AppendedLength)
-			: [];
+		byte[] appended;
+		if (trailer.AppendedLength <= 0) {
+			appended = [];
+		} else if (options.SkipPictures) {
+			stream.Position = trailer.AppendedEnd - trailer.AppendedLength;
+			appended = Id3v2Tag.CopyWithoutPictures (stream, trailer.AppendedEnd).Bytes;
+		} else {
+			appended = ReadAt (stream, trailer.AppendedEnd - trailer.AppendedLength, trailer.AppendedLength);
+		}
 		var streamEnd = trailer.StreamEnd;
 		var window = MpegPsScanner.SmallWindow;
 		while (true) {
 			var head = ReadAt (stream, tagLength, (int)Math.Min (window, streamEnd - tagLength));
 			var tailStart = TailStart (tagLength, streamEnd, window);
 			var tail = ReadAt (stream, tailStart, (int)(streamEnd - tailStart));
-			var result = Build (tag, head, trailer, appended, tail, length, tailStart, window, out var again);
-			if (!again)
+			var result = Build (tag, head, trailer, appended, tail, length, tailStart, window, tagLength, out var again);
+			if (!again) {
+				if (options.SkipPictures && result.IsSuccess && result.File is not null)
+					result.File.MarkPicturesSkipped ();
 				return WithSource (result, sourcePath, fileSystem);
+			}
+
 			window = MpegPsScanner.LargeWindow;
 		}
 	}
@@ -390,7 +425,7 @@ public sealed class MpegPsFile : IMediaFile
 			var head = await ReadAtAsync (stream, tagLength, (int)Math.Min (window, streamEnd - tagLength), cancellationToken).ConfigureAwait (false);
 			var tailStart = TailStart (tagLength, streamEnd, window);
 			var tail = await ReadAtAsync (stream, tailStart, (int)(streamEnd - tailStart), cancellationToken).ConfigureAwait (false);
-			var result = Build (tag, head, trailer, appended, tail, length, tailStart, window, out var again);
+			var result = Build (tag, head, trailer, appended, tail, length, tailStart, window, tagLength, out var again);
 			if (!again)
 				return WithSource (result, sourcePath, fileSystem);
 			window = MpegPsScanner.LargeWindow;
@@ -602,6 +637,7 @@ public sealed class MpegPsFile : IMediaFile
 		long length,
 		long tailStart,
 		int window,
+		long storedTagLength,
 		out bool again)
 	{
 		again = false;
@@ -609,7 +645,7 @@ public sealed class MpegPsFile : IMediaFile
 		if (zeros < 0)
 			return MpegPsFileReadResult.Failure ("Not an MPEG program stream or video elementary stream: no pack or sequence header");
 
-		var streamStart = tag.Length + zeros;
+		var streamStart = storedTagLength + zeros;
 		var footerStart = trailer.FooterStart;
 		var streamEnd = trailer.StreamEnd;
 		var analysis = MpegPsScanner.Analyze (
@@ -620,7 +656,7 @@ public sealed class MpegPsFile : IMediaFile
 
 		// A head that already reaches the tags after the stream gains nothing from a larger window.
 		// The tail needs no such check: when it holds the whole stream it saw every stamp the head did.
-		var headIsAll = tag.Length + head.Length >= streamEnd;
+		var headIsAll = storedTagLength + head.Length >= streamEnd;
 		if (window < MpegPsScanner.LargeWindow
 			&& ((analysis.NeedsLargerHead && !headIsAll) || analysis.NeedsLargerTail)) {
 			again = true;
@@ -631,9 +667,9 @@ public sealed class MpegPsFile : IMediaFile
 			StreamType = analysis.StreamType,
 			SystemsVersion = analysis.SystemsVersion,
 			Duration = analysis.Duration,
-			Id3v2Size = tag.Length,
+			Id3v2Size = (int)storedTagLength,
 			_streamEnd = streamEnd,
-			_appendedStart = appended.IsEmpty ? footerStart : trailer.AppendedEnd - appended.Length,
+			_appendedStart = appended.IsEmpty ? footerStart : trailer.AppendedEnd - trailer.AppendedLength,
 			_appendedEnd = appended.IsEmpty ? footerStart : trailer.AppendedEnd,
 			_footerStart = footerStart
 		};
@@ -866,9 +902,11 @@ public sealed class MpegPsFile : IMediaFile
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 			return mismatch;
-
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
@@ -885,6 +923,8 @@ public sealed class MpegPsFile : IMediaFile
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -898,6 +938,8 @@ public sealed class MpegPsFile : IMediaFile
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -920,9 +962,11 @@ public sealed class MpegPsFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
-
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
@@ -946,6 +990,8 @@ public sealed class MpegPsFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -1043,6 +1089,8 @@ public sealed class MpegPsFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

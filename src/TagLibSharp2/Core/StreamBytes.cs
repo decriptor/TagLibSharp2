@@ -15,6 +15,29 @@ internal static class StreamBytes
 	public static void Append (MemoryStream stream, byte[] data) =>
 		stream.Write (data, 0, data.Length);
 
+	/// <summary>
+	/// Writes <paramref name="data"/> without an intermediate array where the target framework allows it
+	/// (netstandard2.0 has no span overload, so it copies through a rented buffer).
+	/// </summary>
+	public static void Write (Stream stream, ReadOnlySpan<byte> data)
+	{
+#if NETSTANDARD2_0
+		var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent (Math.Max (1, Math.Min (data.Length, 8192)));
+		try {
+			while (data.Length > 0) {
+				var take = Math.Min (buffer.Length, data.Length);
+				data.Slice (0, take).CopyTo (buffer);
+				stream.Write (buffer, 0, take);
+				data = data.Slice (take);
+			}
+		} finally {
+			System.Buffers.ArrayPool<byte>.Shared.Return (buffer);
+		}
+#else
+		stream.Write (data);
+#endif
+	}
+
 	public static byte[] ReadAtMost (Stream stream, int count)
 	{
 		if (count <= 0)

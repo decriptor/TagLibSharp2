@@ -1846,13 +1846,14 @@ public static class TestBuilders
 		public static byte[] CreateMinimal (
 			int sampleRate = TestConstants.AudioProperties.SampleRate44100,
 			int channels = TestConstants.AudioProperties.ChannelsStereo,
-			int bitsPerSample = TestConstants.AudioProperties.BitsPerSample16)
+			int bitsPerSample = TestConstants.AudioProperties.BitsPerSample16,
+			int soundBytes = 0)
 		{
 			var builder = new BinaryDataBuilder ();
 
 			// RIFF header
 			builder.Add (TestConstants.Magic.Riff);
-			builder.AddUInt32LE (36); // File size - 8 (placeholder)
+			builder.AddUInt32LE ((uint)(36 + soundBytes)); // File size - 8 (placeholder)
 			builder.Add (TestConstants.Magic.Wave);
 
 			// fmt chunk
@@ -1865,9 +1866,11 @@ public static class TestBuilders
 			builder.AddUInt16LE ((ushort)(channels * bitsPerSample / 8)); // Block align
 			builder.AddUInt16LE ((ushort)bitsPerSample);
 
-			// data chunk (empty)
+			// data chunk
 			builder.AddStringLatin1 (TestConstants.Riff.DataChunkId);
-			builder.AddUInt32LE (0);
+			builder.AddUInt32LE ((uint)soundBytes);
+			for (var i = 0; i < soundBytes; i++)
+				builder.Add ((byte)i);
 
 			return builder.ToArray ();
 		}
@@ -1884,13 +1887,14 @@ public static class TestBuilders
 		public static byte[] CreateMinimal (
 			int sampleRate = TestConstants.AudioProperties.SampleRate44100,
 			int channels = TestConstants.AudioProperties.ChannelsStereo,
-			int bitsPerSample = TestConstants.AudioProperties.BitsPerSample16)
+			int bitsPerSample = TestConstants.AudioProperties.BitsPerSample16,
+			int soundBytes = 0)
 		{
 			var builder = new BinaryDataBuilder ();
 
 			// FORM header
 			builder.Add (TestConstants.Magic.Form);
-			builder.AddUInt32BE (30); // File size - 8 (placeholder)
+			builder.AddUInt32BE ((uint)(30 + soundBytes)); // File size - 8 (placeholder)
 			builder.Add (TestConstants.Magic.Aiff);
 
 			// COMM chunk
@@ -1901,11 +1905,13 @@ public static class TestBuilders
 			builder.AddUInt16BE ((ushort)bitsPerSample);
 			builder.Add (ConvertToExtended (sampleRate));
 
-			// SSND chunk (empty)
+			// SSND chunk
 			builder.AddStringLatin1 (TestConstants.Aiff.SoundDataChunkId);
-			builder.AddUInt32BE (8);
+			builder.AddUInt32BE ((uint)(8 + soundBytes));
 			builder.AddUInt32BE (0); // Offset
 			builder.AddUInt32BE (0); // Block size
+			for (var i = 0; i < soundBytes; i++)
+				builder.Add ((byte)i);
 
 			return builder.ToArray ();
 		}

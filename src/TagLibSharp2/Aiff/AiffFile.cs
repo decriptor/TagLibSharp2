@@ -36,8 +36,22 @@ namespace TagLibSharp2.Aiff;
 ///
 /// Unlike RIFF/WAV, AIFF uses big-endian byte order throughout.
 /// </remarks>
-public sealed class AiffFile : IMediaFile
+public sealed class AiffFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	bool _disposed;
 	IFileSystem? _sourceFileSystem;
 
@@ -371,10 +385,13 @@ public sealed class AiffFile : IMediaFile
 	/// Reads an AIFF file from a stream. SSND sample bytes stay in the file.
 	/// A path save copies those bytes from the source path when it is set.
 	/// </summary>
-	internal static AiffFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static AiffFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static AiffFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return Read (StreamBytes.ReadToEnd (stream));
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 
 		if (stream.Position != 0)
 			stream.Position = 0;
@@ -425,7 +442,16 @@ public sealed class AiffFile : IMediaFile
 				continue;
 			}
 
-			var data = StreamBytes.ReadAtMost (stream, (int)present);
+			byte[] data;
+			if (options.SkipPictures && (id is "ID3 " or "ID3")) {
+				var bodyEnd = stream.Position + present;
+				data = Id3v2Tag.CopyWithoutPictures (stream, bodyEnd).Bytes;
+				if (stream.Position < bodyEnd)
+					PictureSkip.Discard (stream, bodyEnd - stream.Position);
+			} else {
+				data = StreamBytes.ReadAtMost (stream, (int)present);
+			}
+
 			if (pad == 1 && stream.Position < limit)
 				StreamBytes.ReadAtMost (stream, 1);
 			var chunk = present == size
@@ -440,6 +466,8 @@ public sealed class AiffFile : IMediaFile
 		file.FinishNative ();
 		file.SourcePath = sourcePath;
 		file._sourceFileSystem = fileSystem;
+		if (options.SkipPictures)
+			file.MarkPicturesSkipped ();
 		var parsed = file;
 		file = null;
 		return AiffFileReadResult.Success (parsed);
@@ -747,7 +775,11 @@ public sealed class AiffFile : IMediaFile
 	/// Renders the AIFF file to binary data.
 	/// </summary>
 	/// <returns>The complete AIFF file as binary data.</returns>
-	/// <exception cref="InvalidOperationException">Thrown if the file is not valid.</exception>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown if the file is not valid, or if its sound data was read from a stream (including
+	/// <see cref="MediaFile.ReadFromData(ReadOnlyMemory{byte}, MediaReadOptions, string?)"/> with
+	/// <see cref="MediaReadOptions.SkipPictures"/>) and was not kept.
+	/// </exception>
 	public BinaryData Render ()
 	{
 		if (!IsValid)
@@ -855,6 +887,8 @@ public sealed class AiffFile : IMediaFile
 	/// <returns>The write result.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (!IsValid || _skipped.Count == 0)
 			return SaveLoaded (path, fileSystem);
 
@@ -921,6 +955,8 @@ public sealed class AiffFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (!IsValid || _skipped.Count == 0)
 			return SaveLoadedAsync (path, fileSystem, cancellationToken);
 
@@ -1141,6 +1177,8 @@ public sealed class AiffFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

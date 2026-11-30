@@ -1262,6 +1262,37 @@ public sealed class VorbisComment : Tag
 		return VorbisCommentReadResult.Success (comment, offset);
 	}
 
+	/// <summary>
+	/// Copies the Vorbis comment block of <paramref name="length"/> bytes at the stream position through
+	/// <see cref="VorbisCommentFilter"/>. When a dropped value was not a picture after all, the block is read again
+	/// as it is. The stream advances by the bytes it holds of the block.
+	/// </summary>
+	internal static byte[] CopyWithoutPictures (Stream stream, int length)
+	{
+		var start = stream.Position;
+		using var filter = new VorbisCommentFilter ();
+		var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent (8192);
+		try {
+			var left = length;
+			while (left > 0) {
+				var read = StreamBytes.Read (stream, buffer, 0, Math.Min (buffer.Length, left));
+				if (read <= 0)
+					break;
+				filter.Push (buffer.AsSpan (0, read));
+				left -= read;
+			}
+		} finally {
+			System.Buffers.ArrayPool<byte>.Shared.Return (buffer);
+		}
+
+		if (!filter.Lost)
+			return filter.Finish ();
+		var end = stream.Position;
+		stream.Position = start;
+		var original = StreamBytes.ReadAtMost (stream, (int)(end - start));
+		return original;
+	}
+
 	// Only called for a value MetadataBlockPictureProbe accepts: it decodes, and FlacPicture.Read succeeds or throws on
 	// a length that overflows its offset arithmetic, as it did before the probe.
 	static FlacPicture DecodeMetadataBlockPicture (string base64Value) =>

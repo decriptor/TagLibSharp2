@@ -126,12 +126,22 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// that is actually present. The Xing byte count is the stream size. LAME writes
 	/// the file size, which includes bytes before the first audio frame.
 	/// </summary>
+	/// <param name="data">The bytes read: the tag and the first audio frames, or the whole file.</param>
+	/// <param name="audioOffset">Where the audio starts in <paramref name="data"/>.</param>
+	/// <param name="fileLength">The length of the file as <paramref name="data"/> lays it out.</param>
+	/// <param name="properties">The properties, when a frame is found.</param>
+	/// <param name="needsEntireFile">Set when the frame count has to be walked from the whole file.</param>
+	/// <param name="removedBytes">
+	/// Bytes left out of <paramref name="data"/> before the audio (a skip read's picture frames). A Xing or VBRI byte
+	/// count is measured against the file as stored, so they are added back for that check.
+	/// </param>
 	internal static bool TryParse (
 		BinaryData data,
 		int audioOffset,
 		long fileLength,
 		out MpegAudioProperties? properties,
-		out bool needsEntireFile)
+		out bool needsEntireFile,
+		long removedBytes = 0)
 	{
 		properties = null;
 		needsEntireFile = false;
@@ -172,9 +182,9 @@ public sealed class MpegAudioProperties : IMediaProperties
 
 		var audioDataSize = fileLength - audioOffset;
 		var trustVbri = xingHeader is null && vbriHeader is not null
-			&& DeclaredSizeFits (vbriHeader.ByteCount > 0 ? vbriHeader.ByteCount : null, fileLength);
+			&& DeclaredSizeFits (vbriHeader.ByteCount > 0 ? vbriHeader.ByteCount : null, fileLength + removedBytes);
 
-		if (xingHeader is { FrameCount: uint xingFrames } && DeclaredSizeFits (xingHeader.ByteCount, fileLength)) {
+		if (xingHeader is { FrameCount: uint xingFrames } && DeclaredSizeFits (xingHeader.ByteCount, fileLength + removedBytes)) {
 			// VBR with Xing header - accurate duration
 			frameCount = xingFrames;
 			var totalSamples = (double)xingFrames * frame.SamplesPerFrame;

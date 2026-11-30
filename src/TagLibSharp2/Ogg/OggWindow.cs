@@ -17,7 +17,7 @@ enum OggHeaderKind
 /// Reads Ogg header pages and, when duration needs it, the last page.
 /// Audio pages in between are not copied.
 /// </summary>
-internal static class OggWindow
+internal static partial class OggWindow
 {
 	public const int MaxPageBytes = 27 + 255 + (255 * 255);
 
@@ -40,8 +40,19 @@ internal static class OggWindow
 		public byte[] Lacing { get; }
 	}
 
-	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind)
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind) =>
+		ReadHeaders (stream, kind, skipPictures: false);
+
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures)
 	{
+		if (skipPictures) {
+			var stripped = ReadHeadersSkipping (stream, kind, out var fullRead);
+			if (!fullRead)
+				return stripped;
+			// The packet scan would stop or fail on these pages before their pictures matter, or a dropped value was
+			// not a picture: the pages are read as they are, and the caller forgets the pictures they hold.
+		}
+
 		if (stream.Position != 0)
 			stream.Position = 0;
 

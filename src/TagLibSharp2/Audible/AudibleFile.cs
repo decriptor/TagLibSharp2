@@ -114,8 +114,22 @@ public readonly struct AudibleFileReadResult : IEquatable<AudibleFileReadResult>
 /// save to a new path.
 /// </para>
 /// </remarks>
-public sealed class AudibleFile : IMediaFile
+public sealed class AudibleFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -234,8 +248,13 @@ public sealed class AudibleFile : IMediaFile
 	/// <summary>
 	/// Reads the header, table of contents, dictionary, and cover. The audio stays on disk.
 	/// </summary>
-	internal static AudibleFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static AudibleFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static AudibleFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek) {
 			var copied = Read (StreamBytes.ReadToEnd (stream));
 			if (sourcePath is not null && copied.IsSuccess)
@@ -260,13 +279,15 @@ public sealed class AudibleFile : IMediaFile
 		var dictionary = StreamBytes.ReadAtMost (stream, (int)dictionaryEntry.Size);
 		var cover = CoverSpan (layout, stream.Length);
 		var coverBytes = Array.Empty<byte> ();
-		if (cover.Length > 0) {
+		if (cover.Length > 0 && !options.SkipPictures) {
 			stream.Position = cover.Offset;
 			coverBytes = StreamBytes.ReadAtMost (stream, cover.Length);
 		}
 
 		var built = WithSource (Build (layout, dictionary, coverBytes, cover.Offset), sourcePath, fileSystem);
 		built.File?.Source.Record (stream.Length);
+		if (options.SkipPictures && built.IsSuccess && built.File is not null)
+			built.File.MarkPicturesSkipped ();
 		return built;
 	}
 
@@ -676,6 +697,8 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (Source.Refuse ("Audible", originalData.Length) is { } mismatch)
 			return mismatch;
@@ -762,6 +785,8 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (Source.Refuse ("Audible", originalData.Length) is { } mismatch)
 			return mismatch;
@@ -788,6 +813,8 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData is not null)
@@ -807,6 +834,8 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 		return SaveToFile (SourcePath!, fileSystem);
@@ -826,6 +855,8 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData is not null)
@@ -1068,6 +1099,8 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 		return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);

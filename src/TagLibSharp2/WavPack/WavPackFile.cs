@@ -79,8 +79,22 @@ public readonly struct WavPackFileReadResult : IEquatable<WavPackFileReadResult>
 /// <summary>
 /// Represents a WavPack (.wv) file.
 /// </summary>
-public sealed class WavPackFile : IMediaFile
+public sealed class WavPackFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -274,26 +288,40 @@ public sealed class WavPackFile : IMediaFile
 	/// <summary>
 	/// Reads the first block header and the trailing APE tag. Later blocks stay on disk.
 	/// </summary>
-	internal static WavPackFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static WavPackFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static WavPackFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek)
 			return Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
 
 		stream.Position = 0;
 		var header = StreamBytes.ReadAtMost (stream, BlockHeaderSize);
 		if (IsRiffWave (header))
-			return ReadRiffWrapped (stream, sourcePath, fileSystem);
+			return ReadRiffWrapped (stream, sourcePath, fileSystem, options);
 
 		if (header.Length < BlockHeaderSize)
 			return Finish (Read (header), sourcePath, fileSystem, keepPayload: true);
 
 		var blockSize = BinaryPrimitives.ReadUInt32LittleEndian (header.AsSpan (4, 4));
 		var block = ReadFirstBlock (stream, header, blockSize);
-		ApeTagTail.TryRead (stream, out var tag, out var tagAt);
+		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < block.Length)
-			return Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
+			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Finish (Recorded (Parse (Join (block, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
+		return Mark (Finish (Recorded (Parse (Join (block, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+	}
+
+	static WavPackFileReadResult Mark (WavPackFileReadResult result, MediaReadOptions options)
+	{
+		if (options.SkipPictures && result.IsSuccess && result.File is not null) {
+			result.File.MarkPicturesSkipped ();
+		}
+
+		return result;
 	}
 
 	static byte[] ReadWhole (Stream stream)
@@ -404,17 +432,17 @@ public sealed class WavPackFile : IMediaFile
 	public static bool IsValidFormat (ReadOnlySpan<byte> data) =>
 		TryLocateBlock (data, out _, out _, out _, out _);
 
-	static WavPackFileReadResult ReadRiffWrapped (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	static WavPackFileReadResult ReadRiffWrapped (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options = default)
 	{
 		stream.Position = 0;
 		if (!TryCopyRiffWavPackHeader (stream, out var window))
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: missing magic (expected 'wvpk')");
 
-		ApeTagTail.TryRead (stream, out var tag, out var tagAt);
+		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < window.Length)
-			return Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
+			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Finish (Recorded (Parse (Join (window, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
+		return Mark (Finish (Recorded (Parse (Join (window, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	// Copies fmt and the wvpk header bytes that are present (at most 32). A declared
@@ -826,6 +854,9 @@ public sealed class WavPackFile : IMediaFile
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -843,6 +874,8 @@ public sealed class WavPackFile : IMediaFile
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
@@ -858,6 +891,8 @@ public sealed class WavPackFile : IMediaFile
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
 
@@ -879,6 +914,9 @@ public sealed class WavPackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -900,6 +938,8 @@ public sealed class WavPackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
@@ -917,6 +957,8 @@ public sealed class WavPackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead.");
 

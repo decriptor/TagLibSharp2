@@ -38,7 +38,7 @@ internal static class OggPageHelper
 	/// claim packets spanning many pages. 16 MB is generous for audio metadata - even
 	/// large album art rarely exceeds 10 MB.
 	/// </remarks>
-	const int MaxPacketSize = 16 * 1024 * 1024;
+	internal const int MaxPacketSize = 16 * 1024 * 1024;
 
 	/// <summary>
 	/// Pages read while reassembling Vorbis and Opus header packets.

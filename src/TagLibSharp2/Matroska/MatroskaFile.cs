@@ -58,8 +58,21 @@ public readonly struct MatroskaFileReadResult : IEquatable<MatroskaFileReadResul
 /// when the chapters were edited. An element that was not edited keeps its original bytes.
 /// Any <see cref="MatroskaTrack.IsEnabled"/> the caller set is written first.
 /// </summary>
-public sealed class MatroskaFile : IMediaFile
+public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
 	const ulong DefaultTimestampScale = 1_000_000;
 
 	/// <summary>
@@ -243,19 +256,25 @@ public sealed class MatroskaFile : IMediaFile
 	/// An unknown-size element ends at the next segment child, the same way a byte read does.
 	/// The bytes in between are not copied.
 	/// </summary>
-	internal static MatroskaFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static MatroskaFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static MatroskaFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return WithSource (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem);
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 
 		if (stream.Position != 0)
 			stream.Position = 0;
 
 		using var kept = new MemoryStream ();
-		if (!TryCollect (stream, kept, out var error))
+		if (!TryCollect (stream, kept, options.SkipPictures, out var error))
 			return MatroskaFileReadResult.Failure (error);
 
-		return WithSource (Read (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), sourcePath, fileSystem);
+		var parsed = WithSource (Read (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), sourcePath, fileSystem);
+		if (options.SkipPictures && parsed.IsSuccess && parsed.File is not null)
+			parsed.File.MarkPicturesSkipped ();
+		return parsed;
 	}
 
 	static MatroskaFileReadResult WithSource (MatroskaFileReadResult result, string? sourcePath, IFileSystem? fileSystem)
@@ -265,7 +284,7 @@ public sealed class MatroskaFile : IMediaFile
 		return result;
 	}
 
-	static bool TryCollect (Stream stream, MemoryStream kept, out string error)
+	static bool TryCollect (Stream stream, MemoryStream kept, bool skipPictures, out string error)
 	{
 		error = "";
 		var length = stream.Length;
@@ -280,7 +299,7 @@ public sealed class MatroskaFile : IMediaFile
 				var childEnd = known ? pos + headerLength + dataLength : length;
 				if (childEnd > length)
 					childEnd = length;
-				CollectChildren (stream, pos + headerLength, childEnd, kept);
+				CollectChildren (stream, pos + headerLength, childEnd, kept, skipPictures);
 				return true;
 			}
 
@@ -301,7 +320,7 @@ public sealed class MatroskaFile : IMediaFile
 		return false;
 	}
 
-	static void CollectChildren (Stream stream, long start, long end, MemoryStream kept)
+	static void CollectChildren (Stream stream, long start, long end, MemoryStream kept, bool skipPictures)
 	{
 		var pos = start;
 		while (pos + 2 <= end) {
@@ -332,6 +351,13 @@ public sealed class MatroskaFile : IMediaFile
 			var childEnd = pos + headerLength + dataLength;
 			if (childEnd > end || childEnd < pos)
 				break;
+			if (skipPictures && id == MatroskaIds.Attachments) {
+				if (!CopyAttachments (stream, pos, headerLength, childEnd, kept))
+					break;
+				pos = childEnd;
+				continue;
+			}
+
 			if (!Copy (stream, pos, childEnd, kept))
 				break;
 			pos = childEnd;
@@ -388,6 +414,77 @@ public sealed class MatroskaFile : IMediaFile
 		return true;
 	}
 
+	// Rebuilds Attachments without image FileData. Non-image attachments are copied whole.
+	static bool CopyAttachments (Stream stream, long pos, int headerLength, long contentEnd, MemoryStream kept)
+	{
+		using var body = new MemoryStream ();
+		var cursor = pos + headerLength;
+		while (cursor + 2 <= contentEnd) {
+			if (!TryPeek (stream, cursor, out var id, out var childHeader, out var dataLength) || dataLength < 0)
+				break;
+			var childEnd = cursor + childHeader + dataLength;
+			if (childEnd > contentEnd || childEnd <= cursor)
+				break;
+			if (id == MatroskaIds.AttachedFile && IsImageAttachment (stream, cursor + childHeader, childEnd)) {
+				cursor = childEnd;
+				continue;
+			}
+
+			if (!Copy (stream, cursor, childEnd, body))
+				return false;
+			cursor = childEnd;
+		}
+
+		var payload = body.ToArray ();
+		kept.Write (new byte[] { 0x19, 0x41, 0xA4, 0x69 }, 0, 4);
+		WriteEbmlSize (kept, (ulong)payload.Length);
+		kept.Write (payload, 0, payload.Length);
+		return true;
+	}
+
+	// The picture rule of a full read (AttachedFileInfo.IsPicture) on this AttachedFile: its children are read
+	// without the FileData payload, which becomes an empty FileData, and MatroskaAttachments.Read decides on those
+	// bytes with the real data length.
+	static bool IsImageAttachment (Stream stream, long start, long end)
+	{
+		using var hollow = new MemoryStream ();
+		var dataLength = 0L;
+		var cursor = start;
+		while (cursor + 2 <= end) {
+			if (!TryPeek (stream, cursor, out var id, out var headerLength, out var length) || length < 0)
+				break;
+			var childEnd = cursor + headerLength + length;
+			if (childEnd > end || childEnd <= cursor)
+				break;
+			if (id == MatroskaIds.FileData) {
+				dataLength = length;
+				hollow.Write ([0x46, 0x5C, 0x80], 0, 3);
+			} else if (!Copy (stream, cursor, childEnd, hollow)) {
+				break;
+			}
+
+			cursor = childEnd;
+		}
+
+		var info = MatroskaAttachments.Read (hollow.GetBuffer ().AsSpan (0, (int)hollow.Length));
+		return AttachedFileInfo.IsPictureOf (info.MediaType, info.DataOffset, dataLength);
+	}
+
+	static void WriteEbmlSize (MemoryStream destination, ulong value)
+	{
+		var width = 1;
+		while (width < 8 && value > (1UL << (7 * width)) - 2)
+			width++;
+		var raw = (1UL << (7 * width)) | value;
+		var bytes = new byte[width];
+		for (var i = width - 1; i >= 0; i--) {
+			bytes[i] = (byte)raw;
+			raw >>= 8;
+		}
+
+		destination.Write (bytes, 0, bytes.Length);
+	}
+
 	/// <summary>Reads a file without an error string.</summary>
 	public static bool TryRead (ReadOnlySpan<byte> data, out MatroskaFile? file)
 	{
@@ -441,6 +538,9 @@ public sealed class MatroskaFile : IMediaFile
 	/// <summary>Saves tags into <paramref name="path"/> using <paramref name="originalData"/> as the container.</summary>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (!TryRender (originalData, out var rewritten, out var error))
 			return FileWriteResult.Failure (error);
 
@@ -452,6 +552,8 @@ public sealed class MatroskaFile : IMediaFile
 	/// <remarks>Cluster bytes are copied in chunks. <see cref="Render"/> and the span overloads still build one buffer.</remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -461,6 +563,8 @@ public sealed class MatroskaFile : IMediaFile
 	/// <summary>Saves tags back to <see cref="SourcePath"/>.</summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -474,6 +578,9 @@ public sealed class MatroskaFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (!TryRender (originalData.Span, out var rewritten, out var error))
 			return Task.FromResult (FileWriteResult.Failure (error));
 
@@ -488,6 +595,8 @@ public sealed class MatroskaFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -542,6 +651,8 @@ public sealed class MatroskaFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

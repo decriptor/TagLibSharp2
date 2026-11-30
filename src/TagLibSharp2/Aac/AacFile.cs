@@ -36,8 +36,22 @@ namespace TagLibSharp2.Aac;
 /// AAC inside an MP4 container is read by <see cref="Mp4.Mp4File"/>.
 /// </para>
 /// </remarks>
-public sealed class AacFile : IMediaFile
+public sealed class AacFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -169,26 +183,31 @@ public sealed class AacFile : IMediaFile
 	/// Reads the tags and walks the frame headers of a stream. The audio payload is skipped, not kept.
 	/// A stream that cannot seek is copied once.
 	/// </summary>
-	internal static AacFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static AacFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static AacFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		AacFileReadResult result;
 		if (stream.CanSeek) {
-			result = ReadSeekable (stream);
+			result = ReadSeekable (stream, default, options);
 		} else {
 			using var copy = new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false);
-			result = ReadSeekable (copy);
+			result = ReadSeekable (copy, default, options);
 		}
 
 		if (result.IsSuccess) {
 			result.File!.SourcePath = sourcePath;
 			result.File._sourceFileSystem = fileSystem;
+			if (options.SkipPictures)
+				result.File.MarkPicturesSkipped ();
 		}
 		return result;
 	}
 
 	// bytes, when given, are the stream's own bytes in memory: the trailing tags are then located and parsed on them
 	// directly instead of being read out of the stream again.
-	static AacFileReadResult ReadSeekable (Stream stream, ReadOnlyMemory<byte> bytes = default)
+	static AacFileReadResult ReadSeekable (Stream stream, ReadOnlyMemory<byte> bytes = default, MediaReadOptions options = default)
 	{
 		var length = stream.Length;
 		if (length < 4)
@@ -202,7 +221,9 @@ public sealed class AacFile : IMediaFile
 		if (header.IsSuccess) {
 			audioStart = Math.Min ((long)header.Header.TotalSize, length);
 			stream.Position = 0;
-			var tag = Id3v2Tag.Read (StreamBytes.ReadAtMost (stream, (int)audioStart));
+			var tag = options.SkipPictures
+				? Id3v2Tag.ReadWithoutPictures (stream, audioStart)
+				: Id3v2Tag.Read (StreamBytes.ReadAtMost (stream, (int)audioStart));
 			if (tag.IsSuccess && tag.Tag is not null) {
 				file.Id3v2Tag = tag.Tag;
 				file.Id3v2Size = tag.BytesConsumed;
@@ -211,8 +232,8 @@ public sealed class AacFile : IMediaFile
 
 		file._audioStart = audioStart;
 		var tail = bytes.Length == length
-			? AacTail.Locate (new AacTailSource (bytes.Span), audioStart, readTags: true)
-			: AacTail.Locate (new AacTailSource (stream), audioStart, readTags: true);
+			? AacTail.Locate (new AacTailSource (bytes.Span), audioStart, readTags: true, options.SkipPictures)
+			: AacTail.Locate (new AacTailSource (stream), audioStart, readTags: true, options.SkipPictures);
 		file.TakeTags (tail);
 		var audioEnd = tail.AudioEnd;
 		if (!AacStream.TryRead (stream, audioStart, audioEnd, out var properties)) {
@@ -235,7 +256,7 @@ public sealed class AacFile : IMediaFile
 
 	/// <summary>
 	/// The end of the audio in <paramref name="data"/>, which starts at the first byte after a leading ID3v2 tag and
-	/// runs to the end of the file, by <see cref="AacTail.Locate"/>: the one tail rule detection, both reads and the
+	/// runs to the end of the file, by <see cref="AacTail.Locate(AacTailSource, long, bool)"/>: the one tail rule detection, both reads and the
 	/// save share. Nothing is copied.
 	/// </summary>
 	internal static long AudioEnd (ReadOnlySpan<byte> data) => AacTail.Locate (new AacTailSource (data), 0, readTags: false).AudioEnd;
@@ -409,6 +430,9 @@ public sealed class AacFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -435,6 +459,9 @@ public sealed class AacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
@@ -457,6 +484,8 @@ public sealed class AacFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -470,6 +499,8 @@ public sealed class AacFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -492,6 +523,8 @@ public sealed class AacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -571,6 +604,8 @@ public sealed class AacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

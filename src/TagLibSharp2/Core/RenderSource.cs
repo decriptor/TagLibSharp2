@@ -12,12 +12,15 @@ namespace TagLibSharp2.Core;
 internal static class RenderSource
 {
 	/// <summary>The bytes of the file at <paramref name="sourcePath"/>, or an exception that says why there are none.</summary>
-	/// <exception cref="InvalidOperationException">The file was read from a stream, or its source cannot be read.</exception>
+	/// <exception cref="InvalidOperationException">
+	/// The file was read from a stream, or with <see cref="MediaReadOptions.SkipPictures"/> from memory, which reads
+	/// the bytes as a stream read does; or its source cannot be read.
+	/// </exception>
 	public static byte[] Read (string? sourcePath, IFileSystem? fileSystem, string format)
 	{
 		if (sourcePath is not { Length: > 0 })
 			throw new InvalidOperationException (
-				$"Cannot render this {format} file: its sound stayed in the stream it was read from, and a render needs a source path to read it from. Read the file from a path, or with ReadFromData.");
+				$"Cannot render this {format} file: its sound stayed in the stream it was read from, and a render needs a source path to read it from. Read the file from a path, or with ReadFromData without SkipPictures.");
 
 		var read = FileHelper.SafeReadAllBytes (sourcePath, fileSystem);
 		if (!read.IsSuccess)

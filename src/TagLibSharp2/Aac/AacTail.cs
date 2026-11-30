@@ -45,6 +45,9 @@ internal readonly ref struct AacTailSource
 	/// <summary>Gets the length of the data.</summary>
 	public long Length { get; }
 
+	/// <summary>Gets the stream, or null when the data is a span.</summary>
+	public Stream? Stream => _stream;
+
 	/// <summary>
 	/// Up to <paramref name="buffer"/>.Length bytes at <paramref name="position"/>, copied into the caller's buffer,
 	/// so a walk over many small reads allocates nothing. Returns the bytes that lie inside the data.
@@ -147,7 +150,14 @@ internal readonly struct AacTail
 	/// and keys: no item value is copied. <paramref name="readTags"/> also builds the tags for a read; detection
 	/// and save pass false.
 	/// </summary>
-	public static AacTail Locate (AacTailSource source, long audioStart, bool readTags)
+	public static AacTail Locate (AacTailSource source, long audioStart, bool readTags) =>
+		Locate (source, audioStart, readTags, skipPictures: false);
+
+	/// <summary>
+	/// <see cref="Locate(AacTailSource, long, bool)"/> for a skip read: an APE tag in a stream is read through
+	/// <see cref="ApeTagTail.TryWithoutCovers"/>, so no cover value is copied.
+	/// </summary>
+	public static AacTail Locate (AacTailSource source, long audioStart, bool readTags, bool skipPictures)
 	{
 		var length = source.Length;
 		if (!HasMarker (source))
@@ -157,7 +167,7 @@ internal readonly struct AacTail
 
 		// An APEv2 footer that ends the file decides first: nothing follows it, so "TAG" 128 bytes before the end
 		// is inside the APE tag, not an ID3v1 tag (https://id3.org/ID3v1: ID3v1 is the last 128 bytes).
-		if (TryApe (source, length, audioStart, readTags, scratch, out var eofApe, out var eofHeader, out var eofStart))
+		if (TryApe (source, length, audioStart, readTags, skipPictures, scratch, out var eofApe, out var eofHeader, out var eofStart))
 			return new AacTail (eofStart >= 0 ? eofStart : length, eofStart, -1, -1, eofApe, eofHeader, null);
 
 		Id3v1Tag? id3v1 = null;
@@ -177,7 +187,7 @@ internal readonly struct AacTail
 		var apeHasHeader = false;
 		long apeStart = -1;
 		if (id3Start >= 0)
-			TryApe (source, lyricsStart >= 0 ? lyricsStart : id3Start, audioStart, readTags, scratch, out ape, out apeHasHeader, out apeStart);
+			TryApe (source, lyricsStart >= 0 ? lyricsStart : id3Start, audioStart, readTags, skipPictures, scratch, out ape, out apeHasHeader, out apeStart);
 
 		var audioEnd = length;
 		if (apeStart >= 0)
@@ -198,7 +208,7 @@ internal readonly struct AacTail
 	// True when a valid footer (not a header) ends at tagEnd. A footer that is found decides, whether or not its tag
 	// is valid; a footer that is not found leaves the next placement to try. The tag is placed only when its items
 	// pass the same rules ApeTag.Parse applies (ItemsAreValid); its object is built only for a read.
-	static bool TryApe (AacTailSource source, long tagEnd, long audioStart, bool readTags, byte[] scratch, out ApeTag? tag, out bool hasHeader, out long start)
+	static bool TryApe (AacTailSource source, long tagEnd, long audioStart, bool readTags, bool skipPictures, byte[] scratch, out ApeTag? tag, out bool hasHeader, out long start)
 	{
 		tag = null;
 		hasHeader = false;
@@ -226,7 +236,10 @@ internal readonly struct AacTail
 		start = tagEnd - total;
 		hasHeader = total > parsed.TagSize;
 		if (readTags) {
-			var result = ApeTag.Parse (source.Read (start, (int)total));
+			var bytes = skipPictures && source.Stream is { } stream && ApeTagTail.TryWithoutCovers (stream, start, tagEnd, parsed, out var stripped)
+				? stripped
+				: source.Read (start, (int)total);
+			var result = ApeTag.Parse (bytes);
 			if (result.IsSuccess)
 				tag = result.Tag;
 		}
