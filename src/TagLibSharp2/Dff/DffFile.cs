@@ -602,13 +602,19 @@ public sealed class DffFile : IMediaFile
 	/// <summary>
 	/// Renders the DFF file to binary data.
 	/// </summary>
+	/// <exception cref="ObjectDisposedException">The object has been disposed.</exception>
+	/// <exception cref="InvalidOperationException">
+	/// The file was read from a stream, so there is no source to read its sound from; or its source can no longer be
+	/// read.
+	/// </exception>
 	public BinaryData Render ()
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 
+		// A path or stream read leaves the sound on disk: it is read back from the source, as a path save reads it.
 		if (_originalData is null)
-			throw new InvalidOperationException ("Cannot render: no original data available");
+			return RenderFrom (RenderSource.Read (SourcePath, _sourceFileSystem, "DFF"));
 
 		var original = _originalData;
 
@@ -616,7 +622,10 @@ public sealed class DffFile : IMediaFile
 		if (Id3v2Tag is null && !HasId3Chunk (original))
 			return new BinaryData (original);
 
-		using var ms = new MemoryStream ();
+		// Sized for the copy and the new tag, so the stream does not grow by doubling: a DSD file is usually large.
+		// The most it adds is a pad byte before the tag chunk, its 12-byte header and a pad byte after it.
+		var id3Data = Id3v2Tag?.Render () ?? BinaryData.Empty;
+		using var ms = new MemoryStream (original.Length + id3Data.Length + 14);
 		var removed = new List<RemovedRange> (2);
 		var dstiRegions = new List<(int Position, int Length)> (1);
 		CopySkippingId3Chunks (ms, original, removed, dstiRegions, out var trailerOffset);
@@ -626,7 +635,6 @@ public sealed class DffFile : IMediaFile
 			ms.WriteByte (0);
 
 		if (Id3v2Tag is not null) {
-			var id3Data = Id3v2Tag.Render ();
 			var id3ChunkId = System.Text.Encoding.ASCII.GetBytes ("ID3 ");
 			ms.Write (id3ChunkId, 0, id3ChunkId.Length);
 			WriteUInt64BE (ms, (ulong)id3Data.Length);
@@ -651,7 +659,8 @@ public sealed class DffFile : IMediaFile
 			BinaryPrimitives.WriteUInt64BigEndian (result.AsSpan (4, 8), newSize);
 		}
 
-		return new BinaryData (result);
+		// The result is this render's own array.
+		return BinaryData.WrapUnsafe (result);
 	}
 
 	/// <summary>

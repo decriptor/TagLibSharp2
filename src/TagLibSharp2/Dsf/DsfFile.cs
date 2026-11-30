@@ -491,16 +491,36 @@ public sealed class DsfFile : IMediaFile
 	/// Renders the DSF file to binary data.
 	/// </summary>
 	/// <exception cref="ObjectDisposedException">The object has been disposed.</exception>
+	/// <exception cref="InvalidOperationException">
+	/// The file was read from a stream, so there is no source to read its sound from; or its source can no longer be
+	/// read or no longer holds the sound.
+	/// </exception>
 	public BinaryData Render ()
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
 
+		// A path or stream read leaves the sound on disk: it is read back from the source, as a path save reads it.
+		return RenderFrom (_originalData ?? RenderSource.Read (SourcePath, _sourceFileSystem, "DSF"));
+	}
+
+	BinaryData RenderFrom (ReadOnlySpan<byte> original) =>
+		TryRenderFrom (original, out var rendered, out var error) ? rendered : throw new InvalidOperationException (error);
+
+	// Bytes that end before the sound the read found render nothing: Render throws, a save returns the failure.
+	bool TryRenderFrom (ReadOnlySpan<byte> original, out BinaryData rendered, out string error)
+	{
+		rendered = BinaryData.Empty;
+		error = "";
 		// Calculate audio data size
 		var audioDataEnd = _dsdChunk.HasMetadata
-			? (int)_dsdChunk.MetadataOffset
-			: _originalData!.Length;
-		var audioDataSize = audioDataEnd - _audioDataOffset;
+			? (long)_dsdChunk.MetadataOffset
+			: original.Length;
+		if (audioDataEnd > original.Length || audioDataEnd < _audioDataOffset) {
+			error = "Cannot render this DSF file: the source no longer holds the sound it was read with.";
+			return false;
+		}
+		var audioDataSize = (int)(audioDataEnd - _audioDataOffset);
 
 		// Render ID3v2 tag if present
 		byte[] id3Data = Array.Empty<byte> ();
@@ -537,7 +557,7 @@ public sealed class DsfFile : IMediaFile
 		offset += DsfDataChunk.HeaderSize;
 
 		// Copy audio data
-		Array.Copy (_originalData!, _audioDataOffset, result, offset, audioDataSize);
+		original.Slice (_audioDataOffset, audioDataSize).CopyTo (result.AsSpan (offset));
 		offset += audioDataSize;
 
 		// Write ID3v2 tag if present
@@ -545,7 +565,9 @@ public sealed class DsfFile : IMediaFile
 			id3Data.CopyTo (result, offset);
 		}
 
-		return new BinaryData (result);
+		// The result is this render's own array.
+		rendered = BinaryData.WrapUnsafe (result);
+		return true;
 	}
 
 	/// <summary>
@@ -561,24 +583,23 @@ public sealed class DsfFile : IMediaFile
 			throw new ObjectDisposedException (nameof (DsfFile));
 
 		var fs = fileSystem ?? _sourceFileSystem;
-		var rendered = RenderWith (originalData);
+		if (!TryRenderWith (originalData, out var rendered, out var error))
+			return FileWriteResult.Failure (error);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render DSF file");
 
 		return AtomicFileWriter.Write (path, rendered.Span, fs);
 	}
 
-	BinaryData RenderWith (ReadOnlySpan<byte> originalData)
+	// Held bytes are the file and render as Render does; otherwise the caller's bytes are the source.
+	bool TryRenderWith (ReadOnlySpan<byte> originalData, out BinaryData rendered, out string error)
 	{
-		if (_originalData is not null)
-			return Render ();
+		if (_originalData is null)
+			return TryRenderFrom (originalData, out rendered, out error);
 
-		_originalData = originalData.ToArray ();
-		try {
-			return Render ();
-		} finally {
-			_originalData = null;
-		}
+		rendered = Render ();
+		error = "";
+		return true;
 	}
 
 	/// <summary>
@@ -599,7 +620,8 @@ public sealed class DsfFile : IMediaFile
 			throw new ObjectDisposedException (nameof (DsfFile));
 
 		var fs = fileSystem ?? _sourceFileSystem;
-		var rendered = RenderWith (originalData.Span);
+		if (!TryRenderWith (originalData.Span, out var rendered, out var error))
+			return Task.FromResult (FileWriteResult.Failure (error));
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render DSF file"));
 

@@ -127,16 +127,19 @@ public sealed class DsfSaveStreamsAudioTests
 		var file = read.File!;
 		var fs = new MockFileSystem ();
 
-		var sync = Assert.ThrowsExactly<ArgumentException> (
-			() => file.SaveToFile ("/out.dsf", ReadOnlySpan<byte>.Empty, fs));
+		// The empty span holds none of the sound: the save returns that as a failure result (#176) instead of
+		// throwing.
+		var sync = file.SaveToFile ("/out.dsf", ReadOnlySpan<byte>.Empty, fs);
+		Assert.IsFalse (sync.IsSuccess);
+		Assert.AreEqual ("Cannot render this DSF file: the source no longer holds the sound it was read with.", sync.Error);
 		Assert.IsFalse (fs.FileExists ("/out.dsf"));
 
 		using var cancelled = new CancellationTokenSource ();
 		cancelled.Cancel ();
-		var asyncError = await Assert.ThrowsExactlyAsync<ArgumentException> (
-			async () => await file.SaveToFileAsync ("/out.dsf", ReadOnlyMemory<byte>.Empty, fs, cancelled.Token));
+		var asyncResult = await file.SaveToFileAsync ("/out.dsf", ReadOnlyMemory<byte>.Empty, fs, cancelled.Token);
 
-		Assert.AreEqual (sync.Message, asyncError.Message);
+		Assert.IsFalse (asyncResult.IsSuccess);
+		Assert.AreEqual (sync.Error, asyncResult.Error);
 		Assert.IsFalse (fs.FileExists ("/out.dsf"));
 	}
 
