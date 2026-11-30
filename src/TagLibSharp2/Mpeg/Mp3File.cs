@@ -24,8 +24,22 @@ namespace TagLibSharp2.Mpeg;
 /// [ID3v1 tag] (optional, last 128 bytes)
 /// </code>
 /// </remarks>
-public sealed class Mp3File : IMediaFile
+public sealed class Mp3File : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -377,12 +391,73 @@ public sealed class Mp3File : IMediaFile
 	/// Reads an MP3 from a stream. A seekable stream supplies the tag, the first
 	/// audio frames, and the ID3v1 footer. The bytes between them stay unread.
 	/// </summary>
-	internal static Mp3FileReadResult Read (Stream stream)
+	internal static Mp3FileReadResult Read (Stream stream) =>
+		Read (stream, default);
+
+	internal static Mp3FileReadResult Read (Stream stream, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), options);
 		if (!stream.CanSeek)
 			return Read (StreamBytes.ReadToEnd (stream));
 
+		if (options.SkipPictures)
+			return ReadSkippingPictures (stream);
+
 		return ReadWindow (stream, static (source, count) => StreamBytes.ReadAtMost (source, count));
+	}
+
+	// The window a full read takes (Mp3Window: the tag, a 32 KB audio probe, the ID3v1 footer), with the tag
+	// copied without its pictures. The rest of the window keeps its bytes, so the audio is found at the same
+	// offset after the tag and the file length the properties use is shortened by the bytes left out.
+	static Mp3FileReadResult ReadSkippingPictures (Stream stream)
+	{
+		if (stream.Position != 0)
+			stream.Position = 0;
+
+		var length = stream.Length;
+		var headerBytes = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
+		var header = Id3v2Header.Read (headerBytes);
+		stream.Position = 0;
+		if (length < 4 || !header.IsSuccess)
+			return MarkSkipped (ReadWindow (stream, static (source, count) => StreamBytes.ReadAtMost (source, count)));
+
+		var tagEnd = Math.Min ((long)header.Header.TotalSize, length);
+		var prefixEnd = tagEnd + Math.Min (Mp3Window.AudioProbeBytes, length - tagEnd);
+		var wholeFile = length - prefixEnd <= Id3v1Size;
+		if (wholeFile)
+			prefixEnd = length;
+
+		var tag = Id3v2Tag.CopyWithoutPictures (stream, prefixEnd);
+		stream.Position = tag.Consumed;
+		var rest = StreamBytes.ReadAtMost (stream, (int)Math.Max (0, prefixEnd - tag.Consumed));
+		var prefix = new byte[tag.Bytes.Length + rest.Length];
+		tag.Bytes.CopyTo (prefix, 0);
+		rest.CopyTo (prefix, tag.Bytes.Length);
+
+		// The ID3v1 footer is the last 128 bytes of the file, as a full read takes them, even when they overlap the tag.
+		stream.Position = Math.Max (0, length - Id3v1Size);
+		var tail = StreamBytes.ReadAtMost (stream, (int)Math.Min (Id3v1Size, length));
+		var removed = tag.Consumed - tag.Bytes.Length;
+		var parsed = ReadWindows (prefix, tail, length - removed, out var needsEntireFile, removed);
+		if (needsEntireFile) {
+			stream.Position = 0;
+			return MarkSkipped (Read (StreamBytes.ReadToEnd (stream)));
+		}
+
+		if (parsed.IsSuccess && parsed.File?.Id3v2Tag is not null)
+			parsed.File.Id3v2Size = tag.Consumed;
+		parsed.File?.Source.Record (length);
+		return MarkSkipped (parsed);
+	}
+
+	static Mp3FileReadResult MarkSkipped (Mp3FileReadResult parsed)
+	{
+		if (parsed.IsSuccess && parsed.File is not null) {
+			parsed.File.MarkPicturesSkipped ();
+		}
+
+		return parsed;
 	}
 
 	internal static async Task<Mp3FileReadResult> ReadAsync (Stream stream, CancellationToken cancellationToken)
@@ -487,7 +562,7 @@ public sealed class Mp3File : IMediaFile
 	/// </summary>
 	sealed class Mp3Window
 	{
-		const int AudioProbeBytes = 32 * 1024;
+		public const int AudioProbeBytes = 32 * 1024;
 
 		byte[] _prefix = [];
 		int _count;
@@ -594,7 +669,7 @@ public sealed class Mp3File : IMediaFile
 		}
 	}
 
-	static Mp3FileReadResult ReadWindows (byte[] prefix, byte[] tail, long fileLength, out bool needsEntireFile)
+	static Mp3FileReadResult ReadWindows (byte[] prefix, byte[] tail, long fileLength, out bool needsEntireFile, long removedBytes = 0)
 	{
 		needsEntireFile = false;
 		var file = new Mp3File ();
@@ -610,7 +685,7 @@ public sealed class Mp3File : IMediaFile
 				file.Id3v1Tag = id3v1Result.Tag;
 		}
 
-		if (MpegAudioProperties.TryParse (BinaryData.WrapUnsafe (prefix), file.Id3v2Size, fileLength, out var audioProps, out needsEntireFile))
+		if (MpegAudioProperties.TryParse (BinaryData.WrapUnsafe (prefix), file.Id3v2Size, fileLength, out var audioProps, out needsEntireFile, removedBytes))
 			file.Properties = audioProps;
 		else if (needsEntireFile) {
 			file.Dispose ();
@@ -730,6 +805,9 @@ public sealed class Mp3File : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("MP3", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -757,6 +835,9 @@ public sealed class Mp3File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (Source.Refuse ("MP3", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
@@ -786,6 +867,8 @@ public sealed class Mp3File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -807,6 +890,8 @@ public sealed class Mp3File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -825,6 +910,8 @@ public sealed class Mp3File : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -893,6 +980,8 @@ public sealed class Mp3File : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 

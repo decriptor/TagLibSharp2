@@ -157,10 +157,30 @@ public static class MediaFile
 		ArgumentNullException.ThrowIfNull (path);
 #endif
 
+		return Read (path, default, fileSystem);
+	}
+
+	/// <summary>
+	/// Reads a media file from disk. <paramref name="options"/> selects whether picture
+	/// payloads are loaded.
+	/// </summary>
+	/// <param name="path">The path to the media file.</param>
+	/// <param name="options">Whether picture payloads are loaded.</param>
+	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
+	/// <returns>A result containing the parsed file or an error.</returns>
+	public static MediaFileResult Read (string path, MediaReadOptions options, IFileSystem? fileSystem = null)
+	{
+#if NETSTANDARD2_0 || NETSTANDARD2_1
+		if (path is null)
+			throw new ArgumentNullException (nameof (path));
+#else
+		ArgumentNullException.ThrowIfNull (path);
+#endif
+
 		var fs = fileSystem ?? DefaultFileSystem.Instance;
 		try {
 			using var stream = fs.OpenRead (path);
-			return Read (stream, path, path, fs);
+			return Read (stream, path, path, fs, options);
 		} catch (FileNotFoundException) {
 			return MediaFileResult.Failure ($"File not found: {path}");
 		} catch (DirectoryNotFoundException) {
@@ -182,7 +202,18 @@ public static class MediaFile
 	/// A seekable stream is read by the ranges the format needs and does not read the
 	/// audio or video payload. A stream that cannot seek is copied once.
 	/// </remarks>
-	public static MediaFileResult Read (Stream stream, string? pathHint = null)
+	public static MediaFileResult Read (Stream stream, string? pathHint = null) =>
+		Read (stream, default, pathHint);
+
+	/// <summary>
+	/// Reads a media file from a stream. <paramref name="options"/> selects whether picture
+	/// payloads are loaded.
+	/// </summary>
+	/// <param name="stream">The stream to read. The caller keeps ownership of it.</param>
+	/// <param name="options">Whether picture payloads are loaded.</param>
+	/// <param name="pathHint">Optional file name used when the bytes do not identify a format.</param>
+	/// <returns>A result containing the parsed file or an error.</returns>
+	public static MediaFileResult Read (Stream stream, MediaReadOptions options, string? pathHint = null)
 	{
 #if NETSTANDARD2_0 || NETSTANDARD2_1
 		if (stream is null)
@@ -191,7 +222,7 @@ public static class MediaFile
 		ArgumentNullException.ThrowIfNull (stream);
 #endif
 		try {
-			return Read (stream, pathHint, sourcePath: null, fileSystem: null);
+			return Read (stream, pathHint, sourcePath: null, fileSystem: null, options);
 		} catch (IOException ex) {
 			return MediaFileResult.Failure (ex.Message);
 		}
@@ -204,8 +235,24 @@ public static class MediaFile
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>A result containing the parsed file or an error.</returns>
+	public static Task<MediaFileResult> ReadAsync (
+		string path,
+		IFileSystem? fileSystem = null,
+		CancellationToken cancellationToken = default) =>
+		ReadAsync (path, default, fileSystem, cancellationToken);
+
+	/// <summary>
+	/// Reads a media file asynchronously. <paramref name="options"/> selects whether picture
+	/// payloads are loaded.
+	/// </summary>
+	/// <param name="path">The path to the media file.</param>
+	/// <param name="options">Whether picture payloads are loaded.</param>
+	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>A result containing the parsed file or an error.</returns>
 	public static async Task<MediaFileResult> ReadAsync (
 		string path,
+		MediaReadOptions options,
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
@@ -219,7 +266,7 @@ public static class MediaFile
 		var fs = fileSystem ?? DefaultFileSystem.Instance;
 		try {
 			using var stream = fs.OpenRead (path);
-			return await ReadAsync (stream, path, path, fs, cancellationToken).ConfigureAwait (false);
+			return await ReadAsync (stream, path, path, fs, options, cancellationToken).ConfigureAwait (false);
 		} catch (FileNotFoundException) {
 			return MediaFileResult.Failure ($"File not found: {path}");
 		} catch (DirectoryNotFoundException) {
@@ -247,6 +294,22 @@ public static class MediaFile
 	public static Task<MediaFileResult> ReadAsync (
 		Stream stream,
 		string? pathHint = null,
+		CancellationToken cancellationToken = default) =>
+		ReadAsync (stream, default, pathHint, cancellationToken);
+
+	/// <summary>
+	/// Reads a media file from a stream asynchronously. <paramref name="options"/> selects whether
+	/// picture payloads are loaded.
+	/// </summary>
+	/// <param name="stream">The stream to read. The caller keeps ownership of it.</param>
+	/// <param name="options">Whether picture payloads are loaded.</param>
+	/// <param name="pathHint">Optional file name used when the bytes do not identify a format.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>A result containing the parsed file or an error.</returns>
+	public static Task<MediaFileResult> ReadAsync (
+		Stream stream,
+		MediaReadOptions options,
+		string? pathHint = null,
 		CancellationToken cancellationToken = default)
 	{
 #if NETSTANDARD2_0 || NETSTANDARD2_1
@@ -255,23 +318,26 @@ public static class MediaFile
 #else
 		ArgumentNullException.ThrowIfNull (stream);
 #endif
-		return ReadStreamAsync (stream, pathHint, cancellationToken);
+		return ReadStreamAsync (stream, pathHint, options, cancellationToken);
 	}
 
-	static async Task<MediaFileResult> ReadStreamAsync (Stream stream, string? pathHint, CancellationToken cancellationToken)
+	static async Task<MediaFileResult> ReadStreamAsync (Stream stream, string? pathHint, MediaReadOptions options, CancellationToken cancellationToken)
 	{
 		try {
-			return await ReadAsync (stream, pathHint, sourcePath: null, fileSystem: null, cancellationToken)
+			return await ReadAsync (stream, pathHint, sourcePath: null, fileSystem: null, options, cancellationToken)
 				.ConfigureAwait (false);
 		} catch (IOException ex) {
 			return MediaFileResult.Failure (ex.Message);
 		}
 	}
 
-	static MediaFileResult Read (Stream stream, string? pathHint, string? sourcePath, IFileSystem? fileSystem)
+	static MediaFileResult Read (Stream stream, string? pathHint, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, pathHint, sourcePath, fileSystem, default);
+
+	static MediaFileResult Read (Stream stream, string? pathHint, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return RememberMatroskaSource (ReadFromData (StreamBytes.ReadToEnd (stream), pathHint), sourcePath, fileSystem);
+			return RememberMatroskaSource (ReadFromData (StreamBytes.ReadToEnd (stream), options, pathHint), sourcePath, fileSystem);
 
 		if (stream.Position != 0)
 			stream.Position = 0;
@@ -280,7 +346,7 @@ public static class MediaFile
 		var format = DetectOpenFormat (stream, peek, pathHint);
 		stream.Position = 0;
 		return RememberMatroskaSource (
-			OpenDetected (format, stream, sourcePath, fileSystem, pathHint),
+			OpenDetected (format, stream, sourcePath, fileSystem, pathHint, options),
 			sourcePath,
 			fileSystem);
 	}
@@ -396,12 +462,13 @@ public static class MediaFile
 		string? pathHint,
 		string? sourcePath,
 		IFileSystem? fileSystem,
+		MediaReadOptions options,
 		CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested ();
 		if (!stream.CanSeek)
 			return RememberMatroskaSource (
-				ReadFromData (await StreamBytes.ReadToEndAsync (stream, cancellationToken).ConfigureAwait (false), pathHint),
+				ReadFromData (await StreamBytes.ReadToEndAsync (stream, cancellationToken).ConfigureAwait (false), options, pathHint),
 				sourcePath,
 				fileSystem);
 
@@ -412,42 +479,54 @@ public static class MediaFile
 		var format = DetectOpenFormat (stream, peek, pathHint);
 		stream.Position = 0;
 		var result = format switch {
-			MediaFormat.Mp3 => FromMp3 (await Mp3File.ReadAsync (stream, cancellationToken).ConfigureAwait (false), sourcePath, fileSystem),
-			MediaFormat.Flac => FromFlac (await FlacFile.ReadAsync (stream, cancellationToken).ConfigureAwait (false), sourcePath, fileSystem),
-			MediaFormat.Wav => FromWav (WavFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.MpegPs => FromMpegPs (await MpegPsFile.ReadAsync (stream, sourcePath, fileSystem, cancellationToken).ConfigureAwait (false)),
-			MediaFormat.Audible => FromAudible (await AudibleFile.ReadAsync (stream, sourcePath, fileSystem, cancellationToken).ConfigureAwait (false)),
-			MediaFormat.Avi => FromAvi (await AviFile.ReadAsync (stream, sourcePath, fileSystem, cancellationToken).ConfigureAwait (false)),
+			MediaFormat.Mp3 => FromMp3 (options.SkipPictures
+				? Mp3File.Read (stream, options)
+				: await Mp3File.ReadAsync (stream, cancellationToken).ConfigureAwait (false), sourcePath, fileSystem),
+			MediaFormat.Flac => FromFlac (options.SkipPictures
+				? FlacFile.Read (stream, options)
+				: await FlacFile.ReadAsync (stream, cancellationToken).ConfigureAwait (false), sourcePath, fileSystem),
+			MediaFormat.Wav => FromWav (WavFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.MpegPs => FromMpegPs (options.SkipPictures
+				? MpegPsFile.Read (stream, sourcePath, fileSystem, options)
+				: await MpegPsFile.ReadAsync (stream, sourcePath, fileSystem, cancellationToken).ConfigureAwait (false)),
+			MediaFormat.Audible => FromAudible (options.SkipPictures
+				? AudibleFile.Read (stream, sourcePath, fileSystem, options)
+				: await AudibleFile.ReadAsync (stream, sourcePath, fileSystem, cancellationToken).ConfigureAwait (false)),
+			MediaFormat.Avi => FromAvi (options.SkipPictures
+				? AviFile.Read (stream, sourcePath, fileSystem, options)
+				: await AviFile.ReadAsync (stream, sourcePath, fileSystem, cancellationToken).ConfigureAwait (false)),
 			MediaFormat.Jpeg or MediaFormat.Png or MediaFormat.Gif or MediaFormat.Bmp or MediaFormat.Pcx
 				or MediaFormat.Netpbm or MediaFormat.Tiff or MediaFormat.Dng or MediaFormat.Svg
 				=> OpenImage (await StreamBytes.ReadToEndAsync (stream, cancellationToken).ConfigureAwait (false), format),
-			_ => OpenDetected (format, stream, sourcePath, fileSystem, pathHint)
+			_ => OpenDetected (format, stream, sourcePath, fileSystem, pathHint, options)
 		};
 		return RememberMatroskaSource (result, sourcePath, fileSystem);
 	}
 
-	static MediaFileResult OpenDetected (MediaFormat format, Stream stream, string? sourcePath, IFileSystem? fileSystem, string? pathHint) =>
+	static MediaFileResult OpenDetected (MediaFormat format, Stream stream, string? sourcePath, IFileSystem? fileSystem, string? pathHint, MediaReadOptions options = default) =>
 		format switch {
-			MediaFormat.Mp3 => FromMp3 (Mp3File.Read (stream), sourcePath, fileSystem),
-			MediaFormat.Flac => FromFlac (FlacFile.Read (stream), sourcePath, fileSystem),
-			MediaFormat.Wav => FromWav (WavFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Mp4 => FromMp4 (Mp4File.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Matroska => FromMatroska (MatroskaFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.OggVorbis => FromOggVorbis (OggVorbisFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Opus => FromOpus (OggOpusFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.OggFlac => FromOggFlac (OggFlacFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Aiff => FromAiff (AiffFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.WavPack => FromWavPack (WavPackFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.MonkeysAudio => FromMonkeys (MonkeysAudioFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Musepack => FromMusepack (MusepackFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Dsf => FromDsf (DsfFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Dff => FromDff (DffFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Asf => FromAsf (AsfFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.MpegPs => FromMpegPs (MpegPsFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Aac => FromAac (AacFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Audible => FromAudible (AudibleFile.Read (stream, sourcePath, fileSystem)),
-			MediaFormat.Avi => FromAvi (AviFile.Read (stream, sourcePath, fileSystem)),
-			_ => ReadFromData (StreamBytes.ReadToEnd (stream), pathHint)
+			MediaFormat.Mp3 => FromMp3 (Mp3File.Read (stream, options), sourcePath, fileSystem),
+			MediaFormat.Flac => FromFlac (FlacFile.Read (stream, options), sourcePath, fileSystem),
+			MediaFormat.Wav => FromWav (WavFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Mp4 => FromMp4 (Mp4File.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Matroska => FromMatroska (MatroskaFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.OggVorbis => FromOggVorbis (OggVorbisFile.Read (stream, sourcePath, fileSystem, validateCrc: false, options)),
+			MediaFormat.Opus => FromOpus (OggOpusFile.Read (stream, sourcePath, fileSystem, validateCrc: false, options)),
+			MediaFormat.OggFlac => FromOggFlac (OggFlacFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Aiff => FromAiff (AiffFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.WavPack => FromWavPack (WavPackFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.MonkeysAudio => FromMonkeys (MonkeysAudioFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Musepack => FromMusepack (MusepackFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Dsf => FromDsf (DsfFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Dff => FromDff (DffFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Asf => FromAsf (AsfFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.MpegPs => FromMpegPs (MpegPsFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Aac => FromAac (AacFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Audible => FromAudible (AudibleFile.Read (stream, sourcePath, fileSystem, options)),
+			MediaFormat.Avi => FromAvi (AviFile.Read (stream, sourcePath, fileSystem, options)),
+			// Still images and unknown files have no picture to skip. ReadCore, not ReadFromData: with
+			// SkipPictures set, ReadFromData reads through a stream again and would come back here.
+			_ => ReadCore (StreamBytes.ReadToEnd (stream), pathHint)
 		};
 
 	// ReadFromData's path is only an extension hint. A path read can save Matroska and still images back to that file.
@@ -610,7 +689,36 @@ public static class MediaFile
 	/// <param name="pathHint">Optional file path hint for extension-based detection.</param>
 	/// <returns>A result containing the parsed file or an error.</returns>
 	public static MediaFileResult ReadFromData (ReadOnlyMemory<byte> data, string? pathHint = null) =>
-		ReadCore (data, pathHint);
+		ReadFromData (data, default, pathHint);
+
+	/// <summary>
+	/// Reads a media file from raw bytes. <paramref name="options"/> selects whether picture
+	/// payloads are loaded.
+	/// </summary>
+	/// <remarks>
+	/// With <see cref="MediaReadOptions.SkipPictures"/>, the bytes are read as a stream read of them reads them. A WAV,
+	/// AIFF, DSF or DFF file then keeps no copy of its sound, as after a stream read, and its <c>Render</c> throws
+	/// <see cref="InvalidOperationException"/> when there is sound to write. Read such a file from a path to render it.
+	/// </remarks>
+	/// <param name="data">The file data.</param>
+	/// <param name="options">Whether picture payloads are loaded.</param>
+	/// <param name="pathHint">Optional file path hint for extension-based detection.</param>
+	/// <returns>A result containing the parsed file or an error.</returns>
+	public static MediaFileResult ReadFromData (ReadOnlyMemory<byte> data, MediaReadOptions options, string? pathHint = null)
+	{
+		if (!options.SkipPictures)
+			return ReadCore (data, pathHint);
+
+		// The stream readers walk the bytes and copy no picture, so the file keeps no copy of one. They read what a
+		// stream read of the same bytes reads.
+		if (!MemoryMarshal.TryGetArray (data, out var segment) || segment.Array is null) {
+			using var owned = new MemoryStream (data.ToArray (), writable: false);
+			return Read (owned, options, pathHint);
+		}
+
+		using var stream = new MemoryStream (segment.Array, segment.Offset, segment.Count, writable: false);
+		return Read (stream, options, pathHint);
+	}
 
 	static MediaFileResult ReadCore (ReadOnlyMemory<byte> data, string? pathHint)
 	{

@@ -23,8 +23,22 @@ namespace TagLibSharp2.Ogg;
 /// Reference: https://xiph.org/vorbis/doc/Vorbis_I_spec.html
 /// </para>
 /// </remarks>
-public sealed class OggVorbisFile : IMediaFile
+public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -253,15 +267,25 @@ public sealed class OggVorbisFile : IMediaFile
 	/// <summary>
 	/// Reads header pages and the last page. Audio pages between them are not copied.
 	/// </summary>
-	internal static OggVorbisFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, bool validateCrc = false)
-	{
-		if (!stream.CanSeek)
-			return WithSource (Read (StreamBytes.ReadToEnd (stream), validateCrc), sourcePath, fileSystem);
+	internal static OggVorbisFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, bool validateCrc = false) =>
+		Read (stream, sourcePath, fileSystem, validateCrc, default);
 
-		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Vorbis);
+	internal static OggVorbisFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, bool validateCrc, MediaReadOptions options)
+	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, validateCrc, options);
+		if (!stream.CanSeek) {
+			var copied = Read (StreamBytes.ReadToEnd (stream), validateCrc);
+			return WithSource (copied, sourcePath, fileSystem);
+		}
+
+		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Vorbis, options.SkipPictures);
 		var last = OggWindow.ReadLastPage (stream);
 		var window = last.Length == 0 ? headers : Concat (headers, last);
-		return WithSource (Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem);
+		var result = WithSource (Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem);
+		if (options.SkipPictures && result.IsSuccess && result.File is not null)
+			result.File.MarkPicturesSkipped ();
+		return result;
 	}
 
 	static OggVorbisFileReadResult WithSource (OggVorbisFileReadResult result, string? sourcePath, IFileSystem? fileSystem)
@@ -548,6 +572,9 @@ public sealed class OggVorbisFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("Ogg Vorbis", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -574,6 +601,9 @@ public sealed class OggVorbisFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (Source.Refuse ("Ogg Vorbis", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
@@ -601,6 +631,9 @@ public sealed class OggVorbisFile : IMediaFile
 
 	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -629,6 +662,8 @@ public sealed class OggVorbisFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -658,6 +693,8 @@ public sealed class OggVorbisFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

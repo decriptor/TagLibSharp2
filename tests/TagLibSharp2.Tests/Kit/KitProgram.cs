@@ -50,6 +50,12 @@ public static class KitProgram
 		if (args.Length == 3 && args[0] == "kit-dff-chunk"
 			&& ulong.TryParse (args[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var chunkSize))
 			return Dff.DffChunkSizeTests.ReadEveryWay (args[1], chunkSize);
+		if (args.Length is 2 or 3 && args[0] == "kit-mp4-skip"
+			&& int.TryParse (args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var skipDepth))
+			return OnSmallStack (() => TagLibSharp2.Tests.Core.SkipPicturesHostileTests.ReadNestedUdta (skipDepth, args.Length == 3 ? args[2] : "udta"));
+		if (args.Length == 3 && args[0] == "kit-dff-size"
+			&& ulong.TryParse (args[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hugeSize))
+			return TagLibSharp2.Tests.Core.SkipPicturesHostileTests.ReadDffWithHugeChunk (args[1], hugeSize);
 		if (args.Length == 2 && args[0] == "kit-selftest")
 			return OnSmallStack (() => SelfTest (args[1]));
 		if (args.Length == 2 && args[0] == "kit-exif-cross"

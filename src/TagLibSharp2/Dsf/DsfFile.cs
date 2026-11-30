@@ -130,8 +130,22 @@ public readonly struct DsfFileReadResult : IEquatable<DsfFileReadResult>
 /// <summary>
 /// Represents a DSF (DSD Stream File) audio file.
 /// </summary>
-public sealed class DsfFile : IMediaFile
+public sealed class DsfFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	private byte[]? _originalData;
 	private bool _disposed;
 	private readonly DsfDsdChunk _dsdChunk;
@@ -324,8 +338,13 @@ public sealed class DsfFile : IMediaFile
 	/// <summary>
 	/// Reads the DSD, fmt, and data headers, then the ID3 tag. Sample bytes stay on disk.
 	/// </summary>
-	internal static DsfFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static DsfFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static DsfFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek) {
 			var copied = Read (StreamBytes.ReadToEnd (stream));
 			if (sourcePath is not null && copied.IsSuccess && copied.File is not null)
@@ -371,10 +390,16 @@ public sealed class DsfFile : IMediaFile
 		Id3v2Tag? tag = null;
 		if (dsdChunk.HasMetadata) {
 			stream.Position = (long)dsdChunk.MetadataOffset;
-			var id3 = StreamBytes.ReadToEnd (stream);
-			var id3Result = Id3v2Tag.Read (id3);
-			if (id3Result.IsSuccess)
-				tag = id3Result.Tag;
+			if (options.SkipPictures) {
+				var id3Result = Id3v2Tag.ReadWithoutPictures (stream);
+				if (id3Result.IsSuccess)
+					tag = id3Result.Tag;
+			} else {
+				var id3 = StreamBytes.ReadToEnd (stream);
+				var id3Result = Id3v2Tag.Read (id3);
+				if (id3Result.IsSuccess)
+					tag = id3Result.Tag;
+			}
 		}
 
 		var parsed = new DsfFile (null, dsdChunk, fmtChunk, dataChunk, audioDataOffset, tag) {
@@ -383,6 +408,8 @@ public sealed class DsfFile : IMediaFile
 			_sourceFileSystem = fileSystem
 		};
 		parsed.Source.Record (stream.Length);
+		if (options.SkipPictures)
+			parsed.MarkPicturesSkipped ();
 		return DsfFileReadResult.Success (parsed);
 	}
 
@@ -496,7 +523,9 @@ public sealed class DsfFile : IMediaFile
 	/// </summary>
 	/// <exception cref="ObjectDisposedException">The object has been disposed.</exception>
 	/// <exception cref="InvalidOperationException">
-	/// The file was read from a stream, so there is no source to read its sound from; or its source can no longer be
+	/// The file was read from a stream, or with
+	/// <see cref="MediaFile.ReadFromData(ReadOnlyMemory{byte}, MediaReadOptions, string?)"/> and
+	/// <see cref="MediaReadOptions.SkipPictures"/>, so there is no source to read its sound from; or its source can no longer be
 	/// read or no longer holds the sound.
 	/// </exception>
 	public BinaryData Render ()
@@ -587,6 +616,8 @@ public sealed class DsfFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (_originalData is null && Source.Refuse ("DSF", originalData.Length) is { } mismatch)
 			return mismatch;
@@ -637,6 +668,8 @@ public sealed class DsfFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		if (_originalData is null && Source.Refuse ("DSF", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
@@ -666,6 +699,8 @@ public sealed class DsfFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
@@ -788,6 +823,8 @@ public sealed class DsfFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
@@ -816,6 +853,8 @@ public sealed class DsfFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
@@ -838,6 +877,8 @@ public sealed class DsfFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));

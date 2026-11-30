@@ -815,13 +815,27 @@ public sealed class ApeTag : Tag
 	// ═══════════════════════════════════════════════════════════════
 
 	/// <summary>
-	/// The one picture rule of an APEv2 item, used by <see cref="Pictures"/>: a binary item whose key starts with "Cover Art" (any case).
+	/// The one picture rule of an APEv2 item, used by <see cref="Pictures"/>, the skip walk and
+	/// <see cref="RemovePictureItems"/>: a binary item whose key starts with "Cover Art" (any case).
 	/// A text or external-locator item under such a key is not a picture.
 	/// </summary>
 	internal static bool IsPictureItem (string key, ApeItemType type) =>
 		type == ApeItemType.Binary && key.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase);
 
 	static bool IsPictureItem (ApeTagItem item) => IsPictureItem (item.Key, item.ItemType);
+
+	/// <summary>Removes every item <see cref="Pictures"/> would return, and nothing else.</summary>
+	internal void RemovePictureItems ()
+	{
+		var keys = new List<string> ();
+		foreach (var kvp in _items) {
+			if (IsPictureItem (kvp.Value))
+				keys.Add (kvp.Key);
+		}
+
+		foreach (var key in keys)
+			_items.Remove (key);
+	}
 
 	/// <inheritdoc/>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
@@ -1140,7 +1154,7 @@ public sealed class ApeTag : Tag
 		return ApeTagParseResult.Success (new ApeTag (items));
 	}
 
-	// The item-region rules of Parse, shared with AacTail so both stop at the same item.
+	// The item-region rules of Parse, shared with the skip walk (ApeTagTail) so both stop at the same item.
 
 	/// <summary>
 	/// An item is the 8-byte header, a key of at least 2 bytes, and a NUL (11), not one byte. A count above

@@ -158,6 +158,12 @@ public sealed class StillImageFile : IMediaFile
 	/// <inheritdoc/>
 	public ImageProperties? ImageProperties { get; }
 
+	/// <summary>
+	/// Always true. A still image is the picture, so <see cref="MediaReadOptions.SkipPictures"/> keeps its bytes
+	/// and the file still saves.
+	/// </summary>
+	public bool PicturesLoaded => true;
+
 	/// <inheritdoc/>
 	public MediaTypes MediaTypes => MediaTypes.Image;
 

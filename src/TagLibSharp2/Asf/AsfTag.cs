@@ -787,6 +787,19 @@ public sealed class AsfTag : Tag
 	}
 
 	/// <summary>
+	/// Removes every Metadata and Metadata Library record named <c>WM/Picture</c> (<see cref="AsfPicture.IsPictureName"/>),
+	/// for a skip read: the Header Extension Object is then rebuilt on render, without them.
+	/// </summary>
+	internal void RemoveRecordPictures ()
+	{
+		var removed = 0;
+		foreach (var records in new[] { _metadata, _library })
+			removed += records?.RemoveAll (r => AsfPicture.IsPictureName (r.Name)) ?? 0;
+		if (removed > 0)
+			HeaderExtensionChanged = true;
+	}
+
+	/// <summary>
 	/// Removes the file-level records named <paramref name="name"/>, or every file-level record when it is null.
 	/// </summary>
 	bool DropExtraValues (string? name)

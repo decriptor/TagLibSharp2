@@ -24,6 +24,7 @@
         public TagLibSharp2.Id3.Id3v1Tag? Id3v1Tag { get; set; }
         public int Id3v2Size { get; }
         public TagLibSharp2.Id3.Id3v2.Id3v2Tag? Id3v2Tag { get; set; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Aac.AacAudioProperties? Properties { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Core.Tag? Tag { get; }
@@ -116,6 +117,7 @@ namespace TagLibSharp2.Aiff
         public TagLibSharp2.Id3.Id3v2.Id3v2Tag? Id3v2Tag { get; set; }
         public bool IsValid { get; }
         public TagLibSharp2.Core.IPicture[] Pictures { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Aiff.AiffAudioProperties? Properties { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Core.Tag? Tag { get; }
@@ -380,6 +382,7 @@ namespace TagLibSharp2.Ape
         public int CompressionLevel { get; }
         public uint FinalFrameBlocks { get; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public int SampleRate { get; }
         public string? SourcePath { get; }
@@ -508,6 +511,7 @@ namespace TagLibSharp2.Asf
         public string? Album { get; set; }
         public string? Artist { get; set; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Asf.AsfTag Tag { get; }
@@ -757,6 +761,7 @@ namespace TagLibSharp2.Audible
         public const uint Magic = 1469084982u;
         public uint DeclaredFileSize { get; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Audible.AudibleTag Tag { get; }
@@ -1219,6 +1224,7 @@ namespace TagLibSharp2.Core
         TagLibSharp2.Core.MediaFormat Format { get; }
         TagLibSharp2.Core.ImageProperties? ImageProperties { get; }
         TagLibSharp2.Core.MediaTypes MediaTypes { get; }
+        bool PicturesLoaded { get; }
         string? SourcePath { get; }
         TagLibSharp2.Core.Tag? Tag { get; }
         TagLibSharp2.Core.VideoProperties? VideoProperties { get; }
@@ -1255,9 +1261,14 @@ namespace TagLibSharp2.Core
         public static TagLibSharp2.Core.MediaFormat DetectFormat(System.ReadOnlySpan<byte> data, string? pathHint = null) { }
         public static TagLibSharp2.Core.MediaFileResult Read(System.IO.Stream stream, string? pathHint = null) { }
         public static TagLibSharp2.Core.MediaFileResult Read(string path, TagLibSharp2.Core.IFileSystem? fileSystem = null) { }
+        public static TagLibSharp2.Core.MediaFileResult Read(System.IO.Stream stream, TagLibSharp2.Core.MediaReadOptions options, string? pathHint = null) { }
+        public static TagLibSharp2.Core.MediaFileResult Read(string path, TagLibSharp2.Core.MediaReadOptions options, TagLibSharp2.Core.IFileSystem? fileSystem = null) { }
         public static System.Threading.Tasks.Task<TagLibSharp2.Core.MediaFileResult> ReadAsync(System.IO.Stream stream, string? pathHint = null, System.Threading.CancellationToken cancellationToken = default) { }
         public static System.Threading.Tasks.Task<TagLibSharp2.Core.MediaFileResult> ReadAsync(string path, TagLibSharp2.Core.IFileSystem? fileSystem = null, System.Threading.CancellationToken cancellationToken = default) { }
+        public static System.Threading.Tasks.Task<TagLibSharp2.Core.MediaFileResult> ReadAsync(System.IO.Stream stream, TagLibSharp2.Core.MediaReadOptions options, string? pathHint = null, System.Threading.CancellationToken cancellationToken = default) { }
+        public static System.Threading.Tasks.Task<TagLibSharp2.Core.MediaFileResult> ReadAsync(string path, TagLibSharp2.Core.MediaReadOptions options, TagLibSharp2.Core.IFileSystem? fileSystem = null, System.Threading.CancellationToken cancellationToken = default) { }
         public static TagLibSharp2.Core.MediaFileResult ReadFromData(System.ReadOnlyMemory<byte> data, string? pathHint = null) { }
+        public static TagLibSharp2.Core.MediaFileResult ReadFromData(System.ReadOnlyMemory<byte> data, TagLibSharp2.Core.MediaReadOptions options, string? pathHint = null) { }
     }
     public sealed class MediaFileResult
     {
@@ -1300,6 +1311,15 @@ namespace TagLibSharp2.Core
         Tiff = 26,
         Dng = 27,
         Svg = 28,
+    }
+    public readonly struct MediaReadOptions : System.IEquatable<TagLibSharp2.Core.MediaReadOptions>
+    {
+        public bool SkipPictures { get; init; }
+        public bool Equals(TagLibSharp2.Core.MediaReadOptions other) { }
+        public override bool Equals(object? obj) { }
+        public override int GetHashCode() { }
+        public static bool operator !=(TagLibSharp2.Core.MediaReadOptions left, TagLibSharp2.Core.MediaReadOptions right) { }
+        public static bool operator ==(TagLibSharp2.Core.MediaReadOptions left, TagLibSharp2.Core.MediaReadOptions right) { }
     }
     [System.Flags]
     public enum MediaTypes
@@ -1558,6 +1578,7 @@ namespace TagLibSharp2.Dff
         public bool HasId3v2Tag { get; }
         public TagLibSharp2.Id3.Id3v2.Id3v2Tag? Id3v2Tag { get; set; }
         public bool IsCompressed { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Dff.DffAudioProperties? Properties { get; }
         public ulong SampleCount { get; }
         public int SampleRate { get; }
@@ -1674,6 +1695,7 @@ namespace TagLibSharp2.Dsf
         public TagLibSharp2.Core.MediaFormat Format { get; }
         public bool HasId3v2Tag { get; }
         public TagLibSharp2.Id3.Id3v2.Id3v2Tag? Id3v2Tag { get; set; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Dsf.DsfAudioProperties? Properties { get; }
         public ulong SampleCount { get; }
         public int SampleRate { get; }
@@ -2439,6 +2461,7 @@ namespace TagLibSharp2.Image
         public TagLibSharp2.Core.MediaFormat Format { get; }
         public TagLibSharp2.Core.ImageProperties? ImageProperties { get; }
         public TagLibSharp2.Core.MediaTypes MediaTypes { get; }
+        public bool PicturesLoaded { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Core.Tag? Tag { get; }
         public TagLibSharp2.Core.VideoProperties? VideoProperties { get; }
@@ -2524,6 +2547,7 @@ namespace TagLibSharp2.Matroska
         public TagLibSharp2.Core.MediaFormat Format { get; }
         public bool IsTrackListTruncated { get; }
         public TagLibSharp2.Core.MediaTypes MediaTypes { get; }
+        public bool PicturesLoaded { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Matroska.MatroskaTag Tag { get; }
         public System.Collections.Generic.IReadOnlyList<TagLibSharp2.Matroska.MatroskaTrack> Tracks { get; }
@@ -2746,6 +2770,7 @@ namespace TagLibSharp2.Mp4
         public string? ParentShortTitle { get; set; }
         public string? ParentTitle { get; set; }
         public TagLibSharp2.Core.IPicture[] Pictures { get; }
+        public bool PicturesLoaded { get; }
         public string? PodcastCategory { get; set; }
         public string? PodcastEpisodeGuid { get; set; }
         public string? PodcastFeedUrl { get; set; }
@@ -2948,6 +2973,7 @@ namespace TagLibSharp2.Mpeg
         public string? MusicBrainzReleaseGroupId { get; set; }
         public string? MusicBrainzReleaseId { get; set; }
         public string? MusicBrainzTrackId { get; set; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Mpeg.MpegAudioProperties? Properties { get; }
         public string? ReplayGainAlbumGain { get; set; }
         public string? ReplayGainAlbumPeak { get; set; }
@@ -3032,6 +3058,7 @@ namespace TagLibSharp2.Mpeg
         public int Id3v2Size { get; }
         public TagLibSharp2.Id3.Id3v2.Id3v2Tag? Id3v2Tag { get; set; }
         public TagLibSharp2.Core.MediaTypes MediaTypes { get; }
+        public bool PicturesLoaded { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Mpeg.MpegPsStreamType StreamType { get; }
         public int SystemsVersion { get; }
@@ -3106,6 +3133,7 @@ namespace TagLibSharp2.Musepack
         public int Channels { get; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
         public uint FrameCount { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public int SampleRate { get; }
         public string? SourcePath { get; }
@@ -3156,6 +3184,7 @@ namespace TagLibSharp2.Ogg
         public int BitsPerSample { get; }
         public int Channels { get; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public int SampleRate { get; }
         public string? SourcePath { get; }
@@ -3202,6 +3231,7 @@ namespace TagLibSharp2.Ogg
         public uint InputSampleRate { get; }
         public short OutputGain { get; }
         public double OutputGainDb { get; }
+        public bool PicturesLoaded { get; }
         public ushort PreSkip { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }
@@ -3289,6 +3319,7 @@ namespace TagLibSharp2.Ogg
         public string? Comment { get; set; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
         public string? Genre { get; set; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Core.Tag? Tag { get; }
@@ -3336,6 +3367,7 @@ namespace TagLibSharp2.Riff
         public TagLibSharp2.Id3.Id3v2.Id3v2Tag? Id3v2Tag { get; set; }
         public TagLibSharp2.Riff.RiffInfoTag InfoTag { get; }
         public TagLibSharp2.Core.MediaTypes MediaTypes { get; }
+        public bool PicturesLoaded { get; }
         public string? SourcePath { get; }
         public TagLibSharp2.Core.VideoProperties? VideoProperties { get; }
         public void Dispose() { }
@@ -3524,6 +3556,7 @@ namespace TagLibSharp2.Riff
         public bool IsValid { get; }
         public string[]? Performers { get; }
         public TagLibSharp2.Core.IPicture[] Pictures { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }
         public string? Title { get; }
@@ -3572,6 +3605,7 @@ namespace TagLibSharp2.WavPack
         public uint BlockSize { get; }
         public int Channels { get; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
+        public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public int SampleRate { get; }
         public string? SourcePath { get; }
@@ -3682,6 +3716,7 @@ namespace TagLibSharp2.Xiph
         public int MinBlockSize { get; }
         public int MinFrameSize { get; }
         public System.Collections.Generic.IReadOnlyList<TagLibSharp2.Xiph.FlacPicture> Pictures { get; }
+        public bool PicturesLoaded { get; }
         public System.Collections.Generic.IReadOnlyList<TagLibSharp2.Xiph.FlacPreservedBlock> PreservedBlocks { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }

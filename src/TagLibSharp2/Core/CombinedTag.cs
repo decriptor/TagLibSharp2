@@ -51,6 +51,9 @@ public class CombinedTag : Tag
 	/// </summary>
 	protected IReadOnlyList<Tag?> Tags => _tags;
 
+	/// <summary>Gets the member tags, for code inside the library that must reach each one.</summary>
+	internal IReadOnlyList<Tag?> Members => _tags;
+
 	T? FirstNonDefault<T> (Func<Tag, T?> selector, Func<T?, bool> isDefault)
 	{
 		foreach (var tag in _tags) {

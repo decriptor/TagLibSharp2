@@ -10,8 +10,22 @@ namespace TagLibSharp2.Asf;
 /// <summary>
 /// Represents an ASF/WMA audio file.
 /// </summary>
-public sealed class AsfFile : IMediaFile
+public sealed class AsfFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -191,7 +205,8 @@ public sealed class AsfFile : IMediaFile
 		return AsfFileReadResult.Success (file);
 	}
 
-	// The header-object walk of Read (ASF spec rev. 01.20.03 §3.1, §3.2).
+	// The header-object walk of Read (ASF spec rev. 01.20.03 §3.1, §3.2), shared with the picture skip so both
+	// stop at the same object.
 
 	/// <summary>Whether another header child is read: the declared count is not reached and a 24-byte header fits.</summary>
 	internal static bool MoreObjects (uint index, uint count, long offset, long length) =>
@@ -338,11 +353,31 @@ public sealed class AsfFile : IMediaFile
 	/// <summary>
 	/// Reads the header object. The data object that follows is not copied.
 	/// </summary>
-	internal static AsfFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static AsfFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static AsfFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
 		if (!stream.CanSeek)
-			return Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, dropPayload: sourcePath is not null);
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 
+		if (options.SkipPictures) {
+			// A header the stream does not hold whole, or whose size is out of range, fails the full read before any
+			// picture is parsed, so that read is used as it is.
+			using var stripped = AsfPictureSkip.ReadHeader (stream);
+			var skipped = stripped is not null
+				? Finish (Recorded (Parse (stripped.GetBuffer ().AsSpan (0, (int)stripped.Length)), stream.Length), sourcePath, fileSystem, dropPayload: stream.Position < stream.Length)
+				: ReadHeaderBytes (stream, sourcePath, fileSystem);
+			if (skipped.IsSuccess && skipped.File is not null)
+				skipped.File.MarkPicturesSkipped ();
+			return skipped;
+		}
+
+		return ReadHeaderBytes (stream, sourcePath, fileSystem);
+	}
+
+	static AsfFileReadResult ReadHeaderBytes (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	{
 		stream.Position = 0;
 		var head = StreamBytes.ReadAtMost (stream, 30);
 		if (head.Length < 30)
@@ -675,6 +710,9 @@ public sealed class AsfFile : IMediaFile
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("ASF", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -695,6 +733,8 @@ public sealed class AsfFile : IMediaFile
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
@@ -789,6 +829,8 @@ public sealed class AsfFile : IMediaFile
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
 
@@ -810,6 +852,9 @@ public sealed class AsfFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("ASF", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -836,6 +881,8 @@ public sealed class AsfFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
@@ -855,6 +902,8 @@ public sealed class AsfFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead.");
 

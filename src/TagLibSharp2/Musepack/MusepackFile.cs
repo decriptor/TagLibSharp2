@@ -78,8 +78,22 @@ public readonly struct MusepackFileReadResult : IEquatable<MusepackFileReadResul
 /// Represents a Musepack (.mpc, .mp+, .mpp) audio file.
 /// Supports both SV7 (MP+) and SV8 (MPCK) stream formats.
 /// </summary>
-public sealed class MusepackFile : IMediaFile
+public sealed class MusepackFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -299,8 +313,13 @@ public sealed class MusepackFile : IMediaFile
 	/// <summary>
 	/// Reads the stream header and the trailing APE tag. Audio packets stay on disk.
 	/// </summary>
-	internal static MusepackFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static MusepackFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static MusepackFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek)
 			return Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
 
@@ -329,13 +348,22 @@ public sealed class MusepackFile : IMediaFile
 		}
 
 		var header = kept.ToArray ();
-		ApeTagTail.TryRead (stream, out var tag, out var tagAt);
+		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < header.Length) {
 			stream.Position = 0;
-			return Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
+			return Mark (Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 		}
 
-		return Finish (Recorded (Parse (Join (header, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
+		return Mark (Finish (Recorded (Parse (Join (header, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+	}
+
+	static MusepackFileReadResult Mark (MusepackFileReadResult parsed, MediaReadOptions options)
+	{
+		if (options.SkipPictures && parsed.IsSuccess && parsed.File is not null) {
+			parsed.File.MarkPicturesSkipped ();
+		}
+
+		return parsed;
 	}
 
 	static bool TryReadVarInt (Stream stream, out ulong value, out byte[] raw)
@@ -625,6 +653,9 @@ public sealed class MusepackFile : IMediaFile
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("Musepack", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -642,6 +673,8 @@ public sealed class MusepackFile : IMediaFile
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
@@ -657,6 +690,8 @@ public sealed class MusepackFile : IMediaFile
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
 
@@ -678,6 +713,9 @@ public sealed class MusepackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("Musepack", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -699,6 +737,8 @@ public sealed class MusepackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
@@ -716,6 +756,8 @@ public sealed class MusepackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead.");
 

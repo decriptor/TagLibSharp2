@@ -25,8 +25,22 @@ namespace TagLibSharp2.Riff;
 /// Reference: Microsoft RIFF Specification
 /// </para>
 /// </remarks>
-public sealed class WavFile : IMediaFile
+public sealed class WavFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (((IMediaFile)this).Tag);
+	}
+
 	bool _disposed;
 	IFileSystem? _sourceFileSystem;
 
@@ -265,15 +279,20 @@ public sealed class WavFile : IMediaFile
 	/// Reads a WAV file from a stream. Sample bytes in the data chunk are skipped.
 	/// A path save copies those bytes from <paramref name="sourcePath"/> when that path is set.
 	/// </summary>
-	internal static WavFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem)
+	internal static WavFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem) =>
+		Read (stream, sourcePath, fileSystem, default);
+
+	internal static WavFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), sourcePath, fileSystem, options);
 		if (!stream.CanSeek)
 			return Read (StreamBytes.ReadToEnd (stream));
 
 		if (stream.Position != 0)
 			stream.Position = 0;
 
-		if (!RiffFile.TryRead (stream, out var riff, out var skipped))
+		if (!RiffFile.TryRead (stream, options.SkipPictures, out var riff, out var skipped))
 			return WavFileReadResult.Failure ("Invalid WAV file: invalid RIFF structure");
 
 		var result = FromParsed (riff, FirstDataBytes (riff, skipped));
@@ -281,6 +300,8 @@ public sealed class WavFile : IMediaFile
 			result.File.SourcePath = sourcePath;
 			result.File._sourceFileSystem = fileSystem;
 			result.File._skippedChunks.AddRange (skipped);
+			if (options.SkipPictures)
+				result.File.MarkPicturesSkipped ();
 		}
 
 		return result;
@@ -455,7 +476,9 @@ public sealed class WavFile : IMediaFile
 	/// </summary>
 	/// <returns>The complete WAV file as binary data.</returns>
 	/// <exception cref="InvalidOperationException">
-	/// Thrown if the file is not valid or has no data chunk.
+	/// Thrown if the file is not valid or has no data chunk, or if its sample data was read from a stream (including
+	/// <see cref="MediaFile.ReadFromData(ReadOnlyMemory{byte}, MediaReadOptions, string?)"/> with
+	/// <see cref="MediaReadOptions.SkipPictures"/>) and was not kept.
 	/// </exception>
 	public BinaryData Render ()
 	{
@@ -635,6 +658,8 @@ public sealed class WavFile : IMediaFile
 	/// </returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (MissingDataChunkFailure () is { } failure)
 			return failure;
 
@@ -658,6 +683,8 @@ public sealed class WavFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (MissingDataChunkFailure () is { } failure)
 			return Task.FromResult (failure);
 
@@ -1001,6 +1028,8 @@ public sealed class WavFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

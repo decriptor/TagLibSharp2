@@ -202,7 +202,10 @@ public class RiffFile
 	/// whose ckSize does not fit in an int, stay in the file. Each of those chunks
 	/// is one <see cref="SkippedChunk"/>, in file order. A later chunk is still parsed.
 	/// </summary>
-	internal static bool TryRead (Stream stream, out RiffFile file, out List<SkippedChunk> skipped)
+	internal static bool TryRead (Stream stream, out RiffFile file, out List<SkippedChunk> skipped) =>
+		TryRead (stream, skipPictures: false, out file, out skipped);
+
+	internal static bool TryRead (Stream stream, bool skipPictures, out RiffFile file, out List<SkippedChunk> skipped)
 	{
 		file = new RiffFile ();
 		skipped = [];
@@ -242,11 +245,24 @@ public class RiffFile
 				continue;
 			}
 
-			var payload = StreamBytes.ReadAtMost (stream, (int)available);
-			if ((size & 1) == 1 && payload.Length == size && stream.Position < limit)
+			byte[] payload;
+			uint stored = size;
+			if (skipPictures && (fourCC == "id3 " || fourCC == "ID32")) {
+				var bodyEnd = stream.Position + available;
+				payload = TagLibSharp2.Id3.Id3v2.Id3v2Tag.CopyWithoutPictures (stream, bodyEnd).Bytes;
+				if (stream.Position < bodyEnd)
+					PictureSkip.Discard (stream, bodyEnd - stream.Position);
+				stored = (uint)payload.Length;
+			} else {
+				payload = StreamBytes.ReadAtMost (stream, (int)available);
+			}
+
+			var shortened = skipPictures && (fourCC == "id3 " || fourCC == "ID32");
+			var consumedFull = shortened ? available == size : payload.Length == size;
+			if ((size & 1) == 1 && consumedFull && stream.Position < limit)
 				StreamBytes.ReadAtMost (stream, 1);
-			file._chunks.Add (RiffChunk.WithDeclaredSize (fourCC, size, new BinaryData (payload)));
-			if (payload.Length < size)
+			file._chunks.Add (RiffChunk.WithDeclaredSize (fourCC, stored, new BinaryData (payload)));
+			if (!consumedFull && payload.Length < size)
 				break;
 		}
 

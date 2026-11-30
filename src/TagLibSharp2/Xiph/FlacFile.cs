@@ -28,8 +28,22 @@ namespace TagLibSharp2.Xiph;
 /// Reference: https://xiph.org/flac/format.html
 /// </para>
 /// </remarks>
-public sealed class FlacFile : IMediaFile
+public sealed class FlacFile : IMediaFile, IPictureSkippable
 {
+	/// <summary>
+	/// Gets whether picture bytes were loaded. False after a read with
+	/// <see cref="MediaReadOptions.SkipPictures"/>.
+	/// </summary>
+	public bool PicturesLoaded { get; private set; } = true;
+
+	void IPictureSkippable.MarkPicturesSkipped () => MarkPicturesSkipped ();
+
+	internal void MarkPicturesSkipped ()
+	{
+		PicturesLoaded = false;
+		PictureSkip.Forget (Tag);
+	}
+
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -518,21 +532,29 @@ public sealed class FlacFile : IMediaFile
 	/// Reads FLAC metadata from a stream and stops at the last metadata block.
 	/// Audio frames after that block are not read.
 	/// </summary>
-	internal static FlacFileReadResult Read (Stream stream)
+	internal static FlacFileReadResult Read (Stream stream) =>
+		Read (stream, default);
+
+	internal static FlacFileReadResult Read (Stream stream, MediaReadOptions options)
 	{
+		if (!stream.CanSeek && options.SkipPictures)
+			return Read (new MemoryStream (StreamBytes.ReadToEnd (stream), writable: false), options);
 		if (!stream.CanSeek)
 			return Read (StreamBytes.ReadToEnd (stream));
 
 		if (stream.Position != 0)
 			stream.Position = 0;
+		if (options.SkipPictures)
+			return ReadSkippingPictures (stream);
 
 		using var metadata = new MemoryStream ();
 		AppendMetadata (metadata, StreamBytes.ReadAtMost (stream, MagicSize));
 		var last = false;
 		while (!last && stream.Position < stream.Length) {
 			var headerBytes = StreamBytes.ReadAtMost (stream, FlacMetadataBlockHeader.HeaderSize);
-			if (!TryBeginBlock (stream, metadata, headerBytes, out var declared, out var count, out var isLast))
+			if (!TryBeginBlock (stream, headerBytes, out var declared, out var count, out var isLast, out _))
 				break;
+			AppendMetadata (metadata, headerBytes);
 			if (!TryFinishBlock (metadata, StreamBytes.ReadAtMost (stream, count), declared, isLast, ref last))
 				break;
 		}
@@ -540,8 +562,77 @@ public sealed class FlacFile : IMediaFile
 		return Recorded (Parse (metadata.ToArray ()), stream.Length);
 	}
 
-	internal static async Task<FlacFileReadResult> ReadAsync (Stream stream, CancellationToken cancellationToken)
+	/// <summary>
+	/// The metadata walk of <see cref="Read(Stream, MediaReadOptions)"/> with picture bytes left out of the buffer: a
+	/// PICTURE block keeps its header with length 0, and a VORBIS_COMMENT block is copied through
+	/// <see cref="VorbisCommentFilter"/>. A block cut short by the end of the file keeps its declared length, so the
+	/// parser stops at it as it does on the original. <see cref="MetadataSize"/> is then the original offset: the
+	/// parsed offset plus the bytes left out of the blocks before it.
+	/// </summary>
+	static FlacFileReadResult ReadSkippingPictures (Stream stream)
 	{
+		using var metadata = new MemoryStream ();
+		AppendMetadata (metadata, StreamBytes.ReadAtMost (stream, MagicSize));
+		var removedAfter = new List<(long End, long Removed)> ();
+		long removed = 0;
+		var last = false;
+		while (!last && stream.Position < stream.Length) {
+			var headerBytes = StreamBytes.ReadAtMost (stream, FlacMetadataBlockHeader.HeaderSize);
+			if (!TryBeginBlock (stream, headerBytes, out var declared, out var count, out var isLast, out var blockType))
+				break;
+
+			var whole = count == declared;
+			byte[] body;
+			if (blockType == FlacBlockType.Picture) {
+				PictureSkip.Discard (stream, count);
+				body = [];
+			} else if (blockType == FlacBlockType.VorbisComment) {
+				body = VorbisComment.CopyWithoutPictures (stream, count);
+			} else {
+				body = StreamBytes.ReadAtMost (stream, count);
+			}
+
+			AppendMetadata (metadata, whole ? WithLength (headerBytes, body.Length) : headerBytes);
+			AppendMetadata (metadata, body);
+			if (!whole)
+				break;
+			removed += count - body.Length;
+			removedAfter.Add ((metadata.Length, removed));
+			last = isLast;
+		}
+
+		var parsed = Recorded (Parse (metadata.ToArray ()), stream.Length);
+		if (parsed.IsSuccess && parsed.File is not null) {
+			var before = 0L;
+			foreach (var (end, total) in removedAfter) {
+				if (end <= parsed.File.MetadataSize)
+					before = total;
+			}
+
+			parsed.File.MetadataSize += (int)before;
+			parsed.File.MarkPicturesSkipped ();
+		}
+
+		return parsed;
+	}
+
+	static byte[] WithLength (byte[] header, int length)
+	{
+		var patched = (byte[])header.Clone ();
+		patched[1] = (byte)((length >> 16) & 0xFF);
+		patched[2] = (byte)((length >> 8) & 0xFF);
+		patched[3] = (byte)(length & 0xFF);
+		return patched;
+	}
+
+	internal static Task<FlacFileReadResult> ReadAsync (Stream stream, CancellationToken cancellationToken) =>
+		ReadAsync (stream, default, cancellationToken);
+
+	internal static async Task<FlacFileReadResult> ReadAsync (Stream stream, MediaReadOptions options, CancellationToken cancellationToken)
+	{
+		if (options.SkipPictures)
+			return Read (stream, options);
+
 		if (!stream.CanSeek)
 			return Read (await StreamBytes.ReadToEndAsync (stream, cancellationToken).ConfigureAwait (false));
 
@@ -554,8 +645,9 @@ public sealed class FlacFile : IMediaFile
 		while (!last && stream.Position < stream.Length) {
 			var headerBytes = await StreamBytes.ReadAtMostAsync (stream, FlacMetadataBlockHeader.HeaderSize, cancellationToken)
 				.ConfigureAwait (false);
-			if (!TryBeginBlock (stream, metadata, headerBytes, out var declared, out var count, out var isLast))
+			if (!TryBeginBlock (stream, headerBytes, out var declared, out var count, out var isLast, out _))
 				break;
+			AppendMetadata (metadata, headerBytes);
 			var body = await StreamBytes.ReadAtMostAsync (stream, count, cancellationToken).ConfigureAwait (false);
 			if (!TryFinishBlock (metadata, body, declared, isLast, ref last))
 				break;
@@ -566,15 +658,16 @@ public sealed class FlacFile : IMediaFile
 
 	static bool TryBeginBlock (
 		Stream stream,
-		MemoryStream metadata,
 		byte[] headerBytes,
 		out int declared,
 		out int count,
-		out bool isLast)
+		out bool isLast,
+		out FlacBlockType blockType)
 	{
 		declared = 0;
 		count = 0;
 		isLast = false;
+		blockType = default;
 		if (headerBytes.Length < FlacMetadataBlockHeader.HeaderSize)
 			return false;
 
@@ -582,7 +675,7 @@ public sealed class FlacFile : IMediaFile
 		if (!header.IsSuccess)
 			return false;
 
-		AppendMetadata (metadata, headerBytes);
+		blockType = header.Header.BlockType;
 		declared = header.Header.DataLength;
 		if (declared < 0)
 			return false;
@@ -659,6 +752,9 @@ public sealed class FlacFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
+
 		if (Source.Refuse ("FLAC", originalData.Length) is { } mismatch)
 			return mismatch;
 
@@ -686,6 +782,9 @@ public sealed class FlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
+
 		if (Source.Refuse ("FLAC", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
@@ -715,6 +814,8 @@ public sealed class FlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -736,6 +837,8 @@ public sealed class FlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -754,6 +857,8 @@ public sealed class FlacFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -814,6 +919,8 @@ public sealed class FlacFile : IMediaFile
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		if (PictureSkip.Refuse (this) is { } denied)
+			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
