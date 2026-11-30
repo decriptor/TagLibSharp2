@@ -69,7 +69,7 @@ namespace TagLibSharp2.Id3.Id3v2;
 /// sourceTag.CopyTo(destinationTag);
 /// </code>
 /// </example>
-public sealed class Id3v2Tag : Tag
+public sealed partial class Id3v2Tag : Tag
 {
 	const int FrameHeaderSizeV23 = 10;  // v2.3 and v2.4: 4-byte ID + 4-byte size + 2-byte flags
 	const int FrameHeaderSizeV22 = 6;   // v2.2: 3-byte ID + 3-byte size (no flags)
@@ -1298,70 +1298,24 @@ public sealed class Id3v2Tag : Tag
 		}
 
 		// Skip extended header if present (not used in v2.2)
-		if (header.HasExtendedHeader && remaining >= 4 && !isV22) {
-			var extHeaderSize = GetExtendedHeaderSize (frameData, header.MajorVersion);
-			if (extHeaderSize > 0 && extHeaderSize <= remaining) {
-				frameData = frameData.Slice (extHeaderSize);
-				remaining -= extHeaderSize;
-			}
-		}
+		var extHeaderSize = ExtendedHeaderLength (header, frameData, remaining);
+		frameData = frameData.Slice (extHeaderSize);
+		remaining -= extHeaderSize;
 
-		while (remaining >= frameHeaderSize && frameData.Length >= frameHeaderSize) {
-			// Check for padding (zeros)
-			if (frameData[0] == 0)
+		while (true) {
+			var step = NextFrame (frameData, remaining, header.MajorVersion);
+			if (step.Kind == FrameStepKind.Stop)
 				break;
 
-			// Read frame header - different format for v2.2
-			string frameId;
-			int frameSize;
-			if (isV22) {
-				frameId = GetFrameIdV22 (frameData);
-				if (string.IsNullOrEmpty (frameId) || frameId[frameId.Length - 1] == '?')
-					break; // Unknown v2.2 frame, stop parsing
-
-				frameSize = GetFrameSizeV22 (frameData.Slice (3, 3));
-			} else {
-				frameId = GetFrameId (frameData);
-				if (string.IsNullOrEmpty (frameId))
-					break;
-
-				frameSize = GetFrameSize (frameData.Slice (4, 4), header.MajorVersion);
-
-				// iTunes quirk: sometimes writes v2.3 tags with syncsafe frame sizes
-				// If the big-endian size looks wrong, try syncsafe interpretation
-				// Only do this if the bytes could actually be valid syncsafe (no MSB set)
-				if (header.MajorVersion == 3 && (frameSize <= 0 ||
-					frameSize > remaining - frameHeaderSize ||
-					frameSize > frameData.Length - frameHeaderSize)) {
-					var sizeData = frameData.Slice (4, 4);
-					var couldBeSyncsafe = (sizeData[0] & 0x80) == 0 &&
-										  (sizeData[1] & 0x80) == 0 &&
-										  (sizeData[2] & 0x80) == 0 &&
-										  (sizeData[3] & 0x80) == 0;
-					if (couldBeSyncsafe) {
-						var syncsafeSize = GetFrameSizeSyncsafe (sizeData);
-						if (syncsafeSize > 0 &&
-							syncsafeSize <= remaining - frameHeaderSize &&
-							syncsafeSize <= frameData.Length - frameHeaderSize) {
-							frameSize = syncsafeSize;
-						}
-					}
-				}
-			}
-
-			if (frameSize == 0) {
+			if (step.Kind == FrameStepKind.Empty) {
 				// A size of 0 is illegal, but the next frame starts after this header.
-				if (remaining < frameHeaderSize || frameData.Length < frameHeaderSize)
-					break;
 				frameData = frameData.Slice (frameHeaderSize);
 				remaining -= frameHeaderSize;
 				continue;
 			}
 
-			if (frameSize < 0 ||
-				frameSize > remaining - frameHeaderSize ||
-				frameSize > frameData.Length - frameHeaderSize)
-				break;
+			var frameId = step.Id;
+			var frameSize = step.Size;
 
 			// Read frame flags (v2.3/v2.4 only - v2.2 has no flags)
 			byte formatFlags = 0;

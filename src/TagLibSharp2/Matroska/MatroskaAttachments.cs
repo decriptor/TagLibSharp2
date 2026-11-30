@@ -41,11 +41,17 @@ internal readonly struct AttachedFileInfo
 	/// Gets a value indicating whether the reader surfaces this attachment as a picture:
 	/// an <c>image/</c> media type and a nonempty <c>FileData</c>.
 	/// </summary>
-	public bool IsPicture =>
-		DataOffset >= 0
-		&& DataLength > 0
-		&& MediaType is not null
-		&& MediaType.StartsWith ("image/", StringComparison.OrdinalIgnoreCase);
+	public bool IsPicture => IsPictureOf (MediaType, DataOffset, DataLength);
+
+	/// <summary>
+	/// The one picture rule, shared with the skip walk: a <c>FileData</c> that is present and not empty, under an
+	/// <c>image/</c> media type.
+	/// </summary>
+	public static bool IsPictureOf (string? mediaType, int dataOffset, long dataLength) =>
+		dataOffset >= 0
+		&& dataLength > 0
+		&& mediaType is not null
+		&& mediaType.StartsWith ("image/", StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>Gets the picture description: <c>FileDescription</c>, else <c>FileName</c>.</summary>
 	public string PictureDescription => Description ?? Name ?? string.Empty;

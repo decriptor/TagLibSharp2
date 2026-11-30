@@ -1248,15 +1248,11 @@ public sealed class VorbisComment : Tag
 
 			var parseResult = VorbisCommentField.Parse (fieldString);
 			if (parseResult.IsSuccess) {
-				// Check for METADATA_BLOCK_PICTURE and parse as picture
-				if (parseResult.Field.Name == MetadataBlockPictureField) {
-					var picture = TryParseMetadataBlockPicture (parseResult.Field.Value);
-					if (picture is not null) {
-						// Successfully parsed - add to pictures only, not fields
-						comment._pictures.Add (picture);
-						continue;
-					}
-					// Failed to parse - preserve in fields so data isn't lost
+				// A METADATA_BLOCK_PICTURE that decodes is a picture (MetadataBlockPictureProbe). One that does not
+				// decode is kept in the fields so its data is not lost.
+				if (parseResult.Field.Name == MetadataBlockPictureField && MetadataBlockPictureProbe.IsPicture (parseResult.Field.Value)) {
+					comment._pictures.Add (DecodeMetadataBlockPicture (parseResult.Field.Value));
+					continue;
 				}
 				comment._fields.Add (parseResult.Field);
 			}
@@ -1266,17 +1262,10 @@ public sealed class VorbisComment : Tag
 		return VorbisCommentReadResult.Success (comment, offset);
 	}
 
-	static FlacPicture? TryParseMetadataBlockPicture (string base64Value)
-	{
-		try {
-			var pictureData = Convert.FromBase64String (base64Value);
-			var result = FlacPicture.Read (pictureData);
-			return result.IsSuccess ? result.Picture : null;
-		} catch (FormatException) {
-			// Invalid base64 - skip this picture
-			return null;
-		}
-	}
+	// Only called for a value MetadataBlockPictureProbe accepts: it decodes, and FlacPicture.Read succeeds or throws on
+	// a length that overflows its offset arithmetic, as it did before the probe.
+	static FlacPicture DecodeMetadataBlockPicture (string base64Value) =>
+		FlacPicture.Read (Convert.FromBase64String (base64Value)).Picture!;
 
 	/// <inheritdoc/>
 	public override BinaryData Render ()

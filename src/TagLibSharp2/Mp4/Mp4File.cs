@@ -1447,9 +1447,7 @@ public sealed class Mp4File : IMediaFile
 		while (stream.Position + Mp4Box.HeaderSize <= stream.Length) {
 			var start = stream.Position;
 			var probe = StreamBytes.ReadAtMost (stream, Mp4Box.ExtendedHeaderSize);
-			if (!TryMeasureStream (probe, start, stream.Length, out var type, out var boxEnd))
-				break;
-			if (boxEnd < start)
+			if (!Mp4BoxParser.TryMeasureAt (probe, start, stream.Length, out var type, out var boxEnd, out _))
 				break;
 
 			var end = boxEnd > stream.Length ? stream.Length : boxEnd;
@@ -1511,36 +1509,6 @@ public sealed class Mp4File : IMediaFile
 		return boxSize >= headerSize;
 	}
 
-	static bool TryMeasureStream (ReadOnlySpan<byte> probe, long start, long fileLength, out string type, out long boxEnd)
-	{
-		type = "";
-		boxEnd = start;
-		if (probe.Length < Mp4Box.HeaderSize)
-			return false;
-
-		var size32 = BinaryPrimitives.ReadUInt32BigEndian (probe);
-		type = FourCC (probe.Slice (4, 4));
-		if (size32 == 1) {
-			if (probe.Length < Mp4Box.ExtendedHeaderSize)
-				return false;
-			var boxSize = (long)BinaryPrimitives.ReadUInt64BigEndian (probe.Slice (8, 8));
-			if (boxSize < Mp4Box.ExtendedHeaderSize)
-				return false;
-			boxEnd = start + boxSize;
-			return true;
-		}
-
-		if (size32 == 0) {
-			boxEnd = fileLength;
-			return true;
-		}
-
-		if (size32 < Mp4Box.HeaderSize)
-			return false;
-
-		boxEnd = start + size32;
-		return true;
-	}
 
 	static string FourCC (ReadOnlySpan<byte> data) =>
 		new ([(char)data[0], (char)data[1], (char)data[2], (char)data[3]]);
@@ -3173,8 +3141,7 @@ public sealed class Mp4File : IMediaFile
 			if (stream.Position != offset)
 				stream.Position = offset;
 			StreamCopy.Read (stream, probe, 0, probeCount, chunk);
-			if (!TryMeasureStream (probe.AsSpan (0, probeCount), offset, fileLength, out var type, out var boxEnd)
-				|| boxEnd < offset
+			if (!Mp4BoxParser.TryMeasureAt (probe.AsSpan (0, probeCount), offset, fileLength, out var type, out var boxEnd, out _)
 				|| boxEnd - offset > remaining) {
 				tailStart = offset;
 				return;

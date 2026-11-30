@@ -521,8 +521,7 @@ public sealed class AsfTag : Tag
 			var pictures = new List<IPicture> ();
 			for (int i = 0; i < _descriptors.Count; i++) {
 				var desc = _descriptors[i];
-				if (string.Equals (desc.Name, AsfPicture.AttributeName, StringComparison.OrdinalIgnoreCase) &&
-					desc.Type == AsfAttributeType.Binary) {
+				if (AsfPicture.IsPictureName (desc.Name) && desc.Type == AsfAttributeType.Binary) {
 					var pic = AsfPicture.Parse (desc.RawValue.Span);
 					if (pic is not null)
 						pictures.Add (pic);
@@ -533,7 +532,7 @@ public sealed class AsfTag : Tag
 		set {
 			// Remove existing pictures
 			for (int i = _descriptors.Count - 1; i >= 0; i--) {
-				if (string.Equals (_descriptors[i].Name, AsfPicture.AttributeName, StringComparison.OrdinalIgnoreCase))
+				if (AsfPicture.IsPictureName (_descriptors[i].Name))
 					_descriptors.RemoveAt (i);
 			}
 

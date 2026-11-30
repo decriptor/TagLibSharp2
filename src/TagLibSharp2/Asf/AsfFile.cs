@@ -147,30 +147,11 @@ public sealed class AsfFile : IMediaFile
 		List<AsfMetadataRecord>? library = null;
 		var extensionUnreadable = false;
 
-		for (uint i = 0; i < childCount && offset < data.Length - 24; i++) {
-			// Read object GUID
-			var guidResult = AsfGuid.Parse (data[offset..]);
-			if (!guidResult.IsSuccess)
+		for (uint i = 0; MoreObjects (i, childCount, offset, data.Length); i++) {
+			var contentSize = ObjectContentSize (data.Slice (offset, 24), data.Length - offset - 24, out var objectGuid);
+			if (contentSize < 0)
 				break; // Stop parsing but don't fail completely
-
-			var objectGuid = guidResult.Value;
-			offset += 16;
-
-			// Read object size
-			if (offset + 8 > data.Length)
-				break;
-
-			var objectSize = BinaryPrimitives.ReadUInt64LittleEndian (data[offset..]);
-			offset += 8;
-
-			// Content size is object size minus GUID (16) and size field (8)
-			// Guard against overflow: objectSize could be huge
-			if (objectSize < 24 || objectSize > int.MaxValue)
-				break;
-			var contentSize = (int)(objectSize - 24);
-			// Use subtraction to avoid integer overflow in comparison
-			if (contentSize > data.Length - offset)
-				break;
+			offset += 24;
 
 			var objectContent = data.Slice (offset, contentSize);
 
@@ -208,6 +189,31 @@ public sealed class AsfFile : IMediaFile
 		var file = new AsfFile (tag, audioProps);
 		file._originalData = data.ToArray ();
 		return AsfFileReadResult.Success (file);
+	}
+
+	// The header-object walk of Read (ASF spec rev. 01.20.03 §3.1, §3.2).
+
+	/// <summary>Whether another header child is read: the declared count is not reached and a 24-byte header fits.</summary>
+	internal static bool MoreObjects (uint index, uint count, long offset, long length) =>
+		index < count && offset < length - 24;
+
+	/// <summary>
+	/// The content size of the object whose GUID and size are <paramref name="header"/>, or -1 when the walk stops:
+	/// a GUID that does not parse, a size below the 24-byte header or above int.MaxValue, or content past the
+	/// <paramref name="room"/> bytes after the header.
+	/// </summary>
+	internal static int ObjectContentSize (ReadOnlySpan<byte> header, long room, out AsfGuid guid)
+	{
+		guid = default;
+		var guidResult = AsfGuid.Parse (header);
+		if (!guidResult.IsSuccess)
+			return -1;
+		guid = guidResult.Value;
+		var objectSize = BinaryPrimitives.ReadUInt64LittleEndian (header.Slice (16));
+		if (objectSize < 24 || objectSize > int.MaxValue)
+			return -1;
+		var contentSize = (int)(objectSize - 24);
+		return contentSize > room ? -1 : contentSize;
 	}
 
 	// Header Extension Object (ASF spec rev. 01.20.03 §3.4): Reserved Field 1 (GUID), Reserved Field 2 (WORD),
