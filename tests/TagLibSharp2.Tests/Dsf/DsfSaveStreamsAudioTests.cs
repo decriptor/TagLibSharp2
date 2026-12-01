@@ -127,11 +127,13 @@ public sealed class DsfSaveStreamsAudioTests
 		var file = read.File!;
 		var fs = new MockFileSystem ();
 
-		// The empty span holds none of the sound: the save returns that as a failure result (#176) instead of
+		// The empty span is not the file the read saw: the save returns a failure result (#178) instead of
 		// throwing.
 		var sync = file.SaveToFile ("/out.dsf", ReadOnlySpan<byte>.Empty, fs);
 		Assert.IsFalse (sync.IsSuccess);
-		Assert.AreEqual ("Cannot render this DSF file: the source no longer holds the sound it was read with.", sync.Error);
+		Assert.AreEqual (
+			$"Cannot save this DSF file: the original data is 0 bytes, but the file it was read from was {original.Length} bytes.",
+			sync.Error);
 		Assert.IsFalse (fs.FileExists ("/out.dsf"));
 
 		using var cancelled = new CancellationTokenSource ();

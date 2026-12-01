@@ -28,6 +28,9 @@ namespace TagLibSharp2.Ogg;
 /// </remarks>
 public sealed class OggOpusFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	const int OpusHeadMinSize = 19; // Minimum size for OpusHead header
 	bool _disposed;
 
@@ -235,7 +238,19 @@ public sealed class OggOpusFile : IMediaFile
 	/// <param name="data">The file data.</param>
 	/// <param name="validateCrc">Whether to validate CRC-32 checksums. Defaults to false for performance.</param>
 	/// <returns>A result indicating success or failure.</returns>
-	public static OggOpusFileReadResult Read (ReadOnlySpan<byte> data, bool validateCrc = false)
+	public static OggOpusFileReadResult Read (ReadOnlySpan<byte> data, bool validateCrc = false) =>
+		Recorded (Parse (data, validateCrc), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static OggOpusFileReadResult Recorded (OggOpusFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc)
 	{
 		// Extract the first 2 header packets (OpusHead and OpusTags)
 		var packetsResult = OggPageHelper.ExtractHeaderPackets (data, maxPackets: 2, validateCrc);
@@ -300,7 +315,7 @@ public sealed class OggOpusFile : IMediaFile
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus);
 		var last = OggWindow.ReadLastPage (stream);
 		var window = last.Length == 0 ? headers : Concat (headers, last);
-		return WithSource (Read (window, validateCrc), sourcePath, fileSystem, stream.Length);
+		return WithSource (Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem, stream.Length);
 	}
 
 	static OggOpusFileReadResult WithSource (OggOpusFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength)
@@ -559,7 +574,9 @@ public sealed class OggOpusFile : IMediaFile
 	/// <summary>
 	/// Renders the complete Ogg Opus file with updated metadata.
 	/// </summary>
-	/// <param name="originalData">The original file data.</param>
+	/// <remarks>
+	/// The original file data.
+	/// </remarks>
 	/// <returns>The rendered file data, or empty if rendering failed.</returns>
 	/// <remarks>
 	/// The Opus stream structure is preserved:
@@ -626,24 +643,29 @@ public sealed class OggOpusFile : IMediaFile
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("Ogg Opus", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render Ogg Opus file");
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.Write (path, rendered.Span, fileSystem);
+		return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem));
 	}
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -653,12 +675,15 @@ public sealed class OggOpusFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("Ogg Opus", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render Ogg Opus file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken);
+		return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken));
 	}
 
 	/// <summary>
@@ -680,7 +705,7 @@ public sealed class OggOpusFile : IMediaFile
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return OggStreamSave.Save (
+		return Source.Saved (OggStreamSave.Save (
 			SourcePath!,
 			path,
 			fileSystem ?? _sourceFileSystem,
@@ -690,7 +715,7 @@ public sealed class OggOpusFile : IMediaFile
 				return rendered.IsEmpty ? null : rendered.ToArray ();
 			},
 			"Failed to render Ogg Opus file",
-			cancellationToken);
+			cancellationToken));
 	}
 
 	/// <summary>

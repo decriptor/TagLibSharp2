@@ -139,6 +139,8 @@ public sealed class DsfFile : IMediaFile
 	private readonly DsfDataChunk _dataChunk;
 	private readonly int _audioDataOffset;
 	private IFileSystem? _sourceFileSystem;
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
 
 	/// <summary>
 	/// Gets the path to the source file, if available.
@@ -315,6 +317,7 @@ public sealed class DsfFile : IMediaFile
 
 		var file = new DsfFile (originalData, dsdChunk, fmtChunk, dataChunk, audioDataOffset, tag);
 		file.Properties = new DsfAudioProperties (fmtChunk);
+		file.Source.Record (data.Length);
 		return DsfFileReadResult.Success (file);
 	}
 
@@ -379,6 +382,7 @@ public sealed class DsfFile : IMediaFile
 			SourcePath = sourcePath,
 			_sourceFileSystem = fileSystem
 		};
+		parsed.Source.Record (stream.Length);
 		return DsfFileReadResult.Success (parsed);
 	}
 
@@ -574,7 +578,9 @@ public sealed class DsfFile : IMediaFile
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data containing audio frames.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since unless
+	/// that save gave an untagged file an ID3 tag; the sound is taken from them. Bytes of any other length fail with a
+	/// result, and nothing is written. A file read from memory holds its bytes and saves them, and these are not used.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -582,14 +588,25 @@ public sealed class DsfFile : IMediaFile
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
 
+		if (_originalData is null && Source.Refuse ("DSF", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (!TryRenderWith (originalData, out var rendered, out var error))
 			return FileWriteResult.Failure (error);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render DSF file");
 
-		return AtomicFileWriter.Write (path, rendered.Span, fs);
+		return Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
 	}
+
+	// The object describes the file a save wrote, except when the file it read had no ID3 tag and the save wrote one:
+	// the object still takes the sound to run to the end of the file, so the tag of the new file would be read as
+	// sound.
+	FileWriteResult Saved (FileWriteResult result) =>
+		_dsdChunk.HasMetadata || Id3v2Tag is null ? Source.Saved (result) : result;
+
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save) => Saved (await save.ConfigureAwait (false));
 
 	// Held bytes are the file and render as Render does; otherwise the caller's bytes are the source.
 	bool TryRenderWith (ReadOnlySpan<byte> originalData, out BinaryData rendered, out string error)
@@ -606,7 +623,9 @@ public sealed class DsfFile : IMediaFile
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data containing audio frames.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since unless
+	/// that save gave an untagged file an ID3 tag; the sound is taken from them. Bytes of any other length fail with a
+	/// result, and nothing is written. A file read from memory holds its bytes and saves them, and these are not used.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -619,6 +638,9 @@ public sealed class DsfFile : IMediaFile
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
 
+		if (_originalData is null && Source.Refuse ("DSF", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (!TryRenderWith (originalData.Span, out var rendered, out var error))
 			return Task.FromResult (FileWriteResult.Failure (error));
@@ -626,7 +648,7 @@ public sealed class DsfFile : IMediaFile
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render DSF file"));
 
 		cancellationToken.ThrowIfCancellationRequested ();
-		return AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken);
+		return Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
 	}
 
 	/// <summary>
@@ -650,9 +672,9 @@ public sealed class DsfFile : IMediaFile
 
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData is not null)
-			return WriteHeld (path, fs);
+			return Saved (WriteHeld (path, fs));
 
-		return SaveFromSource (path, fs);
+		return Saved (SaveFromSource (path, fs));
 	}
 
 	// Same bytes as Render. The audio slice is the held sample bytes, written in chunks.
@@ -799,9 +821,9 @@ public sealed class DsfFile : IMediaFile
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
 		if (_originalData is not null)
-			return Task.FromResult (WriteHeld (path, fileSystem ?? _sourceFileSystem, cancellationToken));
+			return Task.FromResult (Saved (WriteHeld (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 
-		return Task.FromResult (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken));
+		return Task.FromResult (Saved (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 	}
 
 	/// <summary>

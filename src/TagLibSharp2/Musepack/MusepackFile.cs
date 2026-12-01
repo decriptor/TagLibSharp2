@@ -80,6 +80,9 @@ public readonly struct MusepackFileReadResult : IEquatable<MusepackFileReadResul
 /// </summary>
 public sealed class MusepackFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	private bool _disposed;
 	private const int MinHeaderSize = 4;
 
@@ -149,7 +152,19 @@ public sealed class MusepackFile : IMediaFile
 	/// <summary>
 	/// Parse a Musepack file from byte data.
 	/// </summary>
-	public static MusepackFileReadResult Read (ReadOnlySpan<byte> data)
+	public static MusepackFileReadResult Read (ReadOnlySpan<byte> data) =>
+		Recorded (Parse (data), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static MusepackFileReadResult Recorded (MusepackFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static MusepackFileReadResult Parse (ReadOnlySpan<byte> data)
 	{
 		if (data.Length < MinHeaderSize)
 			return MusepackFileReadResult.Failure ("Invalid Musepack file: data too short for magic");
@@ -320,7 +335,7 @@ public sealed class MusepackFile : IMediaFile
 			return Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
 		}
 
-		return Finish (Read (Join (header, tag)), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
+		return Finish (Recorded (Parse (Join (header, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
 	}
 
 	static bool TryReadVarInt (Stream stream, out ulong value, out byte[] raw)
@@ -604,14 +619,18 @@ public sealed class MusepackFile : IMediaFile
 	/// Save the file to a new path using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("Musepack", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
-		return AtomicFileWriter.Write (path, rendered, fs);
+		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
 	}
 
 	/// <summary>
@@ -630,7 +649,7 @@ public sealed class MusepackFile : IMediaFile
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
 		var tag = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
-		return ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag);
+		return Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag));
 	}
 
 	/// <summary>
@@ -648,7 +667,8 @@ public sealed class MusepackFile : IMediaFile
 	/// Save the file asynchronously using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The result of the write operation.</returns>
@@ -658,9 +678,12 @@ public sealed class MusepackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("Musepack", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
-		return await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false);
+		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
 	}
 
 	/// <summary>
@@ -683,7 +706,7 @@ public sealed class MusepackFile : IMediaFile
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
 		var tag = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
-		return Task.FromResult (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken));
+		return Task.FromResult (Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken)));
 	}
 
 	/// <summary>

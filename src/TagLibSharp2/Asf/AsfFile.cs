@@ -12,6 +12,9 @@ namespace TagLibSharp2.Asf;
 /// </summary>
 public sealed class AsfFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	bool _disposed;
 	byte[] _originalData = [];
 
@@ -91,7 +94,19 @@ public sealed class AsfFile : IMediaFile
 	/// <summary>
 	/// Reads an ASF file from binary data.
 	/// </summary>
-	public static AsfFileReadResult Read (ReadOnlySpan<byte> data)
+	public static AsfFileReadResult Read (ReadOnlySpan<byte> data) =>
+		Recorded (Parse (data), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static AsfFileReadResult Recorded (AsfFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static AsfFileReadResult Parse (ReadOnlySpan<byte> data)
 	{
 		// Minimum size: Header GUID (16) + Size (8) + Count (4) + Reserved (2) = 30
 		if (data.Length < 30)
@@ -336,7 +351,7 @@ public sealed class AsfFile : IMediaFile
 		head.CopyTo (header, 0);
 		rest.CopyTo (header, head.Length);
 		var coversFile = headerSize >= (ulong)stream.Length;
-		return Finish (Read (header), sourcePath, fileSystem, dropPayload: !coversFile);
+		return Finish (Recorded (Parse (header), stream.Length), sourcePath, fileSystem, dropPayload: !coversFile);
 	}
 
 	static AsfFileReadResult Finish (AsfFileReadResult result, string? sourcePath, IFileSystem? fileSystem, bool dropPayload)
@@ -449,7 +464,9 @@ public sealed class AsfFile : IMediaFile
 	/// <summary>
 	/// Renders the ASF file with updated metadata to a byte array.
 	/// </summary>
-	/// <param name="originalData">The original file data to preserve audio content from.</param>
+	/// <remarks>
+	/// The original file data to preserve audio content from.
+	/// </remarks>
 	/// <returns>The rendered file bytes.</returns>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
@@ -646,14 +663,18 @@ public sealed class AsfFile : IMediaFile
 	/// Saves the file to the specified path using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("ASF", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
-		return AtomicFileWriter.Write (path, rendered, fs);
+		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
 	}
 
 	/// <summary>
@@ -674,7 +695,7 @@ public sealed class AsfFile : IMediaFile
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
 
-		return SaveFromSource (path, fs);
+		return Source.Saved (SaveFromSource (path, fs));
 	}
 
 	// Same bytes as Render: rebuilt header, then every byte after the declared header size.
@@ -772,7 +793,8 @@ public sealed class AsfFile : IMediaFile
 	/// Saves the file to the specified path asynchronously using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The result of the write operation.</returns>
@@ -782,9 +804,12 @@ public sealed class AsfFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("ASF", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
-		return await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false);
+		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
 	}
 
 	/// <summary>
@@ -811,7 +836,7 @@ public sealed class AsfFile : IMediaFile
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead."));
 
-		return Task.FromResult (SaveFromSource (path, fs, cancellationToken));
+		return Task.FromResult (Source.Saved (SaveFromSource (path, fs, cancellationToken)));
 	}
 
 	/// <summary>

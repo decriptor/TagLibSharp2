@@ -26,6 +26,9 @@ namespace TagLibSharp2.Mpeg;
 /// </remarks>
 public sealed class Mp3File : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	const int Id3v1Size = 128;
 	bool _disposed;
 
@@ -366,6 +369,7 @@ public sealed class Mp3File : IMediaFile
 		if (MpegAudioProperties.TryParse (binaryData, file.Id3v2Size, out var audioProps))
 			file.Properties = audioProps;
 
+		file.Source.Record (data.Length);
 		return Mp3FileReadResult.Success (file);
 	}
 
@@ -465,6 +469,7 @@ public sealed class Mp3File : IMediaFile
 	static bool TryFinishWindow (Mp3Window window, byte[] tail, out Mp3FileReadResult result)
 	{
 		result = ReadWindows (window.Prefix (), tail, window.Length, out var needsEntireFile);
+		result.File?.Source.Record (window.Length);
 		return !needsEntireFile;
 	}
 
@@ -676,7 +681,9 @@ public sealed class Mp3File : IMediaFile
 	/// <summary>
 	/// Renders the complete MP3 file with updated tags.
 	/// </summary>
-	/// <param name="originalData">The original file data.</param>
+	/// <remarks>
+	/// The original file data.
+	/// </remarks>
 	/// <returns>The rendered file data.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
@@ -716,11 +723,16 @@ public sealed class Mp3File : IMediaFile
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("MP3", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render MP3 file");
@@ -733,7 +745,9 @@ public sealed class Mp3File : IMediaFile
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -743,6 +757,9 @@ public sealed class Mp3File : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("MP3", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render MP3 file"));

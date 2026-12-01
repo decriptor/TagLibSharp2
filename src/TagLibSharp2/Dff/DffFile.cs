@@ -137,6 +137,8 @@ public sealed class DffFile : IMediaFile
 	private bool _disposed;
 	private IFileSystem? _sourceFileSystem;
 	private ulong _sampleCount;
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
 
 	/// <summary>Gets the source file path, if read from disk.</summary>
 	public string? SourcePath { get; private set; }
@@ -212,7 +214,12 @@ public sealed class DffFile : IMediaFile
 	/// <summary>
 	/// Parses a DFF file from binary data.
 	/// </summary>
-	public static DffFileReadResult Read (ReadOnlySpan<byte> data) => Parse (data, audioElided: false);
+	public static DffFileReadResult Read (ReadOnlySpan<byte> data)
+	{
+		var result = Parse (data, audioElided: false);
+		result.File?.Source.Record (data.Length);
+		return result;
+	}
 
 	// The chunk parser of every read. With audioElided, data is the stream walk's copy: each DSD and DST chunk is
 	// its 12-byte header alone, in its place, and its sound stays in the source. Such a chunk is passed over with
@@ -421,7 +428,10 @@ public sealed class DffFile : IMediaFile
 			pos = chunkEnd;
 		}
 
-		return WithSource (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length), audioElided: true), sourcePath, fileSystem);
+		var parsed = Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length), audioElided: true);
+		if (parsed.IsSuccess && parsed.File is not null)
+			parsed.File.Source.Record (length);
+		return WithSource (parsed, sourcePath, fileSystem);
 	}
 
 	static DffFileReadResult WithSource (DffFileReadResult result, string? sourcePath, IFileSystem? fileSystem)
@@ -667,7 +677,9 @@ public sealed class DffFile : IMediaFile
 	/// Saves the file to disk with explicit original data.
 	/// </summary>
 	/// <param name="path">The path to save to.</param>
-	/// <param name="originalData">The original file data to use for rendering.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written. A file read from
+	/// memory holds its bytes and saves them, and these are not used.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -675,10 +687,13 @@ public sealed class DffFile : IMediaFile
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 
+		if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem;
 		try {
 			var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
-			return AtomicFileWriter.Write (path, rendered.Span, fs);
+			return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
 		} catch (Exception ex) {
 			return FileWriteResult.Failure ($"Failed to save file: {ex.Message}");
 		}
@@ -687,6 +702,11 @@ public sealed class DffFile : IMediaFile
 	/// <summary>
 	/// Saves the file to disk asynchronously with explicit original data.
 	/// </summary>
+	/// <remarks>
+	/// <paramref name="originalData"/> must be the bytes of the file this object was read from, or of a file it has saved
+	/// since; the payload is taken from them. Bytes of any other length fail with a result, and nothing is written. A file
+	/// read from memory holds its bytes and saves them, and these are not used.
+	/// </remarks>
 	public Task<FileWriteResult> SaveToFileAsync (
 		string path,
 		ReadOnlyMemory<byte> originalData,
@@ -696,10 +716,13 @@ public sealed class DffFile : IMediaFile
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 
+		if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var fs = fileSystem ?? _sourceFileSystem;
 		try {
 			var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
-			return AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken);
+			return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
 		} catch (Exception ex) {
 			return Task.FromResult (FileWriteResult.Failure ($"Failed to save file: {ex.Message}"));
 		}
@@ -720,7 +743,7 @@ public sealed class DffFile : IMediaFile
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 
-		return SaveStreaming (path, fileSystem ?? _sourceFileSystem, default);
+		return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default));
 	}
 
 	/// <summary>
@@ -751,7 +774,7 @@ public sealed class DffFile : IMediaFile
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 
-		return Task.FromResult (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken));
+		return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 	}
 
 	/// <summary>
