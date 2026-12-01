@@ -119,6 +119,9 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 
 	private byte[] _originalData = Array.Empty<byte> ();
 	private long _fileLength;
+
+	// The last granule position: the stream's samples when STREAMINFO does not give them.
+	private ulong _granuleSamples;
 	private PacketWalkResult? _cachedWalk;
 
 	// Counts packet walks. A cache hit does not increment. Test hook only.
@@ -271,6 +274,9 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		var streamInfoOffset = blockOffset + 4;
 		ParseStreamInfo (firstPacket.AsSpan (streamInfoOffset, 34), file);
 
+		// The header pages and the last page give the granule position, on every entry point (#175).
+		file._granuleSamples = OggWindow.DurationGranule (data, 0);
+
 		// Store original data
 		file._originalData = data.ToArray ();
 
@@ -299,7 +305,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures);
-		var result = SourceLength.Recorded (Parse (headers), stream.Length);
+		var last = OggWindow.ReadLastPage (stream);
+		var result = SourceLength.Recorded (Parse (last.Length == 0 ? headers : [.. headers, .. last]), stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return WithSource (result, sourcePath, fileSystem, stream.Length);
@@ -398,19 +405,22 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		file.TotalSamples = packed & 0xFFFFFFFFF;
 	}
 
+	// STREAMINFO's total of 0 means unknown (RFC 9639 §8.2), as ffmpeg writes it into Ogg; the duration then comes
+	// from the last granule position, as for Ogg Vorbis and Opus (#184). The other properties are STREAMINFO's.
 	private void CalculateProperties ()
 	{
-		if (SampleRate <= 0 || TotalSamples == 0) {
+		if (SampleRate <= 0) {
 			Properties = default;
 			return;
 		}
 
-		var durationSeconds = (double)TotalSamples / SampleRate;
+		var samples = TotalSamples > 0 ? TotalSamples : _granuleSamples;
+		var durationSeconds = (double)samples / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
 		var bitrate = 0;
 		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && durationSeconds > 0)
+		if (length > 0 && duration > TimeSpan.Zero)
 			bitrate = Rates.Kbps (length * 8 / durationSeconds);
 
 		Properties = new AudioProperties (

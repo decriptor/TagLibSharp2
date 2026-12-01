@@ -59,6 +59,8 @@ public sealed class DurationUnknownTests
 		},
 		[".opus"] = () => [.. TestBuilders.Opus.CreateMinimalFile (), .. LastPage (HugeGranule)],
 		[".ogg"] = () => [.. TestBuilders.Ogg.CreateMinimalFile (), .. LastPage (HugeGranule)],
+		// An Ogg FLAC stream without a STREAMINFO total takes the granule (#184).
+		[".oga"] = () => TagLibSharp2.Tests.Ogg.OggDurationTests.OggFlacWithoutATotal (HugeGranule),
 		// mvhd v1 with timescale 1 and a duration of 2^64 - 1 (ISO 14496-12 §8.2.2).
 		[".m4a"] = Mp4MalformedInputTests.FileWithHugeMovieDuration,
 		// File Properties Play and Send Duration of 1e19 (100 ns units), 1e12 s: past 2^63 ticks.
