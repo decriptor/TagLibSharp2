@@ -83,6 +83,9 @@ public readonly struct OggFlacFileReadResult : IEquatable<OggFlacFileReadResult>
 /// </summary>
 public sealed class OggFlacFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	private const int MinHeaderSize = 27; // Minimum Ogg page header
 
 	// RFC 9639 section 8.1: the length after the 4-byte header is 24 bits. Do not wrap it.
@@ -182,7 +185,19 @@ public sealed class OggFlacFile : IMediaFile
 	/// <summary>
 	/// Parse an Ogg FLAC file from byte data.
 	/// </summary>
-	public static OggFlacFileReadResult Read (ReadOnlySpan<byte> data)
+	public static OggFlacFileReadResult Read (ReadOnlySpan<byte> data) =>
+		Recorded (Parse (data), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static OggFlacFileReadResult Recorded (OggFlacFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data)
 	{
 		if (data.Length < MinHeaderSize)
 			return OggFlacFileReadResult.Failure ("Invalid Ogg FLAC file: data too short for header");
@@ -264,7 +279,7 @@ public sealed class OggFlacFile : IMediaFile
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac);
-		var result = Read (headers);
+		var result = Recorded (Parse (headers), stream.Length);
 		return WithSource (result, sourcePath, fileSystem, stream.Length);
 	}
 
@@ -730,17 +745,21 @@ public sealed class OggFlacFile : IMediaFile
 	/// Save the file to a new path using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("Ogg FLAC", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return AtomicFileWriter.Write (path, rendered, fs);
+		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
 	}
 
 	/// <summary>
@@ -753,7 +772,7 @@ public sealed class OggFlacFile : IMediaFile
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
 
-		return SaveStreaming (path, fs, default);
+		return Source.Saved (SaveStreaming (path, fs, default));
 	}
 
 	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
@@ -789,7 +808,8 @@ public sealed class OggFlacFile : IMediaFile
 	/// Save the file asynchronously using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The result of the write operation.</returns>
@@ -799,12 +819,15 @@ public sealed class OggFlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("Ogg FLAC", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false);
+		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
 	}
 
 	/// <summary>
@@ -819,7 +842,7 @@ public sealed class OggFlacFile : IMediaFile
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
 
-		return Task.FromResult (SaveStreaming (path, fs, cancellationToken));
+		return Task.FromResult (Source.Saved (SaveStreaming (path, fs, cancellationToken)));
 	}
 
 	/// <summary>

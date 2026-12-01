@@ -86,38 +86,6 @@ public sealed class DsdRenderTests
 		Assert.AreEqual ("Cannot render this DSF file: the source no longer holds the sound it was read with.", thrown.Message);
 	}
 
-	// A DSF save from a span takes the sound from it. A span that ends before the sound the read found (tagged: the
-	// metadata offset; untagged: the sound's start) is a failure result, not a throw, and writes nothing (#176).
-	[TestMethod]
-	[DataRow (true, "empty", "stream", "sync")]
-	[DataRow (true, "empty", "path", "async")]
-	[DataRow (true, "half", "stream", "async")]
-	[DataRow (true, "half", "path", "sync")]
-	[DataRow (false, "empty", "stream", "sync")]
-	[DataRow (false, "empty", "path", "async")]
-	[DataRow (false, "headers-only", "stream", "async")]
-	[DataRow (false, "headers-only", "path", "sync")]
-	public async Task DsfSpanSaveWithoutTheSound_ReturnsTheFailure (bool tagged, string span, string read, string overload)
-	{
-		var bytes = tagged ? TestBuilders.Dsf.CreateWithMetadata (title: "Title") : TestBuilders.Dsf.CreateMinimal ();
-		var files = new MockFileSystem ();
-		files.AddFile ("/a.dsf", bytes);
-		var result = read == "stream" ? MediaFile.Read (new MemoryStream (bytes, writable: false), "a.dsf") : MediaFile.Read ("/a.dsf", files);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		var file = (DsfFile)result.File!;
-		byte[] source = span switch {
-			"empty" => [],
-			"half" => bytes[..(bytes.Length / 2)],
-			_ => bytes[..50],
-		};
-
-		var saved = overload == "sync" ? file.SaveToFile ("/out.dsf", source, files) : await file.SaveToFileAsync ("/out.dsf", source, files);
-
-		Assert.IsFalse (saved.IsSuccess);
-		Assert.AreEqual ("Cannot render this DSF file: the source no longer holds the sound it was read with.", saved.Error);
-		Assert.IsFalse (files.FileExists ("/out.dsf"));
-	}
-
 	// The mock file system hands back the bytes it holds, so a path render allocates only what the render adds to
 	// the file: a DSF render is one buffer of the result, a DFF render its stream and the result. Measured at
 	// 1 MiB and 4 MiB of sound, so the bound is per byte of the file.

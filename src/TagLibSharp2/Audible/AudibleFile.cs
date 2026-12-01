@@ -116,6 +116,9 @@ public readonly struct AudibleFileReadResult : IEquatable<AudibleFileReadResult>
 /// </remarks>
 public sealed class AudibleFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	/// <summary>The magic value at offset 4.</summary>
 	public const uint Magic = 0x57907536;
 
@@ -221,8 +224,10 @@ public sealed class AudibleFile : IMediaFile
 			data.Slice ((int)dictionary.Offset, (int)dictionary.Size),
 			cover.Length > 0 ? data.Slice ((int)cover.Offset, cover.Length) : default,
 			cover.Offset);
-		if (result.IsSuccess)
+		if (result.IsSuccess) {
 			result.File!._originalData = data.ToArray ();
+			result.File.Source.Record (data.Length);
+		}
 		return result;
 	}
 
@@ -260,7 +265,9 @@ public sealed class AudibleFile : IMediaFile
 			coverBytes = StreamBytes.ReadAtMost (stream, cover.Length);
 		}
 
-		return WithSource (Build (layout, dictionary, coverBytes, cover.Offset), sourcePath, fileSystem);
+		var built = WithSource (Build (layout, dictionary, coverBytes, cover.Offset), sourcePath, fileSystem);
+		built.File?.Source.Record (stream.Length);
+		return built;
 	}
 
 	/// <summary>
@@ -301,7 +308,9 @@ public sealed class AudibleFile : IMediaFile
 			coverBytes = await StreamBytes.ReadAtMostAsync (stream, cover.Length, cancellationToken).ConfigureAwait (false);
 		}
 
-		return WithSource (Build (layout, dictionary, coverBytes, cover.Offset), sourcePath, fileSystem);
+		var built = WithSource (Build (layout, dictionary, coverBytes, cover.Offset), sourcePath, fileSystem);
+		built.File?.Source.Record (stream.Length);
+		return built;
 	}
 
 	// Bytes of header plus TOC that a header claims, capped so a hostile count cannot size a read.
@@ -538,7 +547,9 @@ public sealed class AudibleFile : IMediaFile
 	/// <summary>
 	/// Renders the file with the current dictionary.
 	/// </summary>
-	/// <param name="originalData">The original file bytes, including the audio.</param>
+	/// <remarks>
+	/// The original file bytes, including the audio.
+	/// </remarks>
 	/// <returns>The new file bytes, or <see cref="BinaryData.Empty"/> when <paramref name="originalData"/> is not the file this object was read from or the new sizes do not fit in 32 bits.</returns>
 	/// <exception cref="ObjectDisposedException">The object has been disposed.</exception>
 	/// <remarks>
@@ -657,13 +668,17 @@ public sealed class AudibleFile : IMediaFile
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file bytes, including the audio.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+
+		if (Source.Refuse ("Audible", originalData.Length) is { } mismatch)
+			return mismatch;
 
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
@@ -686,8 +701,10 @@ public sealed class AudibleFile : IMediaFile
 		if (source is not { } read)
 			return;
 		var onDisk = ParseLayout (read.Header, read.Length, out _);
-		if (onDisk is not null && onDisk.SameAs (rendered))
+		if (onDisk is not null && onDisk.SameAs (rendered)) {
 			_layout = onDisk;
+			Source.Record (read.Length);
+		}
 	}
 
 	(byte[] Header, long Length)? ReadSourceHeader (IFileSystem? fileSystem)
@@ -732,7 +749,8 @@ public sealed class AudibleFile : IMediaFile
 	/// Saves the file to the specified path asynchronously using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file bytes, including the audio.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -744,6 +762,9 @@ public sealed class AudibleFile : IMediaFile
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (AudibleFile));
+
+		if (Source.Refuse ("Audible", originalData.Length) is { } mismatch)
+			return mismatch;
 
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)

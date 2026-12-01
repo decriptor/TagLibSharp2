@@ -38,6 +38,9 @@ namespace TagLibSharp2.Aac;
 /// </remarks>
 public sealed class AacFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	bool _disposed;
 	IFileSystem? _sourceFileSystem;
 
@@ -218,6 +221,7 @@ public sealed class AacFile : IMediaFile
 		}
 
 		file.Properties = properties;
+		file.Source.Record (stream.Length);
 		return AacFileReadResult.Success (file);
 	}
 
@@ -360,7 +364,9 @@ public sealed class AacFile : IMediaFile
 	/// <summary>
 	/// Renders the file with the current tags.
 	/// </summary>
-	/// <param name="originalData">The original file data.</param>
+	/// <remarks>
+	/// The original file data.
+	/// </remarks>
 	/// <returns>
 	/// The new ID3v2 tag, the original bytes from the end of the read ID3v2 tag to the start of the
 	/// trailing tags, the new APEv2 tag, any Lyrics3 block that sat in front of ID3v1, and the new ID3v1 tag.
@@ -396,11 +402,16 @@ public sealed class AacFile : IMediaFile
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render AAC file");
@@ -412,7 +423,9 @@ public sealed class AacFile : IMediaFile
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -422,6 +435,9 @@ public sealed class AacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render AAC file"));

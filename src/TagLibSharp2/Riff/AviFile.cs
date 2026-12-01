@@ -39,6 +39,9 @@ namespace TagLibSharp2.Riff;
 /// </remarks>
 public sealed class AviFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	/// <summary>
 	/// A tag chunk larger than this is not read. An INFO list or an ID3v2 tag (at most 256 MiB) fits.
 	/// </summary>
@@ -138,7 +141,19 @@ public sealed class AviFile : IMediaFile
 	/// <summary>Reads an AVI file from its bytes.</summary>
 	/// <param name="data">The whole file, or at least every chunk before <c>movi</c>.</param>
 	/// <returns>The parsed file, or a failure when the data is not an AVI file.</returns>
-	public static AviFileReadResult Read (ReadOnlySpan<byte> data)
+	public static AviFileReadResult Read (ReadOnlySpan<byte> data) =>
+		Recorded (Parse (data), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static AviFileReadResult Recorded (AviFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static AviFileReadResult Parse (ReadOnlySpan<byte> data)
 	{
 		if (!IsValidFormat (data))
 			return AviFileReadResult.Failure ("Not an AVI file: missing RIFF 'AVI ' header");
@@ -182,12 +197,13 @@ public sealed class AviFile : IMediaFile
 			headers.ForgetLengths ();
 
 		var duration = AviProperties.Duration (headers);
-		return AviFileReadResult.Success (new AviFile (
+		var file = new AviFile (
 			info ?? new RiffInfoTag (characterSet, codePage),
 			id3,
 			duration,
 			AviProperties.Audio (headers, duration),
-			AviProperties.Video (headers, duration)));
+			AviProperties.Video (headers, duration));
+		return AviFileReadResult.Success (file);
 	}
 
 	/// <summary>
@@ -234,7 +250,8 @@ public sealed class AviFile : IMediaFile
 			position = next;
 		}
 
-		return WithSource (Read (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), sourcePath, fileSystem);
+		var parsed = WithSource (Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
+		return parsed;
 	}
 
 	/// <summary>
@@ -285,7 +302,8 @@ public sealed class AviFile : IMediaFile
 			position = next;
 		}
 
-		return WithSource (Read (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), sourcePath, fileSystem);
+		var parsed = WithSource (Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
+		return parsed;
 	}
 
 	/// <summary>The chunks <see cref="Read(ReadOnlySpan{byte})"/> uses: <c>LIST hdrl</c>, <c>LIST INFO</c>, <c>CSET</c> (which decides how INFO text decodes), and an ID3v2 chunk.</summary>
@@ -383,7 +401,9 @@ public sealed class AviFile : IMediaFile
 	/// <summary>
 	/// Writes the current tags into a copy of <paramref name="originalData"/>.
 	/// </summary>
-	/// <param name="originalData">The file the tags are written into, normally the file this instance was read from.</param>
+	/// <remarks>
+	/// The file the tags are written into, normally the file this instance was read from.
+	/// </remarks>
 	/// <returns>The rewritten file, or empty when the tags cannot be written (see <see cref="SaveToFile(string, ReadOnlySpan{byte}, IFileSystem)"/>).</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData) =>
 		AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out _)
@@ -392,7 +412,8 @@ public sealed class AviFile : IMediaFile
 
 	/// <summary>Saves the tags into <paramref name="path"/> using <paramref name="originalData"/> as the container.</summary>
 	/// <param name="path">The destination path.</param>
-	/// <param name="originalData">The file the tags are written into.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>
 	/// The write result. Fails without writing when the data is not an AVI file, has no <c>movi</c>
@@ -405,10 +426,13 @@ public sealed class AviFile : IMediaFile
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error))
 			return FileWriteResult.Failure (error);
 
-		return AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem);
+		return Source.Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem));
 	}
 
 	/// <summary>Saves the tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -421,7 +445,7 @@ public sealed class AviFile : IMediaFile
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None);
+		return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None));
 	}
 
 	/// <summary>Saves the tags back to <see cref="SourcePath"/>.</summary>
@@ -437,7 +461,8 @@ public sealed class AviFile : IMediaFile
 
 	/// <summary>Saves the tags into <paramref name="path"/> using <paramref name="originalData"/> as the container.</summary>
 	/// <param name="path">The destination path.</param>
-	/// <param name="originalData">The file the tags are written into.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The write result.</returns>
@@ -447,10 +472,13 @@ public sealed class AviFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error))
 			return Task.FromResult (FileWriteResult.Failure (error));
 
-		return AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken);
+		return Source.Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken));
 	}
 
 	/// <summary>Saves the tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -467,7 +495,7 @@ public sealed class AviFile : IMediaFile
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return Task.FromResult (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken));
+		return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 	}
 
 	// Copies the file in chunks. movi payload is not read into one buffer. Indexes are patched

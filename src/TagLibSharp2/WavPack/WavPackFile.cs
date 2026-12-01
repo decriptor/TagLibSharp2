@@ -81,6 +81,9 @@ public readonly struct WavPackFileReadResult : IEquatable<WavPackFileReadResult>
 /// </summary>
 public sealed class WavPackFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	private bool _disposed;
 	private const int MagicSize = 4;
 	private const int BlockHeaderSize = 32;
@@ -171,7 +174,19 @@ public sealed class WavPackFile : IMediaFile
 	/// <param name="data">The raw file bytes to parse.</param>
 	/// <returns>A result indicating success with the parsed file, or failure with an error message.</returns>
 	[SuppressMessage ("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Factory method transfers ownership to caller")]
-	public static WavPackFileReadResult Read (ReadOnlySpan<byte> data)
+	public static WavPackFileReadResult Read (ReadOnlySpan<byte> data) =>
+		Recorded (Parse (data), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static WavPackFileReadResult Recorded (WavPackFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static WavPackFileReadResult Parse (ReadOnlySpan<byte> data)
 	{
 		if (data.Length < MagicSize)
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: data too short for magic");
@@ -193,11 +208,14 @@ public sealed class WavPackFile : IMediaFile
 		file.Version = BinaryPrimitives.ReadUInt16LittleEndian (block.Slice (8, 2));
 
 		if (file.Version >= LegacyHeaderVersion) {
-			if (block.Length < BlockHeaderSize)
+			if (block.Length < BlockHeaderSize) {
+				file.Dispose ();
 				return WavPackFileReadResult.Failure ("Invalid WavPack file: data too short for block header");
+			}
 
 			ApplyBlockHeader (file, block);
 		} else if (!ApplyLegacyHeader (file, block, fmt, sawDataChunk, dataChunkSize)) {
+			file.Dispose ();
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: data too short for block header");
 		}
 
@@ -275,7 +293,7 @@ public sealed class WavPackFile : IMediaFile
 		if (tagAt < block.Length)
 			return Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
 
-		return Finish (Read (Join (block, tag)), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
+		return Finish (Recorded (Parse (Join (block, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
 	}
 
 	static byte[] ReadWhole (Stream stream)
@@ -396,7 +414,7 @@ public sealed class WavPackFile : IMediaFile
 		if (tagAt < window.Length)
 			return Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
 
-		return Finish (Read (Join (window, tag)), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
+		return Finish (Recorded (Parse (Join (window, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length);
 	}
 
 	// Copies fmt and the wvpk header bytes that are present (at most 32). A declared
@@ -802,14 +820,18 @@ public sealed class WavPackFile : IMediaFile
 	/// Save the file to a new path using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
-		return AtomicFileWriter.Write (path, rendered, fs);
+		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
 	}
 
 	/// <summary>
@@ -828,7 +850,7 @@ public sealed class WavPackFile : IMediaFile
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
 		var tag = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
-		return ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag);
+		return Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag));
 	}
 
 	/// <summary>
@@ -846,7 +868,8 @@ public sealed class WavPackFile : IMediaFile
 	/// Save the file asynchronously using the provided original data.
 	/// </summary>
 	/// <param name="path">The file path to save to.</param>
-	/// <param name="originalData">The original file data containing audio content.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// payload is taken from them. Bytes of any other length fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>The result of the write operation.</returns>
@@ -856,9 +879,12 @@ public sealed class WavPackFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
-		return await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false);
+		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
 	}
 
 	/// <summary>
@@ -881,7 +907,7 @@ public sealed class WavPackFile : IMediaFile
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
 		var tag = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
-		return Task.FromResult (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken));
+		return Task.FromResult (Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken)));
 	}
 
 	/// <summary>

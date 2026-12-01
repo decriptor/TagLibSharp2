@@ -30,6 +30,9 @@ namespace TagLibSharp2.Xiph;
 /// </remarks>
 public sealed class FlacFile : IMediaFile
 {
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	const int MagicSize = 4;
 	static readonly byte[] FlacMagic = [(byte)'f', (byte)'L', (byte)'a', (byte)'C'];
 
@@ -408,7 +411,19 @@ public sealed class FlacFile : IMediaFile
 	/// </summary>
 	/// <param name="data">The file data.</param>
 	/// <returns>A result indicating success or failure.</returns>
-	public static FlacFileReadResult Read (ReadOnlySpan<byte> data)
+	public static FlacFileReadResult Read (ReadOnlySpan<byte> data) =>
+		Recorded (Parse (data), data.Length);
+
+	// The file a read made, recording the length of the file it read.
+	static FlacFileReadResult Recorded (FlacFileReadResult result, long length)
+	{
+		result.File?.Source.Record (length);
+		return result;
+	}
+
+	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
+	// stream's length.
+	static FlacFileReadResult Parse (ReadOnlySpan<byte> data)
 	{
 		if (data.Length < MagicSize)
 			return FlacFileReadResult.Failure ("Invalid FLAC file: data too short for header");
@@ -522,7 +537,7 @@ public sealed class FlacFile : IMediaFile
 				break;
 		}
 
-		return Read (metadata.ToArray ());
+		return Recorded (Parse (metadata.ToArray ()), stream.Length);
 	}
 
 	internal static async Task<FlacFileReadResult> ReadAsync (Stream stream, CancellationToken cancellationToken)
@@ -546,7 +561,7 @@ public sealed class FlacFile : IMediaFile
 				break;
 		}
 
-		return Read (metadata.ToArray ());
+		return Recorded (Parse (metadata.ToArray ()), stream.Length);
 	}
 
 	static bool TryBeginBlock (
@@ -637,11 +652,16 @@ public sealed class FlacFile : IMediaFile
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data containing audio frames.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("FLAC", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render FLAC file");
@@ -654,7 +674,9 @@ public sealed class FlacFile : IMediaFile
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The original file data containing audio frames.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -664,6 +686,9 @@ public sealed class FlacFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("FLAC", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render FLAC file"));
@@ -798,7 +823,9 @@ public sealed class FlacFile : IMediaFile
 	/// <summary>
 	/// Renders the complete FLAC file including metadata and audio frames.
 	/// </summary>
-	/// <param name="originalData">The original file data containing audio frames.</param>
+	/// <remarks>
+	/// The original file data containing audio frames.
+	/// </remarks>
 	/// <returns>The complete file data, or empty if rendering failed.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{

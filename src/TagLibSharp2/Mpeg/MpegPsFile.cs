@@ -145,12 +145,16 @@ public sealed class MpegPsFile : IMediaFile
 	// Layout of the file that was read. Render checks the original bytes against it:
 	// [prepended ID3v2][stream][APEv2?][appended ID3v2][APEv2?][ID3v1].
 	// The stream ends at the first tag after it. Without an appended tag,
-	// _appendedStart == _appendedEnd == _footerStart and everything before ID3v1 is copied.
-	long _fileLength;
+	// _appendedStart == _appendedEnd == _footerStart and everything before ID3v1 is copied. The file's length is
+	// in Source.
 	long _streamEnd;
 	long _appendedStart;
 	long _appendedEnd;
 	long _footerStart;
+
+	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
+	internal SourceLength Source { get; } = new ();
+
 	Id3v2Tag? _readId3v2;
 	Id3v2Tag? _readAppended;
 	Id3v2Tag? _earlierId3v2;
@@ -628,12 +632,12 @@ public sealed class MpegPsFile : IMediaFile
 			SystemsVersion = analysis.SystemsVersion,
 			Duration = analysis.Duration,
 			Id3v2Size = tag.Length,
-			_fileLength = length,
 			_streamEnd = streamEnd,
 			_appendedStart = appended.IsEmpty ? footerStart : trailer.AppendedEnd - appended.Length,
 			_appendedEnd = appended.IsEmpty ? footerStart : trailer.AppendedEnd,
 			_footerStart = footerStart
 		};
+		file.Source.Record (length);
 
 		if (tag.Length > 0) {
 			var parsed = Id3v2Tag.Read (tag);
@@ -704,7 +708,9 @@ public sealed class MpegPsFile : IMediaFile
 	/// <summary>
 	/// Renders the file with the current tags around the original stream bytes.
 	/// </summary>
-	/// <param name="originalData">The bytes of the file this instance was read from.</param>
+	/// <remarks>
+	/// The bytes of the file this instance was read from.
+	/// </remarks>
 	/// <returns>The new file bytes, or empty when <paramref name="originalData"/> is not that file.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
@@ -730,7 +736,7 @@ public sealed class MpegPsFile : IMediaFile
 	}
 
 	bool SameFile (long length) =>
-		length == _fileLength
+		Source.Describes (length)
 		&& _footerStart <= length
 		&& _appendedEnd <= _footerStart
 		&& _appendedStart <= _appendedEnd
@@ -853,11 +859,16 @@ public sealed class MpegPsFile : IMediaFile
 	/// Saves the file to <paramref name="path"/> using <paramref name="originalData"/> for the stream.
 	/// </summary>
 	/// <param name="path">The target path.</param>
-	/// <param name="originalData">The bytes of the file this instance was read from.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
+			return mismatch;
+
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
@@ -897,7 +908,9 @@ public sealed class MpegPsFile : IMediaFile
 	/// Asynchronously saves the file to <paramref name="path"/> using <paramref name="originalData"/> for the stream.
 	/// </summary>
 	/// <param name="path">The target path.</param>
-	/// <param name="originalData">The bytes of the file this instance was read from.</param>
+	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
+	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
+	/// nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the write.</param>
 	/// <returns>Whether the write succeeded.</returns>
@@ -907,6 +920,9 @@ public sealed class MpegPsFile : IMediaFile
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
+			return Task.FromResult (mismatch);
+
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));

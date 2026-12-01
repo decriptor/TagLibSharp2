@@ -1341,7 +1341,7 @@ public class WavPackFileTests
 	/// version 2 is 12 bytes, and version 3 stores the sample count at offset 16.
 	/// Bytes past a short header are 0xA5 so offset 16 is not a sample count.
 	/// </summary>
-	private static byte[] CreateLegacyRiffWavPack (
+	internal static byte[] CreateLegacyRiffWavPack (
 		ushort version,
 		uint samplesAtOffset16,
 		int payloadBytes,
