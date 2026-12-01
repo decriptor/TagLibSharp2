@@ -215,7 +215,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
-	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data)
+	// granulePage: the page a stream read found the duration in; null when data is the whole file.
+	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data, byte[]? granulePage = null)
 	{
 		if (data.Length < MinHeaderSize)
 			return OggFlacFileReadResult.Failure ("Invalid Ogg FLAC file: data too short for header");
@@ -274,17 +275,20 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		var streamInfoOffset = blockOffset + 4;
 		ParseStreamInfo (firstPacket.AsSpan (streamInfoOffset, 34), file);
 
-		// The header pages and the last page give the granule position, on every entry point (#175).
-		file._granuleSamples = OggWindow.DurationGranule (data, 0);
-
 		// Store original data
 		file._originalData = data.ToArray ();
 
+		// Parse Vorbis Comment from subsequent Ogg pages
+		var headerBytes = file.ParseVorbisComment (data);
+
+		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
+		// point (#175, #185).
+		file._granuleSamples = granulePage is null
+			? OggWindow.DurationGranule (data, headerBytes)
+			: OggWindow.DurationGranule (data, headerBytes, granulePage);
+
 		// Calculate audio properties
 		file.CalculateProperties ();
-
-		// Parse Vorbis Comment from subsequent Ogg pages
-		file.ParseVorbisComment (data);
 
 		return OggFlacFileReadResult.Success (file);
 	}
@@ -305,8 +309,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures);
-		var last = OggWindow.ReadLastPage (stream);
-		var result = SourceLength.Recorded (Parse (last.Length == 0 ? headers : [.. headers, .. last]), stream.Length);
+		var result = SourceLength.Recorded (Parse (headers, OggWindow.ReadGranulePage (stream)), stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return WithSource (result, sourcePath, fileSystem, stream.Length);
@@ -433,7 +436,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		);
 	}
 
-	private void ParseVorbisComment (ReadOnlySpan<byte> data)
+	// Returns the bytes of the header pages the walk read: the audio pages start there.
+	private int ParseVorbisComment (ReadOnlySpan<byte> data)
 	{
 		_metadataBlocks.Clear ();
 		var walk = GetWalk (data);
@@ -443,6 +447,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (walk.Comment is not null)
 			VorbisComment = walk.Comment;
 		_metadataBlocks.AddRange (walk.Blocks);
+		return walk.AudioDataStart;
 	}
 
 	private static ExtractPacketResult ExtractFirstPacket (ReadOnlySpan<byte> data)

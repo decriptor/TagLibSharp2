@@ -339,8 +339,8 @@ public class WindowedEdgeTests
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Vorbis);
 		Assert.IsTrue (headers.Length > 0);
 
-		Assert.IsEmpty (OggWindow.ReadLastPage (new MemoryStream (new byte[8])));
-		Assert.IsEmpty (OggWindow.ReadLastPage (new MemoryStream (new byte[40])));
+		Assert.IsEmpty (OggWindow.ReadGranulePage (new MemoryStream (new byte[8])));
+		Assert.IsEmpty (OggWindow.ReadGranulePage (new MemoryStream (new byte[40])));
 
 		var cut = new byte[27];
 		"OggS"u8.CopyTo (cut);
@@ -349,7 +349,7 @@ public class WindowedEdgeTests
 
 		var tail = new byte[30];
 		"OggS"u8.CopyTo (tail.AsSpan (20));
-		Assert.IsEmpty (OggWindow.ReadLastPage (AtStart (tail)));
+		Assert.IsEmpty (OggWindow.ReadGranulePage (AtStart (tail)));
 	}
 
 	static void SameWhenCopied (byte[] file, string name)

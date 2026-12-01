@@ -211,7 +211,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
-	static OggVorbisFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc)
+	// granulePage: the page a stream read found the duration in; null when data is the whole file.
+	static OggVorbisFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null)
 	{
 		// Extract the first 2 header packets (identification and comment)
 		// We don't need setup header for metadata reading
@@ -243,8 +244,11 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 			}
 		}
 
-		// The header pages and the last page give the granule position, on every entry point (#175).
-		var totalSamples = OggWindow.DurationGranule (data, packetsResult.BytesConsumed);
+		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
+		// point (#175, #185).
+		var totalSamples = granulePage is null
+			? OggWindow.DurationGranule (data, packetsResult.BytesConsumed)
+			: OggWindow.DurationGranule (data, packetsResult.BytesConsumed, granulePage);
 
 		// Create audio properties
 		var properties = AudioProperties.FromVorbis (totalSamples, sampleRate, channels, bitrateNominal);
@@ -258,7 +262,7 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 	}
 
 	/// <summary>
-	/// Reads header pages and the last page. Audio pages between them are not copied.
+	/// Reads header pages and the page the duration comes from. Audio pages are not copied.
 	/// </summary>
 	internal static OggVorbisFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, bool validateCrc = false) =>
 		Read (stream, sourcePath, fileSystem, validateCrc, default);
@@ -273,9 +277,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Vorbis, options.SkipPictures);
-		var last = OggWindow.ReadLastPage (stream);
-		var window = last.Length == 0 ? headers : Concat (headers, last);
-		var result = WithSource (SourceLength.Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem);
+		var granulePage = OggWindow.ReadGranulePage (stream);
+		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
@@ -289,14 +292,6 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 		}
 
 		return result;
-	}
-
-	static byte[] Concat (byte[] left, byte[] right)
-	{
-		var combined = new byte[left.Length + right.Length];
-		left.CopyTo (combined, 0);
-		right.CopyTo (combined, left.Length);
-		return combined;
 	}
 
 	/// <summary>
