@@ -13,11 +13,25 @@ internal sealed class SourceLength
 {
 	readonly List<long> _lengths = new (2);
 
-	/// <summary>Records the file a read saw, or the one file the object describes from now on.</summary>
+	// The first length is the file the object last saved over its source, not the one it read.
+	bool _rewritten;
+
+	/// <summary>Records the file a read saw, the one file the object describes from now on.</summary>
 	public void Record (long length)
 	{
 		_lengths.Clear ();
 		_lengths.Add (length);
+		_rewritten = false;
+	}
+
+	/// <summary>
+	/// Records the file a save wrote over the source, for a format that from then on describes that file in place of
+	/// the one it read (#179).
+	/// </summary>
+	public void Rewrote (long length)
+	{
+		Record (length);
+		_rewritten = true;
 	}
 
 	/// <summary>
@@ -52,21 +66,23 @@ internal sealed class SourceLength
 
 	/// <summary>
 	/// The failure a save from <paramref name="length"/> bytes returns when they are not a file the object describes,
-	/// or null when they are.
+	/// or null when they are. <paramref name="bytes"/> names them in the message: the original data a span save was
+	/// given, or the source file a path save copies from.
 	/// </summary>
-	public FileWriteResult? Refuse (string format, long length)
+	public FileWriteResult? Refuse (string format, long length, string bytes = "the original data")
 	{
 		if (Describes (length))
 			return null;
 
-		var read = _lengths.Count > 0 ? _lengths[0] : 0;
+		var first = _lengths.Count > 0 ? _lengths[0] : 0;
+		var described = _rewritten ? "the file it last saved over its source" : "the file it was read from";
 		var saved = _lengths.Count switch {
 			<= 1 => "",
 			2 => $", and the file it saved was {_lengths[1]} bytes",
 			_ => $", and the files it saved were {string.Join (", ", _lengths.Skip (1))} bytes",
 		};
 		return FileWriteResult.Failure (
-			$"Cannot save this {format} file: the original data is {length} bytes, but the file it was read from was {read} bytes{saved}.");
+			$"Cannot save this {format} file: {bytes} is {length} bytes, but {described} was {first} bytes{saved}.");
 	}
 }
 

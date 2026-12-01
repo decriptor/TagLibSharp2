@@ -27,13 +27,28 @@ static class ImageRewrite
 			return null;
 
 		var tag = new ImageTag (format, stores);
-		if (format == MediaFormat.Png)
+		Read (data, tag);
+		return tag;
+	}
+
+	/// <summary>
+	/// Makes <paramref name="tag"/> what a fresh read of <paramref name="data"/> gives: the text the file holds, and
+	/// nothing changed since.
+	/// </summary>
+	internal static void Reread (ReadOnlySpan<byte> data, ImageTag tag)
+	{
+		tag.Reset ();
+		Read (data, tag);
+	}
+
+	static void Read (ReadOnlySpan<byte> data, ImageTag tag)
+	{
+		if (tag.Format == MediaFormat.Png)
 			PngRewriter.Read (data, tag);
-		else if (format == MediaFormat.Gif)
+		else if (tag.Format == MediaFormat.Gif)
 			GifRewriter.Read (data, tag);
 		else
 			JpegRewriter.Read (data, tag);
-		return tag;
 	}
 
 	internal static byte[] RenderTag (ImageTag tag)

@@ -22,7 +22,8 @@ namespace TagLibSharp2.Image;
 /// </remarks>
 public sealed class StillImageFile : IMediaFile
 {
-	readonly byte[] _data;
+	// The file the object describes: the one it read, or the one it last saved over its source (#179).
+	byte[] _data;
 	readonly ImageTag? _tag;
 	IFileSystem? _fileSystem;
 
@@ -245,10 +246,25 @@ public sealed class StillImageFile : IMediaFile
 
 			var opened = source!;
 			source = null;
-			return CopyOpened (path, opened, plan, cancellationToken);
+			return Adopt (CopyOpened (path, opened, plan, cancellationToken), plan, fileSystem);
 		} finally {
 			source?.Dispose ();
 		}
+	}
+
+	// A save that rewrote the source leaves the object describing the file it wrote (#179): the next plan is made
+	// against those bytes, as the next save copies its ranges from them, and the tag holds their text with no change
+	// pending. An unchanged file stays as it is.
+	FileWriteResult Adopt (FileWriteResult result, ImagePlan plan, IFileSystem? fileSystem)
+	{
+		if (!result.IsSuccess || plan.IsWhole (_data.Length)
+			|| !SavedOverSource.Holds (SourcePath, fileSystem, plan.Length, plan.Literals ()))
+			return result;
+
+		_data = plan.Materialize (_data);
+		if (_tag is not null)
+			ImageRewrite.Reread (_data, _tag);
+		return result;
 	}
 
 	// Every format this file opens has a plan: a text rewriter, or the original bytes as one range.

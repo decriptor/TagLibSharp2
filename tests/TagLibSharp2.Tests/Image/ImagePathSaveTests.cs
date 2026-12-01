@@ -78,7 +78,8 @@ public sealed class ImagePathSaveTests
 			: file.SaveToFile ("/out.jpg", fs);
 
 		Assert.IsTrue (save.IsSuccess, save.Error);
-		Assert.AreEqual (1, fs.SourceLengthGets);
+		// Open records the length once. The save then reads the source back to see whether it wrote over it (#179).
+		Assert.AreEqual (2, fs.SourceLengthGets);
 		var written = fs.Bytes ("/out.jpg");
 		CollectionAssert.AreEqual (rendered, written);
 		Assert.AreEqual ("45C76CF7112DCCD5B2595DE1CFA0374CCD05E60FF8B1A0A7B147B3FB160A3937", Convert.ToHexString (SHA256.HashData (written)));
@@ -205,7 +206,8 @@ public sealed class ImagePathSaveTests
 			: read.File.SaveToFile ("/out.png", fs);
 
 		Assert.IsTrue (save.IsSuccess, save.Error);
-		Assert.AreEqual (1, fs.SourceLengthGets);
+		// Open records the length once. The save then reads the source back to see whether it wrote over it (#179).
+		Assert.AreEqual (2, fs.SourceLengthGets);
 		var written = fs.Bytes ("/out.png");
 		CollectionAssert.AreEqual (rendered, written);
 		const string expected = "6911679D573A41B74F5D62F67F8E7861D80EF89E84BC57A7A43229FB2D2C7E24";
@@ -337,7 +339,8 @@ public sealed class ImagePathSaveTests
 			: read.File.SaveToFile ("/out.gif", fs);
 
 		Assert.IsTrue (save.IsSuccess, save.Error);
-		Assert.AreEqual (1, fs.SourceLengthGets);
+		// Open records the length once. The save then reads the source back to see whether it wrote over it (#179).
+		Assert.AreEqual (2, fs.SourceLengthGets);
 		var written = fs.Bytes ("/out.gif");
 		CollectionAssert.AreEqual (rendered, written);
 		const string expected = "742A2C24C2F5A7CC72B01607DCB6B3517A46B7FD146388CF59F68A8AE175D287";
@@ -618,7 +621,8 @@ public sealed class ImagePathSaveTests
 			: file.SaveToFile (destination, fs);
 
 		Assert.IsTrue (save.IsSuccess, save.Error);
-		Assert.AreEqual (1, fs.SourceLengthGets);
+		// Open records the length once. The save then reads the source back to see whether it wrote over it (#179).
+		Assert.AreEqual (2, fs.SourceLengthGets);
 		var written = fs.Bytes (destination);
 		Assert.AreEqual (writtenLength, written.Length);
 		CollectionAssert.AreEqual (rendered, written);
@@ -789,26 +793,6 @@ public sealed class ImagePathSaveTests
 			file.Tag!.Comment = null;
 		else if (op == "clear")
 			file.Tag!.Clear ();
-	}
-
-	static byte[] GifImage (int length)
-	{
-		var data = new byte[length];
-		data[0] = 0x2C;
-		data[6] = 1;
-		data[8] = 1;
-		var at = 11;
-		var remain = length - 12;
-		while (remain > 0) {
-			var take = Math.Min (255, remain - 1);
-			if (take <= 0)
-				break;
-			data[at++] = (byte)take;
-			at += take;
-			remain -= 1 + take;
-		}
-
-		return data;
 	}
 
 	static byte[] PngInput (string op) => op switch {

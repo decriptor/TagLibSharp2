@@ -63,6 +63,14 @@ sealed class ImageTag : Tag
 		_ => null
 	};
 
+	/// <summary>Forgets every field and every change, as a tag before a read.</summary>
+	internal void Reset ()
+	{
+		_title = _artist = _description = _copyright = _year = _comment = null;
+		_dirty = ImageStores.None;
+		DropUnmapped = false;
+	}
+
 	internal void ReadField (ImageStores field, string? value)
 	{
 		if (field == ImageStores.None || (_stores & field) == 0)

@@ -726,7 +726,7 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 		var onDisk = ParseLayout (read.Header, read.Length, out _);
 		if (onDisk is not null && onDisk.SameAs (rendered)) {
 			_layout = onDisk;
-			Source.Record (read.Length);
+			Source.Rewrote (read.Length);
 		}
 	}
 
@@ -748,9 +748,7 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 
 	// The read-back runs after the atomic rename has committed the save, so nothing it meets may turn that
 	// success into a failure: it does not observe the caller's token, and a failed read only skips the refresh.
-	static bool IsReadBackFailure (Exception ex) =>
-		ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException
-			or OperationCanceledException or InvalidOperationException; // InvalidOperation covers ObjectDisposed
+	static bool IsReadBackFailure (Exception ex) => SavedOverSource.IsReadBackFailure (ex);
 
 	async Task<(byte[] Header, long Length)?> ReadSourceHeaderAsync (IFileSystem? fileSystem)
 	{

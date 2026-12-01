@@ -660,6 +660,27 @@ static class ImageTestBuilder
 		Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 2)), Text ("Title", title), PngChunk ("IEND", []));
 
 	/// <summary>A GIF89a header and logical screen descriptor (GIF89a §18) and nothing else.</summary>
+	/// <summary>A one-pixel image descriptor and image data, <paramref name="length"/> bytes in all, in sub-blocks.</summary>
+	public static byte[] GifImage (int length)
+	{
+		var data = new byte[length];
+		data[0] = 0x2C;
+		data[6] = 1;
+		data[8] = 1;
+		var at = 11;
+		var remain = length - 12;
+		while (remain > 0) {
+			var take = Math.Min (255, remain - 1);
+			if (take <= 0)
+				break;
+			data[at++] = (byte)take;
+			at += take;
+			remain -= 1 + take;
+		}
+
+		return data;
+	}
+
 	public static byte[] GifScreen (int width, int height, byte flags = 0x80 | (7 << 4) | 7)
 	{
 		var data = new byte[13];

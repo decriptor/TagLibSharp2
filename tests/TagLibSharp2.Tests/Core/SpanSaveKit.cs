@@ -71,7 +71,7 @@ internal static class SpanSaveKit
 	}
 
 	// MPEG-1 Layer III, 128 kbps, 44.1 kHz frames of 417 bytes.
-	static byte[] Mp3Frames (int count)
+	public static byte[] Mp3Frames (int count)
 	{
 		var frames = new byte[417 * count];
 		for (var at = 0; at < frames.Length; at += 417) {
@@ -177,6 +177,21 @@ internal static class SpanSaveKit
 	static (bool, string?, IMediaFile?) Of (DsfFileReadResult r) => (r.IsSuccess, r.Error, r.File);
 	static (bool, string?, IMediaFile?) Of (DffFileReadResult r) => (r.IsSuccess, r.Error, r.File);
 
+	/// <summary>Sets the title, giving a DSF, DFF or MP3 file an ID3 tag when it has none.</summary>
+	public static void Retitle (IMediaFile file, string title)
+	{
+		if (file is Mp3File mp3) {
+			mp3.Title = title;
+			return;
+		}
+		if (file is DsfFile dsf)
+			dsf.EnsureId3v2Tag ();
+		if (file is DffFile dff)
+			dff.EnsureId3v2Tag ();
+		Assert.IsNotNull (file.Tag, file.GetType ().Name + " has no tag to edit");
+		file.Tag.Title = title;
+	}
+
 	/// <summary><c>SaveToFile (path, span)</c> when <paramref name="sync"/>, else <c>SaveToFileAsync (path, memory)</c>.</summary>
 	public static Task<FileWriteResult> SaveSpan (object file, string path, byte[] span, bool sync, MockFileSystem files) => file switch {
 		FlacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
@@ -198,7 +213,7 @@ internal static class SpanSaveKit
 	};
 
 	/// <summary><c>SaveToFile (path)</c> or its async twin; with no path, the save over the source.</summary>
-	public static Task<FileWriteResult> SavePath (object file, string? path, bool sync, MockFileSystem files)
+	public static Task<FileWriteResult> SavePath (object file, string? path, bool sync, IFileSystem files)
 	{
 		dynamic target = file;
 		if (path is null)

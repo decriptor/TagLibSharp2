@@ -248,7 +248,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 	/// <summary>
 	/// Gets the size in bytes of the ID3v2 tag in front of the stream, including its padding and
-	/// footer, or 0 when the file had none. The stream starts here.
+	/// footer, or 0 when the file had none. The stream starts here. The file is the one the object read or, after a
+	/// save over its source, the one that save wrote.
 	/// </summary>
 	public int Id3v2Size { get; private set; }
 
@@ -759,6 +760,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
+		return Assemble (originalData, out _);
+	}
+
+	BinaryData Assemble (ReadOnlySpan<byte> originalData, out Written written)
+	{
+		written = default;
 		if (!SameFile (originalData.Length))
 			return BinaryData.Empty;
 		if (MpegPsScanner.StreamStart (originalData.Slice (Id3v2Size, (int)Math.Min (64, _streamEnd - Id3v2Size))) < 0)
@@ -771,6 +778,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		var foot = RenderId3v1 (Id3v1Original (originalData));
 		var stream = originalData.Slice (Id3v2Size, (int)(_appendedStart - Id3v2Size));
 		var between = originalData.Slice ((int)_appendedEnd, (int)(_footerStart - _appendedEnd));
+		written = new Written (head.Length, stream.Length, appended.Length, between.Length, foot.Length);
 		using var builder = new BinaryDataBuilder (head.Length + stream.Length + appended.Length + between.Length + foot.Length);
 		builder.Add (head);
 		builder.Add (stream);
@@ -779,6 +787,62 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		builder.Add (foot);
 		return builder.ToBinaryData ();
 	}
+
+	// The lengths of the parts a save writes: the tag in front, the stream, the tag at the end, the bytes between it
+	// and ID3v1, and ID3v1.
+	readonly record struct Written (int Head, long Stream, int Appended, long Between, int Foot)
+	{
+		public long Length => Head + Stream + Appended + Between + Foot;
+	}
+
+	// A save that rewrote the source leaves the object describing the file it wrote (#179), as a read of that file
+	// would: the parts sit where they were written, and the tags it wrote are the ones that file holds.
+	FileWriteResult Adopt (
+		FileWriteResult result,
+		Written written,
+		ReadOnlyMemory<byte> head,
+		ReadOnlyMemory<byte> appended,
+		ReadOnlyMemory<byte> foot,
+		IFileSystem? fileSystem)
+	{
+		var length = written.Length;
+		if (!result.IsSuccess
+			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+				new WrittenBytes (0, head),
+				new WrittenBytes (written.Head + written.Stream, appended),
+				new WrittenBytes (length - written.Foot, foot)))
+			return result;
+
+		// The tag in front is the one read there while an appended tag is written (RenderPrependedId3v2), else the
+		// current tag; one that did not parse stays unparsed. An appended tag is written whenever WritesAppended
+		// (RenderAppendedId3v2), and it is an update of the tag in front when it was written as one.
+		var update = EarlierTag is not null;
+		var front = written.Head == 0 ? null : WritesAppended || Id3v2Tag is null ? _readId3v2 : Id3v2Tag;
+		var end = WritesAppended ? Id3v2Tag : null;
+		_readId3v2 = front;
+		_readAppended = end;
+		_earlierId3v2 = end is not null && update ? front : null;
+		_readId3v1 = written.Foot > 0 ? Id3v1Tag : null;
+		_streamEnd = written.Head + (_streamEnd - Id3v2Size);
+		Id3v2Size = written.Head;
+		_appendedStart = written.Head + written.Stream;
+		_appendedEnd = _appendedStart + written.Appended;
+		_footerStart = _appendedEnd + written.Between;
+		Source.Rewrote (length);
+		return result;
+	}
+
+	FileWriteResult Adopt (FileWriteResult result, Written written, ReadOnlyMemory<byte> rendered, IFileSystem? fileSystem) =>
+		Adopt (
+			result,
+			written,
+			rendered[..written.Head],
+			rendered.Slice ((int)(written.Head + written.Stream), written.Appended),
+			rendered[(rendered.Length - written.Foot)..],
+			fileSystem);
+
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, ReadOnlyMemory<byte> rendered, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, rendered, fileSystem);
 
 	bool SameFile (long length) =>
 		Source.Describes (length)
@@ -904,9 +968,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// Saves the file to <paramref name="path"/> using <paramref name="originalData"/> for the stream.
 	/// </summary>
 	/// <param name="path">The target path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
-	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
-	/// nothing is written.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
+	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -919,11 +983,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 			return mismatch;
-		var rendered = Render (originalData);
+		var rendered = Assemble (originalData, out var written);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
 
-		return AtomicFileWriter.Write (path, rendered.Span, fileSystem ?? _sourceFileSystem);
+		fileSystem ??= _sourceFileSystem;
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, fileSystem);
 	}
 
 	/// <summary>
@@ -968,9 +1033,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// Asynchronously saves the file to <paramref name="path"/> using <paramref name="originalData"/> for the stream.
 	/// </summary>
 	/// <param name="path">The target path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
-	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
-	/// nothing is written.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
+	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the write.</param>
 	/// <returns>Whether the write succeeded.</returns>
@@ -988,11 +1053,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
-		var rendered = Render (originalData.Span);
+		var rendered = Assemble (originalData.Span, out var written);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
 
-		return AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem ?? _sourceFileSystem, cancellationToken);
+		fileSystem ??= _sourceFileSystem;
+		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, fileSystem);
 	}
 
 	/// <summary>
@@ -1065,15 +1131,18 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
-			var written = PathSave.Replace (destinationPath, opened, output => {
+			var streamStart = (long)Id3v2Size;
+			var betweenStart = _appendedEnd;
+			var saved = PathSave.Replace (destinationPath, opened, output => {
 				StreamCopy.Write (output, head, copyBuffer);
-				CopyRange (stream, output, Id3v2Size, streamCount, copyBuffer);
+				CopyRange (stream, output, streamStart, streamCount, copyBuffer);
 				StreamCopy.Write (output, appended, copyBuffer);
-				CopyRange (stream, output, _appendedEnd, betweenCount, copyBuffer);
+				CopyRange (stream, output, betweenStart, betweenCount, copyBuffer);
 				StreamCopy.Write (output, foot, copyBuffer);
 			});
 			source = null;
-			return written;
+			var written = new Written (head.Length, Math.Max (0, streamCount), appended.Length, Math.Max (0, betweenCount), foot.Length);
+			return Adopt (saved, written, head, appended, foot, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)

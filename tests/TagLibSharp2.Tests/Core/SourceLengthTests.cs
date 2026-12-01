@@ -37,4 +37,35 @@ public sealed class SourceLengthTests
 
 		Assert.IsTrue (source.Describes (int.MaxValue - 1));
 	}
+
+	// After a save over its source the object describes that file in place of the one it read (#179); the refusal
+	// names it as such.
+	[TestMethod]
+	public void Refuse_AfterASaveOverTheSource_NamesTheFileItSaved ()
+	{
+		var source = new SourceLength ();
+		source.Record (100);
+
+		source.Rewrote (200);
+
+		Assert.IsTrue (source.Describes (200));
+		Assert.IsFalse (source.Describes (100));
+		Assert.AreEqual (
+			"Cannot save this MP3 file: the original data is 100 bytes, but the file it last saved over its source was 200 bytes.",
+			source.Refuse ("MP3", 100)!.Value.Error);
+	}
+
+	// A later read-style record (a reader of the object) names the file read again.
+	[TestMethod]
+	public void Refuse_AfterARecord_NamesTheFileItRead ()
+	{
+		var source = new SourceLength ();
+		source.Rewrote (200);
+
+		source.Record (100);
+
+		Assert.AreEqual (
+			"Cannot save this MP3 file: the original data is 5 bytes, but the file it was read from was 100 bytes.",
+			source.Refuse ("MP3", 5)!.Value.Error);
+	}
 }
