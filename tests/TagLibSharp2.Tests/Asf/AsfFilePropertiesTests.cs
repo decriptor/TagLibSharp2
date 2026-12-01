@@ -89,6 +89,28 @@ public class AsfFilePropertiesTests
 		Assert.AreEqual (TimeSpan.FromSeconds (10), result.Value.Duration);
 	}
 
+	// A preroll at or past the play duration leaves nothing to play. Preroll is in ms and the play duration in 100 ns:
+	// a preroll of 1,844,674,407,370,956 ms is 2^64 + 8,384 ticks, which wrapped to 8,384 in 64-bit arithmetic and
+	// read as a duration of 51.42 s less 0.8 ms (#193).
+	// A play duration that is not a whole number of ms keeps what is left after a preroll of its whole ms: 0.5 ms here.
+	[TestMethod]
+	[DataRow (514_200_000UL, 51_420UL, 0L)]
+	[DataRow (514_200_000UL, 60_000UL, 0L)]
+	[DataRow (514_200_000UL, 1_844_674_407_370_956UL, 0L)]
+	[DataRow (514_200_000UL, ulong.MaxValue, 0L)]
+	[DataRow (514_200_000UL, 51_419UL, 10_000L)]
+	[DataRow (514_205_000UL, 51_420UL, 5_000L)]
+	[DataRow (514_205_000UL, 51_421UL, 0L)]
+	public void Duration_PrerollAtOrPastThePlayDuration (ulong playTicks, ulong prerollMs, long expectedTicks)
+	{
+		var data = CreateFilePropertiesData (durationNs: playTicks, prerollMs: prerollMs);
+
+		var result = AsfFileProperties.Parse (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TimeSpan.FromTicks (expectedTicks), result.Value.Duration);
+	}
+
 	[TestMethod]
 	public void Parse_TruncatedInput_ReturnsFailure ()
 	{

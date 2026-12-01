@@ -188,7 +188,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 			// VBR with Xing header - accurate duration
 			frameCount = xingFrames;
 			var totalSamples = (double)xingFrames * frame.SamplesPerFrame;
-			duration = TimeSpan.FromSeconds (totalSamples / frame.SampleRate);
+			duration = Durations.FromSeconds (totalSamples / frame.SampleRate);
 			isVbr = xingHeader.IsVbr;
 
 			// Calculate average bitrate
@@ -202,7 +202,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 			// VBR with VBRI header - accurate duration
 			frameCount = vbriHeader.FrameCount;
 			var totalSamples = (double)frameCount.Value * frame.SamplesPerFrame;
-			duration = TimeSpan.FromSeconds (totalSamples / frame.SampleRate);
+			duration = Durations.FromSeconds (totalSamples / frame.SampleRate);
 			isVbr = true;
 
 			// Calculate average bitrate
@@ -225,7 +225,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 			bitrate = frame.Bitrate;
 			if (counted > 0 && frame.SampleRate > 0) {
 				frameCount = (uint)counted;
-				duration = TimeSpan.FromSeconds (counted * (double)frame.SamplesPerFrame / frame.SampleRate);
+				duration = Durations.FromSeconds (counted * (double)frame.SamplesPerFrame / frame.SampleRate);
 			} else {
 				duration = TimeSpan.Zero;
 			}
@@ -235,7 +235,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 			bitrate = frame.Bitrate;
 
 			if (bitrate > 0)
-				duration = TimeSpan.FromSeconds ((double)audioDataSize * 8 / (bitrate * 1000));
+				duration = Durations.FromSeconds ((double)audioDataSize * 8 / (bitrate * 1000));
 			else
 				duration = TimeSpan.Zero;
 		}

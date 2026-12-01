@@ -152,6 +152,18 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	TagCreation? _creation;
 	private IFileSystem? _sourceFileSystem;
 	private ulong _sampleCount;
+
+	/// <summary>
+	/// The samples per channel of a DSD chunk: its bits (DSD is 1 bit per sample, DSDIFF 1.5) over the channels, worked
+	/// out without wrapping (#182). A count past 64 bits is 0, unknown.
+	/// </summary>
+	static ulong SamplesPerChannel (ulong bytes, ulong channels)
+	{
+		var whole = bytes / channels;
+		if (whole > ulong.MaxValue / 8)
+			return 0;
+		return whole * 8 + bytes % channels * 8 / channels;
+	}
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
 
@@ -316,11 +328,9 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 					if (!foundProp)
 						return DffFileReadResult.Failure ("Invalid DFF file: PROP chunk must precede audio data");
 
-					// Sample count = data size * 8 / channels (1 bit per sample)
 					// Use chunk SIZE (not available data) to calculate samples
-					if (file.Channels > 0) {
-						file._sampleCount = chunkSize * 8 / (ulong)file.Channels;
-					}
+					if (file.Channels > 0)
+						file._sampleCount = SamplesPerChannel (chunkSize, (ulong)file.Channels);
 					foundAudio = true;
 					break;
 

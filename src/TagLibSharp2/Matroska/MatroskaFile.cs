@@ -242,12 +242,10 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				offset = element.End;
 		}
 
+		// Duration is in Segment Ticks of TimestampScale nanoseconds (RFC 9559 §5.1.2.9, §5.1.2.10).
 		TimeSpan? duration = null;
-		if (durationTicks is double ticks && scale > 0 && !double.IsNaN (ticks) && !double.IsInfinity (ticks)) {
-			var seconds = ticks * scale / 1_000_000_000d;
-			if (seconds > 0 && seconds <= TimeSpan.MaxValue.TotalSeconds)
-				duration = TimeSpan.FromSeconds (seconds);
-		}
+		if (durationTicks is double ticks && scale > 0)
+			duration = Durations.OrNull (Durations.FromSeconds (ticks * scale / 1_000_000_000d));
 
 		tag.MarkRead ();
 		return MatroskaFileReadResult.Success (new MatroskaFile (tag, chapters ?? MatroskaChapters.Empty (isWebM), duration, layout));

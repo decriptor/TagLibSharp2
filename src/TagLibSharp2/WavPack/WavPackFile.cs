@@ -626,7 +626,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		}
 
 		var durationSeconds = (double)TotalSamples / SampleRate;
-		var duration = TimeSpan.FromSeconds (durationSeconds);
+		var duration = Durations.FromSeconds (durationSeconds);
 
 		// Calculate bitrate from file size
 		var bitrate = 0;

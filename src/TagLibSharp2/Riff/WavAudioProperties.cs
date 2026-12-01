@@ -198,7 +198,7 @@ public static class WavAudioPropertiesParser
 		// Calculate duration if we know the data size
 		var duration = TimeSpan.Zero;
 		if (dataChunkSize > 0 && byteRate > 0)
-			duration = TimeSpan.FromSeconds ((double)dataChunkSize / byteRate);
+			duration = Durations.FromSeconds ((double)dataChunkSize / byteRate);
 
 		// Calculate bitrate in kbps
 		var bitrate = byteRate * 8 / 1000;

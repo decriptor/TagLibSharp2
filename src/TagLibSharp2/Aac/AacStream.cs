@@ -342,7 +342,7 @@ internal static class AacStream
 
 		var payload = end - start - header.Size;
 		var duration = header.Bitrate > 0 && payload > 0
-			? TimeSpan.FromTicks ((long)Math.Round ((double)payload * 8 * TimeSpan.TicksPerSecond / header.Bitrate))
+			? Durations.FromTicks ((double)payload * 8 * TimeSpan.TicksPerSecond / header.Bitrate)
 			: TimeSpan.Zero;
 		var program = header.Program;
 		properties = new AacAudioProperties (
@@ -391,7 +391,7 @@ internal static class AacStream
 
 		var sampleRate = stream0.SampleRate;
 		var samples = (double)blocks * AdtsHeader.SamplesPerBlock;
-		var duration = TimeSpan.FromTicks ((long)Math.Round (samples * TimeSpan.TicksPerSecond / sampleRate));
+		var duration = Durations.FromTicks (samples * TimeSpan.TicksPerSecond / sampleRate);
 		var bitrate = duration > TimeSpan.Zero
 			? (int)(bytes * 8 / duration.TotalSeconds / 1000)
 			: 0;
