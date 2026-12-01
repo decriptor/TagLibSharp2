@@ -336,13 +336,16 @@ public class Mp4MalformedInputTests
 	/// <summary>
 	/// A version 1 mvhd holds a 64-bit duration. With timescale 1 it is past TimeSpan.MaxValue (ISO 14496-12 §8.2.2).
 	/// </summary>
-	internal static byte[] FileWithHugeMovieDuration ()
+	internal static byte[] FileWithHugeMovieDuration () => FileWithHugeMovieDuration (1);
+
+	/// <summary>A version 1 mvhd whose duration is all 1s at <paramref name="timescale"/>.</summary>
+	internal static byte[] FileWithHugeMovieDuration (uint timescale)
 	{
 		var mvhd = new BinaryDataBuilder ();
 		mvhd.AddUInt32BE (0x01000000);
 		mvhd.AddUInt64BE (0);
 		mvhd.AddUInt64BE (0);
-		mvhd.AddUInt32BE (1);
+		mvhd.AddUInt32BE (timescale);
 		mvhd.AddUInt64BE (ulong.MaxValue);
 		mvhd.AddUInt32BE (0x00010000);
 		mvhd.AddUInt16BE (0x0100);

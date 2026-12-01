@@ -75,10 +75,15 @@ public sealed class AsfFileProperties
 	public uint MaxBitrate { get; }
 
 	/// <summary>
-	/// Gets the content duration (PlayDuration - Preroll).
+	/// Gets the content duration (PlayDuration - Preroll), or zero when it is unknown: while the Broadcast Flag is set
+	/// the Play Duration "is invalid" (ASF Specification 01.20.03, File Properties Object), and one past
+	/// <see cref="TimeSpan"/> is unknown too (#181, #183).
 	/// </summary>
 	public TimeSpan Duration {
 		get {
+			if (IsBroadcast)
+				return TimeSpan.Zero;
+
 			// Preroll is in ms, PlayDuration is in 100ns units. A preroll at or past the play duration leaves nothing,
 			// and is compared in ms first, so the preroll in 100ns units cannot wrap 64 bits (#193).
 			if (PrerollMs > PlayDurationNs / 10_000)
@@ -86,6 +91,12 @@ public sealed class AsfFileProperties
 			return Core.Durations.FromTickCount (PlayDurationNs - (PrerollMs * 10_000));
 		}
 	}
+
+	/// <summary>
+	/// Gets whether the Broadcast Flag (bit 0 of Flags) is set: the file "is in the process of being created" and the
+	/// header's durations and other values are invalid (ASF Specification 01.20.03).
+	/// </summary>
+	public bool IsBroadcast => (Flags & 0x01) != 0;
 
 	/// <summary>
 	/// Gets whether the file is seekable.

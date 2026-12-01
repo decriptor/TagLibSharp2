@@ -75,6 +75,119 @@ public sealed class DurationUnknownTests
 		[".avi"] = () => WithHugeAviHeaders (new AviTestBuilder ().Build ()),
 	};
 
+	/// <summary>
+	/// One built file per spec value that means "duration unknown" (#183): ISO 14496-12 §8.2.2.3, §8.3.2.3 and §8.4.2.3,
+	/// "If the duration cannot be determined then duration is set to all 1s", and the ASF File Properties Object,
+	/// whose Play Duration "is invalid if the Broadcast Flag bit in the Flags field is set to 1" (ASF 01.20.03 §3.2).
+	/// ffprobe reports both as N/A or measures the data.
+	/// </summary>
+	internal static readonly Dictionary<string, Func<byte[]>> UnknownMarker = new () {
+		// mvhd and mdhd version 0, duration 2^32 - 1: at the builder's timescale a fake 27 hours.
+		[".v0.m4a"] = () => WithAllOnesDurations (Mp4ChapterTestBuilder.Build (new ())),
+		// mvhd version 1, duration 2^64 - 1 at timescale 2^32 - 1: 4.3e9 s, a value TimeSpan holds. Its track's
+		// mdhd keeps its own 10 s.
+		[".v1.m4a"] = () => Mp4MalformedInputTests.FileWithHugeMovieDuration (uint.MaxValue),
+		// A one-second file with the Broadcast Flag (bit 0 of Flags, 88 bytes into the object) set.
+		[".broadcast.wma"] = () => {
+			var wma = AsfTestBuilder.CreateMinimalWma ();
+			wma[FilePropertiesOffset (wma) + 88] |= 1;
+			return wma;
+		},
+		// WavPack: total_samples "is only valid if block_index == 0 and a value of -1 indicates unknown length" (the
+		// WavPack file format). The block header keeps it 12 bytes in; a fake 27 hours at 44.1 kHz (#191).
+		[".unknown.wv"] = () => {
+			var wv = TestBuilders.WavPack.CreateMinimal ();
+			BinaryPrimitives.WriteUInt32LittleEndian (wv.AsSpan (12), uint.MaxValue);
+			return wv;
+		},
+		// The version 3 header inside RIFF/WAVE keeps its sample count 16 bytes in (#191).
+		[".v3unknown.wv"] = () => TagLibSharp2.Tests.WavPack.WavPackFileTests.CreateLegacyRiffWavPack (3, uint.MaxValue, 4096),
+	};
+
+	// The WavPack marker is no sample count: TotalSamples is 0, as for a header with none (#191).
+	[TestMethod]
+	[DynamicData (nameof (WavPackMarkerRows))]
+	public void WavPackUnknownLength_HasNoSampleCount (string extension, string entry)
+	{
+		var file = (TagLibSharp2.WavPack.WavPackFile)Open (UnknownMarker[extension] (), extension, entry);
+
+		Assert.AreEqual (0u, file.TotalSamples, $"{extension} {entry}");
+		Assert.AreEqual (44_100, file.SampleRate, $"{extension} {entry}");
+	}
+
+	public static IEnumerable<object[]> WavPackMarkerRows () =>
+		from extension in UnknownMarker.Keys.Where (key => key.EndsWith (".wv", StringComparison.Ordinal))
+		from entry in Entries
+		select new object[] { extension, entry };
+
+	public static IEnumerable<object[]> MarkerRows () =>
+		from extension in UnknownMarker.Keys
+		from entry in Entries
+		select new object[] { extension, entry };
+
+	[TestMethod]
+	[DynamicData (nameof (MarkerRows))]
+	public void UnknownDurationMarker_IsUnknown (string extension, string entry)
+	{
+		var file = Open (UnknownMarker[extension] (), extension, entry);
+
+		foreach (var (name, value, nullable) in Durations (file)) {
+			// The v1 file's track states its own duration, which the audio properties take.
+			if (extension == ".v1.m4a" && value == TimeSpan.FromSeconds (10) && name != "Duration")
+				continue;
+			AssertUnknown (value, nullable, $"{extension} {entry} {name}");
+		}
+	}
+
+	// Mp4AudioPropertiesParser reads mdhd, then mvhd: both markers are unknown.
+	[TestMethod]
+	public void Mp4AudioPropertiesParser_AllOnesDurations_AreUnknown () =>
+		Assert.AreEqual (TimeSpan.Zero, Mp4AudioPropertiesParser.Parse (UnknownMarker[".v0.m4a"] ()).Duration);
+
+	// The last MP4 chapter ends at the movie duration; with the marker that is unknown, so it ends where it starts
+	// (Mp4Chapter.WithEndTime), not 49.7 days later.
+	[TestMethod]
+	public void Mp4LastChapter_AfterAnAllOnesMovieDuration_EndsWhereItStarts ()
+	{
+		var bytes = WithAllOnesDurations (Mp4ChapterTestBuilder.Build (new () {
+			Chpl = [(TimeSpan.Zero, "One"), (TimeSpan.FromSeconds (1), "Two")],
+		}));
+
+		var last = Mp4File.Read (bytes).File!.Chapters[^1];
+
+		Assert.AreEqual (TimeSpan.FromSeconds (1), last.EndTime);
+	}
+
+	// A chapter list saved into such a file gives its last chapter the length the movie duration leaves it, which is
+	// unknown: one media unit, not 49.7 days (Mp4ChapterCodec.MovieDuration and SampleDeltas).
+	[TestMethod]
+	public void Mp4ChaptersSaved_AfterAnAllOnesMovieDuration_KeepTheLastChapterShort ()
+	{
+		var bytes = WithAllOnesDurations (Mp4ChapterTestBuilder.Build (new ()));
+		var file = Mp4File.Read (bytes).File!;
+		file.Chapters = [new Mp4Chapter (TimeSpan.Zero, "One"), new Mp4Chapter (TimeSpan.FromSeconds (1), "Two")];
+		var files = new MockFileSystem ();
+		Assert.IsTrue (file.SaveToFile ("/out.m4a", bytes, files).IsSuccess);
+
+		var last = Mp4File.Read (files.ReadAllBytes ("/out.m4a")).File!.Chapters[^1];
+
+		Assert.AreEqual (TimeSpan.FromSeconds (1), last.StartTime);
+		Assert.IsLessThan (TimeSpan.FromSeconds (2), last.EndTime!.Value);
+	}
+
+	// mvhd and mdhd keep the duration 16 bytes into their payload in version 0; patched in place, so no size moves.
+	static byte[] WithAllOnesDurations (byte[] mp4)
+	{
+		foreach (var box in new[] { "mvhd"u8.ToArray (), "mdhd"u8.ToArray () }) {
+			for (var at = 0; (at = mp4.AsSpan (at).IndexOf (box) is var i and >= 0 ? at + i : -1) >= 0; at += 4) {
+				Assert.AreEqual (0, mp4[at + 4], "a version 0 box");
+				BinaryPrimitives.WriteUInt32BigEndian (mp4.AsSpan (at + 4 + 16), uint.MaxValue);
+			}
+		}
+
+		return mp4;
+	}
+
 	public static IEnumerable<object[]> Rows () =>
 		from extension in PastTimeSpan.Keys
 		from entry in Entries
@@ -265,6 +378,7 @@ public sealed class DurationUnknownTests
 			".wma" => typeof (AsfFile),
 			".mkv" => typeof (MatroskaFile),
 			".avi" => typeof (AviFile),
+			".wv" => typeof (TagLibSharp2.WavPack.WavPackFile),
 			_ => throw new ArgumentException (extension, nameof (extension)),
 		};
 		object result = path is not null
@@ -300,6 +414,7 @@ public sealed class DurationUnknownTests
 		nameof (AsfFile) => AsfFile.Read (bytes),
 		nameof (MatroskaFile) => MatroskaFile.Read (bytes),
 		nameof (AviFile) => AviFile.Read (bytes),
+		"WavPackFile" => TagLibSharp2.WavPack.WavPackFile.Read (bytes),
 		_ => throw new ArgumentException (type.Name, nameof (type)),
 	};
 

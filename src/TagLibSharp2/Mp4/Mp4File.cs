@@ -993,6 +993,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		// First try to get duration from mvhd (movie header) for overall duration
 		uint movieTimescale = 0;
 		ulong movieDuration = 0;
+		var wideDuration = false;
 		var mvhd = moov.FindChild ("mvhd");
 		if (mvhd is not null && mvhd.Data.Length >= 20) {
 			var mvhdData = mvhd.Data;
@@ -1007,15 +1008,19 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				if (mvhdData.Length >= 32) {
 					movieTimescale = mvhdData.ToUInt32BE (20);
 					movieDuration = mvhdData.ToUInt64BE (24);
+					wideDuration = true;
 				}
 			}
 		}
+
+		// The duration from the movie header; all 1s is unknown (#183).
+		var unknown = Mp4AudioPropertiesParser.IsUnknownDuration (movieDuration, wideDuration);
+		var durationSeconds = movieTimescale > 0 && !unknown ? (double)movieDuration / movieTimescale : 0;
 
 		// ISO/IEC 14496-12 handler_type: "soun" is audio, "vide" is video. A visual sample
 		// entry stores width and height where an audio entry stores the sample rate, so a
 		// video track must not be parsed as audio. A track another track names in a tref/chap
 		// (§8.3.3) is chapter media, such as Apple's chapter images, not the movie's video.
-		var durationSeconds = movieTimescale > 0 ? (double)movieDuration / movieTimescale : 0;
 		var chapterMedia = new HashSet<Mp4Box> (Mp4ChapterCodec.FindChapterTracks (moov, textOnly: false).Select (track => track.Trak));
 		Mp4Box? sound = null;
 		Mp4Box? picture = null;
