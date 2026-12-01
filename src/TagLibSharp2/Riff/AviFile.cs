@@ -156,14 +156,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// <param name="data">The whole file, or at least every chunk before <c>movi</c>.</param>
 	/// <returns>The parsed file, or a failure when the data is not an AVI file.</returns>
 	public static AviFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static AviFileReadResult Recorded (AviFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -271,7 +264,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			position = next;
 		}
 
-		var parsed = WithSource (Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
+		var parsed = WithSource (SourceLength.Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
 		if (options.SkipPictures && parsed.IsSuccess && parsed.File is not null)
 			parsed.File.MarkPicturesSkipped ();
 		return parsed;
@@ -347,7 +340,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			position = next;
 		}
 
-		var parsed = WithSource (Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
+		var parsed = WithSource (SourceLength.Recorded (Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length)), stream.Length), sourcePath, fileSystem);
 		return parsed;
 	}
 
@@ -622,7 +615,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 /// <summary>
 /// The result of reading an AVI file.
 /// </summary>
-public readonly struct AviFileReadResult : IEquatable<AviFileReadResult>
+public readonly struct AviFileReadResult : IEquatable<AviFileReadResult>, ISourceRecorder
 {
 	AviFileReadResult (AviFile? file, string? error)
 	{
@@ -632,6 +625,9 @@ public readonly struct AviFileReadResult : IEquatable<AviFileReadResult>
 
 	/// <summary>Gets the parsed file, or null when the read failed.</summary>
 	public AviFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>Gets the error message when the read failed.</summary>
 	public string? Error { get; }

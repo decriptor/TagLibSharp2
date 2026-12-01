@@ -253,14 +253,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	/// <param name="validateCrc">Whether to validate CRC-32 checksums. Defaults to false for performance.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public static OggOpusFileReadResult Read (ReadOnlySpan<byte> data, bool validateCrc = false) =>
-		Recorded (Parse (data, validateCrc), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static OggOpusFileReadResult Recorded (OggOpusFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data, validateCrc), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -336,7 +329,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures);
 		var last = OggWindow.ReadLastPage (stream);
 		var window = last.Length == 0 ? headers : Concat (headers, last);
-		var result = WithSource (Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem, stream.Length);
+		var result = WithSource (SourceLength.Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem, stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
@@ -852,12 +845,15 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 /// <summary>
 /// Represents the result of reading an <see cref="OggOpusFile"/> from binary data.
 /// </summary>
-public readonly struct OggOpusFileReadResult : IEquatable<OggOpusFileReadResult>
+public readonly struct OggOpusFileReadResult : IEquatable<OggOpusFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed file, or null if parsing failed.
 	/// </summary>
 	public OggOpusFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets a value indicating whether parsing was successful.

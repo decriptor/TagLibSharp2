@@ -17,12 +17,15 @@ namespace TagLibSharp2.Ogg;
 /// <summary>
 /// Represents the result of parsing an Ogg FLAC file.
 /// </summary>
-public readonly struct OggFlacFileReadResult : IEquatable<OggFlacFileReadResult>
+public readonly struct OggFlacFileReadResult : IEquatable<OggFlacFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed Ogg FLAC file, or null if parsing failed.
 	/// </summary>
 	public OggFlacFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets the error message if parsing failed, or null if successful.
@@ -205,14 +208,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	/// Parse an Ogg FLAC file from byte data.
 	/// </summary>
 	public static OggFlacFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static OggFlacFileReadResult Recorded (OggFlacFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -303,7 +299,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures);
-		var result = Recorded (Parse (headers), stream.Length);
+		var result = SourceLength.Recorded (Parse (headers), stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return WithSource (result, sourcePath, fileSystem, stream.Length);

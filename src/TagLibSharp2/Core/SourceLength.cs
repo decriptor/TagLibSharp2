@@ -21,8 +21,20 @@ internal sealed class SourceLength
 	}
 
 	/// <summary>
-	/// Adds the file a successful save wrote, for a format whose state then describes that file. A file of
-	/// <see cref="int.MaxValue"/> bytes or more cannot be passed as a span, so it is not added.
+	/// Records the length of the file a read saw in the file of <paramref name="result"/>, when the read made one, and
+	/// returns the result. A stream reader passes the stream's length: it parses only part of the stream.
+	/// </summary>
+	public static TResult Recorded<TResult> (TResult result, long length) where TResult : ISourceRecorder
+	{
+		result.Source?.Record (length);
+		return result;
+	}
+
+	/// <summary>
+	/// Adds the file a successful save wrote, for a format whose state then describes that file. A write of
+	/// <see cref="int.MaxValue"/> bytes or more reports <see cref="int.MaxValue"/>
+	/// (<see cref="FileWriteResult.BytesWritten"/> is an <see cref="int"/>), which is not the file's length, so that
+	/// count is not added.
 	/// </summary>
 	public FileWriteResult Saved (FileWriteResult result)
 	{
@@ -56,4 +68,11 @@ internal sealed class SourceLength
 		return FileWriteResult.Failure (
 			$"Cannot save this {format} file: the original data is {length} bytes, but the file it was read from was {read} bytes{saved}.");
 	}
+}
+
+/// <summary>A read result whose file keeps the lengths of the files it describes.</summary>
+internal interface ISourceRecorder
+{
+	/// <summary>The lengths the file of the result keeps, or null when the read failed.</summary>
+	SourceLength? Source { get; }
 }

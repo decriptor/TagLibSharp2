@@ -14,12 +14,15 @@ namespace TagLibSharp2.Ape;
 /// <summary>
 /// Represents the result of parsing a Monkey's Audio file.
 /// </summary>
-public readonly struct MonkeysAudioFileReadResult : IEquatable<MonkeysAudioFileReadResult>
+public readonly struct MonkeysAudioFileReadResult : IEquatable<MonkeysAudioFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed Monkey's Audio file, or null if parsing failed.
 	/// </summary>
 	public MonkeysAudioFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets the error message if parsing failed, or null if successful.
@@ -193,14 +196,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success with the parsed file, or failure with an error message.</returns>
 	[SuppressMessage ("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Factory method transfers ownership to caller")]
 	public static MonkeysAudioFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static MonkeysAudioFileReadResult Recorded (MonkeysAudioFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -296,7 +292,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (tagAt < header.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	static MonkeysAudioFileReadResult Mark (MonkeysAudioFileReadResult parsed, MediaReadOptions options)
