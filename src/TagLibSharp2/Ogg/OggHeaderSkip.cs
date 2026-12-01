@@ -26,8 +26,8 @@ internal static partial class OggWindow
 	/// page leaves a packet open, no packet is complete, a dropped comment value was not a picture, or the header page
 	/// loop would stop within the rebuilt pages. The packet scan
 	/// (<see cref="OggPageHelper.ExtractHeaderPackets"/>) stops or fails on the first four before their packets matter,
-	/// and a packet left open runs on into whatever page the reader appends (the last page of the file), which a
-	/// rebuilt packet cannot do.
+	/// and a packet left open at the end of the pages is cut there by the packet scan, which a rebuilt packet cannot
+	/// be.
 	/// </summary>
 	static byte[] ReadHeadersSkipping (Stream stream, OggHeaderKind kind, out bool fullRead)
 	{

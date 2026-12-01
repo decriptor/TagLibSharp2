@@ -257,7 +257,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
-	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc)
+	// granulePage: the page a stream read found the duration in; null when data is the whole file.
+	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null)
 	{
 		// Extract the first 2 header packets (OpusHead and OpusTags)
 		var packetsResult = OggPageHelper.ExtractHeaderPackets (data, maxPackets: 2, validateCrc);
@@ -293,8 +294,11 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			}
 		}
 
-		// The header pages and the last page give the granule position, on every entry point (#175).
-		var granulePosition = OggWindow.DurationGranule (data, packetsResult.BytesConsumed);
+		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
+		// point (#175, #185).
+		var granulePosition = granulePage is null
+			? OggWindow.DurationGranule (data, packetsResult.BytesConsumed)
+			: OggWindow.DurationGranule (data, packetsResult.BytesConsumed, granulePage);
 
 		// Create audio properties (Opus always outputs at 48kHz)
 		var properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length);
@@ -312,7 +316,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	}
 
 	/// <summary>
-	/// Reads the Opus header pages and the last page. Audio pages between them are not copied.
+	/// Reads the Opus header pages and the page the duration comes from. Audio pages are not copied.
 	/// </summary>
 	internal static OggOpusFileReadResult Read (Stream stream, string? sourcePath, IFileSystem? fileSystem, bool validateCrc = false) =>
 		Read (stream, sourcePath, fileSystem, validateCrc, default);
@@ -327,9 +331,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures);
-		var last = OggWindow.ReadLastPage (stream);
-		var window = last.Length == 0 ? headers : Concat (headers, last);
-		var result = WithSource (SourceLength.Recorded (Parse (window, validateCrc), stream.Length), sourcePath, fileSystem, stream.Length);
+		var granulePage = OggWindow.ReadGranulePage (stream);
+		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem, stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
@@ -361,14 +364,6 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			Properties.BitsPerSample,
 			Properties.Channels,
 			Properties.Codec);
-	}
-
-	static byte[] Concat (byte[] left, byte[] right)
-	{
-		var combined = new byte[left.Length + right.Length];
-		left.CopyTo (combined, 0);
-		right.CopyTo (combined, left.Length);
-		return combined;
 	}
 
 	/// <summary>

@@ -218,6 +218,153 @@ public sealed class OggDurationTests
 		Assert.AreEqual (TimeSpan.FromSeconds (2.5), ((IMediaFile)DurationUnknownTests.Open (written, extension, "data")).AudioProperties!.Duration);
 	}
 
+	// RFC 3533 §6: "A special value of -1 (in two's complement) indicates that no packets finish on this page." The
+	// -1 belongs to that page, not to the stream: the duration is the last granule that is not -1 (#185). ffprobe
+	// and mutagen step back the same way. Each row ends with -1 pages after an audio page whose granule is 2 s
+	// (Codecs): one small page, three pages, and a page of a full 255 segments of 255 bytes, longer than one read
+	// window.
+	static readonly Dictionary<string, Func<uint, byte[]>> Tails = new () {
+		["one"] = sequence => Page (ulong.MaxValue, sequence, OggPageFlags.EndOfStream),
+		["three"] = sequence => [.. Page (ulong.MaxValue, sequence), .. Page (ulong.MaxValue, sequence + 1), .. Page (ulong.MaxValue, sequence + 2, OggPageFlags.EndOfStream)],
+		["long"] = sequence => [
+			.. OggPageHelper.BuildOggPage ([new byte[255 * 255 - 1]], OggPageFlags.None, ulong.MaxValue, 1, sequence),
+			.. Page (ulong.MaxValue, sequence + 1, OggPageFlags.EndOfStream)],
+	};
+
+	public static IEnumerable<object[]> StepBackRows () =>
+		from codec in Codecs.Keys
+		from tail in Tails.Keys
+		from entry in DurationUnknownTests.Entries
+		select new object[] { codec, tail, entry };
+
+	[TestMethod]
+	[DynamicData (nameof (StepBackRows))]
+	public void LastPagesWithoutAGranule_TakeTheGranuleBeforeThem (string codec, string tail, string entry)
+	{
+		var (extension, build, _, _) = Codecs[codec];
+		byte[] bytes = [.. build (), .. Tails[tail] (10)];
+
+		var file = DurationUnknownTests.Open (bytes, extension, entry);
+
+		Assert.AreEqual (TimeSpan.FromSeconds (2), ((IMediaFile)file).AudioProperties!.Duration, $"{codec} {tail} {entry}");
+	}
+
+	// The review's eoshead-minus1.opus: -1 pages at the end and the end-of-stream flag on header page 0. With the
+	// flag picking the granule, full reads gave 0 and SkipPictures reads 1.9935 s; main gave 0 on all (#190).
+	[TestMethod]
+	[DynamicData (nameof (CodecRows))]
+	public void LastPagesWithoutAGranule_AfterAHeaderPageThatEndsTheStream (string codec, string entry)
+	{
+		var (extension, build, _, _) = Codecs[codec];
+		byte[] bytes = [.. build (), .. Tails["one"] (10)];
+		bytes[5] |= (byte)OggPageFlags.EndOfStream;
+
+		var file = DurationUnknownTests.Open (bytes, extension, entry);
+
+		Assert.AreEqual (TimeSpan.FromSeconds (2), ((IMediaFile)file).AudioProperties!.Duration, $"{codec} {entry}");
+	}
+
+	// The step back is bounded (OggWindow.StepBackBytes): a tail of junk with no "OggS", or a long run of -1 pages,
+	// costs the same read at 1 MB as at 64 MB, and no page is found in it.
+	[TestMethod]
+	[DataRow ("junk", 1)]
+	[DataRow ("junk", 64)]
+	[DataRow ("minus1", 1)]
+	[DataRow ("minus1", 64)]
+	public void StepBack_ReadsABoundedTail (string tail, int megabytes)
+	{
+		var size = megabytes * 1024 * 1024;
+		byte[] bytes = [.. TestBuilders.Ogg.CreateMinimalFile (), .. Page (88_200, 2), .. Tail (tail, size)];
+		using var stream = new TagLibSharp2.Tests.Aac.AacTestBuilder.CountingStream (bytes);
+
+		var page = OggWindow.ReadGranulePage (stream);
+
+		Assert.HasCount (0, page);
+		Assert.AreEqual (0, OggWindow.GranulePage (bytes).Length);
+		Assert.IsLessThanOrEqualTo (3L * OggWindow.MaxPageBytes, stream.BytesRead, $"read {stream.BytesRead} of {bytes.Length}");
+	}
+
+	// Both arms of the bound, on the span and the stream: a page that starts StepBackBytes from the end is found, one
+	// byte further back it is not, and the duration is then the header pages' (here none).
+	[TestMethod]
+	[DataRow (0, true)]
+	[DataRow (1, false)]
+	public void StepBack_FindsAPageUpToItsBound (int pastTheBound, bool found)
+	{
+		var page = Page (88_200, 2);
+		byte[] bytes = [.. page, .. new byte[OggWindow.StepBackBytes - page.Length + pastTheBound]];
+		using var stream = new MemoryStream (bytes, writable: false);
+
+		var fromStream = OggWindow.ReadGranulePage (stream);
+		var fromSpan = OggWindow.GranulePage (bytes).ToArray ();
+
+		CollectionAssert.AreEqual (found ? page : [], fromStream, "stream");
+		CollectionAssert.AreEqual (fromStream, fromSpan, "the span read agrees");
+	}
+
+	// The scan reads one maximum page at a time from the end back, and loads the next window when it passes the start
+	// of the one it holds. That window ends 27 + 255 bytes past the position that loads it, so a page starting there,
+	// or up to 255 bytes below it, has its header and segment table in the window. Here the granule page starts
+	// `below` bytes under that position with below + 1 segments; a window ending 27 bytes past the position (the
+	// review's surviving mutant) cuts its segment table and misses it. Junk without "OggS" fills the rest.
+	[TestMethod]
+	[DataRow (0)]
+	[DataRow (1)]
+	[DataRow (254)]
+	public void StepBack_LoadsEachWindowWithTheSegmentTableOfAPageAtItsEdge (int below)
+	{
+		var page = OggPageHelper.BuildOggPage ([.. Enumerable.Range (0, below + 1).Select (_ => new byte[] { 1 })], OggPageFlags.None, 88_200, 1, 2);
+		const int Start = 100;
+		var bytes = Enumerable.Repeat ((byte)0x5A, Start + OggWindow.MaxPageBytes + 1 + below).ToArray ();
+		page.CopyTo (bytes, Start);
+		using var stream = new MemoryStream (bytes, writable: false);
+
+		CollectionAssert.AreEqual (page, OggWindow.ReadGranulePage (stream), "stream");
+		CollectionAssert.AreEqual (page, OggWindow.GranulePage (bytes).ToArray (), "span");
+	}
+
+	// Junk without "OggS", or -1 pages of 4,000 bytes, to size bytes.
+	static byte[] Tail (string kind, int size)
+	{
+		if (kind == "junk")
+			return Enumerable.Repeat ((byte)0x5A, size).ToArray ();
+		var pages = new List<byte> (size + 4_100);
+		for (uint sequence = 3; pages.Count < size; sequence++)
+			pages.AddRange (OggPageHelper.BuildOggPage ([new byte[4_000]], OggPageFlags.None, ulong.MaxValue, 1, sequence));
+		return [.. pages];
+	}
+
+	// The step back finds the page the duration comes from, and only its granule is read: the pages the parse walks
+	// are the header pages alone. Passing the stepped-back page in as a page to walk put a copy of a header page after
+	// the header pages of fuzzed files main read (a comment packet over -1 pages, cut inside it), and the stream read
+	// failed with "Invalid field 7 length". The stream and span reads find the same page.
+	[TestMethod]
+	public void GranulePage_IsThePageBeforeTheMinus1Pages ()
+	{
+		var first = Page (4_800, 0, OggPageFlags.BeginOfStream);
+		byte[] bytes = [.. first, .. Page (ulong.MaxValue, 1), .. Page (ulong.MaxValue, 2)];
+		using var stream = new MemoryStream (bytes, writable: false);
+
+		CollectionAssert.AreEqual (first, OggWindow.ReadGranulePage (stream), "the page with the granule");
+		CollectionAssert.AreEqual (first, OggWindow.GranulePage (bytes).ToArray (), "the same page in memory");
+		Assert.AreEqual (4_800UL, OggWindow.DurationGranule (bytes, 0));
+	}
+
+	// A stream that holds less than its Length says reads short at the end; the scan skips what it did not get.
+	[TestMethod]
+	public void GranulePage_OfAStreamShorterThanItsLength_IsTheLastPageItHolds ()
+	{
+		var page = Page (4_800, 0, OggPageFlags.BeginOfStream);
+		using var stream = new LongerThanItIs (page, 1_000);
+
+		CollectionAssert.AreEqual (page, OggWindow.ReadGranulePage (stream));
+	}
+
+	sealed class LongerThanItIs (byte[] data, int missing) : MemoryStream (data, writable: false)
+	{
+		public override long Length => base.Length + missing;
+	}
+
 	// An audio packet that starts with a FLAC frame sync (RFC 9639 §9.1), so an Ogg FLAC header read stops before it.
 	static byte[] Page (ulong granule, uint sequence, OggPageFlags flags = OggPageFlags.None) =>
 		OggPageHelper.BuildOggPage ([[0xFF, 0xF8, 0x69, 0x08]], flags, granule, 1, sequence);

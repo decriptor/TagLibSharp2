@@ -15,12 +15,20 @@ enum OggHeaderKind
 }
 
 /// <summary>
-/// Reads Ogg header pages and, when duration needs it, the last page.
+/// Reads Ogg header pages and, when duration needs it, the page the duration comes from (<see cref="ReadGranulePage"/>).
 /// Audio pages in between are not copied.
 /// </summary>
 internal static partial class OggWindow
 {
 	public const int MaxPageBytes = 27 + 255 + (255 * 255);
+
+	/// <summary>
+	/// How far from the end the page a duration comes from may start: two maximum pages, enough to step back past a
+	/// -1 page of the largest size to the page before it. A tail of junk or of a long run of -1 pages costs a bounded
+	/// read, not the whole file. ffprobe gives up sooner, black-box: a granule page more than about 64 KB from the
+	/// end reads as N/A (F/cap in the fix report).
+	/// </summary>
+	public const int StepBackBytes = 2 * MaxPageBytes;
 
 	readonly struct PageHeader
 	{
@@ -120,68 +128,126 @@ internal static partial class OggWindow
 		};
 
 	/// <summary>
-	/// The Ogg page that ends at EOF, or empty when the tail is not a page.
-	/// At most one maximum page is read.
+	/// The page a stream's duration comes from (see <see cref="FindGranulePage"/>), read from <paramref name="stream"/>,
+	/// or empty when there is none. The stream reads pass it to their parse beside the header pages they hold: only
+	/// its granule is read, and the pages the parse walks are the header pages alone.
 	/// </summary>
-	public static byte[] ReadLastPage (Stream stream)
+	public static byte[] ReadGranulePage (Stream stream)
 	{
-		if (stream.Length < 27)
+		if (FindGranulePage (new OggTail (stream), new byte[(int)Math.Min (MaxPageBytes, stream.Length)]) is not var (start, length))
 			return [];
-
-		var window = (int)Math.Min (stream.Length, MaxPageBytes);
-		stream.Position = stream.Length - window;
-		var tail = StreamBytes.ReadAtMost (stream, window);
-		return LastPage (tail).ToArray ();
+		stream.Position = start;
+		return StreamBytes.ReadAtMost (stream, length);
 	}
 
 	/// <summary>
-	/// Whether the page <paramref name="data"/>'s duration comes from (<see cref="LastPage"/>) starts before
+	/// Whether the page <paramref name="data"/>'s duration comes from (<see cref="FindGranulePage"/>) starts before
 	/// <paramref name="headerEnd"/>, among the header pages, with a granule position other than 0. Header pages carry 0
 	/// (RFC 7845 §3, the Vorbis I and Ogg FLAC mappings), so such a page is an audio page a header page's declared body
 	/// runs over, and a save that rebuilds the header pages would drop it (#199). The path save asks it of the header
 	/// pages it read, which hold any page such a header page runs over.
 	/// </summary>
-	public static bool DurationPageBefore (ReadOnlySpan<byte> data, long headerEnd)
-	{
-		var page = LastPage (data);
-		return page.Length >= 27 && data.Length - page.Length < headerEnd && BinaryPrimitives.ReadUInt64LittleEndian (page.Slice (6)) != 0;
-	}
+	public static bool DurationPageBefore (ReadOnlySpan<byte> data, long headerEnd) =>
+		FindGranulePage (new OggTail (data), []) is var (start, _) && start < headerEnd
+			&& BinaryPrimitives.ReadUInt64LittleEndian (data.Slice ((int)start + 6)) != 0;
 
-	/// <summary>
-	/// The Ogg page that ends at the end of <paramref name="data"/>, or empty when the tail is not a page. Only the
-	/// last maximum page of bytes is searched, as <see cref="ReadLastPage"/> reads them.
-	/// </summary>
-	public static ReadOnlySpan<byte> LastPage (ReadOnlySpan<byte> data)
-	{
-		if (data.Length < 27)
-			return [];
-
-		var tail = data.Slice (data.Length - Math.Min (data.Length, MaxPageBytes));
-		for (var i = tail.Length - 27; i >= 0; i--) {
-			if (tail[i] != (byte)'O' || tail[i + 1] != (byte)'g' || tail[i + 2] != (byte)'g' || tail[i + 3] != (byte)'S')
-				continue;
-			if (!TryDeclaredPageLength (tail, i, out var length, out var complete))
-				continue;
-
-			// The rightmost header is the last page. A cut-off body still has its granule.
-			if (!complete)
-				return tail.Slice (i);
-			return tail.Slice (i, length);
-		}
-
-		return [];
-	}
+	/// <summary>The page of <paramref name="data"/> its duration comes from (see <see cref="FindGranulePage"/>), or empty.</summary>
+	public static ReadOnlySpan<byte> GranulePage (ReadOnlySpan<byte> data) =>
+		FindGranulePage (new OggTail (data), []) is var (start, length) ? data.Slice ((int)start, length) : [];
 
 	/// <summary>
 	/// The granule position a stream's duration comes from: <see cref="OggPageHelper.FindLastGranulePosition(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>
-	/// over the header pages (the first <paramref name="headerBytes"/> of <paramref name="data"/>) and the last
-	/// page. A stream read holds only those pages, so a read of the whole file in memory takes the same ones and
-	/// reports the same duration (#175).
+	/// over the header pages (the first <paramref name="headerBytes"/> of <paramref name="data"/>) and
+	/// <paramref name="granulePage"/>, the page <see cref="GranulePage(ReadOnlySpan{byte})"/> finds in the whole file.
+	/// A stream read finds it in the stream and passes it in, so a read of the whole file in memory takes the same
+	/// pages and reports the same duration (#175).
 	/// </summary>
-	public static ulong DurationGranule (ReadOnlySpan<byte> data, int headerBytes)
+	public static ulong DurationGranule (ReadOnlySpan<byte> data, int headerBytes, ReadOnlySpan<byte> granulePage)
 	{
 		var headers = data.Slice (0, Math.Min (Math.Max (headerBytes, 0), data.Length));
-		return OggPageHelper.FindLastGranulePosition (headers, LastPage (data));
+		return OggPageHelper.FindLastGranulePosition (headers, granulePage);
+	}
+
+	/// <summary><see cref="DurationGranule(ReadOnlySpan{byte}, int, ReadOnlySpan{byte})"/> when <paramref name="data"/> is the whole file.</summary>
+	public static ulong DurationGranule (ReadOnlySpan<byte> data, int headerBytes) =>
+		DurationGranule (data, headerBytes, GranulePage (data));
+
+	/// <summary>
+	/// The last page whose granule position is not -1, as its start and its length cut at the end of the data (a
+	/// cut-off body still has its granule), or null. RFC 3533 §6: "A special value of -1 (in two's complement)
+	/// indicates that no packets finish on this page", so a -1 is that page's, not the stream's, and the scan steps
+	/// back past it to the page before (#185). The rightmost "OggS" whose header fits is a page. The page must start
+	/// within the last <see cref="StepBackBytes"/> of the data; past that the granule is unknown, and the header pages'
+	/// granule stands. Windows of one maximum page are read from the end back, each once: at most three.
+	/// </summary>
+	static (long Start, int Length)? FindGranulePage (OggTail source, byte[] buffer)
+	{
+		const int Header = 27 + 255;
+		var windowStart = long.MaxValue;
+		ReadOnlySpan<byte> window = [];
+		var floor = Math.Max (0, source.Length - StepBackBytes);
+		for (var at = source.Length - 27; at >= floor; at--) {
+			if (at < windowStart) {
+				var windowEnd = Math.Min (source.Length, at + Header);
+				windowStart = Math.Max (0, windowEnd - MaxPageBytes);
+				window = source.Read (windowStart, (int)(windowEnd - windowStart), buffer);
+			}
+
+			var i = (int)(at - windowStart);
+			if (i + 27 > window.Length)
+				continue;
+			if (window[i] != (byte)'O' || window[i + 1] != (byte)'g' || window[i + 2] != (byte)'g' || window[i + 3] != (byte)'S')
+				continue;
+			if (!TryDeclaredPageLength (window, i, out var length, out _))
+				continue;
+			if (BinaryPrimitives.ReadUInt64LittleEndian (window.Slice (i + 6)) == ulong.MaxValue)
+				continue;
+
+			return (at, (int)Math.Min (length, source.Length - at));
+		}
+
+		return null;
+	}
+
+	/// <summary>The bytes the tail scan reads: a span in memory, or a seekable stream.</summary>
+	readonly ref struct OggTail
+	{
+		readonly ReadOnlySpan<byte> _span;
+		readonly Stream? _stream;
+
+		public OggTail (ReadOnlySpan<byte> span)
+		{
+			_span = span;
+			_stream = null;
+			Length = span.Length;
+		}
+
+		public OggTail (Stream stream)
+		{
+			_span = default;
+			_stream = stream;
+			Length = stream.Length;
+		}
+
+		public long Length { get; }
+
+		// A stream's bytes land in buffer, as long as the longest window: one maximum page, or the stream.
+		public ReadOnlySpan<byte> Read (long start, int count, byte[] buffer)
+		{
+			if (_stream is null)
+				return _span.Slice ((int)start, count);
+
+			_stream.Position = start;
+			var read = 0;
+			while (read < count) {
+				var n = _stream.Read (buffer, read, count - read);
+				if (n <= 0)
+					break;
+				read += n;
+			}
+
+			return buffer.AsSpan (0, read);
+		}
 	}
 
 	static bool TryDeclaredPageLength (ReadOnlySpan<byte> data, int offset, out int length, out bool complete)
