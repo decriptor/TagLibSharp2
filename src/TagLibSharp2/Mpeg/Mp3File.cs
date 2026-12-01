@@ -450,7 +450,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 		if (parsed.IsSuccess && parsed.File?.Id3v2Tag is not null)
 			parsed.File.Id3v2Size = tag.Consumed;
-		parsed.File?.Source.Record (length);
 		return MarkSkipped (parsed);
 	}
 

@@ -13,12 +13,15 @@ namespace TagLibSharp2.Musepack;
 /// <summary>
 /// Represents the result of parsing a Musepack file.
 /// </summary>
-public readonly struct MusepackFileReadResult : IEquatable<MusepackFileReadResult>
+public readonly struct MusepackFileReadResult : IEquatable<MusepackFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed Musepack file, or null if parsing failed.
 	/// </summary>
 	public MusepackFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets the error message if parsing failed, or null if successful.
@@ -177,14 +180,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// Parse a Musepack file from byte data.
 	/// </summary>
 	public static MusepackFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static MusepackFileReadResult Recorded (MusepackFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -364,7 +360,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 			return Mark (Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 		}
 
-		return Mark (Finish (Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	static MusepackFileReadResult Mark (MusepackFileReadResult parsed, MediaReadOptions options)

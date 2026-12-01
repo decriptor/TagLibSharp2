@@ -15,12 +15,15 @@ namespace TagLibSharp2.WavPack;
 /// <summary>
 /// Represents the result of parsing a WavPack file.
 /// </summary>
-public readonly struct WavPackFileReadResult : IEquatable<WavPackFileReadResult>
+public readonly struct WavPackFileReadResult : IEquatable<WavPackFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed WavPack file, or null if parsing failed.
 	/// </summary>
 	public WavPackFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets the error message if parsing failed, or null if successful.
@@ -199,14 +202,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success with the parsed file, or failure with an error message.</returns>
 	[SuppressMessage ("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Factory method transfers ownership to caller")]
 	public static WavPackFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static WavPackFileReadResult Recorded (WavPackFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -322,7 +318,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (tagAt < block.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	static WavPackFileReadResult Mark (WavPackFileReadResult result, MediaReadOptions options)
@@ -452,7 +448,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (tagAt < window.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	// Copies fmt and the wvpk header bytes that are present (at most 32). A declared

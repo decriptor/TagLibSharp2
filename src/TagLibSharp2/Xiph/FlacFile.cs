@@ -422,14 +422,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <param name="data">The file data.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public static FlacFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static FlacFileReadResult Recorded (FlacFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -555,7 +548,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 				break;
 		}
 
-		return Recorded (Parse (metadata.ToArray ()), stream.Length);
+		return SourceLength.Recorded (Parse (metadata.ToArray ()), stream.Length);
 	}
 
 	/// <summary>
@@ -597,7 +590,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 			last = isLast;
 		}
 
-		var parsed = Recorded (Parse (metadata.ToArray ()), stream.Length);
+		var parsed = Parse (metadata.ToArray ());
 		if (parsed.IsSuccess && parsed.File is not null) {
 			var before = 0L;
 			foreach (var (end, total) in removedAfter) {
@@ -649,7 +642,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 				break;
 		}
 
-		return Recorded (Parse (metadata.ToArray ()), stream.Length);
+		return SourceLength.Recorded (Parse (metadata.ToArray ()), stream.Length);
 	}
 
 	static bool TryBeginBlock (
@@ -1093,12 +1086,15 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 /// <summary>
 /// Represents the result of reading a <see cref="FlacFile"/> from binary data.
 /// </summary>
-public readonly struct FlacFileReadResult : IEquatable<FlacFileReadResult>
+public readonly struct FlacFileReadResult : IEquatable<FlacFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed file, or null if parsing failed.
 	/// </summary>
 	public FlacFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets a value indicating whether parsing was successful.

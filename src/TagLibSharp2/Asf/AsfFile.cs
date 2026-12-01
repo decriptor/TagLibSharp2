@@ -109,14 +109,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	/// Reads an ASF file from binary data.
 	/// </summary>
 	public static AsfFileReadResult Read (ReadOnlySpan<byte> data) =>
-		Recorded (Parse (data), data.Length);
-
-	// The file a read made, recording the length of the file it read.
-	static AsfFileReadResult Recorded (AsfFileReadResult result, long length)
-	{
-		result.File?.Source.Record (length);
-		return result;
-	}
+		SourceLength.Recorded (Parse (data), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -366,7 +359,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			// picture is parsed, so that read is used as it is.
 			using var stripped = AsfPictureSkip.ReadHeader (stream);
 			var skipped = stripped is not null
-				? Finish (Recorded (Parse (stripped.GetBuffer ().AsSpan (0, (int)stripped.Length)), stream.Length), sourcePath, fileSystem, dropPayload: stream.Position < stream.Length)
+				? Finish (Parse (stripped.GetBuffer ().AsSpan (0, (int)stripped.Length)), sourcePath, fileSystem, dropPayload: stream.Position < stream.Length)
 				: ReadHeaderBytes (stream, sourcePath, fileSystem);
 			if (skipped.IsSuccess && skipped.File is not null)
 				skipped.File.MarkPicturesSkipped ();
@@ -392,7 +385,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		head.CopyTo (header, 0);
 		rest.CopyTo (header, head.Length);
 		var coversFile = headerSize >= (ulong)stream.Length;
-		return Finish (Recorded (Parse (header), stream.Length), sourcePath, fileSystem, dropPayload: !coversFile);
+		return Finish (SourceLength.Recorded (Parse (header), stream.Length), sourcePath, fileSystem, dropPayload: !coversFile);
 	}
 
 	static AsfFileReadResult Finish (AsfFileReadResult result, string? sourcePath, IFileSystem? fileSystem, bool dropPayload)
@@ -928,12 +921,15 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 /// <summary>
 /// Result of reading an ASF file.
 /// </summary>
-public readonly struct AsfFileReadResult : IEquatable<AsfFileReadResult>
+public readonly struct AsfFileReadResult : IEquatable<AsfFileReadResult>, ISourceRecorder
 {
 	/// <summary>
 	/// Gets the parsed ASF file, or null if parsing failed.
 	/// </summary>
 	public AsfFile? File { get; }
+
+	/// <inheritdoc />
+	SourceLength? ISourceRecorder.Source => File?.Source;
 
 	/// <summary>
 	/// Gets the error message if reading failed.
