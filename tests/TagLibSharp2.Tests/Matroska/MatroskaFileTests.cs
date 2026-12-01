@@ -2668,15 +2668,15 @@ public partial class MatroskaFileTests
 		return Master (0x67C8, body);
 	}
 
-	static byte[] Matroska (byte[] segment, string docType = "matroska")
+	internal static byte[] Matroska (byte[] segment, string docType = "matroska")
 	{
 		var ebml = Master (0x1A45DFA3, Element (0x4282, Encoding.ASCII.GetBytes (docType)));
 		return Concat (ebml, segment);
 	}
 
-	static byte[] Master (ulong id, params byte[][] children) => Element (id, Concat (children));
+	internal static byte[] Master (ulong id, params byte[][] children) => Element (id, Concat (children));
 
-	static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
+	internal static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
 	{
 		var size = payload.Length < 0x7F
 			? new[] { (byte)(0x80 | payload.Length) }
@@ -2708,7 +2708,7 @@ public partial class MatroskaFileTests
 		return bytes;
 	}
 
-	static byte[] Float32 (float value)
+	internal static byte[] Float32 (float value)
 	{
 		var bytes = new byte[4];
 		BinaryPrimitives.WriteSingleBigEndian (bytes, value);

@@ -541,9 +541,7 @@ internal static class MpegPsScanner
 		return false;
 	}
 
-	// TimeSpan.FromSeconds rounds to whole milliseconds before .NET Core 3.0.
-	static TimeSpan Seconds (double seconds) =>
-		TimeSpan.FromTicks ((long)Math.Round (seconds * TimeSpan.TicksPerSecond));
+	static TimeSpan Seconds (double seconds) => Durations.FromSecondsToTicks (seconds);
 
 	static long Modulo (long value)
 	{

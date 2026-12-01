@@ -43,7 +43,7 @@ internal readonly struct AviStreamHeader
 	public byte[] Format { get; }
 
 	/// <summary>dwLength * dwScale / dwRate, or zero when the rate is zero.</summary>
-	public TimeSpan Duration => AviHeaders.Seconds (Rate == 0 ? 0 : (double)Length * Scale / Rate);
+	public TimeSpan Duration => Durations.FromSecondsToTicks (Rate == 0 ? 0 : (double)Length * Scale / Rate);
 }
 
 /// <summary>
@@ -153,19 +153,6 @@ internal sealed class AviHeaders
 			strf.ToArray ()));
 	}
 
-	/// <summary>
-	/// Seconds as a <see cref="TimeSpan"/>, or zero when the value is not a positive finite duration.
-	/// A 32-bit length times a 32-bit scale can exceed <see cref="TimeSpan.MaxValue"/>.
-	/// </summary>
-	internal static TimeSpan Seconds (double seconds)
-	{
-		const double MaxSeconds = long.MaxValue / (double)TimeSpan.TicksPerSecond / 2;
-		if (double.IsNaN (seconds) || seconds <= 0 || seconds >= MaxSeconds)
-			return TimeSpan.Zero;
-
-		return TimeSpan.FromTicks ((long)Math.Round (seconds * TimeSpan.TicksPerSecond));
-	}
-
 	internal static string FourCC (ReadOnlySpan<byte> data) =>
 		new ([(char)data[0], (char)data[1], (char)data[2], (char)data[3]]);
 
@@ -243,14 +230,14 @@ internal static class AviProperties
 				: video.Length != 0 ? video.Length
 				: headers.TotalFrames;
 			if (video.Rate != 0 && video.Scale != 0)
-				return AviHeaders.Seconds ((double)frames * video.Scale / video.Rate);
-			return AviHeaders.Seconds ((double)frames * headers.MicroSecondsPerFrame / 1_000_000d);
+				return Durations.FromSecondsToTicks ((double)frames * video.Scale / video.Rate);
+			return Durations.FromSecondsToTicks ((double)frames * headers.MicroSecondsPerFrame / 1_000_000d);
 		}
 
 		if (FindAudio (headers) is { } audio)
 			return audio.Duration;
 
-		return AviHeaders.Seconds ((double)headers.TotalFrames * headers.MicroSecondsPerFrame / 1_000_000d);
+		return Durations.FromSecondsToTicks ((double)headers.TotalFrames * headers.MicroSecondsPerFrame / 1_000_000d);
 	}
 
 	public static AviStreamHeader? FindVideo (AviHeaders headers)

@@ -49,7 +49,7 @@ public sealed class DsfAudioProperties : Core.IMediaProperties
 
 	internal DsfAudioProperties (DsfFmtChunk fmtChunk)
 	{
-		// A duration past TimeSpan.MaxValue is TimeSpan.MaxValue (DsfFmtChunk.Duration, #175).
+		// A duration TimeSpan cannot hold is unknown (DsfFmtChunk.Duration, #181).
 		Duration = fmtChunk.Duration;
 		SampleRate = (int)fmtChunk.SampleRate;
 		Channels = (int)fmtChunk.ChannelCount;

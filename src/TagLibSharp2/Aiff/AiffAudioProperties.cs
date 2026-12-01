@@ -116,7 +116,7 @@ public class AiffAudioProperties : IMediaProperties
 
 		// Calculate duration
 		if (sampleRate > 0 && sampleFrames > 0)
-			Duration = TimeSpan.FromSeconds ((double)sampleFrames / sampleRate);
+			Duration = Durations.FromSeconds ((double)sampleFrames / sampleRate);
 		else
 			Duration = TimeSpan.Zero;
 

@@ -79,10 +79,11 @@ public sealed class AsfFileProperties
 	/// </summary>
 	public TimeSpan Duration {
 		get {
-			// Preroll is in ms, PlayDuration is in 100ns units
-			var prerollNs = PrerollMs * 10_000;
-			var effectiveDurationNs = PlayDurationNs > prerollNs ? PlayDurationNs - prerollNs : 0;
-			return TimeSpan.FromTicks ((long)effectiveDurationNs);
+			// Preroll is in ms, PlayDuration is in 100ns units. A preroll at or past the play duration leaves nothing,
+			// and is compared in ms first, so the preroll in 100ns units cannot wrap 64 bits (#193).
+			if (PrerollMs > PlayDurationNs / 10_000)
+				return TimeSpan.Zero;
+			return Core.Durations.FromTickCount (PlayDurationNs - (PrerollMs * 10_000));
 		}
 	}
 

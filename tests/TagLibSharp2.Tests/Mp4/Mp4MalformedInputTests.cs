@@ -336,7 +336,7 @@ public class Mp4MalformedInputTests
 	/// <summary>
 	/// A version 1 mvhd holds a 64-bit duration. With timescale 1 it is past TimeSpan.MaxValue (ISO 14496-12 §8.2.2).
 	/// </summary>
-	static byte[] FileWithHugeMovieDuration ()
+	internal static byte[] FileWithHugeMovieDuration ()
 	{
 		var mvhd = new BinaryDataBuilder ();
 		mvhd.AddUInt32BE (0x01000000);
@@ -357,19 +357,20 @@ public class Mp4MalformedInputTests
 		return [.. Mp4TestBuilder.CreateFtypBox (), .. Mp4TestBuilder.CreateMoovBox (children)];
 	}
 
+	// A duration TimeSpan cannot hold is unknown, not TimeSpan.MaxValue (#181; #175 saturated).
 	[TestMethod]
-	public void Read_MovieDurationPastTimeSpan_SaturatesInsteadOfThrowing ()
+	public void Read_MovieDurationPastTimeSpan_IsUnknown ()
 	{
 		var result = Mp4File.Read (FileWithHugeMovieDuration ());
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (TimeSpan.MaxValue, result.File!.Duration);
+		Assert.AreEqual (TimeSpan.Zero, result.File!.Duration);
 	}
 
 	[TestMethod]
-	public void AudioPropertiesParser_MovieDurationPastTimeSpan_SaturatesInsteadOfThrowing ()
+	public void AudioPropertiesParser_MovieDurationPastTimeSpan_TakesTheTrackDuration ()
 	{
-		// The mvhd duration no longer throws; the audio track's mdhd duration (10 s) wins as before.
+		// The mvhd duration does not throw; the audio track's mdhd duration (10 s) wins as before.
 		var properties = Mp4AudioPropertiesParser.Parse (FileWithHugeMovieDuration ());
 
 		Assert.AreEqual (TimeSpan.FromSeconds (10), properties.Duration);
