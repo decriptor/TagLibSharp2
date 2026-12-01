@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using TagLibSharp2.Core;
-using TagLibSharp2.Dsf;
 using static TagLibSharp2.Tests.Core.SpanSaveKit;
 
 namespace TagLibSharp2.Tests.Core;
@@ -14,11 +13,11 @@ namespace TagLibSharp2.Tests.Core;
 /// <list type="bullet">
 /// <item>Where the object describes what it wrote, that second save writes what a fresh read of those bytes with the
 /// same edit writes.</item>
-/// <item>MP3, FLAC, AAC and MPEG-PS keep the offsets of the file they read (the ID3 tag size, the metadata size, the
-/// stream's extent), and an
-/// untagged DSF file that gains a tag keeps its untagged layout; a save from another file's bytes would apply them
-/// to the wrong bytes, so it fails and writes nothing.</item>
-/// <item>Audible takes the layout of the file it wrote only when it saved over its source.</item>
+/// <item>MP3, FLAC, AAC, MPEG-PS and Audible keep the offsets of one file (the ID3 tag size, the metadata size, the
+/// stream's extent, the TOC): the file they read, or the file they last saved over their source (#179). A save from
+/// another file's bytes would apply them to the wrong bytes, so it fails and writes nothing.</item>
+/// <item>A DSF file keeps its sound where the read found it, so it describes every file it saves, an untagged file
+/// that gains a tag included (#179).</item>
 /// </list>
 /// </summary>
 [TestClass]
@@ -43,14 +42,16 @@ public sealed class EarlierSaveTests
 				}
 	}
 
-	// Whether the object describes the file its first save wrote. Measured on main 88dfbe3f: the nine formats whose
-	// render parses the bytes it is given wrote that second save byte for byte as a fresh read does; MP3, FLAC and AAC
-	// wrote a different file (MP3 lost audio).
-	static bool Describes (string fixture, string first) => fixture switch {
-		".mp3" or ".flac" or ".aac" or ".mpg" or ".untagged.dsf" => false,
-		".aa" => first.StartsWith ("in-place", StringComparison.Ordinal),
-		_ => true,
-	};
+	// Whether the object describes the file its first save wrote. The nine formats whose render parses the bytes it
+	// is given, and DSF and DFF, describe every file they save (measured on main 88dfbe3f: that second save matched a
+	// fresh read byte for byte). A format that keeps the offsets of one file describes it only when the save was over
+	// its source; on 01b8d6cc MP3, FLAC and AAC wrote a different file from any earlier save's bytes (MP3 lost audio).
+	static bool Describes (string fixture, string first) =>
+		!TakesTheLayoutOfASaveOverItsSource (fixture) || first.StartsWith ("in-place", StringComparison.Ordinal);
+
+	// The formats that keep the offsets of one file take those of the file a save wrote over their source, in place of
+	// the ones they had (#179).
+	static bool TakesTheLayoutOfASaveOverItsSource (string fixture) => fixture is ".aa" or ".mp3" or ".flac" or ".aac" or ".mpg";
 
 	// A DSF or DFF file read from memory holds its bytes and saves them, whatever bytes are passed (main's rule,
 	// DffSaveStreamsAudioTests.SaveToFileAsync_WithOriginalData_MatchesTheSpanOverload).
@@ -88,8 +89,8 @@ public sealed class EarlierSaveTests
 		CollectionAssert.AreEqual (await Fresh (fixture, written, "Second", files), files.ReadAllBytes ("/second" + Extension (fixture)));
 	}
 
-	// The file it was read from stays a file it describes after a save, except for Audible, which takes the layout
-	// of the file it saved over its source.
+	// The file it was read from stays a file it describes after a save, except for a format that takes the layout of
+	// the file it saved over its source.
 	[TestMethod]
 	[DynamicData (nameof (Rows))]
 	public async Task SpanSaveFromTheOriginalBytesAfterASave (string fixture, string read, string first, string second)
@@ -98,14 +99,17 @@ public sealed class EarlierSaveTests
 		var files = new MockFileSystem ();
 		var file = Open (fixture, read, original, files);
 		Retitle (file, FirstTitle);
-		await FirstSave (file, fixture, first, original, files);
+		var written = await FirstSave (file, fixture, first, original, files);
 		Retitle (file, "Second");
 
 		var saved = await SaveSpan (file, "/again" + Extension (fixture), original, second == "sync", files);
 
-		if (fixture == ".aa" && first.StartsWith ("in-place", StringComparison.Ordinal)) {
+		if (TakesTheLayoutOfASaveOverItsSource (fixture) && first.StartsWith ("in-place", StringComparison.Ordinal)) {
 			Assert.IsFalse (saved.IsSuccess, "the save reported success");
-			Assert.IsFalse (files.FileExists ("/again.aa"), "the save wrote a file");
+			Assert.AreEqual (
+				$"Cannot save this {Fixtures[fixture].Name} file: the original data is {original.Length} bytes, but the file it last saved over its source was {written.Length} bytes.",
+				saved.Error);
+			Assert.IsFalse (files.FileExists ("/again" + Extension (fixture)), "the save wrote a file");
 			return;
 		}
 
@@ -180,13 +184,5 @@ public sealed class EarlierSaveTests
 		var expected = await SaveSpan (fresh, "/expected" + Extension (fixture), bytes, true, files);
 		Assert.IsTrue (expected.IsSuccess, expected.Error);
 		return files.ReadAllBytes ("/expected" + Extension (fixture));
-	}
-
-	static void Retitle (IMediaFile file, string title)
-	{
-		if (file is DsfFile dsf)
-			dsf.EnsureId3v2Tag ();
-		Assert.IsNotNull (file.Tag, file.GetType ().Name + " has no tag to edit");
-		file.Tag.Title = title;
 	}
 }

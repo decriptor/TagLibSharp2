@@ -91,6 +91,24 @@ sealed class ImagePlan
 		}
 	}
 
+	/// <summary>The new bytes the plan writes, each at the offset in its output where it starts.</summary>
+	public WrittenBytes[] Literals ()
+	{
+		var literals = new List<WrittenBytes> ();
+		long at = 0;
+		foreach (var piece in _pieces) {
+			if (!piece.IsRange)
+				literals.Add (new WrittenBytes (at, piece.Bytes!));
+			at += piece.Length;
+		}
+
+		return [.. literals];
+	}
+
+	/// <summary>Whether the plan is the whole original file of <paramref name="length"/> bytes, unchanged.</summary>
+	public bool IsWhole (long length) =>
+		_pieces.Count == 1 && _pieces[0].IsRange && _pieces[0].Offset == 0 && _pieces[0].Length == length;
+
 	/// <summary>Copies the plan into one buffer.</summary>
 	/// <param name="source">The original file.</param>
 	/// <returns>The bytes the plan produces.</returns>
@@ -113,7 +131,7 @@ sealed class ImagePlan
 	/// <param name="source">The original file.</param>
 	public ReadOnlyMemory<byte> MaterializeShared (byte[] source)
 	{
-		if (_pieces.Count == 1 && _pieces[0].IsRange && _pieces[0].Offset == 0 && _pieces[0].Length == source.Length)
+		if (IsWhole (source.Length))
 			return source;
 
 		return Materialize (source);

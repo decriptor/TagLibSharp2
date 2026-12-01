@@ -153,6 +153,10 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	private readonly DsfFmtChunk _fmtChunk;
 	private readonly DsfDataChunk _dataChunk;
 	private readonly int _audioDataOffset;
+
+	// Where the sound of the file that was read ends: its metadata offset, or the end of the file when it had no ID3
+	// tag. Every file a save writes keeps the sound there, so the object describes each of them (#179).
+	private readonly long _audioDataEnd;
 	private IFileSystem? _sourceFileSystem;
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
 	internal SourceLength Source { get; } = new ();
@@ -254,6 +258,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		DsfFmtChunk fmtChunk,
 		DsfDataChunk dataChunk,
 		int audioDataOffset,
+		long fileLength,
 		Id3v2Tag? tag)
 	{
 		_originalData = originalData;
@@ -261,6 +266,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		_fmtChunk = fmtChunk;
 		_dataChunk = dataChunk;
 		_audioDataOffset = audioDataOffset;
+		_audioDataEnd = dsdChunk.HasMetadata ? (long)dsdChunk.MetadataOffset : fileLength;
 		Id3v2Tag = tag;
 	}
 
@@ -342,7 +348,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		// Make a copy of the data for later rendering
 		var originalData = data.ToArray ();
 
-		var file = new DsfFile (originalData, dsdChunk, fmtChunk, dataChunk, audioDataOffset, tag);
+		var file = new DsfFile (originalData, dsdChunk, fmtChunk, dataChunk, audioDataOffset, data.Length, tag);
 		file.Properties = new DsfAudioProperties (fmtChunk);
 		file.Source.Record (data.Length);
 		return DsfFileReadResult.Success (file);
@@ -415,7 +421,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			}
 		}
 
-		var parsed = new DsfFile (null, dsdChunk, fmtChunk, dataChunk, audioDataOffset, tag) {
+		var parsed = new DsfFile (null, dsdChunk, fmtChunk, dataChunk, audioDataOffset, stream.Length, tag) {
 			Properties = new DsfAudioProperties (fmtChunk),
 			SourcePath = sourcePath,
 			_sourceFileSystem = fileSystem
@@ -560,11 +566,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		rendered = BinaryData.Empty;
 		error = "";
 		// Calculate audio data size
-		var audioDataEnd = _dsdChunk.HasMetadata
-			? (long)_dsdChunk.MetadataOffset
-			: original.Length;
+		var audioDataEnd = _audioDataEnd;
 		if (audioDataEnd > original.Length || audioDataEnd < _audioDataOffset) {
-			error = "Cannot render this DSF file: the source no longer holds the sound it was read with.";
+			error = NoSound;
 			return false;
 		}
 		var audioDataSize = (int)(audioDataEnd - _audioDataOffset);
@@ -621,9 +625,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since unless
-	/// that save gave an untagged file an ID3 tag; the sound is taken from them. Bytes of any other length fail with a
-	/// result, and nothing is written. A file read from memory holds its bytes and saves them, and these are not used.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// sound is taken from them. Bytes of any other length fail with a result, and nothing is written. A file read from
+	/// memory holds its bytes and saves them, and these are not used.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -643,16 +647,10 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render DSF file");
 
-		return Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
+		return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
 	}
 
-	// The object describes the file a save wrote, except when the file it read had no ID3 tag and the save wrote one:
-	// the object still takes the sound to run to the end of the file, so the tag of the new file would be read as
-	// sound.
-	FileWriteResult Saved (FileWriteResult result) =>
-		_dsdChunk.HasMetadata || Id3v2Tag is null ? Source.Saved (result) : result;
-
-	async Task<FileWriteResult> Saved (Task<FileWriteResult> save) => Saved (await save.ConfigureAwait (false));
+	const string NoSound = "Cannot render this DSF file: the source no longer holds the sound it was read with.";
 
 	// Held bytes are the file and render as Render does; otherwise the caller's bytes are the source.
 	bool TryRenderWith (ReadOnlySpan<byte> originalData, out BinaryData rendered, out string error)
@@ -669,9 +667,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since unless
-	/// that save gave an untagged file an ID3 tag; the sound is taken from them. Bytes of any other length fail with a
-	/// result, and nothing is written. A file read from memory holds its bytes and saves them, and these are not used.</param>
+	/// <param name="originalData">The bytes of the file this object was read from, or of a file it has saved since; the
+	/// sound is taken from them. Bytes of any other length fail with a result, and nothing is written. A file read from
+	/// memory holds its bytes and saves them, and these are not used.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -697,7 +695,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render DSF file"));
 
 		cancellationToken.ThrowIfCancellationRequested ();
-		return Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
+		return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
 	}
 
 	/// <summary>
@@ -724,19 +722,16 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (_originalData is not null)
-			return Saved (WriteHeld (path, fs));
+			return Source.Saved (WriteHeld (path, fs));
 
-		return Saved (SaveFromSource (path, fs));
+		return Source.Saved (SaveFromSource (path, fs));
 	}
 
 	// Same bytes as Render. The audio slice is the held sample bytes, written in chunks.
 	// The source file is not opened: a later edit of the file on disk does not change this save.
 	FileWriteResult WriteHeld (string destinationPath, IFileSystem? fileSystem, CancellationToken cancellationToken = default)
 	{
-		var audioDataEnd = _dsdChunk.HasMetadata
-			? (int)_dsdChunk.MetadataOffset
-			: _originalData!.Length;
-		var audioDataSize = audioDataEnd - _audioDataOffset;
+		var audioDataSize = (int)(_audioDataEnd - _audioDataOffset);
 		if (audioDataSize < 0)
 			return FileWriteResult.Failure ("Failed to render DSF file");
 
@@ -778,9 +773,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			if (!PathSave.TryOpen (SourcePath!, fileSystem, out source, out var error))
 				return error;
 
-			var fileLength = source!.Length;
-			var audioDataEnd = _dsdChunk.HasMetadata ? MetadataEnd () : fileLength;
-			var audioDataSize = audioDataEnd - _audioDataOffset;
+			if (_audioDataEnd > source!.Length)
+				return FileWriteResult.Failure (NoSound);
+			var audioDataSize = _audioDataEnd - _audioDataOffset;
 			if (audioDataSize < 0)
 				return FileWriteResult.Failure ("Failed to render DSF file");
 
@@ -819,16 +814,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			if (chunk is not null)
 				StreamCopy.Return (chunk);
 		}
-	}
-
-	// Render casts a metadata offset to int. Values that fit use that same cast.
-	long MetadataEnd ()
-	{
-		var offset = _dsdChunk.MetadataOffset;
-		if (offset > int.MaxValue)
-			return (long)offset;
-
-		return (int)offset;
 	}
 
 	/// <summary>
@@ -879,9 +864,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
 		if (_originalData is not null)
-			return Task.FromResult (Saved (WriteHeld (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+			return Task.FromResult (Source.Saved (WriteHeld (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 
-		return Task.FromResult (Saved (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+		return Task.FromResult (Source.Saved (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 	}
 
 	/// <summary>

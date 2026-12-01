@@ -228,8 +228,9 @@ public sealed class PathSaveCancellationTests
 
 	public static IEnumerable<object[]> ShortSources ()
 	{
-		yield return ["flac", "Failed to render FLAC file"];
-		yield return ["dsf", "Failed to render DSF file"];
+		// A FLAC source of another length is not a file the object describes (#179); the fixture is 74 bytes.
+		yield return ["flac", "Cannot save this FLAC file: the source file is 1 bytes, but the file it was read from was 74 bytes."];
+		yield return ["dsf", "Cannot render this DSF file: the source no longer holds the sound it was read with."];
 		yield return ["vorbis", "Failed to render Ogg Vorbis file"];
 		yield return ["opus", "Failed to render Ogg Opus file"];
 		yield return ["oggflac", "Failed to render Ogg FLAC file"];

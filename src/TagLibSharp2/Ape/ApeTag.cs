@@ -1217,13 +1217,17 @@ public sealed class ApeTag : Tag
 	/// Any other tag, one created here or one parsed from other bytes and assigned, gets
 	/// <paramref name="defaultHeader"/>: the carrier's layout for a tag it did not read.
 	/// </summary>
-	internal static BinaryData RenderForSave (ApeTag? tag, ApeTag? readTag, bool defaultHeader)
-	{
-		if (tag is null)
-			return BinaryData.Empty;
-		var header = ReferenceEquals (tag, readTag) ? tag._readWithHeader ?? defaultHeader : defaultHeader;
-		return tag.RenderWithOptions (header);
-	}
+	internal static BinaryData RenderForSave (ApeTag? tag, ApeTag? readTag, bool defaultHeader) =>
+		tag?.RenderWithOptions (HeaderForSave (tag, readTag, null, defaultHeader)) ?? BinaryData.Empty;
+
+	/// <summary>
+	/// Whether a save writes <paramref name="tag"/> with a header (see <see cref="RenderForSave"/>).
+	/// <paramref name="readHeader"/>, when given, is the layout the file holds for <paramref name="readTag"/>: a
+	/// carrier that saved over its source takes the tag it wrote as the tag read, with the layout it wrote, as a read
+	/// of that file would (#179), whatever layout the tag was parsed with.
+	/// </summary>
+	internal static bool HeaderForSave (ApeTag tag, ApeTag? readTag, bool? readHeader, bool defaultHeader) =>
+		ReferenceEquals (tag, readTag) ? readHeader ?? tag._readWithHeader ?? defaultHeader : defaultHeader;
 
 	/// <summary>
 	/// Renders the tag to binary data with optional header.

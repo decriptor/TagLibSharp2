@@ -47,6 +47,10 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	bool _disposed;
 	TagCreation? _creation;
 
+	// The ID3v1 tag at the end of the file the object describes: 128 bytes, or 0 when it has none. The audio ends
+	// there, whatever tag the object holds now.
+	int _trailerSize;
+
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
 	/// </summary>
@@ -87,7 +91,8 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
 	/// <summary>
-	/// Gets the size of the ID3v2 tag in bytes (0 if no tag).
+	/// Gets the size of the ID3v2 tag in bytes (0 if no tag) of the file the object describes: the one it read or,
+	/// after a save over its source, the one that save wrote.
 	/// </summary>
 	public int Id3v2Size { get; private set; }
 
@@ -377,8 +382,10 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		if (data.Length >= Id3v1Size) {
 			var id3v1Data = data.Slice (data.Length - Id3v1Size, Id3v1Size);
 			var id3v1Result = Id3v1Tag.Read (id3v1Data);
-			if (id3v1Result.IsSuccess)
+			if (id3v1Result.IsSuccess) {
 				file.Id3v1Tag = id3v1Result.Tag;
+				file._trailerSize = Id3v1Size;
+			}
 		}
 
 		// Parse audio properties (duration, bitrate, etc.)
@@ -683,8 +690,10 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 		if (tail.Length >= Id3v1Size) {
 			var id3v1Result = Id3v1Tag.Read (tail.AsSpan (tail.Length - Id3v1Size, Id3v1Size));
-			if (id3v1Result.IsSuccess)
+			if (id3v1Result.IsSuccess) {
 				file.Id3v1Tag = id3v1Result.Tag;
+				file._trailerSize = Id3v1Size;
+			}
 		}
 
 		if (MpegAudioProperties.TryParse (BinaryData.WrapUnsafe (prefix), file.Id3v2Size, fileLength, out var audioProps, out needsEntireFile, removedBytes))
@@ -771,45 +780,55 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
-		// Calculate audio data bounds
-		var audioStart = Id3v2Size;
-		var audioEnd = HasId3v1Tag
-			? originalData.Length - Id3v1Size
-			: originalData.Length;
+		return Assemble (originalData, Plan (originalData.Length));
+	}
 
-		var audioLength = audioEnd - audioStart;
-		if (audioLength < 0)
-			audioLength = 0;
-
-		// Render new ID3v2 tag
-		var newId3v2Data = Id3v2Tag?.Render () ?? BinaryData.Empty;
-
-		// Render new ID3v1 tag (if present)
-		var newId3v1Data = Id3v1Tag?.Render () ?? BinaryData.Empty;
-
-		// Build new file
-		var totalSize = newId3v2Data.Length + audioLength + newId3v1Data.Length;
-		using var builder = new BinaryDataBuilder (totalSize);
-
-		if (newId3v2Data.Length > 0)
-			builder.Add (newId3v2Data);
-
-		if (audioLength > 0)
-			builder.Add (originalData.Slice (audioStart, audioLength));
-
-		if (newId3v1Data.Length > 0)
-			builder.Add (newId3v1Data);
-
+	static BinaryData Assemble (ReadOnlySpan<byte> originalData, Written written)
+	{
+		using var builder = new BinaryDataBuilder ((int)written.Length);
+		builder.Add (written.Id3v2);
+		if (written.AudioLength > 0)
+			builder.Add (originalData.Slice ((int)written.AudioStart, (int)written.AudioLength));
+		builder.Add (written.Id3v1);
 		return builder.ToBinaryData ();
 	}
+
+	// The file a save writes: the current tags around the audio of the file it copies.
+	readonly record struct Written (BinaryData Id3v2, long AudioStart, long AudioLength, BinaryData Id3v1)
+	{
+		public long Length => Id3v2.Length + AudioLength + Id3v1.Length;
+	}
+
+	// The audio runs from the end of the ID3v2 tag to the ID3v1 tag of the file the object describes.
+	Written Plan (long fileLength) =>
+		new (Id3v2Tag?.Render () ?? BinaryData.Empty, Id3v2Size, AudioByteCount (fileLength), Id3v1Tag?.Render () ?? BinaryData.Empty);
+
+	// A save that rewrote the source leaves the object describing the file it wrote (#179): its ID3v2 tag ends where
+	// the one written ends, and a save from those bytes, by span or by path, takes the audio from there.
+	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess
+			&& SavedOverSource.Holds (SourcePath, fileSystem, written.Length,
+				new WrittenBytes (0, written.Id3v2.Memory),
+				new WrittenBytes (written.Length - written.Id3v1.Length, written.Id3v1.Memory))) {
+			Id3v2Size = written.Id3v2.Length;
+			_trailerSize = written.Id3v1.Length;
+			Source.Rewrote (written.Length);
+		}
+
+		return result;
+	}
+
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
-	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
-	/// nothing is written.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
+	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -823,21 +842,22 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		if (Source.Refuse ("MP3", originalData.Length) is { } mismatch)
 			return mismatch;
 
-		var rendered = Render (originalData);
+		var written = Plan (originalData.Length);
+		var rendered = Assemble (originalData, written);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render MP3 file");
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.Write (path, rendered.Span, fileSystem);
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
 	}
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
-	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
-	/// nothing is written.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
+	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -856,12 +876,13 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		if (Source.Refuse ("MP3", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
-		var rendered = Render (originalData.Span);
+		var written = Plan (originalData.Length);
+		var rendered = Assemble (originalData.Span, written);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render MP3 file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken);
+		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
 	}
 
 	/// <summary>
@@ -951,11 +972,14 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		try {
 			if (!PathSave.TryOpen (SourcePath!, fileSystem, out source, out var error))
 				return error;
+			if (Source.Refuse ("MP3", source!.Length, "the source file") is { } changed)
+				return changed;
 
-			var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
-			var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
-			var audioLength = AudioByteCount (source!.Length);
-			if (id3v2.IsEmpty && audioLength == 0 && id3v1.IsEmpty)
+			var written = Plan (source!.Length);
+			var id3v2 = written.Id3v2;
+			var id3v1 = written.Id3v1;
+			var audioLength = written.AudioLength;
+			if (written.Length == 0)
 				return FileWriteResult.Failure ("Failed to render MP3 file");
 
 			if (cancellationToken.IsCancellationRequested)
@@ -964,10 +988,10 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 			chunk = StreamCopy.Rent ();
 			var copyBuffer = chunk;
 			var opened = source;
-			var written = PathSave.Replace (destinationPath, opened, output => {
+			var saved = PathSave.Replace (destinationPath, opened, output => {
 				StreamCopy.Write (output, id3v2.Span, copyBuffer);
 				if (audioLength > 0) {
-					var audioStart = (long)Id3v2Size;
+					var audioStart = written.AudioStart;
 					if (opened.Stream.Position != audioStart)
 						opened.Stream.Position = audioStart;
 					StreamCopy.Copy (opened.Stream, output, audioLength, copyBuffer);
@@ -977,7 +1001,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 			});
 			// Replace closes the source before the destination is replaced.
 			source = null;
-			return written;
+			return Adopt (saved, written, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -985,12 +1009,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		}
 	}
 
-	long AudioByteCount (long fileLength)
-	{
-		var audioEnd = HasId3v1Tag ? fileLength - Id3v1Size : fileLength;
-		var audioLength = audioEnd - Id3v2Size;
-		return audioLength < 0 ? 0 : audioLength;
-	}
+	long AudioByteCount (long fileLength) => Math.Max (0, fileLength - _trailerSize - Id3v2Size);
 
 	/// <summary>
 	/// Saves the file back to its source path.

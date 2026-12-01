@@ -100,7 +100,7 @@ public sealed class SpanSaveSourceTests
 		Assert.IsTrue (fromNew.IsSuccess, fromNew.Error);
 		Assert.AreEqual ("Again", MediaFile.ReadFromData (files.ReadAllBytes ("/new.aa"), "new.aa").Tag!.Title);
 		Assert.AreEqual (
-			$"Cannot save this Audible file: the original data is {first.Length} bytes, but the file it was read from was {written.Length} bytes.",
+			$"Cannot save this Audible file: the original data is {first.Length} bytes, but the file it last saved over its source was {written.Length} bytes.",
 			fromFirst.Error);
 		Assert.IsFalse (files.FileExists ("/first.aa"));
 	}

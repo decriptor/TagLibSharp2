@@ -68,6 +68,10 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// as ffmpeg writes it; some readers (mediainfo) find the tag only through the header.
 	ApeTag? _readApeTag;
 
+	// The layout the file holds for _readApeTag after a save over the source wrote it; null after a read, where the
+	// tag's own read layout is the file's.
+	bool? _readApeHeader;
+
 	AacFile ()
 	{
 	}
@@ -93,7 +97,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
 	/// <summary>
-	/// Gets the size in bytes of the ID3v2 tag that was read (0 if none).
+	/// Gets the size in bytes of the ID3v2 tag of the file the object describes (0 if none): the one it read or, after
+	/// a save over its source, the one that save wrote.
 	/// </summary>
 	public int Id3v2Size { get; private set; }
 
@@ -251,6 +256,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		ApeTag = tail.ApeTag;
 		_readApeTag = tail.ApeTag;
+		_readApeHeader = null;
 		Id3v1Tag = tail.Id3v1Tag;
 	}
 
@@ -402,37 +408,88 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
-		// The read's tail rule against the read's audio start, so a save keeps every frame the read counted.
-		var audioStart = Math.Min (Id3v2Size, originalData.Length);
-		var tail = AacTail.Locate (new AacTailSource (originalData), Math.Min (_audioStart, originalData.Length), readTags: false);
-		var audioEnd = Math.Max (tail.AudioEnd, audioStart);
+		return Assemble (originalData, Plan (new AacTailSource (originalData)));
+	}
 
-		var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
-		var ape = ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: true);
-		var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
-
-		// Lyrics3 belongs in front of ID3v1 and goes when that tag goes.
-		var lyrics = Id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart
-			? originalData[(int)tail.LyricsStart..(int)tail.Id3v1Start]
-			: [];
-
-		var audio = originalData[audioStart..(int)audioEnd];
-		using var builder = new BinaryDataBuilder (id3v2.Length + audio.Length + ape.Length + lyrics.Length + id3v1.Length);
-		builder.Add (id3v2);
-		builder.Add (audio);
-		builder.Add (ape);
-		builder.Add (lyrics);
-		builder.Add (id3v1);
+	static BinaryData Assemble (ReadOnlySpan<byte> originalData, Written written)
+	{
+		using var builder = new BinaryDataBuilder ((int)written.Length);
+		builder.Add (written.Id3v2);
+		builder.Add (originalData.Slice ((int)written.AudioStart, (int)written.AudioLength));
+		builder.Add (written.Ape);
+		builder.Add (originalData.Slice ((int)written.LyricsStart, (int)written.LyricsLength));
+		builder.Add (written.Id3v1);
 		return builder.ToBinaryData ();
 	}
+
+	// The file a save writes: the current tags, the audio and any Lyrics3 block in front of ID3v1, both copied from the
+	// file at the offsets the object describes.
+	readonly record struct Written (
+		BinaryData Id3v2,
+		long AudioStart,
+		long AudioLength,
+		BinaryData Ape,
+		bool ApeHeader,
+		long LyricsStart,
+		long LyricsLength,
+		BinaryData Id3v1)
+	{
+		public long Length => Id3v2.Length + AudioLength + Ape.Length + LyricsLength + Id3v1.Length;
+	}
+
+	// The read's tail rule against the read's audio start, so a save keeps every frame the read counted.
+	Written Plan (AacTailSource source)
+	{
+		var fileLength = source.Length;
+		var audioStart = Math.Min ((long)Id3v2Size, fileLength);
+		var tail = AacTail.Locate (source, Math.Min (_audioStart, fileLength), readTags: false);
+		var audioEnd = Math.Max (tail.AudioEnd, audioStart);
+
+		// Lyrics3 belongs in front of ID3v1 and goes when that tag goes.
+		var keepsLyrics = Id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
+		var apeHeader = ApeTag is not null && ApeTag.HeaderForSave (ApeTag, _readApeTag, _readApeHeader, defaultHeader: true);
+		return new Written (
+			Id3v2Tag?.Render () ?? BinaryData.Empty,
+			audioStart,
+			audioEnd - audioStart,
+			ApeTag?.RenderWithOptions (apeHeader) ?? BinaryData.Empty,
+			apeHeader,
+			keepsLyrics ? tail.LyricsStart : 0,
+			keepsLyrics ? tail.Id3v1Start - tail.LyricsStart : 0,
+			Id3v1Tag?.Render () ?? BinaryData.Empty);
+	}
+
+	// A save that rewrote the source leaves the object describing the file it wrote (#179), as a read of it would: the
+	// audio starts after the ID3v2 tag written (at the start when none was), the tail is found from there, and the
+	// APEv2 tag written is the tag read, with the layout it was written with: the file's, not the one it was parsed with.
+	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	{
+		var length = written.Length;
+		if (!result.IsSuccess
+			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+				new WrittenBytes (0, written.Id3v2.Memory),
+				new WrittenBytes (written.Id3v2.Length + written.AudioLength, written.Ape.Memory),
+				new WrittenBytes (length - written.Id3v1.Length, written.Id3v1.Memory)))
+			return result;
+
+		_audioStart = written.Id3v2.Length;
+		Id3v2Size = written.Id3v2.Length;
+		_readApeTag = ApeTag;
+		_readApeHeader = written.ApeHeader;
+		Source.Rewrote (length);
+		return result;
+	}
+
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
-	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
-	/// nothing is written.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
+	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -446,20 +503,22 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 			return mismatch;
 
-		var rendered = Render (originalData);
+		var written = Plan (new AacTailSource (originalData));
+		var rendered = Assemble (originalData, written);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render AAC file");
 
-		return AtomicFileWriter.Write (path, rendered.Span, fileSystem ?? _sourceFileSystem);
+		fileSystem ??= _sourceFileSystem;
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
 	}
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
 	/// </summary>
 	/// <param name="path">The target file path.</param>
-	/// <param name="originalData">The bytes of the file this object was read from; the payload is taken from them at the
-	/// offsets the read found. Bytes of any other length, a file it has saved since among them, fail with a result, and
-	/// nothing is written.</param>
+	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
+	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
+	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -478,11 +537,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
 
-		var rendered = Render (originalData.Span);
+		var written = Plan (new AacTailSource (originalData.Span));
+		var rendered = Assemble (originalData.Span, written);
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render AAC file"));
 
-		return AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem ?? _sourceFileSystem, cancellationToken);
+		fileSystem ??= _sourceFileSystem;
+		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
 	}
 
 	/// <summary>
@@ -561,27 +622,12 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		try {
 			if (!PathSave.TryOpen (SourcePath!, fileSystem, out source, out var error))
 				return error;
+			if (Source.Refuse ("AAC", source!.Length, "the source file") is { } changed)
+				return changed;
 
 			var opened = source!;
-			var fileLength = opened.Length;
-			var audioStart = Math.Min ((long)Id3v2Size, fileLength);
-			var tail = AacTail.Locate (
-				new AacTailSource (opened.Stream, fileLength),
-				Math.Min (_audioStart, fileLength),
-				readTags: false);
-			var audioEnd = Math.Max (tail.AudioEnd, audioStart);
-			var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
-			var ape = ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: true);
-			var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
-			long lyricsStart = 0;
-			long lyricsLength = 0;
-			if (Id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart) {
-				lyricsStart = tail.LyricsStart;
-				lyricsLength = tail.Id3v1Start - tail.LyricsStart;
-			}
-
-			var audioLength = audioEnd - audioStart;
-			if (id3v2.IsEmpty && audioLength <= 0 && ape.IsEmpty && lyricsLength <= 0 && id3v1.IsEmpty)
+			var written = Plan (new AacTailSource (opened.Stream, opened.Length));
+			if (written.Length == 0)
 				return FileWriteResult.Failure ("Failed to render AAC file");
 
 			if (cancellationToken.IsCancellationRequested)
@@ -590,15 +636,15 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			chunk = StreamCopy.Rent ();
 			var copyBuffer = chunk;
 			var stream = opened.Stream;
-			var written = PathSave.Replace (destinationPath, opened, output => {
-				StreamCopy.Write (output, id3v2.Span, copyBuffer);
-				CopyRange (stream, output, audioStart, audioLength, copyBuffer);
-				StreamCopy.Write (output, ape.Span, copyBuffer);
-				CopyRange (stream, output, lyricsStart, lyricsLength, copyBuffer);
-				StreamCopy.Write (output, id3v1.Span, copyBuffer);
+			var saved = PathSave.Replace (destinationPath, opened, output => {
+				StreamCopy.Write (output, written.Id3v2.Span, copyBuffer);
+				CopyRange (stream, output, written.AudioStart, written.AudioLength, copyBuffer);
+				StreamCopy.Write (output, written.Ape.Span, copyBuffer);
+				CopyRange (stream, output, written.LyricsStart, written.LyricsLength, copyBuffer);
+				StreamCopy.Write (output, written.Id3v1.Span, copyBuffer);
 			});
 			source = null;
-			return written;
+			return Adopt (saved, written, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -648,6 +694,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		Id3v2Tag = null;
 		ApeTag = null;
 		_readApeTag = null;
+		_readApeHeader = null;
 		Id3v1Tag = null;
 		SourcePath = null;
 		_sourceFileSystem = null;
