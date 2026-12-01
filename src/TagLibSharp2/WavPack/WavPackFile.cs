@@ -254,7 +254,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	static void ApplyBlockHeader (WavPackFile file, ReadOnlySpan<byte> block)
 	{
 		// [12-15] Total samples
-		file.TotalSamples = BinaryPrimitives.ReadUInt32LittleEndian (block.Slice (12, 4));
+		file.TotalSamples = SampleCount (BinaryPrimitives.ReadUInt32LittleEndian (block.Slice (12, 4)));
 
 		// [24-27] Flags
 		var flags = BinaryPrimitives.ReadUInt32LittleEndian (block.Slice (24, 4));
@@ -575,7 +575,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 			if (block.Length < LegacyV3HeaderBytes)
 				return false;
 
-			file.TotalSamples = BinaryPrimitives.ReadUInt32LittleEndian (block.Slice (16, 4));
+			file.TotalSamples = SampleCount (BinaryPrimitives.ReadUInt32LittleEndian (block.Slice (16, 4)));
 		} else if (file.Version == 2) {
 			if (block.Length < LegacyV2HeaderBytes)
 				return false;
@@ -591,6 +591,12 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		return true;
 	}
+
+	// The WavPack file format, of the version 4 block header: total_samples "is only valid if block_index == 0 and a
+	// value of -1 indicates unknown length". The marker is no count, so the file has none, as when the header gives 0
+	// (#191). The version 3 header, which that document does not describe, takes the same rule as the versions 1 and 2
+	// data size, whose bit 31 already means an unknown length.
+	static uint SampleCount (uint totalSamples) => totalSamples == uint.MaxValue ? 0 : totalSamples;
 
 	// Version < 0x100 stores zeros in the v4 flag word, so that table reports 6000 Hz.
 	static void ApplyWaveFormat (WavPackFile file, ReadOnlySpan<byte> fmt)

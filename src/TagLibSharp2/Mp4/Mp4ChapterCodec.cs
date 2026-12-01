@@ -2264,10 +2264,12 @@ internal static class Mp4ChapterCodec
 		if (timescale == 0)
 			return TimeSpan.Zero;
 
-		if (mvhd[0] == 1)
-			return mvhd.Length >= 32 ? ToTime (BinaryPrimitives.ReadUInt64BigEndian (mvhd.Slice (24)), timescale) : TimeSpan.Zero;
+		var wide = mvhd[0] == 1;
+		if (mvhd.Length < (wide ? 32 : 20))
+			return TimeSpan.Zero;
 
-		return mvhd.Length >= 20 ? ToTime (BinaryPrimitives.ReadUInt32BigEndian (mvhd.Slice (16)), timescale) : TimeSpan.Zero;
+		var duration = wide ? BinaryPrimitives.ReadUInt64BigEndian (mvhd.Slice (24)) : BinaryPrimitives.ReadUInt32BigEndian (mvhd.Slice (16));
+		return Mp4AudioPropertiesParser.IsUnknownDuration (duration, wide) ? TimeSpan.Zero : ToTime (duration, timescale);
 	}
 
 	static uint ReadMovieTimescale (Mp4Box moov)

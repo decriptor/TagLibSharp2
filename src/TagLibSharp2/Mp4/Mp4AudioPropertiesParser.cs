@@ -195,7 +195,7 @@ public static class Mp4AudioPropertiesParser
 			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (12, 4));
 			var duration = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (16, 4));
 
-			if (timescale == 0)
+			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: false))
 				return TimeSpan.Zero;
 
 			return FromSeconds ((double)duration / timescale);
@@ -207,7 +207,7 @@ public static class Mp4AudioPropertiesParser
 			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (20, 4));
 			var duration = BinaryPrimitives.ReadUInt64BigEndian (mvhdData.Slice (24, 8));
 
-			if (timescale == 0)
+			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: true))
 				return TimeSpan.Zero;
 
 			return FromSeconds ((double)duration / timescale);
@@ -221,6 +221,14 @@ public static class Mp4AudioPropertiesParser
 	/// can put it past <see cref="TimeSpan.MaxValue"/> (ISO 14496-12 §8.2.2), which is unknown (#181).
 	/// </summary>
 	internal static TimeSpan FromSeconds (double seconds) => Durations.FromSeconds (seconds);
+
+	/// <summary>
+	/// Whether an mvhd, tkhd or mdhd duration is the value that means unknown: "If the duration cannot be determined
+	/// then duration is set to all 1s" (ISO 14496-12 §8.2.2.3, §8.3.2.3, §8.4.2.3), in 32 bits in version 0 and 64
+	/// in version 1 (#183).
+	/// </summary>
+	internal static bool IsUnknownDuration (ulong duration, bool sixtyFourBits) =>
+		duration == (sixtyFourBits ? ulong.MaxValue : uint.MaxValue);
 
 	/// <summary>
 	/// Parses duration from mdhd (media header) box.
@@ -241,7 +249,7 @@ public static class Mp4AudioPropertiesParser
 			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (12, 4));
 			var duration = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (16, 4));
 
-			if (timescale == 0)
+			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: false))
 				return TimeSpan.Zero;
 
 			return FromSeconds ((double)duration / timescale);
@@ -252,7 +260,7 @@ public static class Mp4AudioPropertiesParser
 			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (20, 4));
 			var duration = BinaryPrimitives.ReadUInt64BigEndian (mdhdData.Slice (24, 8));
 
-			if (timescale == 0)
+			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: true))
 				return TimeSpan.Zero;
 
 			return FromSeconds ((double)duration / timescale);

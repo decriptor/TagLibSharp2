@@ -540,6 +540,7 @@ namespace TagLibSharp2.Asf
         public TagLibSharp2.Asf.AsfGuid FileId { get; }
         public ulong FileSize { get; }
         public uint Flags { get; }
+        public bool IsBroadcast { get; }
         public bool IsSeekable { get; }
         public uint MaxBitrate { get; }
         public uint MaxPacketSize { get; }
