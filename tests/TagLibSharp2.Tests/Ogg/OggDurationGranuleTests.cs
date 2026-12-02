@@ -56,7 +56,7 @@ public sealed class OggDurationGranuleTests
 		for (var run = 0; run < 400; run++) {
 			var bytes = RandomPages (random);
 			for (var cut = 0; cut <= bytes.Length; cut++) {
-				var joined = OggPageHelper.FindLastGranulePosition (bytes);
+				var joined = OggPageHelper.FindLastGranulePosition (bytes, []);
 				var parts = OggPageHelper.FindLastGranulePosition (bytes.AsSpan (0, cut), bytes.AsSpan (cut));
 				Assert.AreEqual (joined, parts, $"run {run}, cut {cut} of {bytes.Length}");
 			}

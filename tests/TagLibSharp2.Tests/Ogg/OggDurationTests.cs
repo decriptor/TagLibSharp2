@@ -113,6 +113,23 @@ public sealed class OggDurationTests
 		Assert.AreEqual (TimeSpan.FromSeconds (2), ((IMediaFile)file).AudioProperties!.Duration, $"{codec} {entry}");
 	}
 
+	// RFC 3533 §6: the end-of-stream flag marks "the last page of a logical bitstream". On a header page it is wrong,
+	// and the granule scan preferred that page's granule (0) over the audio page after it: a full read reported 0
+	// while a SkipPictures read, whose header pages are rebuilt without the flag, reported the audio page's 2 s
+	// (#190). The flag no longer picks the granule; ffprobe reads 2.0065 s for the review's eoshead-base.opus.
+	[TestMethod]
+	[DynamicData (nameof (CodecRows))]
+	public void EndOfStreamOnAHeaderPage_DoesNotPickTheGranule (string codec, string entry)
+	{
+		var (extension, build, _, _) = Codecs[codec];
+		var bytes = build ();
+		bytes[5] |= (byte)OggPageFlags.EndOfStream;
+
+		var file = DurationUnknownTests.Open (bytes, extension, entry);
+
+		Assert.AreEqual (TimeSpan.FromSeconds (2), ((IMediaFile)file).AudioProperties!.Duration, $"{codec} {entry}");
+	}
+
 	// An Ogg FLAC header page with no packets between the identification page and the comment page. The first packet's
 	// header count tells such a page from the stream's only when it is known: with 1 the comment is still ahead, and
 	// with 0 (unknown) nothing says the headers are done, so the walks keep reading headers and every entry point

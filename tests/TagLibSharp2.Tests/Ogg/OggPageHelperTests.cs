@@ -160,7 +160,7 @@ public class OggPageHelperTests
 	{
 		var data = Array.Empty<byte> ();
 
-		var result = OggPageHelper.FindLastGranulePosition (data);
+		var result = OggPageHelper.FindLastGranulePosition (data, []);
 
 		Assert.AreEqual (0ul, result);
 	}
@@ -170,7 +170,7 @@ public class OggPageHelperTests
 	{
 		var data = new byte[100]; // All zeros, no valid pages
 
-		var result = OggPageHelper.FindLastGranulePosition (data);
+		var result = OggPageHelper.FindLastGranulePosition (data, []);
 
 		Assert.AreEqual (0ul, result);
 	}
@@ -181,7 +181,7 @@ public class OggPageHelperTests
 		var granulePosition = 48000ul; // 1 second at 48kHz
 		var page = CreatePageWithGranule (granulePosition, OggPageFlags.EndOfStream);
 
-		var result = OggPageHelper.FindLastGranulePosition (page);
+		var result = OggPageHelper.FindLastGranulePosition (page, []);
 
 		Assert.AreEqual (granulePosition, result);
 	}
@@ -194,7 +194,7 @@ public class OggPageHelperTests
 		builder.Add (CreatePageWithGranule (96000ul, OggPageFlags.None, sequence: 1));
 		builder.Add (CreatePageWithGranule (144000ul, OggPageFlags.EndOfStream, sequence: 2));
 
-		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray ());
+		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray (), []);
 
 		Assert.AreEqual (144000ul, result);
 	}
@@ -205,23 +205,22 @@ public class OggPageHelperTests
 		// Granule position of 0xFFFFFFFFFFFFFFFF indicates "no packets complete on this page"
 		var page = CreatePageWithGranule (0xFFFFFFFFFFFFFFFF, OggPageFlags.EndOfStream);
 
-		var result = OggPageHelper.FindLastGranulePosition (page);
+		var result = OggPageHelper.FindLastGranulePosition (page, []);
 
 		Assert.AreEqual (0ul, result);
 	}
 
+	// The last page's granule, whatever flags the pages carry: an end-of-stream page before it does not win (#190).
 	[TestMethod]
-	public void FindLastGranulePosition_PageWithEosFlag_PrefersEosPage ()
+	public void FindLastGranulePosition_EndOfStreamPageBeforeTheLast_TakesTheLast ()
 	{
-		// When there are multiple valid granules, prefer the one from EOS page
 		using var builder = new BinaryDataBuilder ();
-		builder.Add (CreatePageWithGranule (999999ul, OggPageFlags.None, sequence: 0)); // Not EOS
-		builder.Add (CreatePageWithGranule (48000ul, OggPageFlags.EndOfStream, sequence: 1)); // EOS
+		builder.Add (CreatePageWithGranule (48000ul, OggPageFlags.EndOfStream, sequence: 0));
+		builder.Add (CreatePageWithGranule (96000ul, OggPageFlags.None, sequence: 1));
 
-		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray ());
+		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray (), []);
 
-		// Should return the last valid granule (48000 from EOS page)
-		Assert.AreEqual (48000ul, result);
+		Assert.AreEqual (96000ul, result);
 	}
 
 	[TestMethod]
@@ -234,7 +233,7 @@ public class OggPageHelperTests
 		builder.AddZeros (70000); // 70KB of padding
 		builder.Add (CreatePageWithGranule (500000ul, OggPageFlags.EndOfStream, sequence: 1));
 
-		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray ());
+		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray (), []);
 
 		Assert.AreEqual (500000ul, result);
 	}
@@ -249,7 +248,7 @@ public class OggPageHelperTests
 		builder.Add (CreatePageWithGranule (96000ul, OggPageFlags.EndOfStream, sequence: 1));
 		builder.AddZeros (80000); // 80KB of garbage/padding at the end
 
-		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray ());
+		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray (), []);
 
 		Assert.AreEqual (96000ul, result);
 	}
@@ -267,7 +266,7 @@ public class OggPageHelperTests
 		// Truncate the second page - cut off 10 bytes from the end
 		var truncatedData = fullData[..(fullData.Length - 10)];
 
-		var result = OggPageHelper.FindLastGranulePosition (truncatedData);
+		var result = OggPageHelper.FindLastGranulePosition (truncatedData, []);
 
 		// Should return the granule from the first (complete) page
 		Assert.AreEqual (48000ul, result);
@@ -280,7 +279,7 @@ public class OggPageHelperTests
 		var page = CreatePageWithGranule (48000ul, OggPageFlags.EndOfStream);
 		page[26] = 255; // Set segment count to max (255) but page only has 1 byte of data
 
-		var result = OggPageHelper.FindLastGranulePosition (page);
+		var result = OggPageHelper.FindLastGranulePosition (page, []);
 
 		// The granule can still be read from the header (bytes 6-13)
 		// This is graceful handling - returns what it can read
@@ -323,7 +322,7 @@ public class OggPageHelperTests
 		// Truncate to keep only 50 bytes of the 100-byte data section
 		var truncatedData = fullData[..(page1.Length + 28 + 50)];
 
-		var result = OggPageHelper.FindLastGranulePosition (truncatedData);
+		var result = OggPageHelper.FindLastGranulePosition (truncatedData, []);
 
 		// Should return the granule from page 2 since header is readable
 		// But the calculated page size (128) exceeds the remaining data
@@ -331,18 +330,16 @@ public class OggPageHelperTests
 		Assert.AreEqual (96000ul, result);
 	}
 
+	// A last page with a lower granule than the page before it is still the last page.
 	[TestMethod]
-	public void FindLastGranulePosition_OnlyEosPageGranule_IgnoresNonEosPages ()
+	public void FindLastGranulePosition_LowerGranuleOnTheLastPage_TakesTheLast ()
 	{
-		// If a later page has EOS flag but lower granule, we should still prefer
-		// the granule from the EOS page as it represents the true end of stream
 		using var builder = new BinaryDataBuilder ();
 		builder.Add (CreatePageWithGranule (999999ul, OggPageFlags.BeginOfStream, sequence: 0));
 		builder.Add (CreatePageWithGranule (50000ul, OggPageFlags.EndOfStream, sequence: 1));
 
-		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray ());
+		var result = OggPageHelper.FindLastGranulePosition (builder.ToArray (), []);
 
-		// Should return 50000 from the EOS page, not 999999
 		Assert.AreEqual (50000ul, result);
 	}
 

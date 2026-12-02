@@ -128,29 +128,16 @@ internal static class OggPageHelper
 	}
 
 	/// <summary>
-	/// Finds the granule position from the last Ogg page to calculate total samples.
-	/// </summary>
-	/// <param name="data">The file data to scan.</param>
-	/// <returns>The granule position from the last valid page.</returns>
-	/// <remarks>
-	/// Scans the entire file to find all Ogg pages and returns the granule position
-	/// from the page with the EOS flag, or the last valid page if no EOS is found.
-	/// Per RFC 3533, the EOS flag marks the last page of a logical stream.
-	/// </remarks>
-	public static ulong FindLastGranulePosition (ReadOnlySpan<byte> data) => FindLastGranulePosition (data, []);
-
-	/// <summary>
-	/// <see cref="FindLastGranulePosition(ReadOnlySpan{byte})"/> over <paramref name="first"/> followed by
-	/// <paramref name="second"/>, as if they were one buffer.
+	/// The granule of the last page in <paramref name="first"/> followed by <paramref name="second"/>, as if they were
+	/// one buffer, whose granule is not -1. The readers pass the header pages and the one page the duration comes
+	/// from, so an end-of-stream flag can only be on a header page, where RFC 3533 §6 ("the last page of a logical
+	/// bitstream") does not put it: the flag does not pick the granule, and every entry point reads the same whatever
+	/// flags a read rebuilds its header pages with (#190).
 	/// </summary>
 	internal static ulong FindLastGranulePosition (ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
 	{
 		var data = new JoinedBytes (first, second);
-		// Scan from the beginning to find all pages
-		// Track both the last valid granule and the EOS page's granule
 		ulong lastGranulePosition = 0;
-		ulong eosGranulePosition = 0;
-		var foundEos = false;
 		var offset = 0;
 
 		// A page with no segments is 27 bytes (RFC 3533 §6), so one may start exactly 27 bytes from the end (#189).
@@ -158,10 +145,6 @@ internal static class OggPageHelper
 			// Look for "OggS" magic
 			if (data[offset] == 'O' && data[offset + 1] == 'g' &&
 				data[offset + 2] == 'g' && data[offset + 3] == 'S') {
-
-				// Read flags (byte 5)
-				var flags = data[offset + 5];
-				var isEos = (flags & 0x04) != 0;
 
 				// Read granule position (8 bytes little-endian at offset 6)
 				var granule = (ulong)data[offset + 6] |
@@ -175,15 +158,8 @@ internal static class OggPageHelper
 
 				// Only update if this looks like a valid granule position
 				// (not -1 which is used for non-audio pages)
-				if (granule != 0xFFFFFFFFFFFFFFFF) {
+				if (granule != 0xFFFFFFFFFFFFFFFF)
 					lastGranulePosition = granule;
-
-					// Per RFC 3533, prefer granule from EOS page
-					if (isEos) {
-						eosGranulePosition = granule;
-						foundEos = true;
-					}
-				}
 
 				// Skip to after this page to find next page
 				var segmentCount = data[offset + 26];
@@ -205,8 +181,7 @@ internal static class OggPageHelper
 			offset++;
 		}
 
-		// Prefer EOS page's granule if found, otherwise use last valid
-		return foundEos ? eosGranulePosition : lastGranulePosition;
+		return lastGranulePosition;
 	}
 
 	// Two spans read as one buffer, so a scan over both does not have to join them.
