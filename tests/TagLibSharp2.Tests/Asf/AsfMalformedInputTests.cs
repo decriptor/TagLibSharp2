@@ -245,4 +245,13 @@ public class AsfMalformedInputTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsTrue (result.File!.Tag.IsEmpty);
 	}
+
+	// A header child that is only its 24-byte header may end the data: the walk reads it (the twin of #189's 27-byte
+	// Ogg page). One byte less and it does not fit.
+	[TestMethod]
+	[DataRow (76L, true)]
+	[DataRow (77L, false)]
+	[DataRow (99L, false)]
+	public void HeaderWalk_ReadsAnObjectThatEndsTheData (long offset, bool more) =>
+		Assert.AreEqual (more, AsfFile.MoreObjects (0, 1, offset, 100));
 }

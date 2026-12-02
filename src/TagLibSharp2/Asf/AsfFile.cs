@@ -201,9 +201,12 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	// The header-object walk of Read (ASF spec rev. 01.20.03 §3.1, §3.2), shared with the picture skip so both
 	// stop at the same object.
 
-	/// <summary>Whether another header child is read: the declared count is not reached and a 24-byte header fits.</summary>
+	/// <summary>
+	/// Whether another header child is read: the declared count is not reached and a 24-byte header fits, which an
+	/// object of only a header ending the data does (the 27-byte Ogg page twin of #189).
+	/// </summary>
 	internal static bool MoreObjects (uint index, uint count, long offset, long length) =>
-		index < count && offset < length - 24;
+		index < count && offset <= length - 24;
 
 	/// <summary>
 	/// The content size of the object whose GUID and size are <paramref name="header"/>, or -1 when the walk stops:
@@ -658,7 +661,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		var offset = 30; // After header: GUID (16) + Size (8) + Count (4) + Reserved (2)
 
 		// Parse child objects
-		for (uint i = 0; i < childCount && offset < data.Length - 24; i++) {
+		for (uint i = 0; MoreObjects (i, childCount, offset, data.Length); i++) {
 			var guidResult = AsfGuid.Parse (data[offset..]);
 			if (!guidResult.IsSuccess)
 				break;

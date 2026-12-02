@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using TagLibSharp2.Core;
 
@@ -152,7 +153,8 @@ internal static class OggPageHelper
 		var foundEos = false;
 		var offset = 0;
 
-		while (offset < data.Length - 27) {
+		// A page with no segments is 27 bytes (RFC 3533 §6), so one may start exactly 27 bytes from the end (#189).
+		while (offset <= data.Length - 27) {
 			// Look for "OggS" magic
 			if (data[offset] == 'O' && data[offset + 1] == 'g' &&
 				data[offset + 2] == 'g' && data[offset + 3] == 'S') {
@@ -480,7 +482,8 @@ internal static class OggPageHelper
 		var pages = new List<(int Offset, int Length)> ();
 		var offset = 0;
 
-		while (offset < audioData.Length - 27) {
+		// A page with no segments is 27 bytes and may end the data (#189).
+		while (offset <= audioData.Length - 27) {
 			// Check for OggS magic
 			if (audioData[offset] != 'O' || audioData[offset + 1] != 'g' ||
 				audioData[offset + 2] != 'g' || audioData[offset + 3] != 'S')
@@ -595,8 +598,8 @@ internal static class OggPageHelper
 	static bool TryReadCompletePage (Stream source, byte[] page, ref long left, out int length)
 	{
 		length = 0;
-		// RenumberAudioPages enters only while offset < length - 27, so a 27-byte tail is not a page.
-		if (left < 28)
+		// A page with no segments is 27 bytes, as RenumberAudioPages reads it (#189).
+		if (left < 27)
 			return false;
 		if (!ReadExact (source, page, 0, 27) || !IsOggS (page, 0))
 			return false;
@@ -628,7 +631,7 @@ internal static class OggPageHelper
 	{
 		segmentCount = 0;
 		body = 0;
-		if (left < 28)
+		if (left < 27)
 			return false;
 
 		var remaining = left;
@@ -748,6 +751,27 @@ internal static class OggPageHelper
 		int maxPacketSize = MaxPacketSize) =>
 		ScanPackets (data, maxPackets, validateCrc, maxPacketSize, stopAtFlacAudio: true, MaxFlacHeaderPages);
 
+	/// <summary>
+	/// The number of header packets after the first that an Ogg FLAC first packet declares, or 0 when it says unknown
+	/// or <paramref name="firstPacket"/> is not one. The Ogg FLAC mapping (xiph.org/flac/ogg_mapping.html): 0x7F,
+	/// "FLAC", the mapping version (2 bytes), then "the number of header packets, not including this one", 16 bits
+	/// big-endian, which "may be zero (0x0000) to signify 'unknown'".
+	/// </summary>
+	internal static int OggFlacHeaderPackets (ReadOnlySpan<byte> firstPacket) =>
+		firstPacket.Length >= 9 && firstPacket[0] == 0x7F && firstPacket.Slice (1, 4).SequenceEqual ("FLAC"u8)
+			? BinaryPrimitives.ReadUInt16BigEndian (firstPacket.Slice (7, 2))
+			: 0;
+
+	/// <summary>
+	/// Whether a page with <paramref name="segments"/> segments ends the Ogg FLAC header pages: a page that holds no
+	/// packet (RFC 3533 §6 allows one), after every header packet the first packet declares, is no header page but the
+	/// stream's, as an end-of-stream page carrying the final granule is (#189). An unknown count (0) cannot tell, and
+	/// such a page stays with the headers. The packet walk and the stream header reads (<c>OggWindow.ShouldStop</c>,
+	/// which the SkipPictures read shares) ask this, so every walk ends the header pages at the same page.
+	/// </summary>
+	internal static bool EndsOggFlacHeaders (int declared, int completePackets, int segments) =>
+		declared > 0 && completePackets >= 1 + declared && segments == 0;
+
 	static HeaderPacketsResult ScanPackets (
 		ReadOnlySpan<byte> data,
 		int maxPackets,
@@ -799,6 +823,13 @@ internal static class OggPageHelper
 				return HeaderPacketsResult.Failure (
 					"Ogg FLAC packet was not finished before the next page",
 					packets, serialNumber, pageStart);
+
+			if (stopAtFlacAudio
+				&& !pageResult.Page.IsContinuation
+				&& packetBuffer.Count == 0
+				&& packets.Count > 0
+				&& EndsOggFlacHeaders (OggFlacHeaderPackets (packets[0]), packets.Count, pageResult.Segments.Count))
+				return HeaderPacketsResult.Success (packets, serialNumber, pageStart);
 
 			// RFC 9639 section 10.1: the first audio packet begins a fresh page. Do not consume it.
 			if (stopAtFlacAudio
