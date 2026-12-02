@@ -1919,7 +1919,9 @@ public static class TestBuilders
 
 			// FORM header
 			builder.Add (TestConstants.Magic.Form);
-			builder.AddUInt32BE ((uint)(30 + soundBytes)); // File size - 8 (placeholder)
+			// The form: "AIFF" (4), COMM (8 + 18) and SSND (8 + 8 + the sound). It was 16 short, which the stream read
+			// honoured and the read from memory ignored until both took the FORM's end (#197).
+			builder.AddUInt32BE ((uint)(4 + 8 + TestConstants.Aiff.CommChunkSize + 8 + 8 + soundBytes));
 			builder.Add (TestConstants.Magic.Aiff);
 
 			// COMM chunk

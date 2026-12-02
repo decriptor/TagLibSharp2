@@ -130,7 +130,7 @@ public class AiffChunkTests
 	}
 
 	[TestMethod]
-	public void TryParse_SizeExceedsData_ReturnsFalse ()
+	public void TryParse_SizeExceedsData_KeepsTheBytesPresent ()
 	{
 		byte[] data = [
 			0x43, 0x4F, 0x4D, 0x4D, // "COMM"
@@ -138,9 +138,10 @@ public class AiffChunkTests
 			0x01, 0x02              // Only 2 bytes
 		];
 
-		var result = AiffChunk.TryParse (new BinaryData (data), 0, out _);
+		Assert.IsTrue (AiffChunk.TryParse (new BinaryData (data), 0, out var chunk));
 
-		Assert.IsFalse (result);
+		Assert.AreEqual (256u, chunk!.Size);
+		Assert.AreEqual (2, chunk.Data.Length);
 	}
 
 	[TestMethod]
@@ -149,34 +150,34 @@ public class AiffChunkTests
 		Assert.AreEqual (8, AiffChunk.HeaderSize);
 	}
 
+	// A size past the bytes present keeps the size and the bytes present, as the stream walk keeps them (#197).
 	[TestMethod]
-	public void TryParse_SizeExceedsIntMax_ReturnsFalse ()
+	public void TryParse_SizeExceedsIntMax_KeepsTheBytesPresent ()
 	{
-		// Size claims to be 0x80000000 (2GB+) - would overflow int
 		byte[] data = [
 			0x43, 0x4F, 0x4D, 0x4D, // "COMM"
 			0x80, 0x00, 0x00, 0x00, // Size = 2147483648 (> int.MaxValue)
 			0x01, 0x02              // Minimal data
 		];
 
-		var result = AiffChunk.TryParse (new BinaryData (data), 0, out _);
+		Assert.IsTrue (AiffChunk.TryParse (new BinaryData (data), 0, out var chunk));
 
-		Assert.IsFalse (result);
+		Assert.AreEqual (0x8000_0000u, chunk!.Size);
+		CollectionAssert.AreEqual (new byte[] { 0x01, 0x02 }, chunk.Data.ToArray ());
 	}
 
 	[TestMethod]
-	public void TryParse_SizeAtIntMaxBoundary_ReturnsFalse ()
+	public void TryParse_SizeAtIntMaxBoundary_KeepsTheBytesPresent ()
 	{
-		// Size just over int.MaxValue
 		byte[] data = [
 			0x43, 0x4F, 0x4D, 0x4D, // "COMM"
 			0x7F, 0xFF, 0xFF, 0xFF, // Size = 2147483647 (int.MaxValue)
 			0x01, 0x02              // Minimal data (not enough)
 		];
 
-		// Should return false because we don't have enough data
-		var result = AiffChunk.TryParse (new BinaryData (data), 0, out _);
+		Assert.IsTrue (AiffChunk.TryParse (new BinaryData (data), 0, out var chunk));
 
-		Assert.IsFalse (result);
+		Assert.AreEqual ((uint)int.MaxValue, chunk!.Size);
+		Assert.AreEqual (2, chunk.Data.Length);
 	}
 }

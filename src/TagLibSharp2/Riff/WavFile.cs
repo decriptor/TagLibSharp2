@@ -286,7 +286,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <returns>A result containing the parsed file or error information.</returns>
 	public static WavFileReadResult Read (ReadOnlySpan<byte> data)
 	{
-		if (!RiffFile.TryParse (new BinaryData (data.ToArray ()), out var riff))
+		if (!RiffFile.TryParse (new BinaryData (data.ToArray ()), Id3ChunkId, out var riff))
 			return WavFileReadResult.Failure ("Invalid WAV file: invalid RIFF structure");
 
 		return FromParsed (riff, null);
@@ -309,7 +309,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		if (stream.Position != 0)
 			stream.Position = 0;
 
-		if (!RiffFile.TryRead (stream, options.SkipPictures, out var riff, out var skipped))
+		if (!RiffFile.TryRead (stream, options.SkipPictures, Id3ChunkId, out var riff, out var skipped))
 			return WavFileReadResult.Failure ("Invalid WAV file: invalid RIFF structure");
 
 		var result = FromParsed (riff, FirstDataBytes (riff, skipped));
@@ -559,7 +559,17 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				riff.SetChunk (new RiffChunk (Id3ChunkId, id3Data));
 		}
 
-		return riff.Render ("WAVE");
+		var form = riff.Render ("WAVE");
+		if (_riff.Trail?.For (TagRewritten) is not { } trail)
+			return form;
+
+		// The bytes after the RIFF form are written after it as they were (#192).
+		if (form.Length + trail.Length > int.MaxValue)
+			throw new InvalidOperationException ("Cannot render a WAV file larger than supported memory.");
+		using var builder = new BinaryDataBuilder (form.Length + (int)trail.Length);
+		builder.Add (form);
+		builder.Add (trail.Bytes);
+		return builder.ToBinaryData ();
 	}
 
 	/// <summary>
@@ -611,7 +621,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	bool TryLoadSkippedSamples (out string? error)
 	{
 		error = null;
-		if (_skippedChunks.Count == 0)
+		if (_skippedChunks.Count == 0 && _riff.Trail is null or { Held: true })
 			return true;
 
 		foreach (var chunk in _skippedChunks) {
@@ -622,17 +632,25 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		}
 
 		if (SourcePath is not { Length: > 0 } path) {
-			error = "Cannot save a WAV file whose sample data was not loaded.";
+			error = _skippedChunks.Count > 0
+				? "Cannot save a WAV file whose sample data was not loaded."
+				: "Cannot save a WAV file whose bytes after its RIFF form were not loaded.";
 			return false;
 		}
 
 		var fs = _sourceFileSystem ?? DefaultFileSystem.Instance;
 		using var stream = fs.OpenRead (path);
+		var length = stream.Length;
 		foreach (var chunk in _skippedChunks) {
-			if (stream.Length < chunk.Offset + chunk.PresentBytes) {
+			if (length < chunk.Offset + chunk.PresentBytes) {
 				error = "Cannot save a WAV file whose sample data is no longer in the source file.";
 				return false;
 			}
+		}
+
+		if (_riff.Trail is { } trail && !trail.TryLoad (stream, length)) {
+			error = TrailMissing;
+			return false;
 		}
 
 		var loaded = new List<byte[]> (_skippedChunks.Count);
@@ -732,17 +750,36 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return AtomicFileWriter.WriteAsync (path, data.Memory, fileSystem, cancellationToken);
 	}
 
+	const string TrailMissing = "Cannot save a WAV file whose bytes after its RIFF form are no longer in the source file.";
+
+	/// <summary>
+	/// Whether a save writes the id3 chunk other than as the read found it, so the tag chunks after the form that it
+	/// supersedes are dropped (<see cref="FormTrail.For(Func{bool})"/>, #192): the tag it writes, rendered, against the
+	/// tag the chunk read, rendered, or a tag written or removed where there was none or one. A SkipPictures read that
+	/// left a picture out of the tag writes what a full read cleared of its pictures writes, which is not the tag read.
+	/// </summary>
+	bool TagRewritten ()
+	{
+		if (_riff.TagPicturesDropped)
+			return true;
+
+		var chunk = _riff.GetChunk (Id3ChunkId);
+		byte[]? read = chunk is { } found && found.Data.Length > 0
+			&& Id3v2Tag.Read (found.Data.Span) is { IsSuccess: true, Tag: { IsEmpty: false } readTag }
+			? readTag.Render ().ToArray ()
+			: null;
+		byte[]? written = Id3v2Tag is { IsEmpty: false } tag ? tag.Render ().ToArray () : null;
+		return read is null ? written is not null : written is null || !read.AsSpan ().SequenceEqual (written);
+	}
+
 	/// <summary>
 	/// Writes the same bytes as <see cref="Render"/> without loading skipped samples.
 	/// The read file system is the one from the stream read. <paramref name="fileSystem"/> is only the write target.
 	/// </summary>
 	FileWriteResult SaveFromSource (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
 	{
-		foreach (var chunk in _skippedChunks) {
-			if (chunk.PresentBytes > MaxSampleBytes)
-				return FileWriteResult.Failure ("Cannot save a WAV file whose sample data does not fit in memory.");
-		}
-
+		// A chunk of any size is copied from the source in pieces, as an AIFF save copies its sound (#197); only the
+		// RIFF's 32-bit size bounds the file (#203).
 		if (SourcePath is not { Length: > 0 } sourcePath)
 			return FileWriteResult.Failure ("Cannot save a WAV file whose sample data was not loaded.");
 
@@ -764,11 +801,19 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			if (!TryPlanPieces (open.Stream, out var pieces, out var planError))
 				return planError;
 
+			long chunksSize = 0;
+			foreach (var piece in pieces)
+				chunksSize += piece.Size;
+			if (4 + chunksSize > uint.MaxValue)
+				return FileWriteResult.Failure ("Cannot save a WAV file larger than its 32-bit RIFF size.");
+
 			var rented = StreamCopy.Rent ();
 			buffer = rented;
+			var trail = _riff.Trail?.For (TagRewritten);
 			var result = AtomicFileWriter.WriteStream (path, writeFs, output => {
 				try {
 					WritePlanned (output, open.Stream, pieces, rented);
+					trail?.Write (output, open.Stream, open.Length, rented);
 				} finally {
 					open.Dispose ();
 				}

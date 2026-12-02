@@ -215,6 +215,9 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 
 	readonly List<AiffChunk> _chunks = [];
 	readonly List<SkippedChunk> _skipped = [];
+
+	// The bytes after the FORM ends: not its chunks, but the file's, and a save writes them after the FORM (#197).
+	FormTrail? _trail;
 	readonly List<MarkerNote> _markers = [];
 	readonly List<string> _annotations = [];
 	readonly List<string> _markerComments = [];
@@ -412,9 +415,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		}
 
 		file.IsValid = true;
-		var limit = file.FileSize == 0xFFFFFFFF
-			? stream.Length
-			: Math.Min (stream.Length, 8L + file.FileSize);
+		var limit = ChunkExtent.FormEnd (file.FileSize, stream.Length);
 
 		while (stream.Position + 8 <= limit) {
 			var chunkHeader = StreamBytes.ReadAtMost (stream, 8);
@@ -424,13 +425,14 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			var id = FourCC (chunkHeader, 0);
 			var size = ReadUInt32BE (chunkHeader, 4);
 			var dataPos = stream.Position;
-			var available = limit - dataPos;
-			if (available < 0)
-				available = 0;
-			var present = available < size ? (uint)available : size;
+			var present = (uint)ChunkExtent.PresentBytes (size, dataPos, limit);
 			var pad = (size & 1) == 1 && present == size ? 1 : 0;
-			if (id == "SSND" || size > int.MaxValue) {
-				if (present > 0 && present <= int.MaxValue)
+			// Sound is reloaded on save. Other chunks are copied, but only the bytes present, as the span walk keeps
+			// them (#197); only bytes present past int.MaxValue, which no copy holds, stay in the file like sound.
+			// Every byte left in the file is recorded, whatever its size: a save copies it from the source, and a
+			// chunk with bytes left unrecorded would be written empty (review 4's big.aif lost its sound).
+			if (id == "SSND" || present > int.MaxValue) {
+				if (present > 0)
 					file._skipped.Add (new SkippedChunk (file._chunks.Count, dataPos, present));
 				file._chunks.Add (AiffChunk.WithDeclaredSize (id, size, BinaryData.Empty));
 				var skip = (long)present + pad;
@@ -446,7 +448,9 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			byte[] data;
 			if (options.SkipPictures && (id is "ID3 " or "ID3")) {
 				var bodyEnd = stream.Position + present;
-				data = Id3v2Tag.CopyWithoutPictures (stream, bodyEnd).Bytes;
+				var stripped = Id3v2Tag.CopyWithoutPictures (stream, bodyEnd);
+				data = stripped.Bytes;
+				file._tagPicturesDropped |= stripped.DroppedPictures;
 				if (stream.Position < bodyEnd)
 					PictureSkip.Discard (stream, bodyEnd - stream.Position);
 			} else {
@@ -464,6 +468,15 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 				break;
 		}
 
+		var trailStart = limit;
+		if (!file.HasId3Chunk && TrailingTagChunk.TryRead (stream, limit, stream.Length, bigEndian: true, Id3ChunkIds, options.SkipPictures, out var tag)) {
+			file.AddChunk (new AiffChunk ("ID3 ", new BinaryData (tag.Body)));
+			file._tagPicturesDropped |= tag.DroppedPictures;
+			trailStart += tag.Taken;
+		}
+
+		var superseded = file.HasId3Chunk ? TrailingTagChunk.Superseded (stream, trailStart, stream.Length, bigEndian: true, Id3ChunkIds) : 0;
+		file._trail = FormTrail.InSource (trailStart, stream.Length, superseded);
 		file.FinishNative ();
 		file.SourcePath = sourcePath;
 		file._sourceFileSystem = fileSystem;
@@ -555,23 +568,28 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 
 		IsValid = true;
 
-		// Parse chunks. TotalSize is a long so a size near int.MaxValue does not walk backward.
+		// Parse chunks up to the FORM's end, each with its bytes present (#197), as the stream walk does. TotalSize is a
+		// long so a size near int.MaxValue does not walk backward.
+		var limit = ChunkExtent.FormEnd (FileSize, data.Length);
 		long offset = HeaderSize;
-		while (offset < data.Length) {
-			if (offset > int.MaxValue || !AiffChunk.TryParse (data, (int)offset, out var chunk))
+		while (offset + AiffChunk.HeaderSize <= limit) {
+			if (!AiffChunk.TryParse (data, (int)offset, (int)limit, out var chunk))
 				break;
 
+			// A chunk cut at the FORM's end declares more than it holds, so the next offset is past the end.
 			_chunks.Add (chunk!);
-			var next = offset + chunk!.TotalSize;
-			if (next <= offset)
-				break;
-
-			offset = next;
-
-			// Process specific chunk types
-			ProcessChunk (chunk);
+			ProcessChunk (chunk!);
+			offset += chunk!.TotalSize;
 		}
 
+		var trailStart = limit;
+		if (!HasId3Chunk && TrailingTagChunk.TryRead (data.Span.Slice ((int)limit), bigEndian: true, Id3ChunkIds, out var tag)) {
+			AddChunk (new AiffChunk ("ID3 ", new BinaryData (tag.Body)));
+			trailStart += tag.Taken;
+		}
+
+		var superseded = HasId3Chunk ? TrailingTagChunk.Superseded (data.Span.Slice ((int)trailStart), bigEndian: true, Id3ChunkIds) : 0;
+		_trail = FormTrail.Of (data.Memory, trailStart, superseded);
 		FinishNative ();
 		return true;
 	}
@@ -812,16 +830,18 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 				output.Add (new AiffChunk ("ID3 ", id3Data));
 		}
 
-		// TotalSize is a long file length, not a wrapped int.
+		// RenderedSize is a long file length, not a wrapped int, and the bytes each chunk holds, never a declared size.
 		long chunksSize = 0;
 		foreach (var chunk in output)
-			chunksSize += chunk.TotalSize;
+			chunksSize += chunk.RenderedSize;
 
-		if (chunksSize > int.MaxValue - HeaderSize)
+		var trail = _trail?.For (TagRewritten);
+		var trailLength = trail?.Length ?? 0;
+		if (chunksSize + trailLength > int.MaxValue - HeaderSize)
 			throw new InvalidOperationException ("Cannot render an AIFF file larger than supported memory.");
 
 		var contentSize = 4 + chunksSize;
-		var totalSize = (int)(HeaderSize + chunksSize);
+		var totalSize = (int)(HeaderSize + chunksSize + trailLength);
 
 		using var builder = new BinaryDataBuilder (totalSize);
 		builder.AddStringLatin1 ("FORM");
@@ -829,11 +849,51 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		builder.AddStringLatin1 (FormType);
 		foreach (var chunk in output)
 			builder.Add (chunk.Render ());
+		if (trail is not null)
+			builder.Add (trail.Bytes);
 
 		return builder.ToBinaryData ();
 	}
 
 	static bool IsId3Chunk (string fourCC) => fourCC is "ID3 " or "ID3";
+
+	// The identifiers of an ID3 chunk, which a tag chunk after the FORM may have in either case (TrailingTagChunk).
+	static readonly string[] Id3ChunkIds = ["ID3 ", "ID3"];
+
+	// Whether a SkipPictures read left a picture out of the tag (TagRewritten).
+	bool _tagPicturesDropped;
+
+	/// <summary>
+	/// Whether a save writes the ID3 chunk other than as the read found it, so the tag chunks after the FORM that it
+	/// supersedes are dropped (<see cref="FormTrail.For(Func{bool})"/>, #197): the tag it writes, rendered, against the
+	/// tag the ID3 chunks read (the last that reads, as <see cref="ParseId3Chunk"/> takes it), rendered, or a tag written
+	/// or removed where there was none or one. A SkipPictures read that left a picture out of the tag writes what a full
+	/// read cleared of its pictures writes, which is not the tag read.
+	/// </summary>
+	bool TagRewritten ()
+	{
+		if (_tagPicturesDropped)
+			return true;
+
+		Id3v2Tag? readTag = null;
+		foreach (var chunk in _chunks) {
+			if (IsId3Chunk (chunk.FourCC) && Id3v2Tag.Read (chunk.Data.Span) is { IsSuccess: true } result)
+				readTag = result.Tag;
+		}
+
+		byte[]? read = readTag is { IsEmpty: false } ? readTag.Render ().ToArray () : null;
+		byte[]? written = Id3v2Tag is { IsEmpty: false } tag ? tag.Render ().ToArray () : null;
+		return read is null ? written is not null : written is null || !read.AsSpan ().SequenceEqual (written);
+	}
+
+	bool HasId3Chunk => _chunks.Exists (chunk => IsId3Chunk (chunk.FourCC));
+
+	// A tag chunk after the FORM's end is read as one of its chunks (#197), so a save writes the tag in the FORM.
+	void AddChunk (AiffChunk chunk)
+	{
+		_chunks.Add (chunk);
+		ProcessChunk (chunk);
+	}
 
 	bool OmitNativeChunk (string fourCC)
 	{
@@ -918,7 +978,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	bool TryLoadSkipped (IFileSystem? fileSystem, out string? error)
 	{
 		error = null;
-		if (_skipped.Count == 0)
+		if (_skipped.Count == 0 && _trail is null or { Held: true })
 			return true;
 
 		foreach (var chunk in _skipped) {
@@ -929,17 +989,25 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		}
 
 		if (SourcePath is not { Length: > 0 } path) {
-			error = "Cannot save an AIFF file whose sound data was not loaded.";
+			error = _skipped.Count > 0
+				? "Cannot save an AIFF file whose sound data was not loaded."
+				: "Cannot save an AIFF file whose bytes after its FORM were not loaded.";
 			return false;
 		}
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		using var stream = fs.OpenRead (path);
+		var length = stream.Length;
 		foreach (var chunk in _skipped) {
-			if (stream.Length < chunk.Offset + chunk.PresentBytes) {
+			if (length < chunk.Offset + chunk.PresentBytes) {
 				error = "Cannot save an AIFF file whose sound data is no longer in the source file.";
 				return false;
 			}
+		}
+
+		if (_trail is { } trail && !trail.TryLoad (stream, length)) {
+			error = TrailMissing;
+			return false;
 		}
 
 		foreach (var chunk in _skipped) {
@@ -952,6 +1020,8 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		_skipped.Clear ();
 		return true;
 	}
+
+	const string TrailMissing = "Cannot save an AIFF file whose bytes after its FORM are no longer in the source file.";
 
 	/// <summary>
 	/// Saves the AIFF file to the specified path asynchronously.
@@ -990,11 +1060,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	FileWriteResult SaveFromSource (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
 	{
-		foreach (var chunk in _skipped) {
-			if (chunk.PresentBytes > int.MaxValue)
-				return FileWriteResult.Failure ("Cannot save an AIFF file whose sound data does not fit in memory.");
-		}
-
+		// A chunk of any size is copied from the source in pieces; only the FORM's 32-bit size bounds the file.
 		if (SourcePath is not { Length: > 0 } sourcePath)
 			return FileWriteResult.Failure ("Cannot save an AIFF file whose sound data was not loaded.");
 
@@ -1010,22 +1076,28 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			if (!SoundStillPresent (open))
 				return FileWriteResult.Failure ("Cannot save an AIFF file whose sound data is no longer in the source file.");
 
+			// Each chunk is written with the bytes it holds: its own, or the sound present in the source (#197). The
+			// FORM size is 32 bits; a streamed save needs no more memory than one chunk.
 			var output = PlanChunks ();
 			long chunksSize = 0;
 			foreach (var chunk in output)
-				chunksSize += chunk.TotalSize;
+				chunksSize += FindSkipped (chunk) is var skipped and >= 0
+					? AiffChunk.HeaderSize + (long)_skipped[skipped].PresentBytes + (_skipped[skipped].PresentBytes & 1)
+					: chunk.RenderedSize;
 
-			if (chunksSize > int.MaxValue - HeaderSize)
-				throw new InvalidOperationException ("Cannot render an AIFF file larger than supported memory.");
+			if (4 + chunksSize > uint.MaxValue)
+				return FileWriteResult.Failure ("Cannot save an AIFF file larger than its 32-bit FORM size.");
 
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Operation was cancelled");
 
 			var rented = StreamCopy.Rent ();
 			buffer = rented;
+			var trail = _trail?.For (TagRewritten);
 			var result = AtomicFileWriter.WriteStream (path, fs, outputStream => {
 				try {
 					WritePlanned (outputStream, open.Stream, output, chunksSize, rented);
+					trail?.Write (outputStream, open.Stream, open.Length, rented);
 				} finally {
 					open.Dispose ();
 				}
@@ -1128,8 +1200,9 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	}
 
 	/// <summary>
-	/// The size field is the declared ckSize. An odd declared size gets a 0 pad that is not copied from the source.
-	/// A short payload is not padded out to that declared size.
+	/// Each chunk is written with the size of the bytes it holds, and an odd size gets a 0 pad that is not copied from
+	/// the source (#197): a chunk read with a size past its bytes is written as the bytes present, as <see cref="Render"/>
+	/// writes it.
 	/// </summary>
 	void WritePlanned (Stream output, Stream source, List<AiffChunk> chunks, long chunksSize, byte[] scratch)
 	{
@@ -1158,13 +1231,13 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			chunkHeader[1] = (byte)fourCC[1];
 			chunkHeader[2] = (byte)fourCC[2];
 			chunkHeader[3] = (byte)fourCC[3];
-			BinaryPrimitives.WriteUInt32BigEndian (chunkHeader.AsSpan (4), chunk.Size);
+			var skipped = _skipped[skippedIndex];
+			BinaryPrimitives.WriteUInt32BigEndian (chunkHeader.AsSpan (4), skipped.PresentBytes);
 			output.Write (chunkHeader, 0, chunkHeader.Length);
 
-			var skipped = _skipped[skippedIndex];
 			source.Position = skipped.Offset;
 			StreamCopy.Copy (source, output, skipped.PresentBytes, scratch);
-			if ((chunk.Size & 1) == 0)
+			if ((skipped.PresentBytes & 1) == 0)
 				continue;
 
 			scratch[0] = 0;

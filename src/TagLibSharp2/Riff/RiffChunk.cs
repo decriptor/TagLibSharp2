@@ -101,7 +101,14 @@ public readonly struct RiffChunk : IEquatable<RiffChunk>
 	/// <param name="offset">The offset where the chunk begins.</param>
 	/// <param name="chunk">The parsed chunk if successful.</param>
 	/// <returns>True if a valid chunk was parsed; false otherwise.</returns>
-	public static bool TryParse (BinaryData data, int offset, out RiffChunk chunk)
+	public static bool TryParse (BinaryData data, int offset, out RiffChunk chunk) =>
+		TryParse (data, offset, data.Length, out chunk);
+
+	/// <summary>
+	/// <see cref="TryParse(BinaryData, int, out RiffChunk)"/> within a form that ends at <paramref name="end"/>: the
+	/// chunk holds <see cref="ChunkExtent.PresentBytes"/>, the rule the stream walk applies too.
+	/// </summary>
+	internal static bool TryParse (BinaryData data, int offset, int end, out RiffChunk chunk)
 	{
 		chunk = default;
 
@@ -116,17 +123,8 @@ public readonly struct RiffChunk : IEquatable<RiffChunk>
 		// Read chunk data size (32-bit little-endian)
 		var dataSize = data.ToUInt32LE (offset + 4);
 
-		// Overflow protection: reject chunks claiming > int.MaxValue size
-		if (dataSize > int.MaxValue)
-			return false;
-
-		// Validate that we have enough data
-		// Note: We don't require padding byte to be present in source data
-		var availableData = data.Length - offset - HeaderSize;
-		var actualDataSize = Math.Min ((int)dataSize, availableData);
-
-		if (actualDataSize < 0)
-			return false;
+		// The chunk holds the bytes present in the form, up to its size (#192). The padding byte need not be present.
+		var actualDataSize = (int)ChunkExtent.PresentBytes (dataSize, offset + HeaderSize, Math.Min (end, data.Length));
 
 		var chunkData = actualDataSize > 0
 			? data.Slice (offset + HeaderSize, actualDataSize)

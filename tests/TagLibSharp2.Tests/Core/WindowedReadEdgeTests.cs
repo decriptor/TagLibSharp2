@@ -412,26 +412,25 @@ public class WindowedReadEdgeTests
 		Assert.AreEqual ("Past", opened.Tag!.Title);
 	}
 
+	// A data chunk one byte past what an array holds, after a RIFF size of the streamed writer's placeholder: the save
+	// copies its samples from the source (#203), where it refused them, and writes the RIFF size of the file. The
+	// samples are a Kit.SparseFile run, checked byte for byte as they stream.
 	[TestMethod]
-	public void Save_DataChunkJustOverTheArrayLimit_FailsClosed ()
+	public void Save_DataChunkJustOverTheArrayLimit_CopiesTheSamples ()
 	{
 		var count = (uint)Array.MaxLength + 1;
 		var prefix = WavPrefix (count);
-		var streamLength = prefix.Length + count;
-		var fs = new SparseFileSystem (streamLength, prefix);
+		var fs = new Kit.SparseFileSystem ();
+		fs.Add ("/huge.wav", new Kit.SparseFile (prefix, count, []));
 		var opened = WavFile.Read (fs.OpenRead ("/huge.wav"), "/huge.wav", fs);
 		Assert.IsTrue (opened.IsSuccess, opened.Error);
 
-		FileWriteResult saved;
-		try {
-			saved = opened.File!.SaveToFile ("/huge.wav", fs);
-		} catch (Exception ex) {
-			Assert.Fail ("Save threw " + ex.GetType ().Name + " instead of returning a failure");
-			return;
-		}
+		var saved = opened.File!.SaveToFile ("/huge.wav", fs);
 
-		Assert.IsFalse (saved.IsSuccess, saved.Error);
-		Assert.AreEqual (0, fs.Writes);
+		Assert.IsTrue (saved.IsSuccess, saved.Error);
+		var written = fs.Get ("/huge.wav");
+		Assert.AreEqual ((long)count, written.RunLength, "the samples, byte for byte");
+		Assert.AreEqual ((uint)(written.Length - 8), BitConverter.ToUInt32 (written.Head, 4), "the RIFF size of the file");
 	}
 
 	[TestMethod]
@@ -675,44 +674,6 @@ public class WindowedReadEdgeTests
 		public string? GetDirectoryName (string path) => _files.GetDirectoryName (path);
 		public string GetFileName (string path) => _files.GetFileName (path);
 		public string CombinePath (string path1, string path2) => _files.CombinePath (path1, path2);
-	}
-
-	sealed class SparseFileSystem : IFileSystem
-	{
-		readonly long _length;
-		readonly byte[] _head;
-		public int Writes { get; private set; }
-
-		public SparseFileSystem (long length, byte[] head)
-		{
-			_length = length;
-			_head = head;
-		}
-
-		public bool FileExists (string path) => true;
-		public Stream OpenRead (string path) => new SparseStream (_length, _head, _length, Array.Empty<byte> ());
-		public Stream OpenReadWrite (string path) => throw new NotSupportedException ();
-		public Stream Create (string path)
-		{
-			Writes++;
-			return new MemoryStream ();
-		}
-
-		public byte[] ReadAllBytes (string path) => _head;
-		public Task<byte[]> ReadAllBytesAsync (string path, CancellationToken cancellationToken = default) =>
-			Task.FromResult (_head);
-		public void WriteAllBytes (string path, ReadOnlySpan<byte> data) => Writes++;
-		public Task WriteAllBytesAsync (string path, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
-		{
-			Writes++;
-			return Task.CompletedTask;
-		}
-
-		public void Delete (string path) { }
-		public void Move (string sourcePath, string destinationPath) => Writes++;
-		public string? GetDirectoryName (string path) => "/";
-		public string GetFileName (string path) => "huge.wav";
-		public string CombinePath (string path1, string path2) => path1 + path2;
 	}
 
 	sealed class SparseStream : Stream

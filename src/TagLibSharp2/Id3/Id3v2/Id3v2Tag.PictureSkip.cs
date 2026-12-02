@@ -9,10 +9,11 @@ namespace TagLibSharp2.Id3.Id3v2;
 /// <summary>An ID3v2 tag copied without its picture frames.</summary>
 internal readonly struct StrippedId3v2Tag
 {
-	public StrippedId3v2Tag (byte[] bytes, int consumed)
+	public StrippedId3v2Tag (byte[] bytes, int consumed, bool droppedPictures = false)
 	{
 		Bytes = bytes;
 		Consumed = consumed;
+		DroppedPictures = droppedPictures;
 	}
 
 	/// <summary>Gets the copy: a tag with the same frames except APIC, which <see cref="Id3v2Tag.Read(ReadOnlySpan{byte})"/> reads.</summary>
@@ -20,6 +21,9 @@ internal readonly struct StrippedId3v2Tag
 
 	/// <summary>Gets how many bytes of the original a full read reports as consumed (<see cref="TagReadResult{T}.BytesConsumed"/>).</summary>
 	public int Consumed { get; }
+
+	/// <summary>Gets whether the copy left out a picture frame, so a full read of the original reads a picture.</summary>
+	public bool DroppedPictures { get; }
 }
 
 public sealed partial class Id3v2Tag
@@ -79,6 +83,7 @@ public sealed partial class Id3v2Tag
 		kept.Write (headerBytes, 0, headerBytes.Length);
 
 		var consumed = 0;
+		var dropped = false;
 		Span<byte> head = stackalloc byte[FrameHeaderSizeV23];
 		if (header.HasExtendedHeader && remaining >= 4) {
 			reader.Read (head.Slice (0, 4));
@@ -104,6 +109,7 @@ public sealed partial class Id3v2Tag
 			consumed += headerSize + step.Size;
 			if (step.Id == "APIC") {
 				reader.Skip (step.Size);
+				dropped = true;
 				continue;
 			}
 
@@ -114,7 +120,7 @@ public sealed partial class Id3v2Tag
 		// A footer counts only when its "3DI" is there, within the bytes a full read would be given (#202).
 		var totalSize = start + header.FooterOffset <= end ? header.TotalSizeIn (stream, start) : header.FooterOffset;
 		stream.Position = Math.Min (start + totalSize, end);
-		return new StrippedId3v2Tag (Finish (kept, unsync), Consumed (totalSize, available, consumed, unsync ? stopAt - bodyStart : consumed));
+		return new StrippedId3v2Tag (Finish (kept, unsync), Consumed (totalSize, available, consumed, unsync ? stopAt - bodyStart : consumed), dropped);
 	}
 
 	// The BytesConsumed rule of Read: a tag that fits reports its total size; a tag cut short by the data reports
