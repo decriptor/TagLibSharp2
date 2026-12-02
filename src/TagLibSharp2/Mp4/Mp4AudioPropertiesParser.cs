@@ -360,7 +360,7 @@ public static class Mp4AudioPropertiesParser
 		// Prefer codec-specific values over AudioSampleEntry values
 		var sampleRate = config.SampleRate > 0 ? config.SampleRate : sampleRateFromEntry;
 		var channels = config.Channels > 0 ? config.Channels : channelsFromEntry;
-		var bitrate = config.AvgBitrate > 0 ? (int)(config.AvgBitrate / 1000) : 0;
+		var bitrate = Rates.Kbps ((long)config.AvgBitrate);
 
 		// Determine AAC sub-type from objectTypeIndication
 		var codecName = config.ObjectTypeIndication switch {
@@ -396,7 +396,7 @@ public static class Mp4AudioPropertiesParser
 			return new AudioProperties (duration, 0, sampleRateFromEntry, sampleSizeFromEntry, channelsFromEntry, "ALAC");
 
 		var config = alacConfig.Value;
-		var bitrate = config.AvgBitrate > 0 ? (int)(config.AvgBitrate / 1000) : 0;
+		var bitrate = Rates.Kbps ((long)config.AvgBitrate);
 
 		// Prefer magic cookie values, fall back to AudioSampleEntry values
 		var sampleRate = config.SampleRate > 0 ? config.SampleRate : sampleRateFromEntry;

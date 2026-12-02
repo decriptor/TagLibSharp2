@@ -482,8 +482,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	static AudioProperties CreateAudioProperties (AsfFileProperties? fileProps, AsfStreamProperties? streamProps)
 	{
 		var duration = fileProps?.Duration ?? TimeSpan.Zero;
-		var bitrate = (int)((fileProps?.MaxBitrate ?? 0) / 1000);
-		var sampleRate = (int)(streamProps?.SampleRate ?? 0);
+		var bitrate = Rates.Kbps ((long)(fileProps?.MaxBitrate ?? 0));
+		var sampleRate = Rates.SampleRate (streamProps?.SampleRate ?? 0);
 		var channels = streamProps?.Channels ?? 0;
 		var bitsPerSample = streamProps?.BitsPerSample ?? 0;
 		var codec = streamProps?.CodecName;

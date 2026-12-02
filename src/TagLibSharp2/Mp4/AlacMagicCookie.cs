@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Mp4;
 
@@ -68,7 +69,7 @@ internal static class AlacMagicCookie
 			SampleSize = sampleSize,
 			Channels = channels,
 			AvgBitrate = avgBitrate,
-			SampleRate = (int)sampleRate
+			SampleRate = Rates.SampleRate (sampleRate)
 		};
 	}
 }

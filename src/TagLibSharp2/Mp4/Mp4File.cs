@@ -1115,11 +1115,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				// For high sample rates like 96kHz, 176.4kHz, 192kHz, use mdhd timescale instead
 				if (trackTimescale > 65535) {
 					// mdhd has a sample rate that cannot fit in 16.16 fixed-point
-					sampleRate = (int)trackTimescale;
+					sampleRate = Rates.SampleRate (trackTimescale);
 				} else {
 					var rawSampleRate = entryData.ToUInt32BE (32);
 					var stsdSampleRate = (int)(rawSampleRate >> 16);
-					sampleRate = stsdSampleRate > 0 ? stsdSampleRate : (int)trackTimescale;
+					sampleRate = stsdSampleRate > 0 ? stsdSampleRate : Rates.SampleRate (trackTimescale);
 				}
 
 				// Parse codec-specific extensions for bitrate
@@ -1133,7 +1133,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		// Fall back to track timescale if sample rate not found
 		if (sampleRate == 0 && trackTimescale > 0)
-			sampleRate = (int)trackTimescale;
+			sampleRate = Rates.SampleRate (trackTimescale);
 
 		var audioDuration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
 
@@ -1334,7 +1334,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				if (boxSize < 12)
 					return 0;
 				var esds = EsdsParser.Parse (codecExtensions.Slice (offset + 12, (int)boxSize - 12).Span);
-				return esds is { } config ? (int)(config.AvgBitrate / 1000) : 0;
+				return esds is { } config ? Rates.Kbps ((long)config.AvgBitrate) : 0;
 			}
 
 			offset += (int)boxSize;

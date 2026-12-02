@@ -309,7 +309,7 @@ internal static class AviProperties
 		var sampleRate = BinaryPrimitives.ReadUInt32LittleEndian (format.AsSpan (4));
 		var bytesPerSecond = BinaryPrimitives.ReadUInt32LittleEndian (format.AsSpan (8));
 		var bits = BinaryPrimitives.ReadUInt16LittleEndian (format.AsSpan (14));
-		var bitrate = (int)((long)bytesPerSecond * 8 / 1000);
+		var bitrate = Rates.Kbps ((long)bytesPerSecond * 8);
 		return new AudioProperties (
 			duration,
 			bitrate,

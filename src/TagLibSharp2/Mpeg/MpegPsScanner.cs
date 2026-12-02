@@ -513,7 +513,7 @@ internal static class MpegPsScanner
 			_ => 0
 		};
 		var channels = (info & 0x07) + 1;
-		var bitrate = (int)((long)sampleRate * bits * channels / 1000);
+		var bitrate = Rates.Kbps ((long)sampleRate * bits * channels);
 		return new MpegPsAudio ("LPCM", sampleRate, channels, bitrate, bits);
 	}
 

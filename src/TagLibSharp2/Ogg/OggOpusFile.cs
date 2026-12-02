@@ -353,7 +353,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		if (Properties.Duration.TotalSeconds <= 0)
 			return;
 
-		var bitrate = (int)(length * 8 / Properties.Duration.TotalSeconds / 1000);
+		var bitrate = Rates.Kbps (length * 8 / Properties.Duration.TotalSeconds);
 		Properties = new AudioProperties (
 			Properties.Duration,
 			bitrate,

@@ -839,6 +839,8 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			rate = 48000;
 		else if (sawAudio && rate == 0)
 			rate = 8000;
+		if (rate < 0)
+			rate = 0;
 		var codec = CodecLabel (codecId, codecName, codecPrivate);
 		layout.Tracks ??= new List<MatroskaTrack> ();
 		if (layout.Tracks.Count >= MaxTracks)
@@ -881,21 +883,28 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				break;
 			var payload = body.Slice (element.DataOffset, (int)element.DataLength);
 			if (element.Id == MatroskaIds.SamplingFrequency && EbmlReader.TryReadFloat (payload, out var frequency) && frequency > 0)
-				rate = (int)frequency;
+				rate = Stored (Rates.SampleRate (frequency));
 			else if (element.Id == MatroskaIds.OutputSamplingFrequency && EbmlReader.TryReadFloat (payload, out var output) && output > 0) {
-				outputRate = (int)output;
+				outputRate = Stored (Rates.SampleRate (output));
 				sawOutputRate = true;
-			} else if (element.Id == MatroskaIds.Channels && payload.Length > 0)
-				channels = (int)EbmlReader.ReadUInt (payload);
-			else if (element.Id == MatroskaIds.BitDepth && payload.Length > 0)
-				bits = (int)EbmlReader.ReadUInt (payload);
+			} else if (element.Id == MatroskaIds.Channels && payload.Length > 0) {
+				var count = EbmlReader.ReadUInt (payload);
+				channels = count == 0 ? 0 : Stored (Rates.Count (count));
+			} else if (element.Id == MatroskaIds.BitDepth && payload.Length > 0)
+				bits = Rates.Count (EbmlReader.ReadUInt (payload));
 			offset = element.End;
 		}
 
-		// The Channels element defaults to 1 when an Audio element omits it.
+		// The Channels element defaults to 1 when an Audio element omits it. A count past an int is no count (#198).
 		if (channels == 0)
 			channels = 1;
+		else if (channels < 0)
+			channels = 0;
 	}
+
+	// A value the element stores that an int cannot hold (Rates gives 0) is -1 here, so a default for an absent element
+	// is not taken for it; the caller reads -1 as 0 (#198).
+	static int Stored (int value) => value > 0 ? value : -1;
 
 	static void ReadVideo (ReadOnlySpan<byte> body, ref int width, ref int height, ref int rotation)
 	{
