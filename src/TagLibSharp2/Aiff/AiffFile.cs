@@ -959,7 +959,9 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	{
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
-		if (!IsValid || _skipped.Count == 0)
+		if (SaveRefusal () is { } refused)
+			return refused;
+		if (_skipped.Count == 0)
 			return SaveLoaded (path, fileSystem);
 
 		return SaveFromSource (path, fileSystem, default);
@@ -971,8 +973,32 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (!TryLoadSkipped (fs, out var skipped))
 			return FileWriteResult.Failure (skipped!);
 
+		if (InMemoryTooLarge () is { } tooLarge)
+			return tooLarge;
 		var data = Render ();
 		return AtomicFileWriter.Write (path, data.Span, fs);
+	}
+
+	// Render throws for an invalid file; a save returns a failure and writes nothing (#196). A file with no valid COMM
+	// chunk, which every AIFF file needs (AIFF 1.3, "Common Chunk"), is refused too: such a file reads as one when its
+	// FORM ends before COMM (review 4's aif-form-0.aif), and its save wrote the FORM header alone.
+	FileWriteResult? SaveRefusal ()
+	{
+		if (!IsValid)
+			return FileWriteResult.Failure ("Cannot save an invalid AIFF file.");
+		if (Properties is null)
+			return FileWriteResult.Failure ("Cannot save an AIFF file that has no valid COMM chunk.");
+		return null;
+	}
+
+	FileWriteResult? InMemoryTooLarge ()
+	{
+		long chunksSize = 0;
+		foreach (var chunk in PlanChunks ())
+			chunksSize += chunk.RenderedSize;
+		return chunksSize > int.MaxValue - HeaderSize
+			? FileWriteResult.Failure ("Cannot save an AIFF file larger than supported memory.")
+			: null;
 	}
 
 	bool TryLoadSkipped (IFileSystem? fileSystem, out string? error)
@@ -1037,7 +1063,9 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	{
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
-		if (!IsValid || _skipped.Count == 0)
+		if (SaveRefusal () is { } refused)
+			return Task.FromResult (refused);
+		if (_skipped.Count == 0)
 			return SaveLoadedAsync (path, fileSystem, cancellationToken);
 
 		// "Was not loaded" and a short source are decided before the token, matching the sync save.
@@ -1050,6 +1078,8 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (!TryLoadSkipped (fs, out var skipped))
 			return Task.FromResult (FileWriteResult.Failure (skipped!));
 
+		if (InMemoryTooLarge () is { } tooLarge)
+			return Task.FromResult (tooLarge);
 		var data = Render ();
 		return AtomicFileWriter.WriteAsync (path, data.Memory, fs, cancellationToken);
 	}

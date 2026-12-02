@@ -212,7 +212,17 @@ internal static class SpanSaveKit
 		_ => throw new ArgumentException ("no span save on " + file.GetType ().Name, nameof (file)),
 	};
 
+	/// <summary>Whether <see cref="SaveSpan"/> has an overload for <paramref name="file"/>'s type.</summary>
+	public static bool HasSpanSave (object file) => file is FlacFile or OggVorbisFile or OggOpusFile or OggFlacFile or Mp3File
+		or AacFile or MonkeysAudioFile or MusepackFile or WavPackFile or AviFile or AudibleFile or AsfFile or MpegPsFile
+		or DsfFile or DffFile;
+
 	/// <summary><c>SaveToFile (path)</c> or its async twin; with no path, the save over the source.</summary>
+	/// <summary>Whether <paramref name="file"/> has the save over its own source, <c>SaveToFile (IFileSystem)</c> or its async twin.</summary>
+	public static bool HasInPlaceSave (object file, bool sync) =>
+		sync ? file.GetType ().GetMethod ("SaveToFile", [typeof (IFileSystem)]) is not null
+			: file.GetType ().GetMethod ("SaveToFileAsync", [typeof (IFileSystem), typeof (CancellationToken)]) is not null;
+
 	public static Task<FileWriteResult> SavePath (object file, string? path, bool sync, IFileSystem files)
 	{
 		dynamic target = file;
