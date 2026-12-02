@@ -546,11 +546,11 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 		}
 
 		// Renumber and fix audio pages (sequence numbers + EOS flag)
-		if (headerInfo.AudioDataStart < originalData.Length) {
-			var audioPages = originalData.Slice (headerInfo.AudioDataStart);
-			var fixedAudio = OggPageHelper.RenumberAudioPages (audioPages, headerInfo.SerialNumber, startSequence: nextSequence);
-			builder.Add (fixedAudio);
-		}
+		// The audio pages, carried across whole or not at all (#199).
+		var audio = OggPageHelper.CarryAudioPages (originalData, headerInfo.AudioDataStart, headerInfo.SerialNumber, nextSequence);
+		if (audio is null)
+			return BinaryData.Empty;
+		builder.Add (audio);
 
 		return builder.ToBinaryData ();
 	}

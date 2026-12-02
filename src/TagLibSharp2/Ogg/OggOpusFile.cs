@@ -647,11 +647,11 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			builder.Add (page);
 
 		// Renumber and fix audio pages (sequence numbers + EOS flag)
-		if (headerInfo.AudioDataStart < originalData.Length) {
-			var audioPages = originalData.Slice (headerInfo.AudioDataStart);
-			var fixedAudio = OggPageHelper.RenumberAudioPages (audioPages, headerInfo.SerialNumber, startSequence: nextSequence);
-			builder.Add (fixedAudio);
-		}
+		// The audio pages, carried across whole or not at all (#199).
+		var audio = OggPageHelper.CarryAudioPages (originalData, headerInfo.AudioDataStart, headerInfo.SerialNumber, nextSequence);
+		if (audio is null)
+			return BinaryData.Empty;
+		builder.Add (audio);
 
 		return builder.ToBinaryData ();
 	}
@@ -831,7 +831,9 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		// Extract OpusHead (packet 0) and OpusTags (packet 1)
 		// BytesConsumed gives us where audio data starts
 		var packetsResult = OggPageHelper.ExtractHeaderPackets (data, maxPackets: 2);
-		if (!packetsResult.IsSuccess || packetsResult.Packets.Count < 1)
+		// A render rebuilds OpusTags, so it needs only OpusHead; a tags packet the end of the file cut off is refused,
+		// as Vorbis and Ogg FLAC refuse theirs (#199).
+		if (!packetsResult.IsSuccess || packetsResult.Packets.Count < 1 || packetsResult.HeaderCut)
 			return HeaderInfo.Failure ();
 
 		var opusHeadPacket = packetsResult.Packets[0];

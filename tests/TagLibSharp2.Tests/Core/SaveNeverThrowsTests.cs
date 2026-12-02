@@ -67,11 +67,9 @@ public sealed class SaveNeverThrowsTests
 	};
 
 	// What the property finds on main as well, each an issue of its own: the mutated bytes, and what the save does. A
-	// listed byte that stops failing is reported, so the fix takes its entry out.
+	// listed byte that stops failing is reported, so the fix takes its entry out. Each one found so far is fixed (#199 to
+	// #204).
 	static readonly Dictionary<string, (int[] Offsets, string Why)> Known = new () {
-		// Page 2 (the OpusTags page, at 47) with a broken capture pattern or header: the read finds the duration on
-		// the audio page, and the save writes the two header pages without the audio page (#199).
-		[".opus"] = ([47, 48, 49, 50, 70, 71, 72, 73, 74], "the save drops the audio page"),
 	};
 
 	// Not gaps: a size the mutant changed makes the read take payload bytes for something else, and the save writes the
