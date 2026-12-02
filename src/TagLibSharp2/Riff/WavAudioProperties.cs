@@ -186,8 +186,8 @@ public static class WavAudioPropertiesParser
 
 		var formatCode = fmtData.ToUInt16LE (0);
 		var channels = fmtData.ToUInt16LE (2);
-		var sampleRate = (int)fmtData.ToUInt32LE (4);
-		var byteRate = (int)fmtData.ToUInt32LE (8);
+		var sampleRate = Rates.SampleRate (fmtData.ToUInt32LE (4));
+		var byteRate = fmtData.ToUInt32LE (8);
 		// Block align at offset 12, not needed for basic properties
 		var bitsPerSample = fmtData.ToUInt16LE (14);
 
@@ -201,7 +201,7 @@ public static class WavAudioPropertiesParser
 			duration = Durations.FromSeconds ((double)dataChunkSize / byteRate);
 
 		// Calculate bitrate in kbps
-		var bitrate = byteRate * 8 / 1000;
+		var bitrate = Rates.Kbps (byteRate * 8L);
 
 		var codec = GetFormatDescription (formatCode);
 
@@ -241,7 +241,7 @@ public static class WavAudioPropertiesParser
 			return null;
 
 		var channels = fmtData.ToUInt16LE (2);
-		var sampleRate = (int)fmtData.ToUInt32LE (4);
+		var sampleRate = Rates.SampleRate (fmtData.ToUInt32LE (4));
 		var bitsPerSample = fmtData.ToUInt16LE (14);
 		var validBitsPerSample = fmtData.ToUInt16LE (18);
 		var channelMask = fmtData.ToUInt32LE (20);

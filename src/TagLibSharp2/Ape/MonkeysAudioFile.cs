@@ -428,7 +428,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		file.Channels = BinaryPrimitives.ReadUInt16LittleEndian (data.Slice (headerStart + 18, 2));
 
 		// [4] sample rate
-		file.SampleRate = (int)BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (headerStart + 20, 4));
+		file.SampleRate = Rates.SampleRate (BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (headerStart + 20, 4)));
 
 		return ParseResult.Success ();
 	}
@@ -454,7 +454,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		offset += 2;
 
 		// [6-9] sample rate
-		file.SampleRate = (int)BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (offset, 4));
+		file.SampleRate = Rates.SampleRate (BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (offset, 4)));
 		offset += 4;
 
 		// [10-13] header bytes (skip)
@@ -513,7 +513,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		var bitrate = 0;
 		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
 		if (length > 0 && durationSeconds > 0)
-			bitrate = (int)(length * 8 / durationSeconds / 1000);
+			bitrate = Rates.Kbps (length * 8 / durationSeconds);
 
 		// AudioProperties: duration, bitrate, sampleRate, bitsPerSample, channels, codec
 		Properties = new AudioProperties (

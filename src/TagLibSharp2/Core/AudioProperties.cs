@@ -64,7 +64,7 @@ public readonly record struct AudioProperties (
 
 		// Calculate bitrate: (samples * bits * channels) / duration in seconds / 1000
 		var bitrate = duration > TimeSpan.Zero
-			? (int)((double)totalSamples * bitsPerSample * channels / duration.TotalSeconds / 1000)
+			? Rates.Kbps ((double)totalSamples * bitsPerSample * channels / duration.TotalSeconds)
 			: 0;
 
 		return new AudioProperties (duration, bitrate, sampleRate, bitsPerSample, channels, "FLAC");
@@ -126,7 +126,7 @@ public readonly record struct AudioProperties (
 
 		// Calculate bitrate from file size and duration
 		var bitrate = duration.TotalSeconds > 0
-			? (int)(fileSize * 8 / duration.TotalSeconds / 1000)
+			? Rates.Kbps (fileSize * 8 / duration.TotalSeconds)
 			: 0;
 
 		return new AudioProperties (duration, bitrate, OutputSampleRate, 0, channels, "Opus");
@@ -150,7 +150,7 @@ public readonly record struct AudioProperties (
 	{
 		// DSD bitrate: sampleRate * 1 bit * channels / 1000
 		// Use long arithmetic to prevent overflow with high sample rates + many channels
-		var bitrate = sampleRate > 0 ? (int)((long)sampleRate * channels / 1000) : 0;
+		var bitrate = sampleRate > 0 ? Rates.Kbps ((long)sampleRate * channels) : 0;
 
 		return new AudioProperties (duration, bitrate, sampleRate, 1, channels, "DSD");
 	}
@@ -175,7 +175,7 @@ public readonly record struct AudioProperties (
 	{
 		// DSD bitrate: sampleRate * 1 bit * channels / 1000
 		// Use long arithmetic to prevent overflow with high sample rates + many channels
-		var bitrate = sampleRate > 0 ? (int)((long)sampleRate * channels / 1000) : 0;
+		var bitrate = sampleRate > 0 ? Rates.Kbps ((long)sampleRate * channels) : 0;
 		var codec = isDst ? "DST" : "DSD";
 
 		return new AudioProperties (duration, bitrate, sampleRate, 1, channels, codec);

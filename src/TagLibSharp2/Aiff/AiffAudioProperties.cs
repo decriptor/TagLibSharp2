@@ -155,7 +155,7 @@ public class AiffAudioProperties : IMediaProperties
 
 		// Parse sample rate from 80-bit extended float
 		var sampleRateDouble = ExtendedFloat.ToDouble (commData.Slice (8, 10));
-		int sampleRate = (int)Math.Round (sampleRateDouble);
+		var sampleRate = Rates.SampleRate (sampleRateDouble);
 
 		// Parse AIFC compression fields if present
 		string? compressionType = null;

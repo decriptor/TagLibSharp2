@@ -411,7 +411,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		var bitrate = 0;
 		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
 		if (length > 0 && durationSeconds > 0)
-			bitrate = (int)(length * 8 / durationSeconds / 1000);
+			bitrate = Rates.Kbps (length * 8 / durationSeconds);
 
 		Properties = new AudioProperties (
 			duration,

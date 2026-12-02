@@ -675,12 +675,17 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return true;
 	}
 
-	FileWriteResult? MissingDataChunkFailure ()
+	// Render throws for a file without a sample rate or a data chunk; a save returns a failure and writes nothing
+	// (#194).
+	FileWriteResult? SaveRefusal ()
 	{
-		if (!IsValid || HasDataChunk)
-			return null;
-
-		return FileWriteResult.Failure ("Cannot save a WAV file that has no data chunk.");
+		if (_riff?.IsValid != true)
+			return FileWriteResult.Failure ("Cannot save a WAV file whose RIFF structure is invalid.");
+		if (!IsValid)
+			return FileWriteResult.Failure ("Cannot save a WAV file that has no sample rate.");
+		if (!HasDataChunk)
+			return FileWriteResult.Failure ("Cannot save a WAV file that has no data chunk.");
+		return null;
 	}
 
 	/// <summary>
@@ -689,16 +694,16 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <param name="path">The file path.</param>
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <returns>
-	/// The write result. Fails without writing when the file has no data chunk.
+	/// The write result. Fails without writing when the file has no sample rate or no data chunk.
 	/// </returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
-		if (MissingDataChunkFailure () is { } failure)
+		if (SaveRefusal () is { } failure)
 			return failure;
 
-		if (!IsValid || _skippedChunks.Count == 0)
+		if (_skippedChunks.Count == 0)
 			return SaveLoaded (path, fileSystem);
 
 		return SaveFromSource (path, fileSystem, default);
@@ -711,7 +716,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <param name="fileSystem">Optional file system abstraction.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
 	/// <returns>
-	/// The write result. Fails without writing when the file has no data chunk.
+	/// The write result. Fails without writing when the file has no sample rate or no data chunk.
 	/// </returns>
 	public Task<FileWriteResult> SaveToFileAsync (
 		string path,
@@ -720,10 +725,10 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	{
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
-		if (MissingDataChunkFailure () is { } failure)
+		if (SaveRefusal () is { } failure)
 			return Task.FromResult (failure);
 
-		if (!IsValid || _skippedChunks.Count == 0)
+		if (_skippedChunks.Count == 0)
 			return SaveLoadedAsync (path, fileSystem, cancellationToken);
 
 		// Length and "was not loaded" are decided before the token, matching the sync save.

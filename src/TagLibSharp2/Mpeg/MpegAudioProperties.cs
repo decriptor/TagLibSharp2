@@ -193,9 +193,9 @@ public sealed class MpegAudioProperties : IMediaProperties
 
 			// Calculate average bitrate
 			if (xingHeader.ByteCount != null && duration.TotalSeconds > 0)
-				bitrate = (int)(xingHeader.ByteCount.Value * 8 / duration.TotalSeconds / 1000);
+				bitrate = Rates.Kbps (xingHeader.ByteCount.Value * 8 / duration.TotalSeconds);
 			else if (duration.TotalSeconds > 0)
-				bitrate = (int)(audioDataSize * 8 / duration.TotalSeconds / 1000);
+				bitrate = Rates.Kbps (audioDataSize * 8 / duration.TotalSeconds);
 			else
 				bitrate = frame.Bitrate;
 		} else if (trustVbri && vbriHeader is not null) {
@@ -207,7 +207,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 
 			// Calculate average bitrate
 			if (vbriHeader.ByteCount > 0 && duration.TotalSeconds > 0)
-				bitrate = (int)(vbriHeader.ByteCount * 8 / duration.TotalSeconds / 1000);
+				bitrate = Rates.Kbps (vbriHeader.ByteCount * 8 / duration.TotalSeconds);
 			else
 				bitrate = frame.Bitrate;
 		} else if (xingHeader?.FrameCount != null || vbriHeader is not null) {

@@ -100,13 +100,13 @@ public sealed class DffAudioProperties : Core.IMediaProperties
 		ulong sampleCount,
 		DffCompressionType compressionType)
 	{
-		SampleRate = (int)sampleRate;
-		Channels = (int)channelCount;
+		SampleRate = Rates.SampleRate (sampleRate);
+		Channels = Rates.Count (channelCount);
 		CompressionType = compressionType;
 		Codec = compressionType == DffCompressionType.Dst ? "DST" : "DSD";
 
 		// Calculate bitrate: sampleRate * channels / 1000 (1 bit per sample for DSD)
-		Bitrate = sampleRate > 0 ? (int)((long)sampleRate * channelCount / 1000) : 0;
+		Bitrate = Rates.Kbps ((long)SampleRate * Channels);
 
 		// Calculate duration
 		if (sampleRate > 0 && sampleCount > 0)
@@ -576,7 +576,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			switch (chunkId) {
 				case "FS  ": // Sample rate
 					if (chunkSize >= 4) {
-						file.SampleRate = (int)BinaryPrimitives.ReadUInt32BigEndian (data.Slice (offset + 12, 4));
+						file.SampleRate = Rates.SampleRate (BinaryPrimitives.ReadUInt32BigEndian (data.Slice (offset + 12, 4)));
 						file.DsdRate = file.SampleRate switch {
 							2822400 => DsfSampleRate.DSD64,
 							5644800 => DsfSampleRate.DSD128,

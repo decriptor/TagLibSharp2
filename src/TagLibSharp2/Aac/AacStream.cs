@@ -393,7 +393,7 @@ internal static class AacStream
 		var samples = (double)blocks * AdtsHeader.SamplesPerBlock;
 		var duration = Durations.FromTicks (samples * TimeSpan.TicksPerSecond / sampleRate);
 		var bitrate = duration > TimeSpan.Zero
-			? (int)(bytes * 8 / duration.TotalSeconds / 1000)
+			? Rates.Kbps (bytes * 8 / duration.TotalSeconds)
 			: 0;
 		properties = new AacAudioProperties (
 			duration,

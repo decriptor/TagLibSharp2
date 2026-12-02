@@ -51,15 +51,15 @@ public sealed class DsfAudioProperties : Core.IMediaProperties
 	{
 		// A duration TimeSpan cannot hold is unknown (DsfFmtChunk.Duration, #181).
 		Duration = fmtChunk.Duration;
-		SampleRate = (int)fmtChunk.SampleRate;
-		Channels = (int)fmtChunk.ChannelCount;
-		BitsPerSample = (int)fmtChunk.BitsPerSample;
+		SampleRate = Rates.SampleRate (fmtChunk.SampleRate);
+		Channels = Rates.Count (fmtChunk.ChannelCount);
+		BitsPerSample = Rates.Count (fmtChunk.BitsPerSample);
 		DsdRate = fmtChunk.DsdRate;
 		ChannelType = fmtChunk.ChannelType;
-		BlockSizePerChannel = (int)fmtChunk.BlockSizePerChannel;
+		BlockSizePerChannel = Rates.Count (fmtChunk.BlockSizePerChannel);
 
 		// Calculate bitrate: sampleRate * channels / 1000 (1 bit per sample for DSD)
-		Bitrate = SampleRate > 0 ? (int)((long)SampleRate * Channels / 1000) : 0;
+		Bitrate = Rates.Kbps ((long)SampleRate * Channels);
 	}
 }
 
@@ -180,17 +180,17 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets the sample rate in Hz.
 	/// </summary>
-	public int SampleRate => (int)_fmtChunk.SampleRate;
+	public int SampleRate => Rates.SampleRate (_fmtChunk.SampleRate);
 
 	/// <summary>
 	/// Gets the number of audio channels.
 	/// </summary>
-	public int Channels => (int)_fmtChunk.ChannelCount;
+	public int Channels => Rates.Count (_fmtChunk.ChannelCount);
 
 	/// <summary>
 	/// Gets the bits per sample (always 1 for DSD).
 	/// </summary>
-	public int BitsPerSample => (int)_fmtChunk.BitsPerSample;
+	public int BitsPerSample => Rates.Count (_fmtChunk.BitsPerSample);
 
 	/// <summary>
 	/// Gets the total number of samples per channel.
@@ -215,7 +215,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets the block size per channel.
 	/// </summary>
-	public int BlockSizePerChannel => (int)_fmtChunk.BlockSizePerChannel;
+	public int BlockSizePerChannel => Rates.Count (_fmtChunk.BlockSizePerChannel);
 
 	/// <summary>
 	/// Gets the audio properties for this file.
