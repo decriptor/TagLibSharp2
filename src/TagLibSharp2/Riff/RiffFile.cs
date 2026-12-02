@@ -127,12 +127,32 @@ public class RiffFile
 	}
 
 	/// <summary>
+	/// The bytes after the RIFF form ends: not its chunks, but the file's, and a WAV save writes them after the form (#192).
+	/// </summary>
+	internal FormTrail? Trail { get; set; }
+
+	/// <summary>
+	/// Whether a SkipPictures read left a picture out of the tag chunk (<see cref="TryRead(Stream, bool, string?, out RiffFile, out List{SkippedChunk})"/>
+	/// with a tag identifier): a full read reads the picture, so its tag cleared of pictures is not the tag as read.
+	/// </summary>
+	internal bool TagPicturesDropped { get; private set; }
+
+	/// <summary>
 	/// Attempts to parse RIFF data.
 	/// </summary>
 	/// <param name="data">The source data.</param>
 	/// <param name="file">The parsed file if successful.</param>
 	/// <returns>True if parsing succeeded.</returns>
-	public static bool TryParse (BinaryData data, out RiffFile file)
+	public static bool TryParse (BinaryData data, out RiffFile file) =>
+		TryParse (data, tagId: null, out file);
+
+	/// <summary>
+	/// <see cref="TryParse(BinaryData, out RiffFile)"/>, reading a chunk named <paramref name="tagId"/> (in either case)
+	/// that a tagger appended after the form as one of its chunks, named <paramref name="tagId"/>, when the form holds
+	/// none, and marking the tag chunks after the form that the form's tag supersedes (<see cref="TrailingTagChunk"/>,
+	/// #192).
+	/// </summary>
+	internal static bool TryParse (BinaryData data, string? tagId, out RiffFile file)
 	{
 		file = new RiffFile ();
 
@@ -150,12 +170,11 @@ public class RiffFile
 		file.FormType = data.Slice (8, 4).ToStringLatin1 ();
 
 		// 0xFFFFFFFF is a placeholder from streamed writers. RF64 is unsupported.
-		var formEnd = file.FileSize == 0xFFFFFFFF ? (long)data.Length : (long)file.FileSize + 8;
-		var limit = (int)Math.Min ((long)data.Length, formEnd);
+		var limit = (int)ChunkExtent.FormEnd (file.FileSize, data.Length);
 
 		var offset = HeaderSize;
 		while (offset + RiffChunk.HeaderSize <= limit) {
-			if (!RiffChunk.TryParse (data, offset, out var chunk))
+			if (!RiffChunk.TryParse (data, offset, limit, out var chunk))
 				break;
 
 			// ckSize is the data length and does not include the pad byte.
@@ -173,6 +192,22 @@ public class RiffFile
 			offset = (int)next;
 		}
 
+		var trailStart = (long)limit;
+		long superseded = 0;
+		if (tagId is not null) {
+			string[] tagIds = [tagId];
+			var hasTag = file._chunks.Exists (chunk => chunk.FourCC == tagId);
+			if (!hasTag && TrailingTagChunk.TryRead (data.Span.Slice (limit), bigEndian: false, tagIds, out var tag)) {
+				file._chunks.Add (new RiffChunk (tagId, new BinaryData (tag.Body)));
+				trailStart += tag.Taken;
+				hasTag = true;
+			}
+
+			if (hasTag)
+				superseded = TrailingTagChunk.Superseded (data.Span.Slice ((int)trailStart), bigEndian: false, tagIds);
+		}
+
+		file.Trail = FormTrail.Of (data.Memory, trailStart, superseded);
 		file.IsValid = true;
 		return true;
 	}
@@ -203,9 +238,9 @@ public class RiffFile
 	/// is one <see cref="SkippedChunk"/>, in file order. A later chunk is still parsed.
 	/// </summary>
 	internal static bool TryRead (Stream stream, out RiffFile file, out List<SkippedChunk> skipped) =>
-		TryRead (stream, skipPictures: false, out file, out skipped);
+		TryRead (stream, skipPictures: false, tagId: null, out file, out skipped);
 
-	internal static bool TryRead (Stream stream, bool skipPictures, out RiffFile file, out List<SkippedChunk> skipped)
+	internal static bool TryRead (Stream stream, bool skipPictures, string? tagId, out RiffFile file, out List<SkippedChunk> skipped)
 	{
 		file = new RiffFile ();
 		skipped = [];
@@ -218,8 +253,7 @@ public class RiffFile
 		file.FormType = FourCharacters (header, 8);
 
 		// 0xFFFFFFFF is a placeholder from streamed writers, same as TryParse.
-		var formEnd = file.FileSize == 0xFFFFFFFF ? stream.Length : (long)file.FileSize + 8;
-		var limit = Math.Min (stream.Length, formEnd);
+		var limit = ChunkExtent.FormEnd (file.FileSize, stream.Length);
 		while (stream.Position + RiffChunk.HeaderSize <= limit) {
 			var chunkHeader = StreamBytes.ReadAtMost (stream, RiffChunk.HeaderSize);
 			if (chunkHeader.Length < RiffChunk.HeaderSize)
@@ -227,11 +261,11 @@ public class RiffFile
 
 			var fourCC = FourCharacters (chunkHeader, 0);
 			var size = (uint)chunkHeader[4] | ((uint)chunkHeader[5] << 8) | ((uint)chunkHeader[6] << 16) | ((uint)chunkHeader[7] << 24);
-			var remaining = limit - stream.Position;
-			var available = remaining < size ? (uint)Math.Max (0, remaining) : size;
-			// A data chunk is reloaded on save. A ckSize past int.MaxValue cannot be
-			// copied here; skipping it in long arithmetic keeps the chunks after it.
-			if (fourCC == "data" || size > int.MaxValue) {
+			var available = (uint)ChunkExtent.PresentBytes (size, stream.Position, limit);
+			// A data chunk is reloaded on save. Other chunks are copied, but only the bytes present, as the span walk
+			// keeps them: a ckSize past int.MaxValue with bytes that fit is read like any other (#192), and only bytes
+			// present past int.MaxValue, which cannot be copied, are left in the file like samples.
+			if (fourCC == "data" || available > int.MaxValue) {
 				if (available > 0)
 					skipped.Add (new SkippedChunk (file._chunks.Count, stream.Position, available));
 				var pad = (size & 1) == 1 && available == size ? 1L : 0L;
@@ -249,7 +283,9 @@ public class RiffFile
 			uint stored = size;
 			if (skipPictures && (fourCC == "id3 " || fourCC == "ID32")) {
 				var bodyEnd = stream.Position + available;
-				payload = TagLibSharp2.Id3.Id3v2.Id3v2Tag.CopyWithoutPictures (stream, bodyEnd).Bytes;
+				var stripped = TagLibSharp2.Id3.Id3v2.Id3v2Tag.CopyWithoutPictures (stream, bodyEnd);
+				payload = stripped.Bytes;
+				file.TagPicturesDropped |= fourCC == tagId && stripped.DroppedPictures;
 				if (stream.Position < bodyEnd)
 					PictureSkip.Discard (stream, bodyEnd - stream.Position);
 				stored = (uint)payload.Length;
@@ -266,6 +302,23 @@ public class RiffFile
 				break;
 		}
 
+		var trailStart = limit;
+		long superseded = 0;
+		if (tagId is not null) {
+			string[] tagIds = [tagId];
+			var hasTag = file._chunks.Exists (chunk => chunk.FourCC == tagId);
+			if (!hasTag && TrailingTagChunk.TryRead (stream, limit, stream.Length, bigEndian: false, tagIds, skipPictures, out var tag)) {
+				file._chunks.Add (new RiffChunk (tagId, new BinaryData (tag.Body)));
+				file.TagPicturesDropped |= tag.DroppedPictures;
+				trailStart += tag.Taken;
+				hasTag = true;
+			}
+
+			if (hasTag)
+				superseded = TrailingTagChunk.Superseded (stream, trailStart, stream.Length, bigEndian: false, tagIds);
+		}
+
+		file.Trail = FormTrail.InSource (trailStart, stream.Length, superseded);
 		file.IsValid = true;
 		return true;
 	}

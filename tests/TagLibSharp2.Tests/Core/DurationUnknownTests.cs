@@ -379,6 +379,7 @@ public sealed class DurationUnknownTests
 			".mkv" => typeof (MatroskaFile),
 			".avi" => typeof (AviFile),
 			".wv" => typeof (TagLibSharp2.WavPack.WavPackFile),
+			".wav" => typeof (WavFile),
 			_ => throw new ArgumentException (extension, nameof (extension)),
 		};
 		object result = path is not null
@@ -415,6 +416,7 @@ public sealed class DurationUnknownTests
 		nameof (MatroskaFile) => MatroskaFile.Read (bytes),
 		nameof (AviFile) => AviFile.Read (bytes),
 		"WavPackFile" => TagLibSharp2.WavPack.WavPackFile.Read (bytes),
+		nameof (WavFile) => WavFile.Read (bytes),
 		_ => throw new ArgumentException (type.Name, nameof (type)),
 	};
 

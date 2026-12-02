@@ -598,13 +598,19 @@ internal static class SkipPicturesFixtures
 					file = read.File;
 					break;
 				}
+			// A stream read leaves the SSND sound in the stream, so the AIFF seed is read from memory to render it. (The
+			// builder's FORM used to end before SSND, so a stream read never reached it.)
+			case ".aif": {
+					var read = AiffFile.Read (seed);
+					Assert.IsTrue (read.IsSuccess, read.Error);
+					read.File!.Id3v2Tag = tag;
+					file = read.File;
+					break;
+				}
 			default: {
 					var read = MediaFile.Read (new MemoryStream (seed, writable: false), "seed" + ext);
 					Assert.IsTrue (read.IsSuccess, ext + " " + read.Error);
-					if (read.File is WavFile wav)
-						wav.Id3v2Tag = tag;
-					else
-						((AiffFile)read.File!).Id3v2Tag = tag;
+					((WavFile)read.File!).Id3v2Tag = tag;
 					file = read.File!;
 					break;
 				}

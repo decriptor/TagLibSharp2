@@ -63,10 +63,14 @@ public class WindowedReadDefectTests
 		Assert.IsEmpty (payloads[1]);
 	}
 
+	// The save copies the 2 GB of samples from the source, as an AIFF save copies its sound (#203); it used to refuse
+	// them as past what an array holds. The samples are a Kit.SparseFile run, checked byte for byte as they stream.
 	[TestMethod]
-	public void Read_DataChunkPastTwoGigabytes_KeepsTheFollowingTitleAndRefusesTheSave ()
+	public void Read_DataChunkPastTwoGigabytes_KeepsTheFollowingTitleAndSavesTheSamples ()
 	{
-		var files = new SparseFileSystem (PastTwoGigabytes ());
+		var layout = PastTwoGigabytes ();
+		var files = new Kit.SparseFileSystem ();
+		files.Add ("/song.wav", new Kit.SparseFile (layout.Head, layout.Hole, layout.Tail));
 		using var opened = files.OpenRead ("/song.wav");
 		var streamed = WavFile.Read (opened, "/song.wav", files);
 
@@ -75,8 +79,10 @@ public class WindowedReadDefectTests
 		Assert.AreEqual (TimeSpan.FromSeconds (0x80000000 / 8000.0), streamed.File.Properties.Duration);
 
 		var saved = streamed.File.SaveToFile ("/song.wav", files);
-		Assert.IsFalse (saved.IsSuccess, saved.Error);
-		Assert.AreEqual (0, files.Writes);
+		Assert.IsTrue (saved.IsSuccess, saved.Error);
+		Assert.AreEqual (0x80000000L, files.Get ("/song.wav").RunLength, "the samples, byte for byte");
+		using var back = files.OpenRead ("/song.wav");
+		Assert.AreEqual ("Window", WavFile.Read (back, "/song.wav", files).File!.Title);
 	}
 
 	[TestMethod]
@@ -230,50 +236,6 @@ public class WindowedReadDefectTests
 		audio[50] = 0x17;
 		audio[51] = 0x70;
 		return new SparseLayout (audio, (long)uint.MaxValue + 5000 - audio.Length, []);
-	}
-
-	sealed class SparseFileSystem : IFileSystem
-	{
-		readonly SparseLayout _layout;
-
-		public SparseFileSystem (SparseLayout layout) => _layout = layout;
-
-		public int Writes { get; private set; }
-
-		public bool FileExists (string path) => path == "/song.wav";
-
-		public Stream OpenRead (string path) => new SparseStream (_layout);
-
-		public Stream OpenReadWrite (string path) => throw new NotSupportedException ();
-
-		public Stream Create (string path) => throw new NotSupportedException ();
-
-		public byte[] ReadAllBytes (string path) => throw new NotSupportedException ();
-
-		public Task<byte[]> ReadAllBytesAsync (string path, CancellationToken cancellationToken = default) =>
-			throw new NotSupportedException ();
-
-		public void WriteAllBytes (string path, ReadOnlySpan<byte> data) => Writes++;
-
-		public Task WriteAllBytesAsync (string path, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
-		{
-			Writes++;
-			return Task.CompletedTask;
-		}
-
-		public void Delete (string path)
-		{
-		}
-
-		public void Move (string sourcePath, string destinationPath)
-		{
-		}
-
-		public string? GetDirectoryName (string path) => "/";
-
-		public string GetFileName (string path) => "song.wav";
-
-		public string CombinePath (string path1, string path2) => path1 + path2;
 	}
 
 	internal readonly struct SparseLayout

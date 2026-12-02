@@ -135,16 +135,18 @@ public sealed class PathSaveCancellationTests
 		Assert.IsFalse (fs.FileExists (Destination));
 	}
 
+	// A declared size past memory is a size past the bytes present: the save writes the bytes present (#197), so it
+	// reaches the token, where it used to throw "Cannot render an AIFF file larger than supported memory." first.
 	[TestMethod]
-	public async Task AiffDeclaredSizePastMemory_BeatsAnAlreadyCancelledToken ()
+	public async Task AiffDeclaredSizePastMemory_IsCancelledWithoutThrowing ()
 	{
 		var fs = new ProbeFileSystem ();
 		var file = Open ("aiff-huge", fs);
 
-		var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException> (
-			() => Save (file, Destination, fs, Cancelled ()));
+		var save = await Save (file, Destination, fs, Cancelled ());
 
-		Assert.AreEqual ("Cannot render an AIFF file larger than supported memory.", thrown.Message);
+		Assert.IsFalse (save.IsSuccess);
+		Assert.AreEqual ("Operation was cancelled", save.Error);
 		Assert.IsFalse (fs.FileExists (Destination));
 	}
 

@@ -48,6 +48,13 @@ public class AiffChunk
 	/// </remarks>
 	public long TotalSize => HeaderSize + (long)Size + (Size % 2 == 1 ? 1 : 0);
 
+	/// <summary>
+	/// The bytes <see cref="Render"/> writes: the header, the bytes present and a pad to an even length. A chunk read
+	/// with a size past its bytes (a cut-off file, or a placeholder size) is written with the size of its bytes (#197),
+	/// as a WAV chunk is.
+	/// </summary>
+	internal long RenderedSize => HeaderSize + (long)Data.Length + (Data.Length & 1);
+
 	AiffChunk (string fourCC, uint size, BinaryData data)
 	{
 		FourCC = fourCC;
@@ -79,14 +86,14 @@ public class AiffChunk
 	/// <returns>The complete chunk including header and padding.</returns>
 	public BinaryData Render ()
 	{
-		var needsPadding = Size % 2 == 1;
-		using var builder = new BinaryDataBuilder (HeaderSize + (int)Size + (needsPadding ? 1 : 0));
+		var needsPadding = (Data.Length & 1) == 1;
+		using var builder = new BinaryDataBuilder ((int)RenderedSize);
 
 		// Write FourCC
 		builder.AddStringLatin1 (FourCC);
 
-		// Write size (big-endian)
-		builder.AddUInt32BE (Size);
+		// Write the size of the bytes present (big-endian)
+		builder.AddUInt32BE ((uint)Data.Length);
 
 		// Write data
 		builder.Add (Data);
@@ -105,7 +112,15 @@ public class AiffChunk
 	/// <param name="offset">The offset where the chunk starts.</param>
 	/// <param name="chunk">The parsed chunk, or null if parsing failed.</param>
 	/// <returns>True if parsing succeeded; otherwise, false.</returns>
-	public static bool TryParse (BinaryData data, int offset, out AiffChunk? chunk)
+	public static bool TryParse (BinaryData data, int offset, out AiffChunk? chunk) =>
+		TryParse (data, offset, data.Length, out chunk);
+
+	/// <summary>
+	/// <see cref="TryParse(BinaryData, int, out AiffChunk?)"/> within a FORM that ends at <paramref name="end"/>: the
+	/// chunk holds <see cref="ChunkExtent.PresentBytes"/>, the rule the stream walk applies too (#197). A chunk whose
+	/// size runs past them keeps that size and the bytes present.
+	/// </summary>
+	internal static bool TryParse (BinaryData data, int offset, int end, out AiffChunk? chunk)
 	{
 		chunk = null;
 
@@ -125,18 +140,8 @@ public class AiffChunk
 			(span[offset + 6] << 8) |
 			span[offset + 7]);
 
-		// Overflow protection: reject chunks claiming > int.MaxValue size
-		if (size > int.MaxValue)
-			return false;
-
-		// Verify we have enough data
-		if (data.Length < offset + HeaderSize + size)
-			return false;
-
-		// Extract chunk data (safe cast after overflow check)
-		var chunkData = data.Slice (offset + HeaderSize, (int)size);
-
-		chunk = new AiffChunk (fourCC, size, chunkData);
+		var present = (int)ChunkExtent.PresentBytes (size, offset + HeaderSize, Math.Min (end, data.Length));
+		chunk = new AiffChunk (fourCC, size, present > 0 ? data.Slice (offset + HeaderSize, present) : BinaryData.Empty);
 		return true;
 	}
 }

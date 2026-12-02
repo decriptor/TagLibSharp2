@@ -16,41 +16,75 @@ public class WavFileSavePreservationTests
 	const int LoudnessOffset = 412;
 	const int LoudnessSize = 10;
 
+	// A data chunk of size 0xFFFFFFFF, as a streamed writer leaves it, holds the samples to the end of the file. The read
+	// of bytes in memory used to drop the chunk at a size past int.MaxValue, and these saves were refused so as not to
+	// write a file without its samples; the chunk is now kept, as a stream read keeps it, and a save writes the samples
+	// present with their size (#192).
 	[TestMethod]
-	public void SaveToFile_DataChunkSizeSentinel_LeavesOriginalBytes ()
+	public void SaveToFile_DataChunkSizeSentinel_KeepsTheSamples ()
 	{
-		var original = CreateWaveWithDataChunkSize (0xFFFFFFFF);
-		AssertSaveLeavesBytes (original, (file, fs) => file.SaveToFile ("/clip.wav", fs));
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/clip.wav", CreateWaveWithDataChunkSize (0xFFFFFFFF));
+		var read = WavFile.ReadFromFile ("/clip.wav", fs);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		read.File!.InfoTag = new RiffInfoTag { Title = "Retitled" };
+
+		var save = read.File.SaveToFile ("/clip.wav", fs);
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		AssertKeepsTheSamples (fs.ReadAllBytes ("/clip.wav"));
 	}
 
 	[TestMethod]
-	public async Task SaveToFileAsync_DataChunkSizeSentinel_LeavesOriginalBytes ()
+	public async Task SaveToFileAsync_DataChunkSizeSentinel_KeepsTheSamples ()
 	{
-		var original = CreateWaveWithDataChunkSize (0xFFFFFFFF);
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/clip.wav", original);
-
+		fs.AddFile ("/clip.wav", CreateWaveWithDataChunkSize (0xFFFFFFFF));
 		var read = WavFile.ReadFromFile ("/clip.wav", fs);
 		Assert.IsTrue (read.IsSuccess, read.Error);
 		read.File!.InfoTag = new RiffInfoTag { Title = "Retitled" };
 
 		var save = await read.File.SaveToFileAsync ("/clip.wav", fs);
-		AssertMissingDataSaveFailed (original, fs.ReadAllBytes ("/clip.wav"), save);
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		AssertKeepsTheSamples (fs.ReadAllBytes ("/clip.wav"));
 	}
 
 	[TestMethod]
-	public async Task SaveToFileAsync_BackToSource_DataChunkSizeSentinel_LeavesOriginalBytes ()
+	public async Task SaveToFileAsync_BackToSource_DataChunkSizeSentinel_KeepsTheSamples ()
 	{
-		var original = CreateWaveWithDataChunkSize (0xFFFFFFFF);
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/clip.wav", original);
-
+		fs.AddFile ("/clip.wav", CreateWaveWithDataChunkSize (0xFFFFFFFF));
 		var read = WavFile.ReadFromFile ("/clip.wav", fs);
 		Assert.IsTrue (read.IsSuccess, read.Error);
 		read.File!.InfoTag = new RiffInfoTag { Title = "Retitled" };
 
 		var save = await read.File.SaveToFileAsync (fs);
-		AssertMissingDataSaveFailed (original, fs.ReadAllBytes ("/clip.wav"), save);
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		AssertKeepsTheSamples (fs.ReadAllBytes ("/clip.wav"));
+	}
+
+	[TestMethod]
+	public void Render_DataChunkSizeSentinel_KeepsTheSamples ()
+	{
+		var read = WavFile.Read (CreateWaveWithDataChunkSize (0xFFFFFFFF));
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		Assert.IsNull (read.File!.InfoTag);
+		read.File.InfoTag = new RiffInfoTag { Title = "Retitled" };
+
+		AssertKeepsTheSamples (read.File.Render ().ToArray ());
+	}
+
+	// The four sample bytes of CreateWaveWithDataChunkSize, in a data chunk of their size, and the new title.
+	static void AssertKeepsTheSamples (byte[] saved)
+	{
+		Assert.IsTrue (RiffFile.TryParse (new BinaryData (saved), out var riff));
+		var data = riff.GetChunk ("data");
+		Assert.IsTrue (data.HasValue, "the data chunk was dropped");
+		Assert.AreEqual (4u, data.Value.DataSize);
+		CollectionAssert.AreEqual (new byte[] { 0x11, 0x22, 0x33, 0x44 }, data.Value.Data.ToArray ());
+		Assert.AreEqual ("Retitled", WavFile.Read (saved).File?.InfoTag?.Title);
 	}
 
 	[TestMethod]
@@ -72,16 +106,6 @@ public class WavFileSavePreservationTests
 
 		var save = await read.File!.SaveToFileAsync ("/clip.wav", fs);
 		AssertMissingDataSaveFailed (original, fs.ReadAllBytes ("/clip.wav"), save);
-	}
-
-	[TestMethod]
-	public void Render_DataChunkSizeSentinel_DoesNotReturnTruncatedWave ()
-	{
-		var read = WavFile.Read (CreateWaveWithDataChunkSize (0xFFFFFFFF));
-		Assert.IsTrue (read.IsSuccess, read.Error);
-		Assert.IsNull (read.File!.InfoTag);
-
-		Assert.ThrowsExactly<InvalidOperationException> (() => read.File.Render ());
 	}
 
 	[TestMethod]
