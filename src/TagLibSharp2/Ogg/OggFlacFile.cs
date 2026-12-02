@@ -561,11 +561,11 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		}
 
 		// Remaining pages: Audio data (renumbered)
-		if (headerInfo.AudioDataStart < originalData.Length) {
-			var audioPages = originalData.Slice (headerInfo.AudioDataStart);
-			var fixedAudio = OggPageHelper.RenumberAudioPages (audioPages, headerInfo.SerialNumber, startSequence: nextSequence);
-			builder.Write (fixedAudio, 0, fixedAudio.Length);
-		}
+		// The audio pages, carried across whole or not at all (#199).
+		var audio = OggPageHelper.CarryAudioPages (originalData, headerInfo.AudioDataStart, headerInfo.SerialNumber, nextSequence);
+		if (audio is null)
+			return Array.Empty<byte> ();
+		builder.Write (audio, 0, audio.Length);
 
 		return builder.ToArray ();
 	}

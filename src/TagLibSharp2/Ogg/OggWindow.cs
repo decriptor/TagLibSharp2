@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Ogg;
@@ -53,6 +54,18 @@ internal static partial class OggWindow
 			// not a picture: the pages are read as they are, and the caller forgets the pictures they hold.
 		}
 
+		return ReadHeaders (stream, kind, out _);
+	}
+
+	/// <summary>
+	/// The header pages, as <see cref="ReadHeaders(Stream, OggHeaderKind)"/> reads them, and whether the file ended inside
+	/// a header packet at a page the end of the file cuts short, which the header pages leave out
+	/// (<see cref="OggPageHelper.IsPageCutShort(ReadOnlySpan{byte}, long)"/>). A save refuses such a file (#199). A
+	/// packet left open by the last whole page is in the header pages, and the packet walk over them tells it.
+	/// </summary>
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, out bool headerCut)
+	{
+		headerCut = false;
 		if (stream.Position != 0)
 			stream.Position = 0;
 
@@ -62,8 +75,13 @@ internal static partial class OggWindow
 		var flacHeaders = 0;
 		while (stream.Position < stream.Length) {
 			var pageAt = stream.Position;
-			if (!TryReadHeader (stream, out var header))
+			if (!TryReadHeader (stream, out var header)) {
+				var left = stream.Length - pageAt;
+				headerCut = !HeadersDone (kind, complete, open, flacHeaders)
+					&& OggPageHelper.IsPageCutShort (StreamBytes.ReadAtMost (stream, (int)Math.Min (left, 27 + 255)), left);
+				stream.Position = pageAt;
 				break;
+			}
 
 			var bodyAt = stream.Position;
 			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
@@ -73,8 +91,14 @@ internal static partial class OggWindow
 
 			stream.Position = bodyAt;
 			var body = StreamBytes.ReadAtMost (stream, header.BodySize);
-			if (body.Length != header.BodySize)
+			if (body.Length != header.BodySize) {
+				// A page cut short is no header page: the header pages end where it starts, as the packet walk ends
+				// them, so a save copies from there and finds any page after it (#199). The walk had not stopped, so
+				// the page held header bytes: a header packet is cut off.
+				headerCut = true;
+				stream.Position = pageAt;
 				break;
+			}
 
 			if (kind == OggHeaderKind.Flac && kept.Length == 0)
 				flacHeaders = OggPageHelper.OggFlacHeaderPackets (body);
@@ -85,6 +109,15 @@ internal static partial class OggWindow
 
 		return kept.ToArray ();
 	}
+
+	// Whether the header packets are all read: Opus has two, Vorbis three, and Ogg FLAC the first packet and the count
+	// it declares (an unknown count, 0, cannot say). A packet left open is never done.
+	static bool HeadersDone (OggHeaderKind kind, int complete, bool open, int flacHeaders) =>
+		!open && kind switch {
+			OggHeaderKind.Opus => complete >= 2,
+			OggHeaderKind.Vorbis => complete >= 3,
+			_ => flacHeaders > 0 && complete >= 1 + flacHeaders,
+		};
 
 	/// <summary>
 	/// The Ogg page that ends at EOF, or empty when the tail is not a page.
@@ -99,6 +132,19 @@ internal static partial class OggWindow
 		stream.Position = stream.Length - window;
 		var tail = StreamBytes.ReadAtMost (stream, window);
 		return LastPage (tail).ToArray ();
+	}
+
+	/// <summary>
+	/// Whether the page <paramref name="data"/>'s duration comes from (<see cref="LastPage"/>) starts before
+	/// <paramref name="headerEnd"/>, among the header pages, with a granule position other than 0. Header pages carry 0
+	/// (RFC 7845 §3, the Vorbis I and Ogg FLAC mappings), so such a page is an audio page a header page's declared body
+	/// runs over, and a save that rebuilds the header pages would drop it (#199). The path save asks it of the header
+	/// pages it read, which hold any page such a header page runs over.
+	/// </summary>
+	public static bool DurationPageBefore (ReadOnlySpan<byte> data, long headerEnd)
+	{
+		var page = LastPage (data);
+		return page.Length >= 27 && data.Length - page.Length < headerEnd && BinaryPrimitives.ReadUInt64LittleEndian (page.Slice (6)) != 0;
 	}
 
 	/// <summary>

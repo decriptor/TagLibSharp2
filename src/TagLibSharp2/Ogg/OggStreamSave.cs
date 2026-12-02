@@ -58,13 +58,18 @@ internal static class OggStreamSave
 				return FileWriteResult.Failure ("Failed to re-read source file: source is not seekable");
 
 			byte[] headers;
+			bool headerCut;
 			try {
-				headers = OggWindow.ReadHeaders (source, kind);
+				headers = OggWindow.ReadHeaders (source, kind, out headerCut);
 			} catch (IOException ex) {
 				return FileWriteResult.Failure ($"Failed to re-read source file: Failed to read file: {ex.Message}");
 			} catch (UnauthorizedAccessException ex) {
 				return FileWriteResult.Failure ($"Failed to re-read source file: Access denied: {ex.Message}");
 			}
+
+			// A header packet the end of the file cuts off would be rebuilt without its lost bytes, or left out (#199).
+			if (headerCut)
+				return FileWriteResult.Failure (renderError);
 
 			var rendered = renderHeaders (headers);
 			if (rendered is null || rendered.Length == 0 || !TryDescribe (rendered, out var serial, out var startSequence))
@@ -77,7 +82,10 @@ internal static class OggStreamSave
 			return AtomicFileWriter.WriteStream (destinationPath, fs, output => {
 				try {
 					WritePages (output, rendered);
-					OggPageHelper.CopyRenumberedPages (source, output, serial, startSequence);
+					// A page the copy could not reach would be dropped with every page after it (#199): the write
+					// fails, and the atomic writer leaves the destination as it was.
+					if (!OggPageHelper.CopyRenumberedPages (source, output, serial, startSequence))
+						throw new EndOfStreamException (renderError);
 				} finally {
 					Close ();
 				}

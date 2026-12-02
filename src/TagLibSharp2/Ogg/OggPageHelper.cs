@@ -445,13 +445,33 @@ internal static class OggPageHelper
 	}
 
 	/// <summary>
+	/// The audio pages a save writes after the header pages it rebuilt: the pages of <paramref name="file"/> from
+	/// <paramref name="audioStart"/>, renumbered as <see cref="RenumberAudioPages(ReadOnlySpan{byte}, uint, uint)"/> does,
+	/// or null when that would not carry every audio page across (#199). Two shapes drop audio: bytes that are not a page
+	/// with a readable page after them (the walk stops there and drops the rest), and a page the duration comes from
+	/// that lies among the header pages (a header page whose declared body runs over audio pages). A save that gets null
+	/// fails and writes nothing, as an Ogg Vorbis save of a file whose header packets it cannot find does. Bytes after
+	/// the last page that hold no page (a page cut short, or other bytes at the end) are not audio.
+	/// </summary>
+	internal static byte[]? CarryAudioPages (ReadOnlySpan<byte> file, int audioStart, uint serialNumber, uint startSequence)
+	{
+		var audio = audioStart < file.Length ? file[audioStart..] : [];
+		var pages = RenumberAudioPages (audio, serialNumber, startSequence, out var walked);
+		return HasPageFrom (audio, walked) || OggWindow.DurationPageBefore (file, audioStart) ? null : pages;
+	}
+
+	/// <summary>
 	/// Renumbers audio pages with sequential sequence numbers and ensures EOS flag on last page.
 	/// </summary>
 	/// <param name="audioData">The raw audio page data.</param>
 	/// <param name="serialNumber">The stream serial number to set on all pages.</param>
 	/// <param name="startSequence">The starting sequence number (typically 2 after header pages).</param>
 	/// <returns>The fixed audio pages with correct serial/sequence numbers and EOS flag.</returns>
-	public static byte[] RenumberAudioPages (ReadOnlySpan<byte> audioData, uint serialNumber, uint startSequence)
+	public static byte[] RenumberAudioPages (ReadOnlySpan<byte> audioData, uint serialNumber, uint startSequence) =>
+		RenumberAudioPages (audioData, serialNumber, startSequence, out _);
+
+	// walked: where the pages end, at the first bytes that are not a whole page.
+	static byte[] RenumberAudioPages (ReadOnlySpan<byte> audioData, uint serialNumber, uint startSequence, out int walked)
 	{
 		// First pass: collect all pages to know which is the last one
 		var pages = new List<(int Offset, int Length)> ();
@@ -480,6 +500,7 @@ internal static class OggPageHelper
 			offset += totalPageSize;
 		}
 
+		walked = offset;
 		if (pages.Count == 0)
 			return Array.Empty<byte> ();
 
@@ -529,9 +550,42 @@ internal static class OggPageHelper
 	}
 
 	/// <summary>
+	/// Whether a readable page (OggS, version 0, its segment table and body inside the data) starts at or after
+	/// <paramref name="from"/>.
+	/// </summary>
+	static bool HasPageFrom (ReadOnlySpan<byte> data, int from)
+	{
+		for (var at = from; at <= data.Length - 27; at++) {
+			var found = data[at..].IndexOf ("OggS"u8);
+			if (found < 0)
+				return false;
+			at += found;
+			if (IsPageAt (data[at..], data.Length - at))
+				return true;
+		}
+
+		return false;
+	}
+
+	// A page header at the start of <paramref name="header"/> (OggS, version 0, its segment table held) whose page fits
+	// in the <paramref name="left"/> bytes from there to the end.
+	static bool IsPageAt (ReadOnlySpan<byte> header, long left)
+	{
+		if (header.Length < 27 || header[4] != 0)
+			return false;
+		var segmentCount = header[26];
+		if (header.Length < 27 + segmentCount)
+			return false;
+		var body = 0;
+		for (var i = 0; i < segmentCount; i++)
+			body += header[27 + i];
+		return left >= 27 + segmentCount + body;
+	}
+
+	/// <summary>
 	/// Copies complete pages from <paramref name="source"/> to <paramref name="destination"/>,
 	/// applying the same serial, sequence, end-of-stream, and CRC update as
-	/// <see cref="RenumberAudioPages"/>.
+	/// <see cref="RenumberAudioPages(ReadOnlySpan{byte}, uint, uint)"/>.
 	/// </summary>
 	/// <param name="source">Seekable stream positioned at the first audio page.</param>
 	/// <param name="destination">Stream that receives the patched pages.</param>
@@ -544,38 +598,103 @@ internal static class OggPageHelper
 	/// The stream length is read once: on Unix, <see cref="FileStream.Length"/> is an fstat.
 	/// The page buffer is reused.
 	/// </remarks>
-	public static void CopyRenumberedPages (Stream source, Stream destination, uint serialNumber, uint startSequence)
+	/// <returns>False when a readable page follows the bytes the copy stopped at, so the pages after them were not
+	/// carried across (#199), as <see cref="CarryAudioPages(ReadOnlySpan{byte}, int, uint, uint)"/> decides it. A copy
+	/// that reaches the end neither seeks nor asks for the length again.</returns>
+	public static bool CopyRenumberedPages (Stream source, Stream destination, uint serialNumber, uint startSequence)
 	{
 		var page = new byte[OggWindow.MaxPageBytes];
 		var peekHeader = new byte[27];
 		var peekSegments = new byte[255];
 		var sequence = startSequence;
 		// Snapshot before wrapping. Later length checks would fstat a FileStream once per page.
-		var left = source.Length - source.Position;
+		var start = source.Position;
+		var sourceLength = source.Length;
+		var left = sourceLength - start;
 		using var buffered = new BufferedStream (new NonClosingStream (source), OggWindow.MaxPageBytes);
 
-		if (!TryReadCompletePage (buffered, page, ref left, out var length))
-			return;
+		// The bytes read past the last whole page when the copy stops: a header that is no page, or one whose page
+		// runs past the end.
+		if (!TryReadCompletePage (buffered, page, ref left, out var length, out var pending))
+			return !HasPageAfter (page.AsSpan (0, pending), buffered, start, sourceLength);
 
 		while (true) {
-			var last = !TryReadNextHeader (buffered, peekHeader, peekSegments, ref left, out var segmentCount, out var body);
+			var next = sourceLength - left;
+			var last = !TryReadNextHeader (buffered, peekHeader, peekSegments, ref left, out var segmentCount, out var body, out pending);
 			PatchCopiedPage (page.AsSpan (0, length), serialNumber, sequence, last);
 			destination.Write (page, 0, length);
-			if (last)
-				return;
+			if (last) {
+				Buffer.BlockCopy (peekHeader, 0, page, 0, Math.Min (pending, 27));
+				if (pending > 27)
+					Buffer.BlockCopy (peekSegments, 0, page, 27, pending - 27);
+				return !HasPageAfter (page.AsSpan (0, pending), buffered, next, sourceLength);
+			}
 
 			sequence++;
 			if (!TakePageBody (buffered, page, peekHeader, peekSegments, segmentCount, body, ref left, out length))
-				return;
+				return true;
 		}
 	}
 
-	static bool TryReadCompletePage (Stream source, byte[] page, ref long left, out int length)
+	/// <summary>
+	/// Whether a readable page starts at or after <paramref name="stoppedAt"/>, where a copy stopped: the stream twin of
+	/// <see cref="HasPageFrom(ReadOnlySpan{byte}, int)"/>. <paramref name="pending"/> holds the bytes the copy read from
+	/// there; the rest is read on from <paramref name="rest"/> in order, so the stream is not rewound. Each window holds
+	/// a page header and segment table past the bytes searched in it, so a header across two windows is read whole, and
+	/// no read asks for more than one maximum page.
+	/// </summary>
+	static bool HasPageAfter (ReadOnlySpan<byte> pending, Stream rest, long stoppedAt, long sourceLength)
+	{
+		const int Piece = 32 * 1024;
+		var window = new byte[Piece + 27 + 255];
+		pending.CopyTo (window);
+		var held = pending.Length;
+		var windowAt = stoppedAt;
+		while (true) {
+			held += Fill (rest, window, held, window.Length - held);
+			var atEnd = windowAt + held >= sourceLength || held < window.Length;
+			var searched = atEnd ? held : Piece;
+			var span = window.AsSpan (0, held);
+			for (var i = 0; i + 27 <= held && i < searched; i++) {
+				var found = span[i..].IndexOf ("OggS"u8);
+				if (found < 0 || i + found >= searched)
+					break;
+				i += found;
+				if (IsPageAt (span[i..], sourceLength - (windowAt + i)))
+					return true;
+			}
+
+			if (atEnd)
+				return false;
+
+			Buffer.BlockCopy (window, searched, window, 0, held - searched);
+			held -= searched;
+			windowAt += searched;
+		}
+	}
+
+	static int Fill (Stream source, byte[] buffer, int offset, int count)
+	{
+		var filled = 0;
+		while (filled < count) {
+			var read = source.Read (buffer, offset + filled, count - filled);
+			if (read == 0)
+				break;
+			filled += read;
+		}
+
+		return filled;
+	}
+
+	// consumed: the bytes read into page when the result is false.
+	static bool TryReadCompletePage (Stream source, byte[] page, ref long left, out int length, out int consumed)
 	{
 		length = 0;
+		consumed = 0;
 		// A page with no segments is 27 bytes, as RenumberAudioPages reads it (#189).
 		if (left < 27)
 			return false;
+		consumed = 27;
 		if (!ReadExact (source, page, 0, 27) || !IsOggS (page, 0))
 			return false;
 
@@ -586,6 +705,7 @@ internal static class OggPageHelper
 		if (segmentCount > 0 && !ReadExact (source, page, 27, segmentCount))
 			return false;
 
+		consumed = 27 + segmentCount;
 		left -= segmentCount;
 		var body = SegmentSum (page, 27, segmentCount);
 		if (left < body)
@@ -602,14 +722,17 @@ internal static class OggPageHelper
 	/// Reads the next page header and segment table without rewinding.
 	/// A false result has consumed whatever prefix was present; that tail is not a page.
 	/// </summary>
-	static bool TryReadNextHeader (Stream source, byte[] header, byte[] segments, ref long left, out int segmentCount, out int body)
+	// consumed: the bytes read into header, then segments.
+	static bool TryReadNextHeader (Stream source, byte[] header, byte[] segments, ref long left, out int segmentCount, out int body, out int consumed)
 	{
 		segmentCount = 0;
 		body = 0;
+		consumed = 0;
 		if (left < 27)
 			return false;
 
 		var remaining = left;
+		consumed = 27;
 		if (!ReadExact (source, header, 0, 27) || !IsOggS (header, 0))
 			return false;
 
@@ -620,6 +743,7 @@ internal static class OggPageHelper
 		if (segmentCount > 0 && !ReadExact (source, segments, 0, segmentCount))
 			return false;
 
+		consumed = 27 + segmentCount;
 		left -= segmentCount;
 		body = SegmentSum (segments, 0, segmentCount);
 		return remaining >= 27 + segmentCount + body;
@@ -761,6 +885,7 @@ internal static class OggPageHelper
 		var pageCount = 0;
 		uint serialNumber = 0;
 		var isFirstPage = true;
+		var headerCut = false;
 
 		while (offset < data.Length && packets.Count < maxPackets && pageCount < maxPages) {
 			var pageStart = offset;
@@ -778,6 +903,7 @@ internal static class OggPageHelper
 					return HeaderPacketsResult.Failure (
 						$"Ogg FLAC stopped before a readable audio page: {pageResult.Error}",
 						packets, serialNumber, offset);
+				headerCut = IsPageCutShort (data[offset..], data.Length - offset);
 				break;
 			}
 
@@ -895,7 +1021,32 @@ internal static class OggPageHelper
 				"Ogg FLAC metadata exceeds the page limit",
 				packets, serialNumber, offset);
 
+		// The data ended inside a header packet: the walk had not finished its packets when it reached a page the end
+		// cuts short, or the end itself with a packet open (#199).
+		if (headerCut || (packetBuffer.Count > 0 && offset >= data.Length))
+			return HeaderPacketsResult.Success (packets, serialNumber, offset, headerCut: true);
+
 		return HeaderPacketsResult.Success (packets, serialNumber, offset);
+	}
+
+	/// <summary>
+	/// Whether <paramref name="page"/>, the bytes at the start of a page with <paramref name="left"/> bytes from there to
+	/// the end of the file, is a page the end cuts short: the capture pattern "OggS" (as much of it as there is), stream
+	/// structure version 0, and a header, segment table or body that runs past the end. Other bytes that are no page are
+	/// not one. A header walk that stops at such a page before its header packets are done, or reaches the end with a
+	/// packet open, has a header packet cut off at the end of the file, and a save refuses it (#199): the packet walk
+	/// tells it (<see cref="HeaderPacketsResult.HeaderCut"/>), and so does the stream header read
+	/// (<c>OggWindow.ReadHeaders</c>).
+	/// </summary>
+	internal static bool IsPageCutShort (ReadOnlySpan<byte> page, long left)
+	{
+		var pattern = "OggS"u8;
+		var held = Math.Min (page.Length, pattern.Length);
+		if (held == 0 || !page[..held].SequenceEqual (pattern[..held]))
+			return false;
+		if (page.Length > 4 && page[4] != 0)
+			return false;
+		return !IsPageAt (page, left);
 	}
 
 	static bool ExceedsPacketSize (int buffered, int fragmentLength, int maxPacketSize) =>
@@ -1050,17 +1201,25 @@ internal readonly struct HeaderPacketsResult
 	/// </remarks>
 	public int BytesConsumed { get; }
 
-	HeaderPacketsResult (bool isSuccess, string? error, IReadOnlyList<byte[]> packets, uint serialNumber, int bytesConsumed)
+	/// <summary>
+	/// Whether the data ended inside a header packet: at a page the end cuts short, or with a packet open, before the
+	/// walk had its packets (<see cref="OggPageHelper.IsPageCutShort(ReadOnlySpan{byte}, long)"/>). A save refuses such
+	/// a file (#199).
+	/// </summary>
+	public bool HeaderCut { get; }
+
+	HeaderPacketsResult (bool isSuccess, string? error, IReadOnlyList<byte[]> packets, uint serialNumber, int bytesConsumed, bool headerCut = false)
 	{
 		IsSuccess = isSuccess;
 		Error = error;
 		Packets = packets;
 		SerialNumber = serialNumber;
 		BytesConsumed = bytesConsumed;
+		HeaderCut = headerCut;
 	}
 
-	public static HeaderPacketsResult Success (List<byte[]> packets, uint serialNumber, int bytesConsumed) =>
-		new (true, null, packets, serialNumber, bytesConsumed);
+	public static HeaderPacketsResult Success (List<byte[]> packets, uint serialNumber, int bytesConsumed, bool headerCut = false) =>
+		new (true, null, packets, serialNumber, bytesConsumed, headerCut);
 
 	public static HeaderPacketsResult Failure (string error) =>
 		new (false, error, Array.Empty<byte[]> (), 0, 0);
