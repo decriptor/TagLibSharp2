@@ -51,7 +51,8 @@ internal static partial class OggWindow
 				break;
 
 			var bodyAt = stream.Position;
-			if (ShouldStop (stream, header, kind, complete, open)) {
+			var flacHeaders = flac && packets.Count > 0 ? OggPageHelper.OggFlacHeaderPackets (packets[0]) : 0;
+			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
 				stream.Position = pageAt;
 				break;
 			}

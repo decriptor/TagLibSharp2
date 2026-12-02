@@ -59,13 +59,14 @@ internal static partial class OggWindow
 		using var kept = new MemoryStream ();
 		var complete = 0;
 		var open = false;
+		var flacHeaders = 0;
 		while (stream.Position < stream.Length) {
 			var pageAt = stream.Position;
 			if (!TryReadHeader (stream, out var header))
 				break;
 
 			var bodyAt = stream.Position;
-			if (ShouldStop (stream, header, kind, complete, open)) {
+			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
 				stream.Position = pageAt;
 				break;
 			}
@@ -75,6 +76,8 @@ internal static partial class OggWindow
 			if (body.Length != header.BodySize)
 				break;
 
+			if (kind == OggHeaderKind.Flac && kept.Length == 0)
+				flacHeaders = OggPageHelper.OggFlacHeaderPackets (body);
 			StreamBytes.Append (kept, header.Prefix);
 			StreamBytes.Append (kept, body);
 			CountPackets (header, ref complete, ref open);
@@ -154,7 +157,8 @@ internal static partial class OggWindow
 		return true;
 	}
 
-	static bool ShouldStop (Stream stream, PageHeader header, OggHeaderKind kind, int complete, bool open)
+	// flacHeaders: the header packets an Ogg FLAC first packet declares after itself (OggPageHelper.OggFlacHeaderPackets).
+	static bool ShouldStop (Stream stream, PageHeader header, OggHeaderKind kind, int complete, bool open, int flacHeaders)
 	{
 		// complete counts packets already kept. The page that finishes the last header
 		// packet is still ahead of that count, so it stays. A later continuation, or a
@@ -165,6 +169,8 @@ internal static partial class OggWindow
 			return true;
 		if (header.Continued || open)
 			return false;
+		if (kind == OggHeaderKind.Flac && OggPageHelper.EndsOggFlacHeaders (flacHeaders, complete, header.Lacing.Length))
+			return true;
 		if (kind == OggHeaderKind.Opus)
 			return complete >= 2;
 		if (kind == OggHeaderKind.Vorbis && complete < 2)

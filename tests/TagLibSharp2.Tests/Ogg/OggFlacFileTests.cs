@@ -394,13 +394,17 @@ public class OggFlacFileTests
 		Assert.IsFalse (result.File!.Properties.IsValid);
 	}
 
+	// STREAMINFO total 0 is unknown (RFC 9639 §8.2): the duration comes from the last granule position (#184). This
+	// builder writes the header packet's length plus 20, 71, on its end page, a page with no segments that the
+	// granule scan stopped one byte short of until #189.
 	[TestMethod]
-	public void OggFlacFile_Properties_ZeroTotalSamples_ReturnsNull ()
+	public void OggFlacFile_Properties_ZeroTotalSamples_TakesTheGranule ()
 	{
 		var data = CreateMinimalOggFlacFile (totalSamples: 0);
 		var result = OggFlacFile.Read (data);
 		Assert.IsTrue (result.IsSuccess);
-		Assert.IsFalse (result.File!.Properties.IsValid);
+		Assert.AreEqual (TimeSpan.FromSeconds (71 / 44_100d), result.File!.Properties.Duration);
+		Assert.AreEqual (44_100, result.File.Properties.SampleRate);
 	}
 
 	[TestMethod]
