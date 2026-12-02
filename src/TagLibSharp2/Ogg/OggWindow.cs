@@ -127,7 +127,7 @@ internal static partial class OggWindow
 	}
 
 	/// <summary>
-	/// The granule position a stream's duration comes from: <see cref="OggPageHelper.FindLastGranulePosition(ReadOnlySpan{byte})"/>
+	/// The granule position a stream's duration comes from: <see cref="OggPageHelper.FindLastGranulePosition(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>
 	/// over the header pages (the first <paramref name="headerBytes"/> of <paramref name="data"/>) and the last
 	/// page. A stream read holds only those pages, so a read of the whole file in memory takes the same ones and
 	/// reports the same duration (#175).
