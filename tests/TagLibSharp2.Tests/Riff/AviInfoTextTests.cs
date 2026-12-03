@@ -28,7 +28,8 @@ public class AviInfoTextTests
 
 	/// <summary>
 	/// {CSET none, 0, 28591, 932, 1252, 65001} x {unchanged ASCII, UTF-8, legacy} x {changed ASCII, non-ASCII}.
-	/// Each cell either keeps the unchanged field's bytes and text, or refuses the save.
+	/// Each cell either keeps the unchanged field's bytes and text, or refuses the save. With no CSET a legacy value
+	/// next to a non-ASCII change keeps its bytes and the change is written by the read rule, with no CSET.
 	/// </summary>
 	[TestMethod]
 	[DynamicData (nameof (Matrix))]
@@ -48,8 +49,9 @@ public class AviInfoTextTests
 		var result = file.SaveToFile ("/out.avi", original, fs);
 
 		var nativeUtf8 = codePage == 65001;
-		var becameUtf8 = changedKind == "nonascii" && !nativeUtf8;
 		var kind = Kind (codePage, unchanged);
+		var byReadRule = changedKind == "nonascii" && codePage < 0 && kind == "guess";
+		var becameUtf8 = changedKind == "nonascii" && !nativeUtf8 && !byReadRule;
 		var expectRefusal = becameUtf8 && kind == "guess";
 		var reencoded = becameUtf8 && kind == "exact";
 		var cell = $"CSET {codePage}, unchanged {unchangedKind}, changed {changedKind}";
@@ -114,8 +116,9 @@ public class AviInfoTextTests
 		var fs = new MockFileSystem ();
 		var result = file.SaveToFile ("/out.avi", original, fs);
 
-		var becameUtf8 = changedKind == "nonascii" && codePage != 65001;
 		var kind = Kind (codePage, unchanged);
+		var byReadRule = changedKind == "nonascii" && codePage < 0 && kind == "guess";
+		var becameUtf8 = changedKind == "nonascii" && codePage != 65001 && !byReadRule;
 		var cell = $"CSET {codePage}, unchanged {unchangedKind}, custom field {changedKind}";
 		if (becameUtf8 && kind == "guess") {
 			Assert.IsFalse (result.IsSuccess, cell);
@@ -142,6 +145,8 @@ public class AviInfoTextTests
 			Assert.AreEqual ((ushort)65001, CodePage (saved), cell);
 		else if (codePage >= 0)
 			Assert.AreEqual ((ushort)codePage, CodePage (saved), $"{cell}: the declared code page is kept");
+		else
+			CollectionAssert.DoesNotContain (AviSaveTests.Names (saved), "CSET", cell);
 	}
 
 	[TestMethod]
@@ -166,11 +171,12 @@ public class AviInfoTextTests
 	}
 
 	[TestMethod]
-	public void WavInfo_CustomFieldOutsideLatin1_IsRefused ()
+	public void WavInfo_CustomFieldOutsideLatin1_IsWrittenByTheReadRule ()
 	{
-		// A WAV INFO list is Latin-1 and has no CSET, so text it cannot hold is refused, not mangled.
+		// A WAV INFO list has no CSET: text Windows-1252 cannot hold is UTF-8, as the list is read (#209, #216).
 		var tag = new RiffInfoTag ();
-		Assert.IsFalse (tag.SetCustomField ("IXYZ", ChangedNonAscii));
+		Assert.IsTrue (tag.SetCustomField ("IXYZ", ChangedNonAscii));
+		Assert.AreEqual (ChangedNonAscii, RiffInfoTag.Parse (tag.Render ().Slice (8))!.GetField ("IXYZ"));
 		Assert.IsTrue (tag.SetCustomField ("IXYZ", "Café"));
 	}
 
@@ -288,7 +294,6 @@ public class AviInfoTextTests
 	}
 
 	[TestMethod]
-	[DataRow (-1, "is not UTF-8 and the file has no CSET, so its code page is only a guess")]
 	[DataRow (932, "is in code page 932, which this library does not decode")]
 	[DataRow (1251, "is in code page 1251, which this library does not decode")]
 	public void Save_RefusalNamesItsReason (int codePage, string reason)
@@ -398,23 +403,46 @@ public class AviInfoTextTests
 	}
 
 	[TestMethod]
-	public void Save_LegacyTextNextToANonAsciiChange_Refuses ()
+	public void Save_LegacyTextNextToANonAsciiChange_KeepsItsBytes_AndWritesTheChangeByTheReadRule ()
 	{
-		// VirtualDub on a Russian system writes cp1251 with no CSET; transcoding it would destroy it.
+		// VirtualDub on a Russian system writes cp1251 with no CSET; transcoding it would destroy it, and a CSET of 65001
+		// would misdeclare it. A list with no CSET is read field by field (UTF-8, else Windows-1252), so the changed value
+		// is written by that rule and the legacy bytes stay as they are, with no CSET: everything this reader returned
+		// reads back the same (review 4, B1). The save used to be refused.
 		var builder = new AviTestBuilder ();
 		builder.InfoBytes.Add (("IART", Windows1251Alice));
 		var original = builder.Build ();
 		var file = AviFile.Read (original).File!;
+		var artist = file.InfoTag.Artist;
 		file.InfoTag.Title = ChangedNonAscii;
 
-		var saved = file.SaveToFile ("/x.avi", original, new MockFileSystem ());
+		var saved = file.Render (original).ToArray ();
 
-		Assert.IsFalse (saved.IsSuccess);
-		StringAssert.Contains (saved.Error, "IART");
-		Assert.AreEqual (0, file.Render (original).Length, "Render of the file refuses the same way.");
+		CollectionAssert.AreEqual (Windows1251Alice, AviTestBuilder.InfoField (saved, "IART"));
+		CollectionAssert.AreEqual (Encoding.UTF8.GetBytes (ChangedNonAscii + "\0"), AviTestBuilder.InfoField (saved, "INAM"));
+		CollectionAssert.DoesNotContain (AviSaveTests.Names (saved), "CSET");
+		var again = AviFile.Read (saved).File!.InfoTag;
+		Assert.AreEqual (ChangedNonAscii, again.Title);
+		Assert.AreEqual (artist, again.Artist);
+		Assert.IsTrue (file.SaveToFile ("/x.avi", original, new MockFileSystem ()).IsSuccess);
+	}
 
-		file.InfoTag.Artist = "Alisa";
-		Assert.IsTrue (file.SaveToFile ("/x.avi", original, new MockFileSystem ()).IsSuccess, "Setting the field too lets the save write UTF-8.");
+	[TestMethod]
+	public void Save_LegacyTextCopiedToAnotherField_ReadsBackTheSame ()
+	{
+		// Text the reader returned from a Windows-1252 field with no CSET, written to another field: stored and read back.
+		var builder = new AviTestBuilder ();
+		builder.InfoBytes.Add (("INAM", Windows1252Halo));
+		var original = builder.Build ();
+		var file = AviFile.Read (original).File!;
+		file.InfoTag.Comment = file.InfoTag.Title;
+
+		var saved = file.Render (original).ToArray ();
+
+		var again = AviFile.Read (saved).File!.InfoTag;
+		Assert.AreEqual ("Beyonc\u00E9 \u2013 Halo", again.Comment);
+		Assert.AreEqual (again.Title, again.Comment);
+		CollectionAssert.AreEqual (Windows1252Halo, AviTestBuilder.InfoField (saved, "INAM"));
 	}
 
 	[TestMethod]

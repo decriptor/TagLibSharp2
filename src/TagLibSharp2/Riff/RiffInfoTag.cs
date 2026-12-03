@@ -32,10 +32,13 @@ public class RiffInfoTag : Tag
 	readonly Dictionary<string, string> _fields = new (StringComparer.OrdinalIgnoreCase);
 
 	/// <summary>
-	/// The stored bytes of each field, kept by a tag in AVI text mode, and whether they are UTF-8
-	/// (so they can share a UTF-8 list). An unchanged field is written back with exactly these bytes.
+	/// The stored bytes of each field read from a file, and how surely their text is known (whether they are UTF-8,
+	/// so they can share a UTF-8 list in AVI). An unchanged field is written back with exactly these bytes.
 	/// </summary>
-	readonly Dictionary<string, (string Value, byte[] Bytes, InfoTextKind Kind)>? _stored;
+	readonly Dictionary<string, (string Value, byte[] Bytes, InfoTextKind Kind)> _stored = new (StringComparer.OrdinalIgnoreCase);
+
+	/// <summary>True for a tag in AVI text mode; false for WAV, whose changed values are written by the read rule.</summary>
+	readonly bool _avi;
 
 	/// <summary>The code page the file's CSET declared, for a tag in AVI text mode.</summary>
 	readonly InfoCharacterSet _characterSet;
@@ -44,7 +47,11 @@ public class RiffInfoTag : Tag
 	readonly int _codePage;
 
 	/// <summary>
-	/// Creates an empty tag whose text is Latin-1, as WAV INFO is read and written.
+	/// Creates an empty tag as WAV INFO is read and written. <see cref="Parse(BinaryData)"/> reads a field as AVI reads a
+	/// list with no CSET (<see cref="InfoText"/>): valid UTF-8, as ffmpeg writes it, is UTF-8, and anything else is
+	/// Windows-1252, as Windows writes it. A changed value is written by the same rule, Windows-1252 when its bytes read
+	/// back as the value and UTF-8 otherwise, so any text without a NUL reads back unchanged; a field read from a file
+	/// and not changed keeps its bytes.
 	/// </summary>
 	public RiffInfoTag ()
 	{
@@ -63,14 +70,16 @@ public class RiffInfoTag : Tag
 	/// under a CSET of code page 65001: ASCII and UTF-8 values keep their bytes, and a value decoded
 	/// exactly in its declared code page (<see cref="InfoTextKind.Exact"/>) is written as UTF-8 of the
 	/// same text. A value whose code page is a guess (<see cref="InfoTextKind.Guess"/>) cannot be
-	/// rewritten, so <see cref="TryRenderAvi"/> refuses instead.
+	/// rewritten. With no CSET, where each field is read on its own (UTF-8, else Windows-1252), the list then
+	/// keeps every unchanged value's bytes and writes the changed values by that rule, with no CSET, as WAV INFO
+	/// does; under a CSET <see cref="TryRenderAvi"/> refuses instead.
 	/// </para>
 	/// </remarks>
 	internal RiffInfoTag (InfoCharacterSet characterSet, int codePage = -1)
 	{
 		_characterSet = characterSet;
 		_codePage = codePage;
-		_stored = new (StringComparer.OrdinalIgnoreCase);
+		_avi = true;
 	}
 
 	/// <summary>
@@ -260,7 +269,7 @@ public class RiffInfoTag : Tag
 	{
 		if (string.IsNullOrEmpty (value)) {
 			_fields.Remove (fourCC);
-			_stored?.Remove (fourCC);
+			_stored.Remove (fourCC);
 		} else {
 #pragma warning disable CS8601 // Possible null reference assignment - checked above
 			_fields[fourCC] = value;
@@ -289,23 +298,16 @@ public class RiffInfoTag : Tag
 	/// <inheritdoc/>
 	/// <remarks>
 	/// Returns false for a name that is not four ASCII characters from 0x20 to 0x7E (a FOURCC, Microsoft
-	/// RIFF specification, "Chunks") and for more than one value. A WAV INFO list is Latin-1, one byte per
-	/// character, so text outside ISO-8859-1 is refused there. An AVI INFO list takes any text, as the mapped
-	/// fields do: the save encodes it in the file's declared code page when every changed value fits, and
-	/// otherwise makes the list UTF-8 under a CSET of code page 65001 (see <see cref="RiffInfoTag(InfoCharacterSet, int)"/>).
+	/// RIFF specification, "Chunks") and for more than one value. Any text is taken, as the mapped fields take it: a WAV
+	/// INFO list writes it in Windows-1252 or UTF-8 by the rule it is read with (see <see cref="RiffInfoTag()"/>), and an
+	/// AVI INFO list encodes it in the file's declared code page when every changed value fits, and otherwise makes the
+	/// list UTF-8 under a CSET of code page 65001 (see <see cref="RiffInfoTag(InfoCharacterSet, int)"/>).
 	/// </remarks>
 	public override bool SetCustomField (string name, params string[] values)
 	{
 		CustomFieldValues.ThrowIfNull (name);
 		if (!IsFourCC (name) || !CustomFieldValues.TryNormalize (values, out var kept) || kept.Count > 1)
 			return false;
-		if (_stored is null && kept.Count == 1) {
-			foreach (var c in kept[0]) {
-				if (c > 0xFF)
-					return false;
-			}
-		}
-
 		SetField (name, kept.Count == 0 ? null : kept[0]);
 		return true;
 	}
@@ -353,7 +355,7 @@ public class RiffInfoTag : Tag
 			if (string.IsNullOrEmpty (value))
 				continue;
 			SetField (id, value);
-			if (_stored is not null && later._stored is not null && later._stored.TryGetValue (id, out var stored))
+			if (later._stored.TryGetValue (id, out var stored))
 				_stored[id] = stored;
 		}
 	}
@@ -364,7 +366,7 @@ public class RiffInfoTag : Tag
 	public override void Clear ()
 	{
 		_fields.Clear ();
-		_stored?.Clear ();
+		_stored.Clear ();
 	}
 
 	/// <summary>
@@ -376,7 +378,8 @@ public class RiffInfoTag : Tag
 
 	/// <summary>
 	/// Parses a RIFF INFO tag. A <paramref name="characterSet"/> selects AVI text mode (see
-	/// <see cref="RiffInfoTag(InfoCharacterSet, int)"/>); null reads every value as Latin-1, as WAV does.
+	/// <see cref="RiffInfoTag(InfoCharacterSet, int)"/>); null is WAV, whose values are read as AVI reads a list
+	/// with no CSET.
 	/// </summary>
 	internal static RiffInfoTag? Parse (BinaryData data, InfoCharacterSet? characterSet, int codePage = -1)
 	{
@@ -408,16 +411,12 @@ public class RiffInfoTag : Tag
 
 			// Read field value (null-terminated string, safe cast after overflow check).
 			// AVI text mode copies the field once: that copy is decoded and kept as the stored bytes.
-			string value;
-			if (characterSet is { } set) {
-				var bytes = span.Slice (offset, (int)fieldSize).ToArray ();
-				value = InfoText.Decode (bytes, set, out var kind);
-				tag._stored!.Remove (fieldId);
-				if (value.Length > 0)
-					tag._stored[fieldId] = (value, bytes, kind);
-			} else {
-				value = data.Slice (offset, (int)fieldSize).ToStringLatin1NullTerminated ();
-			}
+			// The field is copied once: that copy is decoded and kept as the stored bytes.
+			var bytes = span.Slice (offset, (int)fieldSize).ToArray ();
+			var value = InfoText.Decode (bytes, characterSet ?? InfoCharacterSet.None, out var kind);
+			tag._stored.Remove (fieldId);
+			if (value.Length > 0)
+				tag._stored[fieldId] = (value, bytes, kind);
 
 			tag._fields[fieldId] = value;
 
@@ -455,20 +454,20 @@ public class RiffInfoTag : Tag
 	}
 
 	bool IsUnchanged (string id, string value, out (string Value, byte[] Bytes, InfoTextKind Kind) stored) =>
-		_stored!.TryGetValue (id, out stored) && stored.Value == value;
+		_stored.TryGetValue (id, out stored) && stored.Value == value;
 
 	/// <summary>
 	/// Renders the list in AVI text mode, keeping the invariant on <see cref="RiffInfoTag(InfoCharacterSet, int)"/>.
 	/// <paramref name="declareUtf8"/> is true when the list became UTF-8 and needs a CSET of code page
 	/// 65001 in place of the file's own CSET. Returns false, with <paramref name="error"/>, when a changed
-	/// value does not fit the file's code page and an unchanged value's code page is a guess.
+	/// value does not fit the file's declared code page and an unchanged value's code page is a guess.
 	/// </summary>
 	internal bool TryRenderAvi (out BinaryData list, out bool declareUtf8, out string? error)
 	{
 		list = BinaryData.Empty;
 		declareUtf8 = false;
 		error = null;
-		if (_stored is null)
+		if (!_avi)
 			throw new InvalidOperationException ("Not an AVI text mode tag.");
 
 		var target = _characterSet;
@@ -484,6 +483,15 @@ public class RiffInfoTag : Tag
 		if (declareUtf8) {
 			foreach (var kvp in _fields) {
 				if (IsUnchanged (kvp.Key, kvp.Value, out var stored) && stored.Kind == InfoTextKind.Guess) {
+					// With no CSET each field is read on its own (UTF-8, else Windows-1252). The legacy bytes stay, and
+					// the changed values are written by that rule, with no CSET to misdeclare the legacy ones: every
+					// value this reader returns is stored and reads back the same.
+					if (_characterSet == InfoCharacterSet.None) {
+						declareUtf8 = false;
+						list = RenderFields (InfoCharacterSet.None, keepStored: true);
+						return true;
+					}
+
 					var reason = InfoText.GuessReason (stored.Bytes, _characterSet, _codePage);
 					error = $"Cannot save the INFO list: a changed value needs UTF-8, and {kvp.Key} ('{InfoText.Escape (kvp.Value)}') "
 						+ $"{reason}, so it cannot be rewritten as UTF-8 without guessing its text. Set or remove that field too.";
@@ -505,8 +513,8 @@ public class RiffInfoTag : Tag
 	{
 		if (_fields.Count == 0)
 			return BinaryData.Empty;
-		if (_stored is null)
-			return RenderFields (InfoCharacterSet.Latin1, keepStored: false);
+		if (!_avi)
+			return RenderFields (InfoCharacterSet.None, keepStored: true);
 		if (TryRenderAvi (out var list, out _, out _))
 			return list;
 		return RenderFields (InfoCharacterSet.Utf8, keepStored: true);
@@ -528,7 +536,7 @@ public class RiffInfoTag : Tag
 			var bytes = keepStored && IsUnchanged (kvp.Key, kvp.Value, out var stored)
 					&& !(stored.Kind == InfoTextKind.Exact && target == InfoCharacterSet.Utf8)
 				? stored.Bytes
-				: _stored is null ? BinaryData.FromStringLatin1NullTerminated (kvp.Value).ToArray () : InfoText.Encode (kvp.Value, target);
+				: _avi && target != InfoCharacterSet.None ? InfoText.Encode (kvp.Value, target) : InfoText.EncodeByReadRule (kvp.Value);
 			encodedFields.Add ((kvp.Key, bytes));
 			fieldsSize += 8 + bytes.Length + (bytes.Length & 1);
 		}
