@@ -159,6 +159,8 @@ public sealed class ApePicture : Picture
 	/// </summary>
 	public static PictureType GetPictureTypeForKey (string key)
 	{
+		if (key is null)
+			return PictureType.Other;
 		if (string.Equals (key, FrontCoverKey, StringComparison.OrdinalIgnoreCase))
 			return PictureType.FrontCover;
 		if (string.Equals (key, BackCoverKey, StringComparison.OrdinalIgnoreCase))
@@ -167,7 +169,31 @@ public sealed class ApePicture : Picture
 			return PictureType.Media;
 		if (string.Equals (key, ArtistKey, StringComparison.OrdinalIgnoreCase))
 			return PictureType.Artist;
+		if (NamedCover (key) is PictureType named)
+			return named;
 		return PictureType.Other;
+	}
+
+	// "Cover Art (LeafletPage)" and the other ID3 picture-type names, in any case, with or without a space between
+	// the words ("Lead Artist"). The four keys above stay the names already stored in files. Only letters reach
+	// Enum.TryParse, which would also take "3" and "Other, BackCover".
+	static PictureType? NamedCover (string key)
+	{
+		const string Prefix = "Cover Art (";
+		if (key.Length <= Prefix.Length + 1 || !key.StartsWith (Prefix, StringComparison.OrdinalIgnoreCase) || key[key.Length - 1] != ')')
+			return null;
+		var name = new System.Text.StringBuilder (key.Length);
+		for (var i = Prefix.Length; i < key.Length - 1; i++) {
+			var c = key[i];
+			if (c == ' ' && name.Length > 0 && key[i - 1] != ' ' && i < key.Length - 2)
+				continue;
+			if (c is not ((>= 'A' and <= 'Z') or (>= 'a' and <= 'z')))
+				return null;
+			name.Append (c);
+		}
+
+		// A name of letters only parses only to a member of the enum.
+		return Enum.TryParse (name.ToString (), true, out PictureType type) ? type : null;
 	}
 
 	/// <summary>
@@ -179,8 +205,8 @@ public sealed class ApePicture : Picture
 			PictureType.FrontCover => FrontCoverKey,
 			PictureType.BackCover => BackCoverKey,
 			PictureType.Media => MediaKey,
-			PictureType.Artist or PictureType.LeadArtist => ArtistKey,
-			_ => FrontCoverKey // Default to front cover
+			PictureType.Artist => ArtistKey,
+			_ => "Cover Art (" + type + ")"
 		};
 	}
 

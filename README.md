@@ -271,7 +271,7 @@ This is a clean-room rewrite of media tagging functionality, designed from speci
 - [x] AAC audio properties via esds parsing
 - [x] Video track width, height, and codec from a visual sample entry (ISO/IEC 14496-12), including when the handler is not `vide`. Width and height are the coded size, as ffprobe and mediainfo report it: the track matrix is not applied but returned as `VideoProperties.Rotation` (clockwise degrees; 0 for a matrix that mirrors or skews), and the pixel aspect ratio is not applied. An `mp4v` entry's codec is named from its `esds` object type (MPEG-4, MPEG-1 and MPEG-2 video, JPEG, PNG). A track another track names as chapters (`tref`/`chap`), such as Apple's chapter images, is not the video. That entry is not parsed as audio
 - [x] ALAC audio properties via alac magic cookie
-- [x] Album art (covr atom) with JPEG/PNG detection
+- [x] Album art (`covr`) with JPEG/PNG detection. The data type is the image format. QuickTime has no field for a picture role, so a role other than front cover is kept by a private convention: the data atom's locale holds the role one higher than the ID3 picture type in its top byte, a country byte no real locale uses. `Other` round-trips, and a locale of zero (or any real one) reads as front cover. AVFoundation, QuickLook, ffprobe, ExifTool and MediaInfo still show the image as a normal cover
 - [x] MusicBrainz IDs and ReplayGain via freeform atoms
 - [x] Atomic file writing with mdat relocation
 - [x] Chapters: Nero `chpl` and QuickTime chapter text track (`tref`/`chap`), read and write

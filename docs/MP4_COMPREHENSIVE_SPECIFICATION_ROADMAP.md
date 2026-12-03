@@ -1025,7 +1025,7 @@ Used for alphabetical sorting, ignoring articles like "The".
 
 **Structure:**
 - Can contain multiple `data` atoms (front cover, back cover, etc.)
-- Each data atom has type indicator 13 (JPEG) or 14 (PNG)
+- Each data atom has type indicator 13 (JPEG) or 14 (PNG). That code is the image format, not an ID3 picture role. A role other than front cover is stored in the top byte of a zero locale, one higher than the ID3 picture type, so this library can read it back. A locale of zero still reads as front cover. ExifTool still shows the image as cover art
 - No size limit specified, but typically ≤ 2048×2048 pixels
 
 **Example:**

@@ -120,3 +120,15 @@ public enum PictureType : byte
 	/// </summary>
 	PublisherLogo = 0x14
 }
+
+/// <summary>Checks on <see cref="PictureType"/> values read from a file.</summary>
+static class PictureTypes
+{
+	/// <summary>Whether <paramref name="type"/> is one of the ID3v2 picture types (ID3v2.4 frames §4.14).</summary>
+	public static bool IsDefined (PictureType type) =>
+#if NET5_0_OR_GREATER
+		Enum.IsDefined (type);
+#else
+		Enum.IsDefined (typeof (PictureType), type);
+#endif
+}
