@@ -173,6 +173,9 @@ public sealed class ApeTag : Tag
 	public int ItemCount => _items.Count;
 
 	/// <inheritdoc/>
+	internal override bool StoresNothing => _items.Count == 0;
+
+	/// <inheritdoc/>
 	public override string? Title {
 		get => GetValue (Keys.Title);
 		set => SetOrRemoveProperty (Keys.Title, value, Title);

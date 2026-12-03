@@ -45,6 +45,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 	const int Id3v1Size = 128;
 	bool _disposed;
+	TagCreation? _creation;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -117,13 +118,15 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// Returns a <see cref="CombinedTag"/> composing the ID3v2 and ID3v1 tags when at
-	/// least one is present. ID3v2 takes priority; ID3v1 supplies fallback values for
-	/// fields not set in v2 (and receives mirrored writes so both tags stay in sync
-	/// on save). Returns null when neither tag is present.
+	/// A <see cref="CombinedTag"/> over the ID3v2 and ID3v1 tags. ID3v2 takes priority; ID3v1
+	/// supplies fallback values and receives mirrored writes. Reading the view does not create a
+	/// stored tag. The first write on a tagless file creates an ID3v2 tag, and a write that leaves
+	/// that tag empty removes it again, so a save writes no empty tag.
 	/// </remarks>
-	public Tag? Tag =>
-		(Id3v2Tag is null && Id3v1Tag is null) ? null : new CombinedTag (Id3v2Tag, Id3v1Tag);
+	// Every read gets a new view. Two views then share the stored tags, which is what a copy from one view onto the
+	// other relies on, and the tag creation, so a tag one view created is dropped when another view empties it.
+	public Tag? Tag => _disposed ? null : CombinedTag.Over (() => [Id3v2Tag, Id3v1Tag],
+		_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -762,6 +765,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <returns>The rendered file data.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		// Calculate audio data bounds
 		var audioStart = Id3v2Size;
 		var audioEnd = HasId3v1Tag
@@ -805,6 +809,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -835,6 +840,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -867,6 +873,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -890,6 +897,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -910,6 +918,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -980,6 +989,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))

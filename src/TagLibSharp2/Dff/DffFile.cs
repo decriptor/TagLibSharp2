@@ -149,6 +149,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 
 	private byte[]? _originalData;
 	private bool _disposed;
+	TagCreation? _creation;
 	private IFileSystem? _sourceFileSystem;
 	private ulong _sampleCount;
 	/// <summary>The files this object describes; a save from caller bytes must be one of them (#178).</summary>
@@ -194,7 +195,19 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
 	/// <inheritdoc />
-	public Tag? Tag => Id3v2Tag;
+	/// <remarks>
+	/// Reading the view does not create a stored tag. The first write creates an ID3v2 tag, and a
+	/// write that leaves that tag empty removes it again, so a save writes no empty tag. While it is
+	/// there, this is the view, not the <see cref="Id3v2Tag"/> itself.
+	/// </remarks>
+	public Tag? Tag {
+		get {
+			if (_disposed)
+				return null;
+			return CombinedTag.SingleOrView (Id3v2Tag, () => Id3v2Tag,
+				_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
+		}
+	}
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -659,6 +672,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// </exception>
 	public BinaryData Render ()
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 
@@ -724,6 +738,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 		if (PictureSkip.Refuse (this) is { } denied)
@@ -755,6 +770,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 		if (PictureSkip.Refuse (this) is { } denied)
@@ -784,6 +800,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 		if (PictureSkip.Refuse (this) is { } denied)
@@ -799,6 +816,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 		if (PictureSkip.Refuse (this) is { } denied)
@@ -819,6 +837,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 		if (PictureSkip.Refuse (this) is { } denied)
@@ -837,6 +856,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
 		if (PictureSkip.Refuse (this) is { } denied)

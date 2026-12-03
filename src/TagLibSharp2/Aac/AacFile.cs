@@ -56,6 +56,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	internal SourceLength Source { get; } = new ();
 
 	bool _disposed;
+	TagCreation? _creation;
 	IFileSystem? _sourceFileSystem;
 
 	// The first byte after the leading ID3v2 tag's header, size, and footer: where the read placed the audio start,
@@ -123,13 +124,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// A <see cref="CombinedTag"/> over ID3v2, APEv2, and ID3v1 in that order, or null when the file
-	/// has none of them. Reads take the first tag with a value. Writes go to every tag present.
+	/// A <see cref="CombinedTag"/> over ID3v2, APEv2, and ID3v1 in that order. Reads take the first
+	/// tag with a value. Writes go to every tag present. Reading the view does not create a stored
+	/// tag. The first write on a tagless file creates an ID3v2 tag, and a write that leaves that tag
+	/// empty removes it again, so a save writes no empty tag.
 	/// </remarks>
-	public Tag? Tag =>
-		Id3v2Tag is null && ApeTag is null && Id3v1Tag is null
-			? null
-			: new CombinedTag (Id3v2Tag, ApeTag, Id3v1Tag);
+	public Tag? Tag => _disposed ? null : CombinedTag.Over (() => [Id3v2Tag, ApeTag, Id3v1Tag],
+		_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -395,6 +396,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// </returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		// The read's tail rule against the read's audio start, so a save keeps every frame the read counted.
 		var audioStart = Math.Min (Id3v2Size, originalData.Length);
 		var tail = AacTail.Locate (new AacTailSource (originalData), Math.Min (_audioStart, originalData.Length), readTags: false);
@@ -430,6 +432,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -459,6 +462,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -484,6 +488,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -499,6 +504,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -523,6 +529,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -604,6 +611,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))

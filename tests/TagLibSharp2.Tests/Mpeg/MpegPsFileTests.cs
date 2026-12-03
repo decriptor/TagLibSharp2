@@ -48,7 +48,7 @@ public sealed class MpegPsFileTests
 		Assert.AreEqual (192, audio.Bitrate);
 		Assert.AreEqual ("MPEG-1 Layer II", audio.Codec);
 		Assert.AreEqual (TimeSpan.FromSeconds (2), audio.Duration);
-		Assert.IsNull (file.Tag);
+		TaglessFixtures.AssertStoresNoTag (file);
 	}
 
 	[TestMethod]
@@ -678,7 +678,8 @@ public sealed class MpegPsFileTests
 	public void EnsureId3v2Tag_CreatesOnce ()
 	{
 		var file = MpegPsFile.Read (ProgramStream ()).File!;
-		Assert.IsNull (file.Tag);
+		TaglessFixtures.AssertStoresNoTag (file);
+		Assert.IsNull (file.Id3v2Tag);
 
 		var tag = file.EnsureId3v2Tag ();
 

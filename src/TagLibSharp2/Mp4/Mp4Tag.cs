@@ -1002,6 +1002,10 @@ public sealed class Mp4Tag : Tag
 	}
 
 	/// <inheritdoc/>
+	internal override bool StoresNothing =>
+		_atoms.Count == 0 && _pictures.Count == 0 && _freeform.Count == 0 && _preservedAtoms.Count == 0 && _movieItems.Count == 0;
+
+	/// <inheritdoc/>
 	/// <remarks>
 	/// Removes all metadata the tag holds: every field, every item it was read from, and every item
 	/// it does not map, in both metas. That includes unknown iTunes atoms (such as an iTunes Store

@@ -53,6 +53,9 @@ public sealed class VorbisComment : Tag
 	/// </summary>
 	public IReadOnlyList<VorbisCommentField> Fields => _fields;
 
+	/// <inheritdoc/>
+	internal override bool StoresNothing => _fields.Count == 0 && _pictures.Count == 0;
+
 	/// <summary>
 	/// Gets the list of embedded pictures as FlacPicture objects.
 	/// </summary>

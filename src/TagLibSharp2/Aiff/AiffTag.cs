@@ -36,25 +36,25 @@ sealed class AiffTag : Tag
 	/// <inheritdoc/>
 	public override string? Title {
 		get => _file.Title;
-		set => _file.Title = value;
+		set => Write (() => _file.Title = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Artist {
 		get => _file.Artist;
-		set => _file.Artist = value;
+		set => Write (() => _file.Artist = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Album {
 		get => Id3?.Album;
-		set => Ensure ().Album = value;
+		set => Write (() => Ensure ().Album = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Year {
 		get => Id3?.Year;
-		set => Ensure ().Year = value;
+		set => Write (() => Ensure ().Year = value);
 	}
 
 	/// <inheritdoc/>
@@ -63,367 +63,367 @@ sealed class AiffTag : Tag
 	/// <inheritdoc/>
 	public override string? Comment {
 		get => _file.Comment;
-		set => _file.Comment = value;
+		set => Write (() => _file.Comment = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Genre {
 		get => Id3?.Genre;
-		set => Ensure ().Genre = value;
+		set => Write (() => Ensure ().Genre = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? Track {
 		get => Id3?.Track;
-		set => Ensure ().Track = value;
+		set => Write (() => Ensure ().Track = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? OriginalReleaseDate {
 		get => Id3?.OriginalReleaseDate;
-		set => Ensure ().OriginalReleaseDate = value;
+		set => Write (() => Ensure ().OriginalReleaseDate = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumArtist {
 		get => Id3?.AlbumArtist;
-		set => Ensure ().AlbumArtist = value;
+		set => Write (() => Ensure ().AlbumArtist = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Composer {
 		get => Id3?.Composer;
-		set => Ensure ().Composer = value;
+		set => Write (() => Ensure ().Composer = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Conductor {
 		get => Id3?.Conductor;
-		set => Ensure ().Conductor = value;
+		set => Write (() => Ensure ().Conductor = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Work {
 		get => Id3?.Work;
-		set => Ensure ().Work = value;
+		set => Write (() => Ensure ().Work = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Movement {
 		get => Id3?.Movement;
-		set => Ensure ().Movement = value;
+		set => Write (() => Ensure ().Movement = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Copyright {
 		get => _file.Copyright;
-		set => _file.Copyright = value;
+		set => Write (() => _file.Copyright = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? PodcastFeedUrl {
 		get => Id3?.PodcastFeedUrl;
-		set => Ensure ().PodcastFeedUrl = value;
+		set => Write (() => Ensure ().PodcastFeedUrl = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? DiscSubtitle {
 		get => Id3?.DiscSubtitle;
-		set => Ensure ().DiscSubtitle = value;
+		set => Write (() => Ensure ().DiscSubtitle = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Lyrics {
 		get => Id3?.Lyrics;
-		set => Ensure ().Lyrics = value;
+		set => Write (() => Ensure ().Lyrics = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Isrc {
 		get => Id3?.Isrc;
-		set => Ensure ().Isrc = value;
+		set => Write (() => Ensure ().Isrc = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Publisher {
 		get => Id3?.Publisher;
-		set => Ensure ().Publisher = value;
+		set => Write (() => Ensure ().Publisher = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? EncodedBy {
 		get => Id3?.EncodedBy;
-		set => Ensure ().EncodedBy = value;
+		set => Write (() => Ensure ().EncodedBy = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? EncoderSettings {
 		get => Id3?.EncoderSettings;
-		set => Ensure ().EncoderSettings = value;
+		set => Write (() => Ensure ().EncoderSettings = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Grouping {
 		get => Id3?.Grouping;
-		set => Ensure ().Grouping = value;
+		set => Write (() => Ensure ().Grouping = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Subtitle {
 		get => Id3?.Subtitle;
-		set => Ensure ().Subtitle = value;
+		set => Write (() => Ensure ().Subtitle = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Remixer {
 		get => Id3?.Remixer;
-		set => Ensure ().Remixer = value;
+		set => Write (() => Ensure ().Remixer = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? InitialKey {
 		get => Id3?.InitialKey;
-		set => Ensure ().InitialKey = value;
+		set => Write (() => Ensure ().InitialKey = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Mood {
 		get => Id3?.Mood;
-		set => Ensure ().Mood = value;
+		set => Write (() => Ensure ().Mood = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MediaType {
 		get => Id3?.MediaType;
-		set => Ensure ().MediaType = value;
+		set => Write (() => Ensure ().MediaType = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Language {
 		get => Id3?.Language;
-		set => Ensure ().Language = value;
+		set => Write (() => Ensure ().Language = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Barcode {
 		get => Id3?.Barcode;
-		set => Ensure ().Barcode = value;
+		set => Write (() => Ensure ().Barcode = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? CatalogNumber {
 		get => Id3?.CatalogNumber;
-		set => Ensure ().CatalogNumber = value;
+		set => Write (() => Ensure ().CatalogNumber = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumSort {
 		get => Id3?.AlbumSort;
-		set => Ensure ().AlbumSort = value;
+		set => Write (() => Ensure ().AlbumSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ArtistSort {
 		get => Id3?.ArtistSort;
-		set => Ensure ().ArtistSort = value;
+		set => Write (() => Ensure ().ArtistSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? TitleSort {
 		get => Id3?.TitleSort;
-		set => Ensure ().TitleSort = value;
+		set => Write (() => Ensure ().TitleSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumArtistSort {
 		get => Id3?.AlbumArtistSort;
-		set => Ensure ().AlbumArtistSort = value;
+		set => Write (() => Ensure ().AlbumArtistSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackGain {
 		get => Id3?.ReplayGainTrackGain;
-		set => Ensure ().ReplayGainTrackGain = value;
+		set => Write (() => Ensure ().ReplayGainTrackGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackPeak {
 		get => Id3?.ReplayGainTrackPeak;
-		set => Ensure ().ReplayGainTrackPeak = value;
+		set => Write (() => Ensure ().ReplayGainTrackPeak = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumGain {
 		get => Id3?.ReplayGainAlbumGain;
-		set => Ensure ().ReplayGainAlbumGain = value;
+		set => Write (() => Ensure ().ReplayGainAlbumGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumPeak {
 		get => Id3?.ReplayGainAlbumPeak;
-		set => Ensure ().ReplayGainAlbumPeak = value;
+		set => Write (() => Ensure ().ReplayGainAlbumPeak = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? R128TrackGain {
 		get => Id3?.R128TrackGain;
-		set => Ensure ().R128TrackGain = value;
+		set => Write (() => Ensure ().R128TrackGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? R128AlbumGain {
 		get => Id3?.R128AlbumGain;
-		set => Ensure ().R128AlbumGain = value;
+		set => Write (() => Ensure ().R128AlbumGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzTrackId {
 		get => Id3?.MusicBrainzTrackId;
-		set => Ensure ().MusicBrainzTrackId = value;
+		set => Write (() => Ensure ().MusicBrainzTrackId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseId {
 		get => Id3?.MusicBrainzReleaseId;
-		set => Ensure ().MusicBrainzReleaseId = value;
+		set => Write (() => Ensure ().MusicBrainzReleaseId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzArtistId {
 		get => Id3?.MusicBrainzArtistId;
-		set => Ensure ().MusicBrainzArtistId = value;
+		set => Write (() => Ensure ().MusicBrainzArtistId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseGroupId {
 		get => Id3?.MusicBrainzReleaseGroupId;
-		set => Ensure ().MusicBrainzReleaseGroupId = value;
+		set => Write (() => Ensure ().MusicBrainzReleaseGroupId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzAlbumArtistId {
 		get => Id3?.MusicBrainzAlbumArtistId;
-		set => Ensure ().MusicBrainzAlbumArtistId = value;
+		set => Write (() => Ensure ().MusicBrainzAlbumArtistId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseArtistId {
 		get => Id3?.MusicBrainzReleaseArtistId;
-		set => Ensure ().MusicBrainzReleaseArtistId = value;
+		set => Write (() => Ensure ().MusicBrainzReleaseArtistId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzRecordingId {
 		get => Id3?.MusicBrainzRecordingId;
-		set => Ensure ().MusicBrainzRecordingId = value;
+		set => Write (() => Ensure ().MusicBrainzRecordingId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzWorkId {
 		get => Id3?.MusicBrainzWorkId;
-		set => Ensure ().MusicBrainzWorkId = value;
+		set => Write (() => Ensure ().MusicBrainzWorkId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzDiscId {
 		get => Id3?.MusicBrainzDiscId;
-		set => Ensure ().MusicBrainzDiscId = value;
+		set => Write (() => Ensure ().MusicBrainzDiscId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseStatus {
 		get => Id3?.MusicBrainzReleaseStatus;
-		set => Ensure ().MusicBrainzReleaseStatus = value;
+		set => Write (() => Ensure ().MusicBrainzReleaseStatus = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseType {
 		get => Id3?.MusicBrainzReleaseType;
-		set => Ensure ().MusicBrainzReleaseType = value;
+		set => Write (() => Ensure ().MusicBrainzReleaseType = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseCountry {
 		get => Id3?.MusicBrainzReleaseCountry;
-		set => Ensure ().MusicBrainzReleaseCountry = value;
+		set => Write (() => Ensure ().MusicBrainzReleaseCountry = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AcoustIdId {
 		get => Id3?.AcoustIdId;
-		set => Ensure ().AcoustIdId = value;
+		set => Write (() => Ensure ().AcoustIdId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AcoustIdFingerprint {
 		get => Id3?.AcoustIdFingerprint;
-		set => Ensure ().AcoustIdFingerprint = value;
+		set => Write (() => Ensure ().AcoustIdFingerprint = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ComposerSort {
 		get => Id3?.ComposerSort;
-		set => Ensure ().ComposerSort = value;
+		set => Write (() => Ensure ().ComposerSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? DateTagged {
 		get => Id3?.DateTagged;
-		set => Ensure ().DateTagged = value;
+		set => Write (() => Ensure ().DateTagged = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Description {
 		get => Id3?.Description;
-		set => Ensure ().Description = value;
+		set => Write (() => Ensure ().Description = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AmazonId {
 		get => Id3?.AmazonId;
-		set => Ensure ().AmazonId = value;
+		set => Write (() => Ensure ().AmazonId = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? DiscNumber {
 		get => Id3?.DiscNumber;
-		set => Ensure ().DiscNumber = value;
+		set => Write (() => Ensure ().DiscNumber = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? BeatsPerMinute {
 		get => Id3?.BeatsPerMinute;
-		set => Ensure ().BeatsPerMinute = value;
+		set => Write (() => Ensure ().BeatsPerMinute = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? MovementNumber {
 		get => Id3?.MovementNumber;
-		set => Ensure ().MovementNumber = value;
+		set => Write (() => Ensure ().MovementNumber = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? MovementTotal {
 		get => Id3?.MovementTotal;
-		set => Ensure ().MovementTotal = value;
+		set => Write (() => Ensure ().MovementTotal = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? TotalTracks {
 		get => Id3?.TotalTracks;
-		set => Ensure ().TotalTracks = value;
+		set => Write (() => Ensure ().TotalTracks = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? TotalDiscs {
 		get => Id3?.TotalDiscs;
-		set => Ensure ().TotalDiscs = value;
+		set => Write (() => Ensure ().TotalDiscs = value);
 	}
 
 	/// <inheritdoc/>
 	public override bool IsCompilation {
 		get => Id3?.IsCompilation ?? false;
-		set => Ensure ().IsCompilation = value;
+		set => Write (() => Ensure ().IsCompilation = value);
 	}
 
 	/// <inheritdoc/>
@@ -435,55 +435,55 @@ sealed class AiffTag : Tag
 			var artist = _file.Artist;
 			return string.IsNullOrEmpty (artist) ? [] : [artist!];
 		}
-		set => _file.SetPerformers (value);
+		set => Write (() => _file.SetPerformers (value));
 	}
 
 	/// <inheritdoc/>
 	public override string[] Genres {
 		get => Id3?.Genres ?? [];
-		set => Ensure ().Genres = value;
+		set => Write (() => Ensure ().Genres = value);
 	}
 
 	/// <inheritdoc/>
 	public override string[] AlbumArtists {
 		get => Id3?.AlbumArtists ?? [];
-		set => Ensure ().AlbumArtists = value;
+		set => Write (() => Ensure ().AlbumArtists = value);
 	}
 
 	/// <inheritdoc/>
 	public override string[] Composers {
 		get => Id3?.Composers ?? [];
-		set => Ensure ().Composers = value;
+		set => Write (() => Ensure ().Composers = value);
 	}
 
 	/// <inheritdoc/>
 	public override string[]? PerformersSort {
 		get => Id3?.PerformersSort;
-		set => Ensure ().PerformersSort = value;
+		set => Write (() => Ensure ().PerformersSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string[]? AlbumArtistsSort {
 		get => Id3?.AlbumArtistsSort;
-		set => Ensure ().AlbumArtistsSort = value;
+		set => Write (() => Ensure ().AlbumArtistsSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string[]? ComposersSort {
 		get => Id3?.ComposersSort;
-		set => Ensure ().ComposersSort = value;
+		set => Write (() => Ensure ().ComposersSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string[]? PerformersRole {
 		get => Id3?.PerformersRole;
-		set => Ensure ().PerformersRole = value;
+		set => Write (() => Ensure ().PerformersRole = value);
 	}
 
 	/// <inheritdoc/>
 	public override IPicture[] Pictures {
 		get => Id3?.Pictures ?? [];
-		set => Ensure ().Pictures = value;
+		set => Write (() => Ensure ().Pictures = value);
 	}
 #pragma warning restore CA1819
 
@@ -497,7 +497,7 @@ sealed class AiffTag : Tag
 			"AiffTag is a view over an AIFF file. Render the owning AiffFile instead.");
 
 	/// <inheritdoc/>
-	public override void Clear () => _file.ClearMappedFields ();
+	public override void Clear () => Write (_file.ClearMappedFields);
 
 	/// <inheritdoc/>
 	/// <remarks>Custom fields live in the file's ID3 tag, as <c>TXXX</c> frames; the native text chunks have fixed names.</remarks>
@@ -518,22 +518,18 @@ sealed class AiffTag : Tag
 	public override bool SetCustomField (string name, params string[] values)
 	{
 		CustomFieldValues.ThrowIfNull (name);
-		if (Id3 is { } existing)
-			return existing.SetCustomField (name, values);
-
-		var created = new Id3v2Tag ();
-		if (!created.SetCustomField (name, values))
-			return false;
-		if (!created.IsEmpty)
-			_file.Id3v2Tag = created;
-		return true;
+		var stored = false;
+		Write (() => stored = Ensure ().SetCustomField (name, values));
+		return stored;
 	}
 
 	/// <inheritdoc/>
 	public override bool RemoveCustomField (string name)
 	{
 		CustomFieldValues.ThrowIfNull (name);
-		return Id3?.RemoveCustomField (name) ?? false;
+		var removed = false;
+		Write (() => removed = Id3?.RemoveCustomField (name) ?? false);
+		return removed;
 	}
 
 	Id3v2Tag? Id3 => _file.Id3v2Tag;
@@ -553,4 +549,12 @@ sealed class AiffTag : Tag
 	}
 
 	Id3v2Tag Ensure () => _file.EnsureId3 ();
+
+	// A write that leaves the ID3 tag this view created empty removes it again (TagCreation), so the file stores no
+	// empty tag in memory either; a save already skips one.
+	void Write (Action write)
+	{
+		write ();
+		_file.Id3Creation.AfterWrite ([_file.Id3v2Tag]);
+	}
 }

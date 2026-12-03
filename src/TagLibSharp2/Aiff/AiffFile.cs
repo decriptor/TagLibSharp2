@@ -116,14 +116,15 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	/// Every set writes the ID3 tag; see the class remarks. The view is cached. Clearing the last field does not make this null.
 	/// Assign an <see cref="Id3v2Tag"/> through <see cref="Id3v2Tag"/>; this property
 	/// has no setter, so the combined view cannot be downcast and drop the ID3 chunk.
+	/// The view is always present, including on a file with no metadata, so
+	/// <c>file.Tag.Title</c> can create the ID3 chunk. Reading it does not. A save
+	/// writes that chunk only when it is not empty.
 	/// </remarks>
 	public Tag? Tag {
 		get {
-			if (_metadata is not null)
-				return _metadata;
-			if (_id3 is null && !HasNativeFields)
+			if (_disposed)
 				return null;
-			return _metadata = new AiffTag (this);
+			return _metadata ??= new AiffTag (this);
 		}
 	}
 
@@ -699,7 +700,16 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		return false;
 	}
 
-	internal Id3v2Tag EnsureId3 () => Id3v2Tag ??= new Id3v2Tag ();
+	internal Id3v2Tag EnsureId3 ()
+	{
+		Id3Creation.BeforeWrite (() => [Id3v2Tag]);
+		return Id3v2Tag!;
+	}
+
+	/// <summary>The ID3 tag the view creates on a first write, and drops while it stays empty.</summary>
+	internal TagCreation Id3Creation => _id3Creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag);
+
+	TagCreation? _id3Creation;
 
 	internal void ClearMappedFields ()
 	{

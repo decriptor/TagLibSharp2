@@ -304,19 +304,15 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// Returns null when the file has neither a VorbisComment nor any PICTURE blocks,
-	/// matching the "tag is absent" semantics used by other <see cref="IMediaFile"/>
-	/// implementations. Once instantiated, the <see cref="FlacTag"/> is cached so a
-	/// later setter call (e.g. <c>file.Tag.Title = "..."</c> after creating a
-	/// VorbisComment) sees the same view.
+	/// Always present. Setting a field creates the Vorbis comment; reading the view
+	/// does not, and a save writes that block only when it exists. The same view is
+	/// cached so a later setter sees it.
 	/// </remarks>
 	public Tag? Tag {
 		get {
-			if (_tag is not null)
-				return _tag;
-			if (VorbisComment is null && _pictures.Count == 0)
+			if (_disposed)
 				return null;
-			return _tag = new FlacTag (this);
+			return _tag ??= new FlacTag (this);
 		}
 	}
 
@@ -752,6 +748,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -782,6 +779,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -814,6 +812,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -837,6 +836,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -857,6 +857,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -919,6 +920,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -936,6 +938,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>The complete file data, or empty if rendering failed.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
+		_tag?.Settle ();
 		// Validate that we have audio data to preserve
 		if (originalData.Length < MetadataSize)
 			return BinaryData.Empty;

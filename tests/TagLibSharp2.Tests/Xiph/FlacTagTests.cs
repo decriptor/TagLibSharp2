@@ -87,8 +87,7 @@ public class FlacTagTests
 	[TestMethod]
 	public void Tag_SetPictures_WritesToNativePictureBlocks ()
 	{
-		// Seed with a VorbisComment so Tag is non-null (the reader maps a
-		// file with no metadata to Tag == null -- see Tag_AbsentMetadata_ReturnsNull).
+		// The view is always present. Setting a field creates the Vorbis comment.
 		var data = TestBuilders.Flac.CreateWithVorbisComment ("seed", "seed");
 		var file = FlacFile.Read (data).File!;
 
@@ -259,18 +258,23 @@ public class FlacTagTests
 	}
 
 	/// <summary>
-	/// A FLAC file with no VorbisComment and no PICTURE blocks exposes
-	/// <c>Tag == null</c>, matching the "tag absent" convention used across
-	/// other <see cref="IMediaFile"/> implementations in this repo.
+	/// A FLAC file with no Vorbis comment still has a tag view. Reading it does
+	/// not create a comment block. Setting a field does.
 	/// </summary>
 	[TestMethod]
-	public void Tag_AbsentMetadata_ReturnsNull ()
+	public void Tag_AbsentMetadata_ViewDoesNotCreateBlockUntilSet ()
 	{
 		var file = FlacFile.Read (TestBuilders.Flac.CreateMinimal ()).File!;
 
 		Assert.IsNull (file.VorbisComment);
 		Assert.AreEqual (0, file.Pictures.Count);
-		Assert.IsNull (file.Tag);
+		Assert.IsNotNull (file.Tag);
+		Assert.IsTrue (file.Tag!.IsEmpty);
+		Assert.IsNull (file.VorbisComment);
+
+		file.Tag.Title = "Hello";
+
+		Assert.AreEqual ("Hello", file.VorbisComment!.Title);
 	}
 
 	/// <summary>
@@ -378,5 +382,15 @@ public class FlacTagTests
 		seedRead.File!.VorbisComment!.Pictures = [picture];
 
 		return seedRead.File.Render (seed).ToArray ();
+	}
+
+	// Pictures alone are FLAC tag data (PICTURE blocks), so such a view is not the empty view of a tagless file.
+	[TestMethod]
+	public void PicturesWithoutVorbisComment_ReportTheFlacTagType ()
+	{
+		var file = FlacFile.Read (TestBuilders.Flac.CreateWithPicture ()).File!;
+		Assert.IsNull (file.VorbisComment);
+
+		Assert.AreEqual (TagTypes.Xiph | TagTypes.FlacMetadata, file.Tag!.TagType);
 	}
 }

@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Core;
 using static TagLibSharp2.Tests.Mpeg.MpegPsAppendedTagTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
@@ -255,7 +256,7 @@ public sealed class MpegPsGuardTests
 		tag[^6] = 0xFF;
 		var data = Concat (ProgramStream (), tag);
 
-		Assert.IsNull (MpegPsFile.Read (data).File!.Tag);
+		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
 
 	[TestMethod]

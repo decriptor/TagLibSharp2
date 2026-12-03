@@ -96,7 +96,8 @@ public sealed class MpegPsAppendedTagTests
 
 		var file = MpegPsFile.Read (data).File!;
 
-		Assert.IsNull (file.Tag);
+		TaglessFixtures.AssertStoresNoTag (file);
+		Assert.IsNull (file.Id3v2Tag);
 		var rendered = file.Render (data).ToArray ();
 		CollectionAssert.AreEqual (data, rendered);
 	}
@@ -110,7 +111,7 @@ public sealed class MpegPsAppendedTagTests
 		tag[^7] = 3;
 		var data = Concat (ProgramStream (), tag);
 
-		Assert.IsNull (MpegPsFile.Read (data).File!.Tag);
+		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
 
 	[TestMethod]
@@ -128,8 +129,8 @@ public sealed class MpegPsAppendedTagTests
 		var streamed = MediaFile.Read (new MemoryStream (data), "clip.mpg");
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsNull (result.File!.Tag);
-		Assert.IsNull (streamed.Tag);
+		TaglessFixtures.AssertStoresNoTag (result.File!);
+		TaglessFixtures.AssertStoresNoTag ((IMediaFile)streamed.File!);
 	}
 
 	[TestMethod]
@@ -145,7 +146,7 @@ public sealed class MpegPsAppendedTagTests
 		header[23] = 0x20;
 		var data = Concat (ProgramStream (), Appended ("Hidden"), header);
 
-		Assert.IsNull (MpegPsFile.Read (data).File!.Tag);
+		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
 
 	[TestMethod]
@@ -157,7 +158,7 @@ public sealed class MpegPsAppendedTagTests
 		tag[^5] = 0x00;
 		var data = Concat (ProgramStream (), tag);
 
-		Assert.IsNull (MpegPsFile.Read (data).File!.Tag);
+		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
 
 	[TestMethod]
@@ -206,7 +207,7 @@ public sealed class MpegPsAppendedTagTests
 		var result = MpegPsFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsNull (result.File!.Tag);
+		TaglessFixtures.AssertStoresNoTag (result.File!);
 	}
 
 	[TestMethod]

@@ -177,13 +177,11 @@ public sealed class Mp3FileTests
 	}
 
 	/// <summary>
-	/// An MP3 file with no ID3v2 and no ID3v1 must expose <c>Tag == null</c>,
-	/// matching the "tag is absent" convention used by other
-	/// <see cref="IMediaFile"/> implementations in this repo. A Mp3File that
-	/// always materialized a facade would lie about the absence of metadata.
+	/// An MP3 file with no ID3v2 and no ID3v1 still has a tag view, so a caller can set a title.
+	/// Reading that view must not create a stored tag.
 	/// </summary>
 	[TestMethod]
-	public void Tag_NoTagsPresent_ReturnsNull ()
+	public void Tag_NoTagsPresent_IsAnEmptyView ()
 	{
 		var audioOnly = new byte[256];
 
@@ -192,7 +190,7 @@ public sealed class Mp3FileTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsNull (result.File!.Id3v2Tag);
 		Assert.IsNull (result.File.Id3v1Tag);
-		Assert.IsNull (result.File.Tag);
+		Assert.IsTrue (result.File.Tag!.IsEmpty);
 	}
 
 	/// <summary>

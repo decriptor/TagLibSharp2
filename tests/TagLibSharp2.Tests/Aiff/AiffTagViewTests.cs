@@ -137,7 +137,7 @@ public partial class AiffAnnotationTests
 	public void Id3AssignedOnUntaggedFile_CreatesOneCachedView ()
 	{
 		var file = ReadAiff (Form (Comm (), Ssnd ()));
-		Assert.IsNull (file.Tag);
+		Assert.IsTrue (file.Tag!.IsEmpty);
 
 		file.Id3v2Tag = new Id3v2Tag { Title = "New" };
 		var view = file.Tag;
