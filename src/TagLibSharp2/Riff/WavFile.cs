@@ -814,15 +814,30 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 			var rented = StreamCopy.Rent ();
 			buffer = rented;
+			var layout = new ChunkLayout ();
 			var trail = _riff.Trail?.For (TagRewritten);
 			var result = AtomicFileWriter.WriteStream (path, writeFs, output => {
 				try {
-					WritePlanned (output, open.Stream, pieces, rented);
+					WritePlanned (output, open.Stream, pieces, rented, layout);
 					trail?.Write (output, open.Stream, open.Length, rented);
+					layout.Trail (trail?.Length ?? 0);
 				} finally {
 					open.Dispose ();
 				}
 			});
+			// A save over the source moved the samples when a chunk ahead of them changed size: the next save copies
+			// them from where this one wrote them.
+			if (result.IsSuccess && layout.Holds (SourcePath, readFs)) {
+				foreach (var (index, offset) in layout.Copied) {
+					var moved = _skippedChunks[index];
+					_skippedChunks[index] = new RiffFile.SkippedChunk (moved.Index, offset, moved.PresentBytes);
+				}
+
+				// The superseded tag chunks this save dropped are no longer in the source, so the next save copies the
+				// bytes that were after them.
+				_riff.Trail = trail;
+			}
+
 			return result;
 		} finally {
 			if (buffer is not null)
@@ -1017,7 +1032,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// ckSize is the bytes present, and an odd length gets a 0 pad that is not copied from the source.
 	/// </summary>
-	void WritePlanned (Stream output, Stream source, List<WavSavePiece> pieces, byte[] chunk)
+	void WritePlanned (Stream output, Stream source, List<WavSavePiece> pieces, byte[] chunk, ChunkLayout layout)
 	{
 		long chunksSize = 0;
 		foreach (var piece in pieces)
@@ -1035,14 +1050,16 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		header[10] = (byte)'V';
 		header[11] = (byte)'E';
 		output.Write (header, 0, header.Length);
+		layout.Written (header);
 
-		var chunkHeader = new byte[RiffChunk.HeaderSize];
 		foreach (var piece in pieces) {
 			if (piece.Inline is not null) {
 				StreamCopy.Write (output, piece.Inline, chunk);
+				layout.Written (piece.Inline);
 				continue;
 			}
 
+			var chunkHeader = new byte[RiffChunk.HeaderSize];
 			var skipped = _skippedChunks[piece.SkippedIndex];
 			var fourCC = piece.FourCC;
 			chunkHeader[0] = (byte)fourCC[0];
@@ -1051,6 +1068,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			chunkHeader[3] = (byte)fourCC[3];
 			BinaryPrimitives.WriteUInt32LittleEndian (chunkHeader.AsSpan (4), skipped.PresentBytes);
 			output.Write (chunkHeader, 0, chunkHeader.Length);
+			layout.Copy (piece.SkippedIndex, chunkHeader, piece.Size);
 			source.Position = skipped.Offset;
 			StreamCopy.Copy (source, output, skipped.PresentBytes, chunk);
 			if ((skipped.PresentBytes & 1) == 0)

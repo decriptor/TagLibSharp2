@@ -202,6 +202,40 @@ public sealed class FormTrailSaveTests
 		Assert.IsNull (((IMediaFile)MediaFile.ReadFromData (written, "/back" + format).File!).Tag?.Title);
 	}
 
+	// A second save over the source after one that dropped the superseded chunk copies the right bytes, with or without
+	// a second edit, whatever the second save decides (#212).
+	[TestMethod]
+	[DynamicData (nameof (SupersededTwiceRows))]
+	public async Task SavingAgainOverTheSource_AfterTheChunkWasDropped (string format, string shape, string second)
+	{
+		var (bytes, _, carriedOnEdit, _) = Build (format, shape);
+		var files = new MockFileSystem ();
+		var file = SpanSaveKit.Open (format, "path", bytes, files);
+		Retitle (file, "A new title");
+		Assert.IsTrue ((await SpanSaveKit.SavePath (file, "/in" + format, sync: true, files)).IsSuccess);
+		if (second == "edit")
+			Retitle (file, "Again");
+		else if (second == "back")
+			Retitle (file, ((IMediaFile)SpanSaveKit.Open (format, "data", bytes, new MockFileSystem ())).Tag!.Title!);
+
+		var result = await SpanSaveKit.SavePath (file, "/in" + format, sync: true, files);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		var written = files.ReadAllBytes ("/in" + format);
+		Assert.AreEqual (written.Length - (bytes.Length - carriedOnEdit), FormEnd (written, format), "the form, then the bytes after the dropped chunk");
+		Assert.IsTrue (written.AsSpan ().EndsWith (bytes.AsSpan (carriedOnEdit)));
+		var back = ((IMediaFile)MediaFile.ReadFromData (written, "/back" + format).File!).Tag?.Title;
+		Assert.AreEqual (second switch { "edit" => "Again", "back" => file.Tag?.Title, _ => "A new title" }, back);
+	}
+
+	static readonly string[] SecondSaves = ["none", "edit", "back"];
+
+	public static IEnumerable<object[]> SupersededTwiceRows () =>
+		from format in Formats
+		from shape in Superseded
+		from second in SecondSaves
+		select new object[] { format, shape, second };
+
 	// A SkipPictures read renders what a full read with its pictures cleared renders: clearing a picture from the form's
 	// tag rewrites it, so the superseded chunk is dropped from both.
 	[TestMethod]

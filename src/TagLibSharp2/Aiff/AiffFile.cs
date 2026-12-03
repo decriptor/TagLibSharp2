@@ -1123,15 +1123,28 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 
 			var rented = StreamCopy.Rent ();
 			buffer = rented;
+			var layout = new ChunkLayout ();
 			var trail = _trail?.For (TagRewritten);
 			var result = AtomicFileWriter.WriteStream (path, fs, outputStream => {
 				try {
-					WritePlanned (outputStream, open.Stream, output, chunksSize, rented);
+					WritePlanned (outputStream, open.Stream, output, chunksSize, rented, layout);
 					trail?.Write (outputStream, open.Stream, open.Length, rented);
+					layout.Trail (trail?.Length ?? 0);
 				} finally {
 					open.Dispose ();
 				}
 			});
+			// A save over the source moved the sound when a chunk ahead of it changed size: the next save copies it
+			// from where this one wrote it.
+			if (result.IsSuccess && layout.Holds (SourcePath, readFs)) {
+				foreach (var (index, offset) in layout.Copied)
+					_skipped[index] = new SkippedChunk (_skipped[index].Index, offset, _skipped[index].PresentBytes);
+
+				// The superseded tag chunks this save dropped are no longer in the source, so the next save copies the
+				// bytes that were after them.
+				_trail = trail;
+			}
+
 			return result;
 		} finally {
 			if (buffer is not null)
@@ -1234,7 +1247,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	/// the source (#197): a chunk read with a size past its bytes is written as the bytes present, as <see cref="Render"/>
 	/// writes it.
 	/// </summary>
-	void WritePlanned (Stream output, Stream source, List<AiffChunk> chunks, long chunksSize, byte[] scratch)
+	void WritePlanned (Stream output, Stream source, List<AiffChunk> chunks, long chunksSize, byte[] scratch, ChunkLayout layout)
 	{
 		var header = new byte[HeaderSize];
 		header[0] = (byte)'F';
@@ -1247,15 +1260,18 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		header[10] = (byte)FormType[2];
 		header[11] = (byte)FormType[3];
 		output.Write (header, 0, header.Length);
+		layout.Written (header);
 
-		var chunkHeader = new byte[AiffChunk.HeaderSize];
 		foreach (var chunk in chunks) {
 			var skippedIndex = FindSkipped (chunk);
 			if (skippedIndex < 0) {
-				StreamCopy.Write (output, chunk.Render ().Span, scratch);
+				var rendered = chunk.Render ();
+				StreamCopy.Write (output, rendered.Span, scratch);
+				layout.Written (rendered.Memory);
 				continue;
 			}
 
+			var chunkHeader = new byte[AiffChunk.HeaderSize];
 			var fourCC = chunk.FourCC;
 			chunkHeader[0] = (byte)fourCC[0];
 			chunkHeader[1] = (byte)fourCC[1];
@@ -1264,6 +1280,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			var skipped = _skipped[skippedIndex];
 			BinaryPrimitives.WriteUInt32BigEndian (chunkHeader.AsSpan (4), skipped.PresentBytes);
 			output.Write (chunkHeader, 0, chunkHeader.Length);
+			layout.Copy (skippedIndex, chunkHeader, AiffChunk.HeaderSize + (long)skipped.PresentBytes + (skipped.PresentBytes & 1));
 
 			source.Position = skipped.Offset;
 			StreamCopy.Copy (source, output, skipped.PresentBytes, scratch);
