@@ -72,9 +72,6 @@ public sealed class SaveNeverThrowsTests
 		// Page 2 (the OpusTags page, at 47) with a broken capture pattern or header: the read finds the duration on
 		// the audio page, and the save writes the two header pages without the audio page (#199).
 		[".opus"] = ([47, 48, 49, 50, 70, 71, 72, 73, 74], "the save drops the audio page"),
-		// The header object's size (16) or count (24-27), or its first child's GUID or size (43-53), cut the header
-		// short: the save writes the header without the objects it did not read (#200).
-		[".wma"] = ([16, 24, 25, 26, 27, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53], "the save drops the header objects it did not read"),
 	};
 
 	// Not gaps: a size the mutant changed makes the read take payload bytes for something else, and the save writes the
