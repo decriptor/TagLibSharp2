@@ -1541,14 +1541,10 @@ static partial class MatroskaRewrite
 		pieces = new List<Piece> ();
 		error = "";
 		var offset = start;
-		var sawElement = false;
 		while (offset < end) {
+			// Bytes that are not an element that fits the Segment are kept as a piece of their own, wherever they are,
+			// as the reads step over them (#208): a live recording puts 0x0A filler after the Segment size.
 			if (!EbmlReader.TryRead (data, offset, end, out var element)) {
-				if (sawElement) {
-					error = "Matroska segment cannot be bounded";
-					return false;
-				}
-
 				var gap = offset;
 				while (offset < end && !EbmlReader.TryRead (data, offset, end, out _))
 					offset++;
@@ -1572,7 +1568,6 @@ static partial class MatroskaRewrite
 			}
 
 			pieces.Add (new Piece (element.Id, element.Position, pieceEnd - element.Position, element.UnknownSize));
-			sawElement = true;
 			offset = pieceEnd;
 		}
 

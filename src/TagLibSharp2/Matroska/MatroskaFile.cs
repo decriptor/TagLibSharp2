@@ -326,8 +326,13 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 	{
 		var pos = start;
 		while (pos + 2 <= end) {
-			if (!TryPeek (stream, pos, out var id, out var headerLength, out var dataLength))
-				break;
+			// Bytes that are not an element that fits the Segment are skipped, as the read from memory skips them
+			// (a live recording puts 0x0A filler after the unknown Segment size).
+			if (!TryPeek (stream, pos, out var id, out var headerLength, out var dataLength)
+				|| (dataLength >= 0 && pos + headerLength + dataLength > end)) {
+				pos = NextElement (stream, pos + 1, end);
+				continue;
+			}
 			if (id == MatroskaIds.Cluster) {
 				// Known clusters are seeked past. An unknown-size cluster ends at the next
 				// segment child, matching the byte reader, and its payload is not copied.
@@ -364,6 +369,31 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				break;
 			pos = childEnd;
 		}
+	}
+
+	/// <summary>
+	/// The first offset at or after <paramref name="start"/> where an element starts that ends by
+	/// <paramref name="end"/>, or <paramref name="end"/>: the offsets the read from memory steps over one by one. The
+	/// scan reads 4 offsets (and the 12 bytes a header can take) first and doubles each time up to 64 KB, so a resync
+	/// reads about as far as it scans: a run of filler costs one pass, and a junk byte before the next element a few
+	/// bytes, not a window.
+	/// </summary>
+	static long NextElement (Stream stream, long start, long end)
+	{
+		const int MaxScan = 64 * 1024;
+		const int Header = 12;
+		var scan = 4;
+		for (var pos = start; pos + 2 <= end; pos += scan, scan = Math.Min (scan * 2, MaxScan)) {
+			stream.Position = pos;
+			var window = StreamBytes.ReadAtMost (stream, (int)Math.Min (scan + Header, end - pos));
+			for (var i = 0; i < Math.Min (scan, window.Length - 1); i++) {
+				if (EbmlReader.TryPeekHeader (window.AsSpan (i), out _, out var headerLength, out var dataLength)
+					&& (dataLength < 0 || pos + i + headerLength + dataLength <= end))
+					return pos + i;
+			}
+		}
+
+		return end;
 	}
 
 	static bool TryPeek (Stream stream, long pos, out ulong id, out int headerLength, out long dataLength)
