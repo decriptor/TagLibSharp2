@@ -22,7 +22,13 @@ public sealed partial class Id3v2Tag
 		Empty,
 
 		/// <summary>A frame of <see cref="FrameStep.Size"/> bytes after its header.</summary>
-		Frame
+		Frame,
+
+		/// <summary>
+		/// A v2.2 frame of <see cref="FrameStep.Size"/> bytes with no v2.3 ID (<see cref="Id3v22FrameIds"/>). It is
+		/// not read, and the next frame starts after it.
+		/// </summary>
+		Unmapped
 	}
 
 	internal readonly struct FrameStep
@@ -36,7 +42,7 @@ public sealed partial class Id3v2Tag
 
 		public FrameStepKind Kind { get; }
 
-		/// <summary>The frame ID; a v2.2 ID is mapped to its v2.3 equivalent.</summary>
+		/// <summary>The frame ID; a v2.2 ID is mapped to its v2.3 equivalent, or kept when it has none.</summary>
 		public string Id { get; }
 
 		public int Size { get; }
@@ -76,8 +82,8 @@ public sealed partial class Id3v2Tag
 		int size;
 		if (version == 2) {
 			id = GetFrameIdV22 (head);
-			if (string.IsNullOrEmpty (id) || id[id.Length - 1] == '?')
-				return FrameStep.Stop; // Unknown v2.2 frame
+			if (string.IsNullOrEmpty (id))
+				return FrameStep.Stop;
 			size = GetFrameSizeV22 (head.Slice (3, 3));
 		} else {
 			id = GetFrameId (head);
@@ -103,6 +109,6 @@ public sealed partial class Id3v2Tag
 			return new FrameStep (FrameStepKind.Empty, id, 0);
 		if (size < 0 || size > remaining - headerSize)
 			return FrameStep.Stop;
-		return new FrameStep (FrameStepKind.Frame, id, size);
+		return new FrameStep (id.Length == 3 ? FrameStepKind.Unmapped : FrameStepKind.Frame, id, size);
 	}
 }

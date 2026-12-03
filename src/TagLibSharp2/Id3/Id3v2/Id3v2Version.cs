@@ -12,7 +12,7 @@ namespace TagLibSharp2.Id3.Id3v2;
 public enum Id3v2Version
 {
 	/// <summary>
-	/// ID3v2.2 - Uses 3-character frame IDs.
+	/// ID3v2.2 - Uses 3-character frame IDs. Read only: a tag of this version is written as ID3v2.3.
 	/// </summary>
 	V22 = 2,
 

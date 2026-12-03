@@ -284,6 +284,22 @@ public static class TestBuilders
 		}
 
 		/// <summary>
+		/// Creates an ID3v2.2 tag (header version 2, no flags) holding <paramref name="frames"/> in order.
+		/// </summary>
+		public static byte[] CreateTagV22 (params byte[][] frames)
+		{
+			var body = frames.SelectMany (f => f).ToArray ();
+			return [.. CreateHeader (TestConstants.Id3v2.Version2, (uint)body.Length), .. body];
+		}
+
+		/// <summary>
+		/// Creates an ID3v2.2 PIC frame as ID3v2.2 §4.15 lays it out: encoding 0, a 3-character image
+		/// format, the picture type, a NUL-terminated Latin-1 description and the picture data.
+		/// </summary>
+		public static byte[] CreatePictureFrameV22 (string imageFormat, byte pictureType, string description, byte[] data) =>
+			CreateFrameV22 ("PIC", [0, .. Encoding.ASCII.GetBytes (imageFormat), pictureType, .. Encoding.Latin1.GetBytes (description), 0, .. data]);
+
+		/// <summary>
 		/// Applies unsynchronization to data (inserts 0x00 after each 0xFF).
 		/// </summary>
 		public static byte[] ApplyUnsynchronization (byte[] data)

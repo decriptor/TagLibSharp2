@@ -45,7 +45,7 @@ Based on the specification in `/Users/sshaw/code/roon-8/Docs/TagLibSharp2/` and 
 | Feature | Status |
 |---------|--------|
 | Header parsing | ✅ |
-| v2.2 support (3-char frames) | ✅ | Read and mapped to 4-character IDs. Render writes 4-character headers, so a save is not v2.2 |
+| v2.2 support (3-char frames) | ✅ | Read and mapped to ID3v2.3 IDs. A save writes the tag as ID3v2.3 |
 | v2.3 support | ✅ |
 | v2.4 support | ✅ |
 | Extended header parsing | ✅ |
