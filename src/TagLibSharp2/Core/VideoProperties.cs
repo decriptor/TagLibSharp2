@@ -33,6 +33,16 @@ public readonly record struct VideoProperties (
 	public bool IsValid => Width > 0 && Height > 0;
 
 	/// <summary>
+	/// Gets the clockwise rotation, in degrees from 0 to 359, that the file asks a player to apply when it shows
+	/// the picture. <see cref="Width"/> and <see cref="Height"/> are the size before this rotation.
+	/// </summary>
+	/// <remarks>
+	/// MP4 and QuickTime: the angle of the track header matrix (ISO/IEC 14496-12 §8.3.2), 0 when the matrix mirrors
+	/// or skews the picture. 0 for every other format.
+	/// </remarks>
+	public int Rotation { get; init; }
+
+	/// <summary>
 	/// Gets an empty instance with no video properties.
 	/// </summary>
 	public static VideoProperties Empty => default;
@@ -54,6 +64,8 @@ public readonly record struct VideoProperties (
 			parts.Add ($"{Bitrate}kbps");
 		if (FrameRate > 0)
 			parts.Add ($"{FrameRate:F2}fps");
+		if (Rotation != 0)
+			parts.Add ($"rotated {Rotation}°");
 		if (!string.IsNullOrEmpty (Codec))
 			parts.Add (Codec!);
 

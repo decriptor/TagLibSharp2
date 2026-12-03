@@ -24,7 +24,7 @@ See the [Migration Guide](docs/MIGRATION-FROM-TAGLIB.md) for detailed comparison
 - **Performance-First**: Zero-allocation parsing with `Span<T>` and `ArrayPool<T>`
 - **Multi-Target**: Supports .NET Standard 2.0/2.1, .NET 8.0, and .NET 10.0
 - **Format Support**:
-  - Audio: MP3 (ID3v1, ID3v1.1, ID3v2.2 read and saved as ID3v2.3, ID3v2.3, ID3v2.4), FLAC, Ogg Vorbis, Ogg Opus, Ogg FLAC, WAV (RIFF INFO/ID3v2), AIFF (ID3v2), MP4/M4A (AAC/ALAC), raw AAC (ADTS/ADIF, ID3v2/APEv2/ID3v1), ASF/WMA, DSF (DSD), DFF (DSDIFF), WavPack, Monkey's Audio (.ape), Musepack
+  - Audio: MP3 (ID3v1, ID3v1.1, ID3v2.2 read and saved as ID3v2.3, ID3v2.3, ID3v2.4), FLAC, Ogg Vorbis, Ogg Opus, Ogg FLAC, WAV (RIFF INFO/ID3v2), AIFF (ID3v2), MP4/M4A (AAC/ALAC, including a video track's coded width and height, codec, and rotation), raw AAC (ADTS/ADIF, ID3v2/APEv2/ID3v1), ASF/WMA, DSF (DSD), DFF (DSDIFF), WavPack, Monkey's Audio (.ape), Musepack
   - Matroska/WebM (`.mkv`, `.mka`, `.mks`, `.mk3d`, `.webm`): tags (including `SORT_WITH` sort names for title, artist, album, album artist, and composer), chapters (editions and nested chapter atoms), duration, audio and video properties, tracks, and pictures. The album is read from `TITLE` at target type 50, else from the `ALBUM` tag ffmpeg writes. Setting the album never changes the title this library reads, and never makes ffprobe or MediaInfo show the album as the title. A file with a `TITLE` at target 50 has it updated, with any `ALBUM` beside it; when the track has no title of its own, the title it showed is first kept as `TITLE` at target 30. Any other file gets an `ALBUM` tag at target 50, which ffprobe, MediaInfo and ExifTool report as the album, and no `TITLE`. On a file ffmpeg wrote, album artists that would otherwise replace the track's artist are written as `ALBUM_ARTIST`. Tag values, chapters, pictures, and each track's enabled flag can be saved. A disabled track is not picked as the main audio or video track. Pictures are image attachments: a new front cover is written as `cover.jpg` or `cover.png` (another image type keeps its own extension, such as `cover.gif`), and fonts and other attachments are kept. WebM has no attachments, so a save that would add a picture to a WebM file fails.
   - MPEG program streams (`.mpg`, `.mpeg`, `.mpe`, `.vob`) and MPEG video elementary streams (`.mpv`, `.m1v`, `.m2v`): duration, MPEG-1/MPEG-2 video properties, and the first audio stream (MPEG audio, AC-3, LPCM). ID3v2 in front of the stream, an ID3v2.4 tag appended after it (the layout TagLib# writes), and ID3v1 are read and written in place; the stream bytes are not changed.
   - Audible `.aa`: the text dictionary (title, author, narrator, dates, descriptions, and every other key by name), the cover image, and the duration. Dictionary edits can be saved; the encrypted audio, its DRM keys, and the cover are copied unchanged. Edited files have been checked with ffprobe, ffmpeg, and ExifTool, not with Audible's own apps, which may check a digest the file stores (the purpose of the `68ec733412b9` key is unknown). Keep a copy of the original, or save to a new path. Audible `.aax` is MPEG-4 and opens as MP4/M4A, with its audiobook atoms (narrator, short and parent titles, product IDs, release date) as named properties. Decryption is out of scope.
@@ -75,7 +75,7 @@ See the [Migration Guide](docs/MIGRATION-FROM-TAGLIB.md) for detailed comparison
 | Ogg FLAC | Vorbis Comment | — | Native only |
 | WAV | RIFF INFO | ID3v2, bext (BWF) | ID3v2 preferred |
 | AIFF | ID3 chunk | ANNO, COMT, NAME, AUTH, (c) (read) | ID3 preferred; edits write ID3 |
-| MP4/M4A | iTunes atoms (ilst) | — | Native only |
+| MP4/M4A | iTunes atoms (ilst) | — | Native only. A `vide` track is video (ISO/IEC 14496-12); its sample entry is not read as audio |
 | ASF/WMA | ASF Content Description | Extended Content Description | Native only |
 | DSF | ID3v2 | — | Native only |
 | DFF | ID3v2 | — | Native only |
@@ -269,6 +269,7 @@ This is a clean-room rewrite of media tagging functionality, designed from speci
 - [x] ISO 14496-12 box parsing (ftyp, moov, mdat, etc.)
 - [x] iTunes-style metadata atoms (ilst with ©nam, ©ART, etc.)
 - [x] AAC audio properties via esds parsing
+- [x] Video track width, height, and codec from a visual sample entry (ISO/IEC 14496-12), including when the handler is not `vide`. Width and height are the coded size, as ffprobe and mediainfo report it: the track matrix is not applied but returned as `VideoProperties.Rotation` (clockwise degrees; 0 for a matrix that mirrors or skews), and the pixel aspect ratio is not applied. An `mp4v` entry's codec is named from its `esds` object type (MPEG-4, MPEG-1 and MPEG-2 video, JPEG, PNG). A track another track names as chapters (`tref`/`chap`), such as Apple's chapter images, is not the video. That entry is not parsed as audio
 - [x] ALAC audio properties via alac magic cookie
 - [x] Album art (covr atom) with JPEG/PNG detection
 - [x] MusicBrainz IDs and ReplayGain via freeform atoms
