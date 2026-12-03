@@ -75,56 +75,6 @@ public sealed partial class Id3v2Tag : Tag
 	const int FrameHeaderSizeV22 = 6;   // v2.2: 3-byte ID + 3-byte size (no flags)
 	const int DefaultPaddingSize = 1024;
 
-	/// <summary>
-	/// Maps ID3v2.2 3-character frame IDs to ID3v2.3/2.4 4-character equivalents.
-	/// </summary>
-	static readonly Dictionary<string, string> V22FrameIdMap = new (StringComparer.Ordinal) {
-		// Text frames
-		{ "TT2", "TIT2" },  // Title
-		{ "TP1", "TPE1" },  // Artist
-		{ "TP2", "TPE2" },  // Album artist
-		{ "TP3", "TPE3" },  // Conductor
-		{ "TP4", "TPE4" },  // Remixer
-		{ "TAL", "TALB" },  // Album
-		{ "TYE", "TYER" },  // Year (mapped to TYER, not TDRC for simplicity)
-		{ "TRK", "TRCK" },  // Track
-		{ "TPA", "TPOS" },  // Disc number
-		{ "TCO", "TCON" },  // Genre
-		{ "TCM", "TCOM" },  // Composer
-		{ "TEN", "TENC" },  // Encoded by
-		{ "TSS", "TSSE" },  // Encoder settings
-		{ "TT1", "TIT1" },  // Grouping
-		{ "TT3", "TIT3" },  // Subtitle
-		{ "TKE", "TKEY" },  // Initial key
-		{ "TBP", "TBPM" },  // BPM
-		{ "TLA", "TLAN" },  // Language
-		{ "TMT", "TMED" },  // Media type
-		{ "TCR", "TCOP" },  // Copyright
-		{ "TPB", "TPUB" },  // Publisher
-		{ "TOR", "TORY" },  // Original release year
-		{ "TOT", "TOAL" },  // Original album
-		{ "TOA", "TOPE" },  // Original artist
-		{ "TOL", "TOLY" },  // Original lyricist
-		{ "TXX", "TXXX" },  // User text
-		// Picture frame
-		{ "PIC", "APIC" },  // Attached picture
-		// Comment frame
-		{ "COM", "COMM" },  // Comment
-		// Lyrics frame
-		{ "ULT", "USLT" },  // Unsynchronized lyrics
-		// Unique file ID
-		{ "UFI", "UFID" },  // Unique file identifier
-		// URL frames
-		{ "WAR", "WOAR" },  // Official artist URL
-		{ "WAS", "WOAS" },  // Official audio source URL
-		{ "WCM", "WCOM" },  // Commercial URL
-		{ "WCP", "WCOP" },  // Copyright URL
-		{ "WPB", "WPUB" },  // Publisher URL
-		{ "WXX", "WXXX" },  // User URL
-		// Involved people
-		{ "IPL", "IPLS" },  // Involved people list
-	};
-
 	readonly List<TextFrame> _frames = new (16);
 	readonly List<PictureFrame> _pictures = new (2);
 	readonly List<CommentFrame> _comments = new (2);
@@ -146,8 +96,14 @@ public sealed partial class Id3v2Tag : Tag
 	bool _performersRoleCacheValid;
 
 	/// <summary>
-	/// Gets the ID3v2 version (2, 3, or 4).
+	/// Gets the ID3v2 version the tag was read as or created with (2, 3, or 4).
 	/// </summary>
+	/// <remarks>
+	/// A version 2 tag is written as ID3v2.3: this library writes 4-character frame IDs only, and holds each
+	/// ID3v2.2 frame under its v2.3 ID. <see cref="Version"/> still reports 2 after a save; reading the saved
+	/// file reports 3. A frame this library does not read is not written back, in any version: here that is a v2.2
+	/// frame with no v2.3 ID (<c>CRM</c>, experimental IDs), and frames such as <c>MCI</c> and <c>CNT</c>.
+	/// </remarks>
 	public int Version { get; }
 
 	/// <inheritdoc/>
@@ -1307,10 +1263,11 @@ public sealed partial class Id3v2Tag : Tag
 			if (step.Kind == FrameStepKind.Stop)
 				break;
 
-			if (step.Kind == FrameStepKind.Empty) {
-				// A size of 0 is illegal, but the next frame starts after this header.
-				frameData = frameData.Slice (frameHeaderSize);
-				remaining -= frameHeaderSize;
+			if (step.Kind != FrameStepKind.Frame) {
+				// A size of 0 is illegal, but the next frame starts after this header. A v2.2 frame with no
+				// v2.3 ID is stepped over by its size.
+				frameData = frameData.Slice (frameHeaderSize + step.Size);
+				remaining -= frameHeaderSize + step.Size;
 				continue;
 			}
 
@@ -1530,16 +1487,25 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="frameId">The frame ID (e.g., TPE1 for artists).</param>
 	/// <returns>
 	/// A list of values, split on U+0000 (each value as written, empty values skipped). A slash is
-	/// not a separator: ID3v2.4 text frames separate values with the encoding's NUL
-	/// (https://id3.org/id3v2.4.0-structure, §4), and a slash cannot be told from a name that
-	/// contains one. ffprobe reports one TPE1 <c>AC/DC</c> as a single artist. ID3v2.3's TPE1 text
-	/// says artists are separated with "/", which this reader does not apply.
+	/// not a separator, and a slash cannot be told from a name that contains one. ffprobe reports one
+	/// TPE1 <c>AC/DC</c> as a single artist.
 	/// </returns>
 	/// <remarks>
-	/// The same rule is used for every text frame and every ID3v2 version, including tags carried
-	/// by MP3, WAV, AIFF, DSF, DFF, AAC and MPEG program streams. Vorbis, APE, ASF and Matroska
-	/// store repeated names as separate fields or NUL-separated text, not as a slash-split string.
-	/// Track and disc numbers still use <c>n/m</c>.
+	/// <para>The same rule is used for every text frame in ID3v2.2, v2.3 and v2.4, including tags
+	/// carried by MP3, WAV, AIFF, DSF, DFF, AAC and MPEG program streams:</para>
+	/// <list type="bullet">
+	/// <item><description>ID3v2.4 text frames hold several strings as a list separated by the encoding's
+	/// NUL (https://id3.org/id3v2.4.0-frames, §4.2).</description></item>
+	/// <item><description>ID3v2.3 §4.2 (https://id3.org/id3v2.3.0) and ID3v2.2 §4.2
+	/// (https://id3.org/id3v2-00) define one string: "If the textstring is followed by a termination
+	/// ($00 (00)) all the following information should be ignored and not be displayed". This reader
+	/// reads what follows a NUL as further values instead, as it does for v2.4, so a list written in
+	/// the v2.4 style survives in an older tag.</description></item>
+	/// <item><description>ID3v2.3 says TPE1, TCOM, TEXT, TOLY and TOPE separate names with "/", as
+	/// ID3v2.2 does for TP1, TCM, TXT, TOA and TOL. This reader does not apply that.</description></item>
+	/// </list>
+	/// <para>Vorbis, APE, ASF and Matroska store repeated names as separate fields or NUL-separated
+	/// text, not as a slash-split string. Track and disc numbers still use <c>n/m</c>.</para>
 	/// </remarks>
 	public IReadOnlyList<string> GetTextFrameValues (string frameId)
 	{
@@ -1548,7 +1514,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (string.IsNullOrEmpty (text))
 			return Array.Empty<string> ();
 
-		// ID3v2.4 §4: NUL is the only multi-value separator. A value with no NUL is one value,
+		// NUL is the only multi-value separator (ID3v2.4 §4.2), in every version. A value with no NUL is one value,
 		// so "AC/DC" stays one performer and "Rock/Pop" stays one genre. "(17)" is still resolved
 		// by the genre reader, which looks for parentheses rather than a slash.
 #if NETSTANDARD2_0
@@ -1819,6 +1785,10 @@ public sealed partial class Id3v2Tag : Tag
 	/// <summary>
 	/// Renders the tag to binary data with specified padding.
 	/// </summary>
+	/// <remarks>
+	/// The header and frames are ID3v2.4 for a version 4 tag and ID3v2.3 otherwise, including a tag read as
+	/// ID3v2.2 (see <see cref="Version"/>). The tag is written with no unsynchronisation and no compression flag.
+	/// </remarks>
 	/// <param name="paddingSize">The amount of padding to include.</param>
 	/// <param name="withFooter">If true and version is 2.4, includes a footer.</param>
 	/// <returns>The rendered tag data.</returns>
@@ -1970,7 +1940,7 @@ public sealed partial class Id3v2Tag : Tag
 		// Render header with optional footer flag
 		var flags = includeFooter ? Id3v2HeaderFlags.Footer : Id3v2HeaderFlags.None;
 		var header = new Id3v2Header (
-			(byte)Version,
+			WrittenVersion,
 			0,
 			flags,
 			(uint)totalSize);
@@ -1992,6 +1962,13 @@ public sealed partial class Id3v2Tag : Tag
 
 		return builder.ToBinaryData ();
 	}
+
+	/// <summary>
+	/// The major version <see cref="Render(int, bool)"/> writes: <see cref="Version"/>, except that a v2.2 tag is
+	/// written as v2.3. This library writes 4-character frame IDs only (ID3v2.3 §3.3), and every ID3v2.2 frame it
+	/// reads has a v2.3 frame with the same body, so a v2.2 header over those frames would be unreadable.
+	/// </summary>
+	byte WrittenVersion => Version == 2 ? (byte)3 : (byte)Version;
 
 	BinaryData RenderFrameHeader (string frameId, int contentSize)
 	{
@@ -2711,8 +2688,8 @@ public sealed partial class Id3v2Tag : Tag
 
 		var v22Id = System.Text.Encoding.ASCII.GetString (data.Slice (0, 3));
 
-		// Map to v2.3/2.4 equivalent if known, otherwise return with padding
-		return V22FrameIdMap.TryGetValue (v22Id, out var mapped) ? mapped : v22Id + "?";
+		// The v2.3 ID, or the 3-character ID of a frame that has none.
+		return Id3v22FrameIds.TryGetV23Id (v22Id, out var mapped) ? mapped : v22Id;
 	}
 
 	/// <summary>

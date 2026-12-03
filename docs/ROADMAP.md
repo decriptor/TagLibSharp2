@@ -47,9 +47,9 @@ TagLibSharp2 reads and writes tags for the audio and video formats below. JPEG, 
 | Tag Format | Required | Implemented | Notes |
 |------------|----------|-------------|-------|
 | ID3v1 | ✅ | ✅ | Complete |
-| ID3v2.2 | ✅ | Read | 3-character IDs mapped to 4-character names. A save writes 4-character frame headers, not a v2.2 tag |
+| ID3v2.2 | ✅ | Read; saved as ID3v2.3 | 3-character IDs mapped to their ID3v2.3 names. A save writes an ID3v2.3 tag with every frame that was read; a frame with no ID3v2.3 name is skipped |
 | ID3v2.3 | ✅ | ✅ | Big-endian frame sizes, `TYER`. Text lists split on NUL only; the TPE1 "/" rule is not applied |
-| ID3v2.4 | ✅ | ✅ | Default for a new tag. Syncsafe sizes, UTF-8, `TDRC`. Text lists split on NUL only (structure §4) |
+| ID3v2.4 | ✅ | ✅ | Default for a new tag. Syncsafe sizes, UTF-8, `TDRC`. Text lists split on NUL only (frames §4.2) |
 | Vorbis Comment | ✅ | ✅ | Full field mapping |
 | MP4/iTunes | ✅ | ✅ | Apple atom support |
 | APE Tag | ✅ | ✅ | v2 with binary items |

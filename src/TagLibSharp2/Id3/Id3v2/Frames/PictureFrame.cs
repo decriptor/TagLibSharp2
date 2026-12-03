@@ -184,8 +184,9 @@ public sealed class PictureFrame : Picture
 	/// <summary>
 	/// Attempts to read an APIC frame from binary data.
 	/// </summary>
-	/// <param name="data">The frame content data (excluding the 10-byte frame header).</param>
-	/// <param name="version">The ID3v2 version (affects text encoding validation).</param>
+	/// <param name="data">The frame content data (excluding the frame header).</param>
+	/// <param name="version">The ID3v2 version (affects text encoding validation). For <see cref="Id3v2Version.V22"/>
+	/// the data is a PIC body, whose 3-character image format is read as a MIME type.</param>
 	/// <returns>
 	/// A <see cref="PictureFrameReadResult"/> indicating success or failure.
 	/// Check <see cref="PictureFrameReadResult.IsSuccess"/> before accessing
@@ -218,6 +219,9 @@ public sealed class PictureFrame : Picture
 
 		var encoding = (TextEncodingType)encodingByte;
 
+		if (version == Id3v2Version.V22 && !StartsWithImageMimeType (data.Slice (offset)))
+			return ReadV22Body (data, encoding);
+
 		// MIME type (null-terminated ASCII)
 		var mimeTypeEnd = FindNullTerminator (data.Slice (offset), 1);
 		if (mimeTypeEnd < 0)
@@ -240,29 +244,70 @@ public sealed class PictureFrame : Picture
 		if (offset >= data.Length)
 			return PictureFrameReadResult.Failure ("Frame ends after picture type");
 
-		// Description (null-terminated in specified encoding)
-		var nullSize = GetNullTerminatorSize (encoding);
-		var descriptionEnd = FindNullTerminator (data.Slice (offset), nullSize);
-
-		string description;
-		if (descriptionEnd < 0) {
-			// No null terminator - treat rest as empty description with all remaining data as image
-			description = string.Empty;
-			// Don't advance offset - all remaining data is picture data
-		} else {
-			description = DecodeString (data.Slice (offset, descriptionEnd), encoding);
-			offset += descriptionEnd + nullSize; // Skip description and null terminator
-		}
-
-		// Picture data (remaining bytes)
-		var pictureData = offset < data.Length
-			? new BinaryData (data.Slice (offset))
-			: BinaryData.Empty;
-
+		var (description, pictureData) = ReadDescriptionAndData (data.Slice (offset), encoding);
 		var frame = new PictureFrame (mimeType, pictureType, description, pictureData, encoding);
 
 		return PictureFrameReadResult.Success (frame, data.Length);
 	}
+
+	/// <summary>
+	/// Reads the description, terminated in <paramref name="encoding"/>, and the picture data after it. With no
+	/// terminator the description is empty and every byte is picture data.
+	/// </summary>
+	static (string Description, BinaryData Data) ReadDescriptionAndData (ReadOnlySpan<byte> data, TextEncodingType encoding)
+	{
+		var nullSize = GetNullTerminatorSize (encoding);
+		var descriptionEnd = FindNullTerminator (data, nullSize);
+		if (descriptionEnd < 0)
+			return (string.Empty, new BinaryData (data));
+
+		var description = DecodeString (data.Slice (0, descriptionEnd), encoding);
+		var offset = descriptionEnd + nullSize;
+		return (description, offset < data.Length ? new BinaryData (data.Slice (offset)) : BinaryData.Empty);
+	}
+
+	/// <summary>
+	/// Reads an ID3v2.2 PIC body (https://id3.org/id3v2-00, §4.15): encoding, a 3-character image format, the picture
+	/// type, a terminated description and the picture data. The image format becomes the MIME type an ID3v2.3 APIC
+	/// frame holds (<see cref="MimeTypeOfImageFormat"/>).
+	/// </summary>
+	static PictureFrameReadResult ReadV22Body (ReadOnlySpan<byte> data, TextEncodingType encoding)
+	{
+		const int TypeOffset = 1 + ImageFormatLength;
+		if (data.Length <= TypeOffset + 1)
+			return PictureFrameReadResult.Failure ("PIC frame data is too short");
+
+		var mimeType = MimeTypeOfImageFormat (data.Slice (1, ImageFormatLength));
+		var pictureType = (PictureType)data[TypeOffset];
+		var (description, pictureData) = ReadDescriptionAndData (data.Slice (TypeOffset + 1), encoding);
+		return PictureFrameReadResult.Success (new PictureFrame (mimeType, pictureType, description, pictureData, encoding), data.Length);
+	}
+
+	const int ImageFormatLength = 3;
+
+	/// <summary>
+	/// The MIME type of an ID3v2.2 image format. §4.15 prefers "PNG" and "JPG"; "-->" marks a link in both versions
+	/// (ID3v2.3 §4.15); any other format is taken as the image subtype, since ID3v2.3 implies "image/".
+	/// </summary>
+	static string MimeTypeOfImageFormat (ReadOnlySpan<byte> format)
+	{
+		var name = Polyfills.Latin1.GetString (format);
+		if (name.Equals ("JPG", StringComparison.OrdinalIgnoreCase))
+			return "image/jpeg";
+		if (name == "-->")
+			return name;
+#pragma warning disable CA1308 // MIME subtypes are lowercase by convention
+		return "image/" + name.ToLowerInvariant ();
+#pragma warning restore CA1308
+	}
+
+	/// <summary>
+	/// True when a PIC body holds a NUL-terminated MIME type starting "image/" where §4.15 puts the image format: the
+	/// APIC layout, which some writers use in PIC. Read as §4.15 says, its picture data would start with the picture
+	/// type and the description.
+	/// </summary>
+	static bool StartsWithImageMimeType (ReadOnlySpan<byte> afterEncoding) =>
+		afterEncoding.StartsWith ("image/"u8) && afterEncoding.IndexOf ((byte)0) >= 0;
 
 	/// <summary>
 	/// Renders the frame content to binary data for writing to a file.
