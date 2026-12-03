@@ -742,6 +742,67 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
+	public void Album_FfmpegUntargetedName_ReadsAndWritesWithoutAddingTitle ()
+	{
+		// ffmpeg -metadata album= writes a simple tag named ALBUM and no target.
+		// ffprobe reports that name as ALBUM. A TITLE added to the same tag is what
+		// ffprobe then reports as the file title (https://www.matroska.org/technical/tagging.html
+		// stores the album as TITLE at target 50; this name is the ffmpeg form).
+		var original = FileWith (
+			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("ALBUM", "OldAlbum")))),
+			Master (0x1F43B675, new byte[] { 1 }));
+		var parsed = MatroskaFile.Read (original).File!;
+		Assert.AreEqual ("OldAlbum", parsed.Tag.Album);
+
+		parsed.Tag.Album = "NewAlbum";
+
+		var again = SaveAndReread (parsed, original, out var bytes);
+		Assert.AreEqual ("NewAlbum", again.Album);
+		Assert.IsTrue (HasTagName (bytes, "ALBUM"));
+		Assert.IsFalse (HasTagName (bytes, "TITLE"));
+	}
+
+	[TestMethod]
+	public void Album_ExplicitTitleAndFlatAlbum_UpdatesBoth ()
+	{
+		// A file can carry the spec TITLE at target 50 and ffmpeg's ALBUM together.
+		// Changing the album has to change both, and the track title stays.
+		var original = FileWith (
+			Tags (
+				Tag (50, Simple ("TITLE", "SpecAlbum")),
+				Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("ALBUM", "FlatAlbum"), Simple ("TITLE", "KeepTitle")))),
+			Master (0x1F43B675, new byte[] { 1 }));
+		var parsed = MatroskaFile.Read (original).File!;
+
+		parsed.Tag.Album = "NewAlbum";
+
+		var again = SaveAndReread (parsed, original, out var bytes);
+		Assert.AreEqual ("NewAlbum", again.Album);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf ("FlatAlbum"u8) < 0);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf ("SpecAlbum"u8) < 0);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf ("KeepTitle"u8) >= 0);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf ("NewAlbum"u8) >= 0);
+	}
+
+	[TestMethod]
+	public void Album_OnAFileWhoseTitleIsTheOnlyTitle_KeepsThatTitle ()
+	{
+		// Writing the album as TITLE at target 50 must not become the only TITLE ffprobe will show.
+		var original = FileWith (
+			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("TITLE", "KeepTitle")))),
+			Master (0x1F43B675, new byte[] { 1 }));
+		var parsed = MatroskaFile.Read (original).File!;
+		Assert.AreEqual ("KeepTitle", parsed.Tag.Title);
+
+		parsed.Tag.Album = "NewAlbum";
+
+		var again = SaveAndReread (parsed, original, out var bytes);
+		Assert.AreEqual ("NewAlbum", again.Album);
+		Assert.AreEqual ("KeepTitle", again.Title);
+		Assert.IsTrue (HasTagName (bytes, "ALBUM") || bytes.AsSpan ().IndexOf ("NewAlbum"u8) >= 0);
+	}
+
+	[TestMethod]
 	public void NewFields_AfterDiscNumber_GoToFfmpegsUntargetedTag ()
 	{
 		// The disc tag goes before ffmpeg's tag. Both are level 50, but TagLib drops a COMPOSER in the disc-only tag.

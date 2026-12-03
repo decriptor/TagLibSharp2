@@ -28,7 +28,7 @@ TagLibSharp2 reads and writes tags for the audio and video formats below. JPEG, 
 | DFF | P1 | ✅ | ✅ | ✅ | - | Recently added |
 | WavPack | P1 | ✅ | ✅ | ✅ | - | Recently added |
 | Musepack | P1 | ✅ | ✅ | ✅ | - | SV7 and SV8 support |
-| Matroska/WebM | P2 | ✅ | ✅ | ✅ | - | Tag values, chapters, picture attachments, and track enabled flags are saved. Other attachments are preserved, not rewritten |
+| Matroska/WebM | P2 | ✅ | ✅ | ✅ | - | Tag values, chapters, picture attachments, and track enabled flags are saved. Album is `TITLE` at target 50, or the `ALBUM` tag ffmpeg writes. Setting it updates a target-50 `TITLE` and any `ALBUM` beside it, keeping the shown title at target 30 when the track has none; any other file gets `ALBUM` at target 50, so no reader shows the album as the title. Other attachments are preserved, not rewritten |
 | MPEG PS / video ES | P2 | ✅ | ✅ | ✅ | - | ID3v2 and ID3v1 around the stream; duration from PTS or GOP time codes |
 | AVI (incl. OpenDML) | P2 | ✅ | ✅ | ✅ | - | RIFF INFO and ID32 tags; movi and every index kept valid. A path save copies movi in 64 KB pieces |
 | JPEG, PNG, GIF, BMP, PCX, Netpbm, TIFF, DNG, SVG | P2 | ✅ | Dimensions | PNG text, GIF comment, JPEG COM, plain Exif removal, matching XMP | - | A path save copies pixels in 64 KB pieces. Render still copies every other byte. A field edit removes Exif copies only when the structure is plain, and refuses otherwise. IPTC is not read or written. SVG metadata is not read or written yet |
