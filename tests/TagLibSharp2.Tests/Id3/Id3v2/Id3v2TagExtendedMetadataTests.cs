@@ -666,15 +666,17 @@ public class Id3v2TagExtendedMetadataTests
 	}
 
 	[TestMethod]
-	public void Artists_SlashSeparated_ReturnsMultipleElements ()
+	public void Artists_SlashIsNotASeparator ()
 	{
+		// ID3v2.4 §4 separates text values with NUL. "Daft Punk / The Weeknd" is one
+		// string, which is also what ffprobe reports for a single TPE1.
 		var tag = new Id3v2Tag (Id3v2Version.V24) { Artist = "Daft Punk / The Weeknd" };
 
 		var artists = tag.Performers;
 
-		Assert.HasCount (2, artists);
-		Assert.AreEqual ("Daft Punk", artists[0]);
-		Assert.AreEqual ("The Weeknd", artists[1]);
+		Assert.HasCount (1, artists);
+		Assert.AreEqual ("Daft Punk / The Weeknd", artists[0]);
+		Assert.AreEqual ("Daft Punk / The Weeknd", tag.Artist);
 	}
 
 	[TestMethod]
@@ -749,7 +751,7 @@ public class Id3v2TagExtendedMetadataTests
 	}
 
 	[TestMethod]
-	public void MultiValue_SlashSeparated_RoundTrip_PreservesValues ()
+	public void MultiValue_SlashIsKeptInsideOneValue ()
 	{
 		var original = new Id3v2Tag (Id3v2Version.V24) { Artist = "Artist One / Artist Two / Artist Three" };
 
@@ -758,10 +760,8 @@ public class Id3v2TagExtendedMetadataTests
 
 		Assert.IsTrue (result.IsSuccess);
 		var artists = result.Tag!.Performers;
-		Assert.HasCount (3, artists);
-		Assert.AreEqual ("Artist One", artists[0]);
-		Assert.AreEqual ("Artist Two", artists[1]);
-		Assert.AreEqual ("Artist Three", artists[2]);
+		Assert.HasCount (1, artists);
+		Assert.AreEqual ("Artist One / Artist Two / Artist Three", artists[0]);
 	}
 
 	// ===========================================

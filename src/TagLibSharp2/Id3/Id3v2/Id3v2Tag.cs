@@ -1529,14 +1529,17 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	/// <param name="frameId">The frame ID (e.g., TPE1 for artists).</param>
 	/// <returns>
-	/// A list of values, split by null characters (each value as written, empty values skipped), or by
-	/// "/" when the text has no null character, in any version (each value trimmed, blank values skipped).
-	/// The first entry is the same as <see cref="GetTextFrame"/> unless the text was split on "/"; when every
-	/// value is empty there is no entry and <see cref="GetTextFrame"/> returns "".
+	/// A list of values, split on U+0000 (each value as written, empty values skipped). A slash is
+	/// not a separator: ID3v2.4 text frames separate values with the encoding's NUL
+	/// (https://id3.org/id3v2.4.0-structure, §4), and a slash cannot be told from a name that
+	/// contains one. ffprobe reports one TPE1 <c>AC/DC</c> as a single artist. ID3v2.3's TPE1 text
+	/// says artists are separated with "/", which this reader does not apply.
 	/// </returns>
 	/// <remarks>
-	/// ID3v2.4 uses null characters as value separators. ID3v2.3 has no official
-	/// separator, but "/" is commonly used. This method handles both.
+	/// The same rule is used for every text frame and every ID3v2 version, including tags carried
+	/// by MP3, WAV, AIFF, DSF, DFF, AAC and MPEG program streams. Vorbis, APE, ASF and Matroska
+	/// store repeated names as separate fields or NUL-separated text, not as a slash-split string.
+	/// Track and disc numbers still use <c>n/m</c>.
 	/// </remarks>
 	public IReadOnlyList<string> GetTextFrameValues (string frameId)
 	{
@@ -1545,14 +1548,14 @@ public sealed partial class Id3v2Tag : Tag
 		if (string.IsNullOrEmpty (text))
 			return Array.Empty<string> ();
 
-		// ID3v2.4 uses null as separator
+		// ID3v2.4 §4: NUL is the only multi-value separator. A value with no NUL is one value,
+		// so "AC/DC" stays one performer and "Rock/Pop" stays one genre. "(17)" is still resolved
+		// by the genre reader, which looks for parentheses rather than a slash.
 #if NETSTANDARD2_0
 		if (text!.IndexOf ('\0') >= 0) {
 #else
 		if (text!.Contains ('\0', StringComparison.Ordinal)) {
 #endif
-			// ID3v2.4 §4.2: each NUL-separated string is a value as written. An empty one is skipped,
-			// as the single-value getter skips it; spaces are kept, as every other reader keeps them.
 			var parts = text.Split ('\0');
 			var result = new List<string> (parts.Length);
 			for (var i = 0; i < parts.Length; i++) {
@@ -1562,25 +1565,7 @@ public sealed partial class Id3v2Tag : Tag
 			return result;
 		}
 
-		// ID3v2.3 commonly uses "/" as separator (not official but widely used)
-		// Only split if there are multiple values indicated by "/"
-#if NETSTANDARD2_0
-		if (text.IndexOf ('/') >= 0) {
-#else
-		if (text.Contains ('/', StringComparison.Ordinal)) {
-#endif
-			var parts = text.Split ('/');
-			var result = new List<string> (parts.Length);
-			for (var i = 0; i < parts.Length; i++) {
-				var trimmed = parts[i].Trim ();
-				if (!string.IsNullOrEmpty (trimmed))
-					result.Add (trimmed);
-			}
-			return result;
-		}
-
-		// Single value
-		return new List<string> { text };
+		return new List<string> { text! };
 	}
 
 	/// <summary>
