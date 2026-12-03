@@ -225,7 +225,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		var prefix = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
 		var header = Id3v2Header.Read (prefix);
 		if (header.IsSuccess) {
-			audioStart = Math.Min ((long)header.Header.TotalSize, length);
+			// The audio starts after the tag, and after its footer only when one is there (#202).
+			audioStart = Math.Min ((long)header.Header.TotalSizeIn (stream, 0), length);
 			stream.Position = 0;
 			var tag = options.SkipPictures
 				? Id3v2Tag.ReadWithoutPictures (stream, audioStart)
@@ -369,8 +370,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	internal static bool IsValidFormat (Stream stream)
 	{
 		stream.Position = 0;
-		var prefix = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
-		var start = StreamStart (prefix);
+		var header = Id3v2Header.Read (StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize));
+		var start = header.IsSuccess ? (int)Math.Min (header.Header.TotalSizeIn (stream, 0), int.MaxValue) : 0;
 		return AacStream.FindStart (stream, start, SearchBytes (start), -1, out _) >= 0;
 	}
 
@@ -378,13 +379,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// AacFile.Read allows. Without a tag only offset 0 counts; the .aac extension covers the rest.
 	static int SearchBytes (int start) => start > 0 ? AacStream.FirstFrameSearchBytes : 1;
 
-	// The byte after a leading ID3v2 tag (header, body, and v2.4 footer), or 0 without one.
+	// The byte after a leading ID3v2 tag (header, body, and a v2.4 footer that is there), or 0 without one.
 	static int StreamStart (ReadOnlySpan<byte> data)
 	{
 		var header = Id3v2Header.Read (data);
 		if (!header.IsSuccess)
 			return 0;
-		var total = header.Header.TotalSize;
+		var total = header.Header.TotalSizeIn (data);
 		return total > int.MaxValue ? int.MaxValue : (int)total;
 	}
 

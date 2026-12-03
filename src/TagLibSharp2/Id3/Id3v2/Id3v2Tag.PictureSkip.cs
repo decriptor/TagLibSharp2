@@ -111,19 +111,21 @@ public sealed partial class Id3v2Tag
 			reader.CopyTo (kept, step.Size);
 		}
 
-		stream.Position = Math.Min (start + header.TotalSize, end);
-		return new StrippedId3v2Tag (Finish (kept, unsync), Consumed (header, available, consumed, unsync ? stopAt - bodyStart : consumed));
+		// A footer counts only when its "3DI" is there, within the bytes a full read would be given (#202).
+		var totalSize = start + header.FooterOffset <= end ? header.TotalSizeIn (stream, start) : header.FooterOffset;
+		stream.Position = Math.Min (start + totalSize, end);
+		return new StrippedId3v2Tag (Finish (kept, unsync), Consumed (totalSize, available, consumed, unsync ? stopAt - bodyStart : consumed));
 	}
 
 	// The BytesConsumed rule of Read: a tag that fits reports its total size; a tag cut short by the data reports
 	// the bytes its frames took, counted in stored bytes.
-	static int Consumed (Id3v2Header header, int available, int decodedConsumed, long storedConsumed)
+	static int Consumed (uint totalSize, int available, int decodedConsumed, long storedConsumed)
 	{
 		int consumed;
-		if (header.TotalSize > (uint)available)
+		if (totalSize > (uint)available)
 			consumed = decodedConsumed <= 0 ? Id3v2Header.HeaderSize : Id3v2Header.HeaderSize + (int)storedConsumed;
 		else
-			consumed = (int)header.TotalSize;
+			consumed = (int)totalSize;
 		return consumed < Id3v2Header.HeaderSize ? Math.Min (Id3v2Header.HeaderSize, available) : consumed;
 	}
 

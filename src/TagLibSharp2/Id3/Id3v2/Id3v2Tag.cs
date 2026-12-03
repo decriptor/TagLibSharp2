@@ -1451,7 +1451,8 @@ public sealed partial class Id3v2Tag : Tag
 		// Whole-tag unsync deletes FF 00 pairs, so the de-unsynced end is not a
 		// stored offset. Walk those pairs instead of using the buffer length.
 		int bytesConsumed;
-		if (header.TotalSize > (uint)data.Length) {
+		var totalSize = header.TotalSizeIn (data);
+		if (totalSize > (uint)data.Length) {
 			if (unsyncBuffer is null)
 				bytesConsumed = data.Length - frameData.Length;
 			else {
@@ -1461,7 +1462,7 @@ public sealed partial class Id3v2Tag : Tag
 				bytesConsumed = Id3v2Header.HeaderSize + StoredBytesForDecodedPrefix (storedBody, decodedConsumed);
 			}
 		} else
-			bytesConsumed = (int)Math.Min (header.TotalSize, (uint)data.Length);
+			bytesConsumed = (int)Math.Min (totalSize, (uint)data.Length);
 		if (bytesConsumed < Id3v2Header.HeaderSize)
 			bytesConsumed = Math.Min (Id3v2Header.HeaderSize, data.Length);
 
