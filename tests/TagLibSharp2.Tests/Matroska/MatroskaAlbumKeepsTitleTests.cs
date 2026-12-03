@@ -434,6 +434,134 @@ public partial class MatroskaFileTests
 		}
 	}
 
+	// #205: ffprobe shows every PART_NUMBER as a track number, whatever its target. A file that does not already keep
+	// its disc as the specification's PART_NUMBER at target 50 gets ffmpeg's DISC ("n" or "n/m"), which ffprobe,
+	// exiftool and MediaInfo show as the disc; a file that does keeps that layout.
+	static readonly Dictionary<string, Func<byte[]>> DiscLayouts = new () {
+		["no Tags"] = () => AlbumLayout (null),
+		["untargeted Tag"] = () => AlbumLayout (null, Untargeted ()),
+		["untargeted DISC with a total"] = () => AlbumLayout (null, Untargeted (Simple ("DISC", "1/4"))),
+		["target 50 PART_NUMBER"] = () => AlbumLayout (null, Tag (50, Simple ("PART_NUMBER", "1")), Tag (30, Simple ("TITLE", "Song"))),
+	};
+
+	static readonly Dictionary<string, Action<MatroskaTag>> DiscEdits = new () {
+		["disc"] = tag => tag.DiscNumber = 2,
+		["disc and total"] = tag => { tag.DiscNumber = 2; tag.TotalDiscs = 3; },
+		["disc and track"] = tag => { tag.DiscNumber = 2; tag.Track = 5; },
+		["clear disc"] = tag => tag.DiscNumber = null,
+	};
+
+	// layout, edit, entry, then the DISC texts, the PART_NUMBER texts, DiscNumber, TotalDiscs and Track read back.
+	public static IEnumerable<object?[]> DiscCases ()
+	{
+		string? N (uint? value) => value?.ToString (System.Globalization.CultureInfo.InvariantCulture);
+		var expected = new Dictionary<(string, string), (string Disc, string Part, uint? Number, uint? Total, uint? Track)> {
+			[("no Tags", "disc")] = ("2", "", 2, null, null),
+			[("no Tags", "disc and total")] = ("2/3", "", 2, 3, null),
+			[("no Tags", "disc and track")] = ("2", "5", 2, null, 5),
+			[("no Tags", "clear disc")] = ("", "", null, null, null),
+			[("untargeted Tag", "disc")] = ("2", "", 2, null, null),
+			[("untargeted Tag", "disc and total")] = ("2/3", "", 2, 3, null),
+			[("untargeted Tag", "disc and track")] = ("2", "5", 2, null, 5),
+			[("untargeted Tag", "clear disc")] = ("", "", null, null, null),
+			[("untargeted DISC with a total", "disc")] = ("2/4", "", 2, 4, null),
+			[("untargeted DISC with a total", "disc and total")] = ("2/3", "", 2, 3, null),
+			[("untargeted DISC with a total", "disc and track")] = ("2/4", "5", 2, 4, 5),
+			[("untargeted DISC with a total", "clear disc")] = ("", "", null, 4, null),
+			[("target 50 PART_NUMBER", "disc")] = ("", "2", 2, null, null),
+			[("target 50 PART_NUMBER", "disc and total")] = ("", "2", 2, 3, null),
+			[("target 50 PART_NUMBER", "disc and track")] = ("", "2|5", 2, null, 5),
+			[("target 50 PART_NUMBER", "clear disc")] = ("", "", null, null, null),
+		};
+		foreach (var ((layout, edit), e) in expected)
+			foreach (var entry in new[] { "MatroskaFile.Read", "path" })
+				yield return [layout, edit, entry, e.Disc, e.Part, N (e.Number), N (e.Total), N (e.Track)];
+	}
+
+	[TestMethod]
+	[DynamicData (nameof (DiscCases))]
+	public async Task DiscEdit_NeverShowsAsASecondTrack (string layout, string edit, string entry, string disc, string part, string? number, string? total, string? track)
+	{
+		var saved = await EditAndSave (DiscLayouts[layout] (), entry, DiscEdits[edit]);
+
+		Assert.AreEqual (disc, string.Join ("|", FileLevelTexts (saved, "DISC")), "DISC");
+		Assert.AreEqual (part, string.Join ("|", FileLevelTexts (saved, "PART_NUMBER")), "PART_NUMBER");
+		var tag = MatroskaFile.Read (saved).File!.Tag;
+		Assert.AreEqual (number, tag.DiscNumber?.ToString (System.Globalization.CultureInfo.InvariantCulture), "DiscNumber");
+		Assert.AreEqual (total, tag.TotalDiscs?.ToString (System.Globalization.CultureInfo.InvariantCulture), "TotalDiscs");
+		Assert.AreEqual (track, tag.Track?.ToString (System.Globalization.CultureInfo.InvariantCulture), "Track");
+	}
+
+	// The track total, as for the disc (#205): ffprobe shows TOTAL_PARTS only as a raw tag, and shows ffmpeg's
+	// PART_NUMBER "n/m" as the track with its total, as MediaInfo does. A file that does not already keep its total as
+	// TOTAL_PARTS gets the total after its track number; one that does keeps that layout. A total with no track number
+	// to follow has only TOTAL_PARTS.
+	static readonly Dictionary<string, Func<byte[]>> TrackLayouts = new () {
+		["no Tags"] = () => AlbumLayout (null),
+		["ffmpeg n/m"] = () => AlbumLayout (null, Untargeted (Simple ("PART_NUMBER", "5/12"))),
+		["untargeted number"] = () => AlbumLayout (null, Untargeted (Simple ("PART_NUMBER", "5"))),
+		["track at 30"] = () => AlbumLayout (null, Tag (30, Simple ("PART_NUMBER", "5"))),
+		["total at 50"] = () => AlbumLayout (null, Tag (50, Simple ("TOTAL_PARTS", "12")), Tag (30, Simple ("PART_NUMBER", "5"))),
+		["untargeted total"] = () => AlbumLayout (null, Untargeted (Simple ("PART_NUMBER", "5"), Simple ("TOTAL_PARTS", "12"))),
+		// A TOTAL_PARTS with no number is no total; the new one replaces it.
+		["empty total at 50"] = () => AlbumLayout (null, Tag (50, Simple ("TOTAL_PARTS", "")), Tag (30, Simple ("PART_NUMBER", "5"))),
+	};
+
+	static readonly Dictionary<string, Action<MatroskaTag>> TrackEdits = new () {
+		["total"] = tag => tag.TotalTracks = 13,
+		["track"] = tag => tag.Track = 6,
+		["track and total"] = tag => { tag.Track = 5; tag.TotalTracks = 12; },
+		["clear total"] = tag => tag.TotalTracks = null,
+	};
+
+	// layout, edit, entry, then the PART_NUMBER texts, the TOTAL_PARTS texts, Track and TotalTracks read back.
+	public static IEnumerable<object?[]> TrackTotalCases ()
+	{
+		string? N (uint? value) => value?.ToString (System.Globalization.CultureInfo.InvariantCulture);
+		var expected = new Dictionary<(string, string), (string Part, string Total, uint? Track, uint? Count)> {
+			[("no Tags", "total")] = ("", "13", null, 13),
+			[("no Tags", "track and total")] = ("5/12", "", 5, 12),
+			[("no Tags", "clear total")] = ("", "", null, null),
+			[("ffmpeg n/m", "total")] = ("5/13", "", 5, 13),
+			[("ffmpeg n/m", "track")] = ("6/12", "", 6, 12),
+			[("ffmpeg n/m", "track and total")] = ("5/12", "", 5, 12),
+			[("ffmpeg n/m", "clear total")] = ("5", "", 5, null),
+			[("untargeted number", "total")] = ("5/13", "", 5, 13),
+			[("untargeted number", "track")] = ("6", "", 6, null),
+			[("untargeted number", "clear total")] = ("5", "", 5, null),
+			[("track at 30", "total")] = ("5/13", "", 5, 13),
+			[("track at 30", "track and total")] = ("5/12", "", 5, 12),
+			[("track at 30", "clear total")] = ("5", "", 5, null),
+			[("total at 50", "total")] = ("5", "13", 5, 13),
+			[("total at 50", "track")] = ("6", "12", 6, 12),
+			[("total at 50", "track and total")] = ("5", "12", 5, 12),
+			[("total at 50", "clear total")] = ("5", "", 5, null),
+			[("untargeted total", "total")] = ("5", "13", 5, 13),
+			[("untargeted total", "track")] = ("6", "12", 6, 12),
+			[("untargeted total", "clear total")] = ("5", "", 5, null),
+			[("empty total at 50", "total")] = ("5/13", "", 5, 13),
+		};
+		foreach (var ((layout, edit), e) in expected)
+			foreach (var entry in new[] { "MatroskaFile.Read", "path" })
+				yield return [layout, edit, entry, e.Part, e.Total, N (e.Track), N (e.Count)];
+	}
+
+	[TestMethod]
+	[DynamicData (nameof (TrackTotalCases))]
+	public async Task TrackTotal_IsWrittenWhereFfprobeShowsIt (string layout, string edit, string entry, string part, string total, string? track, string? count)
+	{
+		var saved = await EditAndSave (TrackLayouts[layout] (), entry, TrackEdits[edit]);
+
+		Assert.AreEqual (part, string.Join ("|", FileLevelTexts (saved, "PART_NUMBER")), "PART_NUMBER");
+		var totals = FileLevelTexts (saved, "TOTAL_PARTS");
+		Assert.AreEqual (total, string.Join ("|", totals), "TOTAL_PARTS");
+		if (total.Length == 0)
+			Assert.IsEmpty (totals, "an empty TOTAL_PARTS is left");
+		var tag = MatroskaFile.Read (saved).File!.Tag;
+		Assert.AreEqual (track, tag.Track?.ToString (System.Globalization.CultureInfo.InvariantCulture), "Track");
+		Assert.AreEqual (count, tag.TotalTracks?.ToString (System.Globalization.CultureInfo.InvariantCulture), "TotalTracks");
+	}
+
 	static async Task<byte[]> EditAndSave (byte[] original, string entry, Action<MatroskaTag> edit)
 	{
 		var fs = new MockFileSystem ();

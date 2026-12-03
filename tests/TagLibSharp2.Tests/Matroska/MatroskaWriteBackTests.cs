@@ -29,6 +29,10 @@ public partial class MatroskaFileTests
 		("Year", t => t.Year, t => t.Year = t.Year),
 		("Comment", t => t.Comment, t => t.Comment = t.Comment),
 		("BeatsPerMinute", t => t.BeatsPerMinute?.ToString (System.Globalization.CultureInfo.InvariantCulture), t => t.BeatsPerMinute = t.BeatsPerMinute),
+		("Track", t => t.Track?.ToString (System.Globalization.CultureInfo.InvariantCulture), t => t.Track = t.Track),
+		("TotalTracks", t => t.TotalTracks?.ToString (System.Globalization.CultureInfo.InvariantCulture), t => t.TotalTracks = t.TotalTracks),
+		("DiscNumber", t => t.DiscNumber?.ToString (System.Globalization.CultureInfo.InvariantCulture), t => t.DiscNumber = t.DiscNumber),
+		("TotalDiscs", t => t.TotalDiscs?.ToString (System.Globalization.CultureInfo.InvariantCulture), t => t.TotalDiscs = t.TotalDiscs),
 		("Publisher", t => t.Publisher, t => t.Publisher = t.Publisher),
 		("ReplayGainTrackGain", t => t.ReplayGainTrackGain, t => t.ReplayGainTrackGain = t.ReplayGainTrackGain),
 		("ReplayGainTrackPeak", t => t.ReplayGainTrackPeak, t => t.ReplayGainTrackPeak = t.ReplayGainTrackPeak),
@@ -101,6 +105,17 @@ public partial class MatroskaFileTests
 			yield return ($"item {shape}", data);
 		foreach (var (name, build) in SortShapes)
 			yield return ($"sort {name}", build ());
+		// The track and disc layouts: ffmpeg's untargeted "n/m" (mkv/ffdisc.mka in review 3), the spec's numbers at 30
+		// and 50 with TOTAL_PARTS at 50 and 60, and ffmpeg's untargeted TOTAL_PARTS beside a plain number.
+		yield return ("numbers ffmpeg", FileWith (Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()),
+			Simple ("TITLE", "Song"), Simple ("PART_NUMBER", "5/12"), Simple ("DISC", "2/3"))))));
+		yield return ("numbers spec", FileWith (Tags (Tag (60, Simple ("TOTAL_PARTS", "3")),
+			Tag (50, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "12")), Tag (30, Simple ("PART_NUMBER", "5")))));
+		// The Vorbis names ffmpeg copies from FLAC: a write-back leaves them, though a set writes DISC and "n/m".
+		yield return ("numbers vorbis names", FileWith (Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()),
+			Simple ("PART_NUMBER", "5"), Simple ("TRACKTOTAL", "12"), Simple ("DISCNUMBER", "2"), Simple ("TOTALDISCS", "3"))))));
+		yield return ("numbers ffmpeg total", FileWith (Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()),
+			Simple ("PART_NUMBER", "5"), Simple ("TOTAL_PARTS", "12"))))));
 		yield return ("genre at 70", FileWith (Tags (Tag (70, Simple ("GENRE", "Rock")), Tag (30, Simple ("TITLE", "Song")))));
 		yield return ("untargeted ffmpeg", FileWith (Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()),
 			Simple ("TITLE", "Song"), Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort"), Simple ("GENRE", "Rock"))))));
