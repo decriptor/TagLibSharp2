@@ -69,17 +69,18 @@ public class ApePictureTests
 	}
 
 	[TestMethod]
-	public void GetKey_ReturnsArtistKey_ForLeadArtist ()
+	public void GetKey_ReturnsLeadArtistKey_ForLeadArtist ()
 	{
 		var picture = new ApePicture ("artist.jpg", PictureType.LeadArtist, new BinaryData ([0xFF, 0xD8]));
-		Assert.AreEqual ("Cover Art (Artist)", picture.GetKey ());
+		Assert.AreEqual ("Cover Art (LeadArtist)", picture.GetKey ());
 	}
 
 	[TestMethod]
-	public void GetKey_ReturnsFrontCoverKey_ForOther ()
+	public void GetKey_ReturnsOtherKey_ForOther ()
 	{
 		var picture = new ApePicture ("other.jpg", PictureType.Other, new BinaryData ([0xFF, 0xD8]));
-		Assert.AreEqual ("Cover Art (Front)", picture.GetKey ());
+		Assert.AreEqual ("Cover Art (Other)", picture.GetKey ());
+		Assert.AreEqual (PictureType.Other, ApePicture.GetPictureTypeForKey (picture.GetKey ()));
 	}
 
 	[TestMethod]

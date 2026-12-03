@@ -76,7 +76,7 @@ var asyncResult = await Mp3File.ReadFromFileAsync("song.mp3");
 - **Basic**: Title, Artist, Album, Year, Genre, Track, Comment
 - **Extended**: AlbumArtist, Composer, DiscNumber, BPM, Conductor, Copyright
 - **ID3**: ID3v1 and ID3v1.1 read and write. ID3v2.2 is read (3-character IDs mapped to their ID3v2.3 names) and saved as ID3v2.3. ID3v2.3 and ID3v2.4 read and write; a new tag is v2.4. Text lists split on NUL only, so `AC/DC` is one performer
-- **Pictures**: Album art with multiple picture types (front, back, etc.)
+- **Pictures**: Album art with multiple picture types (front, back, and the rest). An MP4 `covr` role, including Other, is kept by a private convention in the top byte of the data atom's locale; other tools still show the image as a cover
 - **ReplayGain**: Track and album gain/peak values
 - **MusicBrainz**: Track ID, Release ID, Artist ID, and more
 - **Lyrics**: Multi-language synchronized and unsynchronized lyrics

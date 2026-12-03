@@ -19,8 +19,21 @@ public sealed class Mp4Picture : IPicture
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// MP4 files don't distinguish between different picture types in the same way as ID3v2/FLAC.
-	/// All images in the covr atom are typically FrontCover.
+	/// <para>
+	/// QuickTime's <c>covr</c> data type is the image format (13 JPEG, 14 PNG), not a picture role
+	/// (https://developer.apple.com/documentation/quicktime-file-format/well-known_types), and the format has
+	/// no field for a role. This library keeps a role other than front cover in the data atom's locale
+	/// indicator, a private convention. The locale is a 16-bit country (high half) and a 16-bit language
+	/// (low half); 0 means every locale (https://developer.apple.com/documentation/quicktime-file-format/locale_indicator).
+	/// A role is written as the top byte, one higher than the ID3 picture type (Other is 1, PublisherLogo 21),
+	/// with the other three bytes 0, so Other is distinct from the zero locale iTunes writes for a front cover.
+	/// </para>
+	/// <para>
+	/// That top byte is below every ISO 3166 letter, so the country it makes is not a real one, and no real
+	/// country or language reads as a role. A locale of zero, or any other locale, is read as front cover.
+	/// AVFoundation, QuickLook, ffprobe, ExifTool and MediaInfo show such a picture as an ordinary cover and
+	/// do not reorder it; a reader that matched the locale against the user's country would skip it.
+	/// </para>
 	/// </remarks>
 	public PictureType PictureType { get; }
 
@@ -87,7 +100,21 @@ public sealed class Mp4Picture : IPicture
 			_ => "image/unknown"
 		};
 
-		return new Mp4Picture (mimeType, PictureType.FrontCover, string.Empty, dataAtom.Data, dataAtom.TypeIndicator, dataAtom.Locale);
+		return new Mp4Picture (mimeType, RoleFromLocale (dataAtom.Locale), string.Empty, dataAtom.Data, dataAtom.TypeIndicator, dataAtom.Locale);
+	}
+
+	// Locale 0 is the QuickTime "all locales" value and means front cover. A role we wrote occupies
+	// only the top byte (the first byte of the country) and is one higher than the picture type, so
+	// Other is 1 and not 0. Any other locale is left as front cover rather than guessed.
+	static PictureType RoleFromLocale (uint locale)
+	{
+		if (locale == 0 || (locale & 0x00FFFFFF) != 0)
+			return PictureType.FrontCover;
+		var stored = (int)(locale >> 24) - 1;
+		if (stored < 0)
+			return PictureType.FrontCover;
+		var role = (PictureType)stored;
+		return PictureTypes.IsDefined (role) ? role : PictureType.FrontCover;
 	}
 
 	/// <summary>
@@ -102,9 +129,15 @@ public sealed class Mp4Picture : IPicture
 	internal int RenderTypeIndicator => _parsedTypeIndicator ?? IdentifyType (PictureData.Span, MimeType);
 
 	/// <summary>
-	/// Locale indicator written for this picture: the parsed one, or 0 (every locale) for a new picture.
+	/// Locale indicator written for this picture. A picture read from a file keeps the locale it had.
+	/// A new front cover uses 0. Any other new role is stored one higher than the picture type in
+	/// the top byte (see <see cref="PictureType"/>), so a later read can tell Other from a front cover.
+	/// The image type stays in the data type indicator.
 	/// </summary>
-	internal uint RenderLocale => _parsedLocale;
+	internal uint RenderLocale =>
+		_parsedTypeIndicator is not null || PictureType == PictureType.FrontCover
+			? _parsedLocale
+			: (uint)((byte)PictureType + 1) << 24;
 
 	static int IdentifyType (ReadOnlySpan<byte> data, string mimeType)
 	{
