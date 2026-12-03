@@ -17,7 +17,8 @@ namespace TagLibSharp2.Tests.Ogg;
 /// stops at bytes that are no page with a readable page after them, or when the page the duration comes from lies
 /// among the header pages (a header page whose declared body runs over the audio pages). A header packet cut off at
 /// the end of the file, which Vorbis refused, is refused by every codec: the packet walk tells it. Bytes after the last
-/// page that hold no page, and a last audio page cut short, are not audio, and such a file saves as before.
+/// page that hold no page, and a last audio page cut short, are written after the pages as they were (#215), where a
+/// save dropped them: a truncated file kept its duration.
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -82,10 +83,46 @@ public sealed class OggAudioCarriedSaveTests
 		// The whole audio pages before the cut or the bytes at the end.
 		for (var page = 0; page < (shape == "cut-last-page" ? AudioPages - 1 : AudioPages); page++)
 			Assert.IsGreaterThanOrEqualTo (0, written.AsSpan ().IndexOf (AudioPacket (codec, page)), $"{codec} {shape} {save}: audio page {page} was dropped");
+		// Then the bytes after the last whole page, as they were (#215): the last page cut short carries the duration.
+		var tail = bytes.AsSpan (shape == "cut-last-page" ? bytes.Length - (CutPageLength (codec) - 10) : bytes.Length - 100);
+		Assert.IsTrue (written.AsSpan ().EndsWith (tail), $"{codec} {shape} {save}: the {tail.Length} bytes after the last whole page");
+		// The last whole page ends the stream unless the page after it, cut short, does, as in the source.
+		var lastWhole = AudioPacket (codec, shape == "cut-last-page" ? AudioPages - 2 : AudioPages - 1);
+		var lastPage = written.AsSpan (0, written.AsSpan ().IndexOf (lastWhole)).LastIndexOf ("OggS"u8);
+		Assert.AreEqual (shape != "cut-last-page", (written[lastPage + 5] & 0x04) != 0, $"{codec} {shape} {save}: end of stream on the last whole page");
 		var back = MediaFile.ReadFromData (written, source);
 		Assert.IsTrue (back.IsSuccess, back.Error);
-		if (shape == "junk-at-end")
-			Assert.AreEqual (duration, ((IMediaFile)back.File!).AudioProperties?.Duration);
+		Assert.AreEqual (duration, ((IMediaFile)back.File!).AudioProperties?.Duration);
+	}
+
+	public static IEnumerable<object[]> CutInHeaderRows () =>
+		from codec in Codecs
+		from cut in Enumerable.Range (1, 27)
+		select new object[] { codec, cut };
+
+	// The file ends 1 to 27 bytes into the last page's header (27: the header whole, its segment table gone). Every save
+	// writes the same bytes: the pages before it, the last whole one not marked as the end of the stream, since the cut
+	// page holds that mark in the source, then the cut bytes as they were (review 7, N1).
+	[TestMethod]
+	[DynamicData (nameof (CutInHeaderRows))]
+	public async Task LastPageCutInItsHeader_EverySaveWritesTheSameBytes (string codec, int cut)
+	{
+		var whole = Build (codec, "whole");
+		var lastPage = whole.AsSpan ().LastIndexOf ("OggS"u8);
+		byte[] bytes = [.. whole.AsSpan (0, lastPage + cut)];
+		var written = new List<byte[]> ();
+		foreach (var save in Saves) {
+			var (files, source, file) = Read (codec, bytes);
+			var result = await Save (file, save, source, bytes, files);
+			Assert.IsTrue (result.IsSuccess, $"{codec} {cut} {save}: {result.Error}");
+			written.Add (files.ReadAllBytes (save.StartsWith ("span", StringComparison.Ordinal) || save.EndsWith ("in-place", StringComparison.Ordinal) ? source : Target (codec)));
+		}
+
+		for (var i = 1; i < Saves.Length; i++)
+			CollectionAssert.AreEqual (written[0], written[i], $"{codec} {cut}: {Saves[i]} against {Saves[0]}");
+		Assert.IsTrue (written[0].AsSpan ().EndsWith (bytes.AsSpan (lastPage)), $"{codec} {cut}: the cut bytes, as they were");
+		var lastWhole = written[0].AsSpan (0, written[0].Length - cut).LastIndexOf ("OggS"u8);
+		Assert.AreEqual (0, written[0][lastWhole + 5] & 0x04, $"{codec} {cut}: the last whole page is not marked as the end of the stream");
 	}
 
 	static string Name (string codec) => codec switch {
@@ -214,6 +251,10 @@ public sealed class OggAudioCarriedSaveTests
 
 		Assert.IsTrue (result.IsSuccess, $"{codec} {save}: {result.Error}");
 	}
+
+	// The length of the last audio page, which cut-last-page cuts 10 bytes short.
+	static int CutPageLength (string codec) =>
+		OggPageHelper.BuildOggPage ([AudioPacket (codec, AudioPages - 1)], OggPageFlags.EndOfStream, 0, 0, 0).Length;
 
 	static byte[][] HeaderPackets (string codec)
 	{
