@@ -22,6 +22,12 @@ public class MultiPictureTests
 		yield return ["comment edit after the MPF segment", new Action<Tag> (t => t.Comment = "a much longer comment than before")];
 		yield return ["comment removed", new Action<Tag> (t => t.Comment = null)];
 		yield return ["clear drops Exif before and APP13 after", new Action<Tag> (t => t.Clear ())];
+		// The image has no XMP: the title's new packet goes before the MPF segment, so the index moves.
+		yield return ["title added in a new XMP before the MPF segment", new Action<Tag> (t => t.Title = "New title")];
+		yield return ["clear then a title: only the primary image gets XMP", new Action<Tag> (t => {
+			t.Clear ();
+			t.Title = "New title";
+		})];
 	}
 
 	static byte[] SecondImage () => Jpeg (

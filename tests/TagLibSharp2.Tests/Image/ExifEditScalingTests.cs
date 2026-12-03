@@ -369,17 +369,6 @@ public class ExifEditScalingTests
 
 	static byte[] RunSharedStrip (string field, byte[] data, string name)
 	{
-		// JPEG stores only the comment, so assigning Title never reaches the editor. Measure that walk on the TIFF.
-		if (field == "title" && name.EndsWith (".jpg", StringComparison.Ordinal)) {
-			var tiff = ExifOf (data);
-			var tag = new ImageTag (MediaFormat.Jpeg, (ImageStores)0x3F);
-			tag.ReadField (ImageStores.Title, "Old");
-			tag.Title = "New";
-			Assert.IsTrue (ExifEditor.TryRemove (tiff, 0, tag, "jpeg APP1", out var changed, out var error), error);
-			Assert.IsFalse (changed, "jpeg title: the TIFF holds no title");
-			return data;
-		}
-
 		var file = Open (data, name);
 		if (field == "comment")
 			file.Tag!.Comment = "New";

@@ -10,26 +10,80 @@ using TagLibSharp2.Image.Xmp;
 namespace TagLibSharp2.Image.Jpeg;
 
 /// <summary>
-/// Reads a JPEG's COM segments and splices a new comment before the scan (ITU-T T.81 §B.2.4.5). Clear also drops
-/// the metadata APPn segments of every image a multi-picture index lists, and rewrites the index. Every byte from
-/// the scan on is copied as it is.
+/// Reads a JPEG's COM segments and title, and splices a new comment before the scan (ITU-T T.81 §B.2.4.5). The
+/// title lives in XMP <c>dc:title</c> (XMP Part 1 §8.2.2.4), in the first standard XMP APP1 (XMP Part 3 §1.1.3) or a
+/// new one; an edit of either field also updates its copies in Exif and XMP. Clear also drops the metadata APPn
+/// segments of every image a multi-picture index lists, and rewrites the index. Every byte from the scan on is
+/// copied as it is.
 /// </summary>
 static class JpegRewriter
 {
 	const int MaxSegment = 65535;
 	internal const string SpliceError = "The JPEG marker list before the scan is truncated or malformed, so the comment cannot be spliced in.";
 
+	/// <summary>
+	/// Reads the primary image's text in one walk of its segments before the scan: the comment from every COM
+	/// segment, and the title from the first XMP APP1 (<c>dc:title</c>), else from IFD0 XPTitle of the first Exif
+	/// APP1. XMP wins, as exiftool's Title, exiv2, ImageIO and TagLib# show it; Windows shows XPTitle first (System.Title
+	/// photo metadata policy), and after a title edit there is none. A marker list that is cut short or broken has no comment; the title is read from the segments before
+	/// the break.
+	/// </summary>
 	public static void Read (ReadOnlySpan<byte> data, ImageTag tag)
 	{
-		if (TryComment (data, out var text))
-			tag.ReadField (ImageStores.Comment, text);
+		if (!IsSoi (data))
+			return;
+		var comment = new List<byte> ();
+		ReadOnlySpan<byte> exif = default;
+		var sawExif = false;
+		string? xmp = null;
+		string? spaced = null;
+		var whole = true;
+		var i = 2;
+		while (i < data.Length) {
+			if (!TryMarker (data, ref i, out var marker)) {
+				whole = false;
+				break;
+			}
+
+			if (marker is 0x01 or (>= 0xD0 and <= 0xD8))
+				continue;
+			if (marker == 0xD9)
+				break;
+			if (!TryLength (data, i, out var length)) {
+				whole = false;
+				break;
+			}
+
+			if (marker == 0xDA)
+				break;
+			var payload = data.Slice (i + 2, length - 2);
+			if (marker == 0xFE)
+				comment.AddRange (payload.ToArray ());
+			else if (marker == 0xE1 && !sawExif && payload.StartsWith ("Exif\0\0"u8)) {
+				exif = payload.Slice (6);
+				sawExif = true;
+			} else if (marker == 0xE1 && TryXmpSignature (payload, out var signature)) {
+				if (signature == StandardXmp && xmp is null)
+					xmp = Encoding.UTF8.GetString (payload.Slice (signature));
+				else if (signature != StandardXmp && spaced is null)
+					spaced = Encoding.UTF8.GetString (payload.Slice (signature));
+			}
+			i += length;
+		}
+
+		if (whole && comment.Count > 0)
+			tag.ReadField (ImageStores.Comment, Encoding.UTF8.GetString (comment.ToArray ()));
+		// exiftool reads a packet whose signature has a space only when the file has no standard one.
+		var packet = xmp ?? spaced;
+		var title = MirrorFields.Of (ImageStores.Title);
+		tag.ReadField (ImageStores.Title, (packet is null ? null : XmpValues.Read (packet, title)) ?? XpText.Read (exif, title.Ifd0[0]));
 	}
 
 	/// <summary>The edited file as new pieces and ranges of <paramref name="data"/>.</summary>
 	public static ImagePlan? Plan (ReadOnlySpan<byte> data, ImageTag tag, out string? error)
 	{
 		error = null;
-		if (!tag.Changed (ImageStores.Comment) && !tag.DropUnmapped)
+		if (!MirrorFields.AnyChanged (tag) && !tag.DropUnmapped)
 			return null;
 		byte[]? replacement = tag.Changed (ImageStores.Comment)
 			? tag.Field (ImageStores.Comment) is string comment ? EncodeComment (comment) : []
@@ -38,43 +92,6 @@ static class JpegRewriter
 	}
 
 	static bool IsSoi (ReadOnlySpan<byte> data) => data.Length >= 2 && data[0] == 0xFF && data[1] == 0xD8;
-
-	static bool TryComment (ReadOnlySpan<byte> data, out string? text)
-	{
-		text = null;
-		if (!IsSoi (data))
-			return false;
-		var collected = new List<byte> ();
-		var i = 2;
-		while (i < data.Length) {
-			if (data[i] != 0xFF)
-				return collected.Count > 0;
-			while (i < data.Length && data[i] == 0xFF)
-				i++;
-			if (i >= data.Length)
-				return false;
-			var marker = data[i++];
-			if (marker is 0x01 or (>= 0xD0 and <= 0xD9)) {
-				if (marker == 0xD9)
-					break;
-				continue;
-			}
-
-			if (i + 1 >= data.Length)
-				return false;
-			var length = Endian.U16 (data, i, le: false);
-			if (length < 2 || i + length > data.Length)
-				return false;
-			if (marker == 0xDA)
-				break;
-			if (marker == 0xFE)
-				collected.AddRange (data.Slice (i + 2, length - 2).ToArray ());
-			i += length;
-		}
-
-		text = collected.Count == 0 ? null : Encoding.UTF8.GetString (collected.ToArray ());
-		return true;
-	}
 
 	static ImagePlan? TryRewrite (ReadOnlySpan<byte> data, ImageTag tag, byte[]? comment, out string? error)
 	{
@@ -99,8 +116,9 @@ static class JpegRewriter
 
 		// A version-65536 Apple gain map takes its headroom from the primary's maker note, so the later images are
 		// read first to know whether the primary keeps those two values (AppleHeadroom).
-		var options = new ImageOptions (comment, dropMetadata, Mirrors: comment is not null && !dropMetadata,
-			ItemLengths: dropMetadata ? cleaned.ConvertAll (c => c.Plan.Length) : null, AppleHeadroom: cleaned.Exists (c => c.HeadroomInMakerNote));
+		var options = new ImageOptions (comment, dropMetadata, Mirrors: MirrorFields.AnyChanged (tag) && !dropMetadata,
+			ItemLengths: dropMetadata ? cleaned.ConvertAll (c => c.Plan.Length) : null, AppleHeadroom: cleaned.Exists (c => c.HeadroomInMakerNote),
+			XmpStores: tag.Changed (ImageStores.Title) && tag.Title is not null ? ImageStores.Title : ImageStores.None);
 		var primaryEnd = images.Count > 0 ? images[0].Start : data.Length;
 		var primary = RewriteImage (data.Slice (0, primaryEnd), tag, options, 0, out error);
 		if (primary is null)
@@ -117,7 +135,7 @@ static class JpegRewriter
 	{
 		error = null;
 		cleaned = [];
-		var options = new ImageOptions ([], DropMetadata: true, Mirrors: false, ItemLengths: null, AppleHeadroom: false);
+		var options = new ImageOptions ([], DropMetadata: true, Mirrors: false, ItemLengths: null, AppleHeadroom: false, XmpStores: ImageStores.None);
 		foreach (var image in images) {
 			if (RewriteImage (data.Slice (image.Start, image.Size), tag, options, image.Start, out _) is not JpegImage clean) {
 				error = $"Image {image.Entry + 1} of the JPEG MPF index cannot be parsed, so its metadata cannot be cleared.";
@@ -185,9 +203,10 @@ static class JpegRewriter
 	}
 
 	// How one image is rewritten: the comment to add (null keeps the COM segments), whether its metadata is
-	// dropped (Clear), whether the APP1 copies of a changed comment are updated, the gain-map item lengths to
-	// write, and whether its first Exif keeps the Apple maker-note headroom.
-	sealed record ImageOptions (byte[]? Comment, bool DropMetadata, bool Mirrors, IReadOnlyList<long>? ItemLengths, bool AppleHeadroom);
+	// dropped (Clear), whether the APP1 copies of the changed fields are updated, the gain-map item lengths to
+	// write, whether its first Exif keeps the Apple maker-note headroom, and the changed fields XMP is the store of
+	// (the title), which its first XMP packet holds, or a new one when the image has none.
+	sealed record ImageOptions (byte[]? Comment, bool DropMetadata, bool Mirrors, IReadOnlyList<long>? ItemLengths, bool AppleHeadroom, ImageStores XmpStores);
 
 	sealed class JpegImage
 	{
@@ -287,6 +306,9 @@ static class JpegRewriter
 		int _mpfLength;
 		bool _headroomInMakerNote;
 		bool _firstExif = true;
+		bool _sawXmp;
+		bool _wroteXmp;
+		long _xmpAt = -1;
 
 		int Written => checked((int)_plan.Length);
 
@@ -297,8 +319,12 @@ static class JpegRewriter
 			error = null;
 			var marker = segment.Marker;
 			var payload = segment.Payload;
-			if (options.DropMetadata && marker == 0xE1 && TryClearApp1 (segment))
-				return true;
+			// A new XMP segment goes after the JFIF APP0 and Exif APP1 segments a reader expects first (JFIF 1.02;
+			// CIPA DC-008 §4.7.2), where exiftool puts one (measured, 13.55).
+			if (_xmpAt < 0 && marker != 0xE0 && !(marker == 0xE1 && payload.StartsWith ("Exif\0\0"u8)))
+				_xmpAt = Written;
+			if (options.DropMetadata && marker == 0xE1 && TryClearApp1 (segment, out error))
+				return error is null;
 			if ((options.Comment is not null && marker == 0xFE) || (options.DropMetadata && marker is >= 0xE0 and <= 0xEF && !IsKeptOnClear (marker, payload)))
 				return true;
 			if (marker == 0xE2 && _inMpf < 0 && payload.StartsWith ("MPF\0"u8)) {
@@ -307,8 +333,10 @@ static class JpegRewriter
 				_mpfLength = payload.Length - 4;
 			}
 
+			if (marker == 0xE1 && TryXmpSignature (payload, out var signature) && signature == StandardXmp)
+				_wroteXmp = true;
 			if (options.Mirrors && marker == 0xE1) {
-				if (!TryMirrorApp1 (payload, tag, out var edited, out error))
+				if (!TryMirrorApp1 (payload, tag, NextXmpStores (payload), out var edited, out error))
 					return false;
 				if (edited is not null) {
 					AddEdited (segment, edited);
@@ -320,17 +348,35 @@ static class JpegRewriter
 			return true;
 		}
 
-		// Clear keeps only the gain-map XMP an HDR decoder needs (ImageGainMap), and of the first Exif (the one
-		// readers use) only the Apple maker-note headroom. True when the segment was handled (kept or dropped).
-		bool TryClearApp1 (Segment segment)
+		// The fields to add to this XMP packet: only the image's first standard packet holds them. ImageIO and exiv2
+		// do not read a packet whose signature has a space (measured), so that one is only a copy.
+		ImageStores NextXmpStores (ReadOnlySpan<byte> payload)
 		{
+			if (!TryXmpSignature (payload, out var signature) || signature != StandardXmp || _sawXmp)
+				return ImageStores.None;
+			_sawXmp = true;
+			return options.XmpStores;
+		}
+
+		// Clear keeps only the gain-map XMP an HDR decoder needs (ImageGainMap), with the fields XMP is the store of
+		// added, and of the first Exif (the one readers use) only the Apple maker-note headroom. True when the
+		// segment was handled (kept or dropped), or refused with an error.
+		bool TryClearApp1 (Segment segment, out string? error)
+		{
+			error = null;
 			var payload = segment.Payload;
 			if (TryXmpSignature (payload, out var signature)) {
 				var kept = ImageGainMap.KeepForClear (payload.Slice (signature), options.ItemLengths, out var makerNote);
 				if (kept is null || 2 + signature + kept.Length > MaxSegment)
 					return true;
 				_headroomInMakerNote |= makerNote;
-				AddEdited (segment, SegmentBytes (0xE1, [.. payload.Slice (0, signature), .. kept]));
+				byte[] keptPayload = [.. payload.Slice (0, signature), .. kept];
+				byte[]? edited = null;
+				var add = NextXmpStores (keptPayload);
+				if (add != ImageStores.None && !TryMirrorXmp (keptPayload, signature, tag, add, out edited, out error))
+					return true;
+				_wroteXmp |= signature == StandardXmp;
+				AddEdited (segment, edited ?? SegmentBytes (0xE1, keptPayload));
 				return true;
 			}
 
@@ -351,11 +397,20 @@ static class JpegRewriter
 
 		public JpegImage? Finish (ReadOnlySpan<byte> data, int rest, out string? error)
 		{
+			error = null;
+			var xmpAt = _xmpAt < 0 ? Written : _xmpAt;
 			if (options.Comment is { Length: > 0 })
 				_plan.Add (options.Comment);
+			if (options.XmpStores != ImageStores.None && !_wroteXmp) {
+				if (!TryNewXmp (tag, options.XmpStores, out var xmp, out error))
+					return null;
+				_plan.Insert (xmpAt, xmp);
+				if (_outMpf >= xmpAt)
+					_outMpf += xmp.Length;
+			}
+
 			var outRest = Written;
 			_plan.Copy (origin + (long)rest, data.Length - rest);
-			error = null;
 			return Built (outRest, rest);
 		}
 
@@ -371,17 +426,21 @@ static class JpegRewriter
 	}
 
 	// "http://ns.adobe.com/xap/1.0/" then NUL (XMP Part 3 §1.1.3), or with a space before the NUL as some writers
-	// do; exiftool and ImageIO read that packet too.
+	// do; exiftool reads that packet when the file has no standard one (warning "Non-standard header"), and ImageIO
+	// and exiv2 do not read it (measured, exiftool 13.55, exiv2 0.28.9, macOS ImageIO).
+	const int StandardXmp = 29;
+
 	static bool TryXmpSignature (ReadOnlySpan<byte> payload, out int length)
 	{
 		length = payload.StartsWith ("http://ns.adobe.com/xap/1.0/\0"u8) ? 29 : payload.StartsWith ("http://ns.adobe.com/xap/1.0/ \0"u8) ? 30 : 0;
 		return length > 0;
 	}
 
-	// A Comment edit also changes the copies of the comment in APP1: Exif UserComment and XPComment, and XMP
-	// exif:UserComment. Extended XMP is spread over several segments and keyed by a digest of its content; when
-	// it may hold the comment, the save is refused rather than leave a stale copy.
-	static bool TryMirrorApp1 (ReadOnlySpan<byte> payload, ImageTag tag, out byte[]? edited, out string? error)
+	// An edit also changes the changed fields' copies in APP1: in Exif, through the field edit (ExifEditor); in XMP,
+	// where the property is replaced, removed, or added when the packet is the field's store (XmpMirror). Extended
+	// XMP is spread over several segments and keyed by a digest of its content; when it may hold a changed field,
+	// the save is refused rather than leave a stale copy.
+	static bool TryMirrorApp1 (ReadOnlySpan<byte> payload, ImageTag tag, ImageStores add, out byte[]? edited, out string? error)
 	{
 		edited = null;
 		error = null;
@@ -390,33 +449,67 @@ static class JpegRewriter
 			return carrier.TryEdit (payload, tag, out edited, out error);
 		}
 		if (TryXmpSignature (payload, out var signature))
-			return TryMirrorXmp (payload, signature, tag, out edited, out error);
-		if (payload.StartsWith ("http://ns.adobe.com/xmp/extension/\0"u8) && payload.IndexOf ("UserComment"u8) >= 0) {
-			error = "The JPEG extended XMP holds a UserComment, a copy of Comment that cannot be updated here.";
+			return TryMirrorXmp (payload, signature, tag, add, out edited, out error);
+		if (payload.StartsWith ("http://ns.adobe.com/xmp/extension/\0"u8) && ExtendedCopy (payload, tag) is MirrorFields.MirrorField field) {
+			error = $"The JPEG extended XMP holds a {field.XmpName}, a copy of {field.Name} that cannot be updated here.";
 			return false;
 		}
 
 		return true;
 	}
 
-	static bool TryMirrorXmp (ReadOnlySpan<byte> payload, int signature, ImageTag tag, out byte[]? edited, out string? error)
+	// A changed field whose property name, after a prefix or as an element, is in the extended XMP's bytes.
+	static MirrorFields.MirrorField? ExtendedCopy (ReadOnlySpan<byte> payload, ImageTag tag)
+	{
+		foreach (var field in MirrorFields.All) {
+			if (!tag.Changed (field.Store))
+				continue;
+			var name = Encoding.ASCII.GetBytes (field.XmpName);
+			if (payload.IndexOf ([(byte)':', .. name]) >= 0 || payload.IndexOf ([(byte)'<', .. name]) >= 0)
+				return field;
+		}
+
+		return null;
+	}
+
+	static bool TryMirrorXmp (ReadOnlySpan<byte> payload, int signature, ImageTag tag, ImageStores add, out byte[]? edited, out string? error)
 	{
 		edited = null;
 		var packet = Encoding.UTF8.GetString (payload.Slice (signature));
-		if (!XmpMirror.TryUpdate (packet, tag, "JPEG XMP packet", out var updated, out error))
+		if (!XmpMirror.TryUpdate (packet, tag, "JPEG XMP packet", out var updated, out error, add))
 			return false;
 		if (ReferenceEquals (updated, packet))
 			return true;
-		var bytes = Encoding.UTF8.GetBytes (updated);
-		if (2 + signature + bytes.Length > MaxSegment) {
-			error = "The JPEG XMP packet would no longer fit in one APP1 segment after the comment edit.";
+		return TryXmpSegment (payload.Slice (0, signature), updated, "The JPEG XMP packet would no longer fit in one APP1 segment after the edit.", out edited, out error);
+	}
+
+	// The packet an image with no XMP gets: one empty top-level description, which the fields are added to.
+	const string NewPacket = "<?xpacket begin=\"﻿\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+
+	static bool TryNewXmp (ImageTag tag, ImageStores add, out byte[] segment, out string? error)
+	{
+		segment = [];
+		if (!XmpMirror.TryUpdate (NewPacket, tag, "new JPEG XMP packet", out var packet, out error, add))
+			return false;
+		if (!TryXmpSegment ("http://ns.adobe.com/xap/1.0/\0"u8, packet, "A new JPEG XMP packet with the edited fields would not fit in one APP1 segment.", out var built, out error))
+			return false;
+		segment = built!;
+		return true;
+	}
+
+	// An APP1 segment of the signature and the packet, or an error when it is past the 16-bit segment length
+	// (T.81 §B.1.1.4: the length counts itself, so at most 65,533 bytes of payload).
+	static bool TryXmpSegment (ReadOnlySpan<byte> signature, string packet, string tooLong, out byte[]? segment, out string? error)
+	{
+		segment = null;
+		error = null;
+		var bytes = Encoding.UTF8.GetBytes (packet);
+		if (2 + signature.Length + bytes.Length > MaxSegment) {
+			error = tooLong;
 			return false;
 		}
 
-		var body = new byte[signature + bytes.Length];
-		payload.Slice (0, signature).CopyTo (body);
-		bytes.CopyTo (body, signature);
-		edited = SegmentBytes (0xE1, body);
+		segment = SegmentBytes (0xE1, [.. signature, .. bytes]);
 		return true;
 	}
 

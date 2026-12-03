@@ -39,16 +39,28 @@ public class XmpMirrorTests
 		yield return ["nested description is not a property", XmpPacket ("   <xmp:Thing><rdf:Description><dc:title>nested</dc:title></rdf:Description></xmp:Thing>\n" + Alt ("dc:title", "Old")), "nested"];
 	}
 
+	static readonly string[] TitleFormats = ["png", "jpeg"];
+
+	// PNG mirrors its title into XMP; a JPEG stores its title there.
+	public static IEnumerable<object[]> PacketShapesByFormat () =>
+		from format in TitleFormats
+		from row in PacketShapes ()
+		select new object[] { format, row[0], row[1], row[2] };
+
+	static string OnlyPacket (string format, byte[] file) =>
+		format == "png" ? PngTexts (file, "XML:com.adobe.xmp").Single () : JpegXmpPackets (file).Single ();
+
 	[TestMethod]
-	[DynamicData (nameof (PacketShapes))]
-	public void Edit_UpdatesTheTitleInEveryPacketShape (string shape, string packet, string? kept)
+	[DynamicData (nameof (PacketShapesByFormat))]
+	public void Edit_UpdatesTheTitleInEveryPacketShape (string format, string shape, string packet, string? kept)
 	{
-		var file = Open (Png (Xmp (packet)), "a.png");
+		var name = format == "png" ? "a.png" : "a.jpg";
+		var file = Open (format == "png" ? Png (Xmp (packet)) : Jpeg (JpegXmp (packet)), name);
 		file.Tag!.Title = "New";
 
-		var save = file.SaveToFile ("/a.png", new MockFileSystem ());
+		var save = file.SaveToFile ("/" + name, new MockFileSystem ());
 		Assert.IsTrue (save.IsSuccess, $"{shape}: {save.Error}");
-		var updated = PngTexts (file.Render ().ToArray (), "XML:com.adobe.xmp").Single ();
+		var updated = OnlyPacket (format, file.Render ().ToArray ());
 		Assert.AreEqual (packet.StartsWith ('\uFEFF'), updated.StartsWith ('\uFEFF'), "the byte order mark is kept");
 		var doc = XDocument.Parse (updated.TrimStart ('\uFEFF'));
 		var titles = doc.Descendants ()
@@ -66,7 +78,7 @@ public class XmpMirrorTests
 			StringAssert.Contains (updated, kept, shape);
 
 		file.Tag.Title = null;
-		var cleared = PngTexts (file.Render ().ToArray (), "XML:com.adobe.xmp").Single ();
+		var cleared = OnlyPacket (format, file.Render ().ToArray ());
 		var left = XDocument.Parse (cleared.TrimStart ('\uFEFF')).Descendants ()
 			.Where (e => e.Name.LocalName == "Description" && e.Parent?.Name.LocalName == "RDF")
 			.SelectMany (d => d.Elements (Dc + "title").Cast<object> ().Concat (d.Attributes (Dc + "title")))
@@ -140,7 +152,7 @@ public class XmpMirrorTests
 		Assert.AreEqual (copies, CountPacketTitles (sizedFile.Render ().ToArray (), "New"), $"{format} N={n}");
 	}
 
-	// PNG stores a title, so dc:title is the mirrored copy. JPEG and GIF store a comment, so the copy is UserComment.
+	// PNG mirrors its title into dc:title. JPEG and GIF mirror their comment into UserComment.
 	static void SetMirroredField (Tag tag, string format)
 	{
 		if (format == "png")

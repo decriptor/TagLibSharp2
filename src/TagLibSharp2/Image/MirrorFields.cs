@@ -29,6 +29,8 @@ static class MirrorFields
 		new (ImageStores.Comment, "Comment", ExifNamespace, "UserComment", ordered: false, ifd0: [0x9C9C], exifIfd: [0x9286], text: ["exif:UserComment"]),
 	];
 
+	internal static MirrorField Of (ImageStores store) => Array.Find (All, field => field.Store == store)!;
+
 	internal static bool AnyChanged (ImageTag tag)
 	{
 		foreach (var field in All) {
@@ -46,6 +48,9 @@ static class MirrorFields
 		public string Name { get; } = name;
 		public string XmpNamespace { get; } = xmpNamespace;
 		public string XmpName { get; } = xmpName;
+
+		/// <summary>The prefix a property added to a packet is written with: dc or exif, as XMP Part 1 §8 names them.</summary>
+		public string XmpPrefix => XmpNamespace == DcNamespace ? "dc" : "exif";
 		public bool Ordered { get; } = ordered;
 		public int[] Ifd0 { get; } = ifd0;
 		public int[] ExifIfd { get; } = exifIfd;

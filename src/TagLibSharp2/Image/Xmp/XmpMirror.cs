@@ -7,8 +7,11 @@ namespace TagLibSharp2.Image.Xmp;
 
 /// <summary>
 /// Replaces each changed field's property in an XMP packet, or removes it when the field is null. A property the
-/// packet does not hold is not added. The property's own start and end tags (and so any namespace they declare) are
-/// kept; only its content changes. Every other character of the packet is kept, in one forward pass.
+/// packet does not hold is added only for the fields the caller names (the fields the packet is the store of), to
+/// its first top-level <c>rdf:Description</c>. The property's own start and end tags (and so any namespace they
+/// declare) are kept; only its content changes. A language alternative is written as one <c>x-default</c> item
+/// (XMP Part 1 §7.9): the other languages are dropped, so that no reader shows an old title in its own language
+/// after a set. Every other character of the packet is kept, in one forward pass.
 /// </summary>
 static class XmpMirror
 {
@@ -21,17 +24,18 @@ static class XmpMirror
 	/// <param name="carrier">Names the block in an error, such as "PNG XMP packet".</param>
 	/// <param name="updated">The new packet, or <paramref name="packet"/> itself when nothing changed.</param>
 	/// <param name="error">Why the packet cannot be updated.</param>
+	/// <param name="add">The changed fields to add when the packet does not hold them.</param>
 	/// <returns>False, with an error, when the packet is not well-formed XML or a value cannot be written as XML.</returns>
-	internal static bool TryUpdate (string packet, ImageTag tag, string carrier, out string updated, out string? error)
+	internal static bool TryUpdate (string packet, ImageTag tag, string carrier, out string updated, out string? error, ImageStores add = ImageStores.None)
 	{
 		var (start, end) = XmlText.PacketXml (packet);
 		if (start == 0 && end == packet.Length)
-			return TrySplice (packet, tag, carrier, out updated, out error);
+			return TrySplice (packet, tag, carrier, add, out updated, out error);
 
 		// The byte order mark and the tail are not XML; they are copied back as they are.
 		updated = packet;
 		var xml = packet.Substring (start, end - start);
-		if (!TrySplice (xml, tag, carrier, out var edited, out error))
+		if (!TrySplice (xml, tag, carrier, add, out var edited, out error))
 			return false;
 		if (!string.Equals (edited, xml, StringComparison.Ordinal))
 			updated = Join (packet, start, edited, end);
@@ -46,12 +50,21 @@ static class XmpMirror
 		string.Concat (packet.AsSpan (0, start), xml.AsSpan (), packet.AsSpan (end));
 #endif
 
-	static bool TrySplice (string packet, ImageTag tag, string carrier, out string updated, out string? error)
+	static bool TrySplice (string packet, ImageTag tag, string carrier, ImageStores add, out string updated, out string? error)
 	{
 		updated = packet;
 		var edits = new List<XmpEdit> ();
-		if (!XmpProperties.TryFind (packet, tag, carrier, edits, out error))
+		var adding = Adding (tag, add);
+		var target = adding.Count > 0 ? new XmpTarget () : null;
+		if (!XmpProperties.TryFind (packet, tag, carrier, edits, target, out error))
 			return false;
+		adding.RemoveAll (field => edits.Exists (edit => edit.Field == field));
+		if (adding.Count > 0) {
+			if (!TryInsert (packet, tag, carrier, adding, target!, out var insert, out error))
+				return false;
+			edits.Add (insert);
+		}
+
 		if (edits.Count == 0)
 			return true;
 
@@ -61,6 +74,13 @@ static class XmpMirror
 		var written = new HashSet<ImageStores> ();
 		var at = 0;
 		foreach (var edit in edits) {
+			if (edit.Inserted is string inserted) {
+				Append (builder, packet, at, edit.Start);
+				Write (builder, inserted);
+				at = edit.End;
+				continue;
+			}
+
 			var value = tag.Field (edit.Field.Store);
 			var keep = value is not null && written.Add (edit.Field.Store);
 			if (keep && !XmlText.IsXmlText (value!)) {
@@ -78,6 +98,55 @@ static class XmpMirror
 			return false;
 		}
 
+		return true;
+	}
+
+	// The changed fields with a value that the caller asks to add.
+	static List<MirrorFields.MirrorField> Adding (ImageTag tag, ImageStores add) =>
+		[.. MirrorFields.All.Where (field => (add & field.Store) != 0 && tag.Changed (field.Store) && tag.Field (field.Store) is not null)];
+
+	// The added properties, as one edit: in the first top-level description, or in a new description at the end of
+	// rdf:RDF when the packet has none.
+	static bool TryInsert (string packet, ImageTag tag, string carrier, List<MirrorFields.MirrorField> fields, XmpTarget target, out XmpEdit insert, out string? error)
+	{
+		insert = null!;
+		error = null;
+		var spot = target.Description.Located ? target.Description : target.Rdf;
+		if (!spot.Located) {
+			var why = XmlText.IsWellFormed (packet) ? "has no rdf:RDF" : "is not well-formed XML";
+			error = $"The {carrier} {why}, so {fields[0].Name} cannot be added to it.";
+			return false;
+		}
+
+		var text = new StringBuilder (spot.Close.Length > 0 ? ">" : "");
+		// A new description names the RDF namespace by a prefix, since rdf:about is an attribute (XML Namespaces 1.0
+		// §6.2: the default namespace does not apply to attributes).
+		var rdfPrefix = spot == target.Description ? spot.RdfPrefix : spot.RdfPrefix is { Length: > 0 } ? spot.RdfPrefix : "rdf";
+		var newDescription = spot == target.Rdf ? $"{rdfPrefix}:Description" : null;
+		if (newDescription is not null) {
+			var declare = spot.RdfPrefix is { Length: > 0 } ? "" : $" xmlns:rdf=\"{XmpProperties.RdfNamespace}\"";
+			text.Append ('<').Append (newDescription).Append (declare).Append (' ').Append (rdfPrefix).Append (":about=\"\">");
+		}
+
+		foreach (var field in fields) {
+			var value = tag.Field (field.Store)!;
+			if (!XmlText.IsXmlText (value)) {
+				error = $"The new {field.Name} has a character XML cannot store, so it cannot be added to the {carrier}.";
+				return false;
+			}
+
+			// A prefix in scope names the namespace. Otherwise the element declares its own (XML Namespaces 1.0 §5.1),
+			// which also hides an outer binding of the same prefix to another namespace.
+			var inScope = spot.Prefixes[field.XmpNamespace] is { Length: > 0 } found ? found : null;
+			var name = (inScope ?? field.XmpPrefix) + ":" + field.XmpName;
+			var declare = inScope is null ? $" xmlns:{field.XmpPrefix}=\"{field.XmpNamespace}\"" : "";
+			text.Append ('<').Append (name).Append (declare).Append ('>').Append (PropertyContent (field, rdfPrefix, value)).Append ("</").Append (name).Append ('>');
+		}
+
+		if (newDescription is not null)
+			text.Append ("</").Append (newDescription).Append ('>');
+		text.Append (spot.Close);
+		insert = new XmpEdit (fields[0], "", Attribute: false) { Start = spot.Start, End = spot.End, Inserted = text.ToString () };
 		return true;
 	}
 
@@ -105,7 +174,7 @@ static class XmpMirror
 
 		Append (builder, packet, tagAt, edit.StartTagEnd);
 		Write (builder, edit.Empty ? ">" : "");
-		Write (builder, PropertyContent (edit, value));
+		Write (builder, PropertyContent (edit.Field, edit.RdfPrefix, value));
 		if (edit.Empty)
 			Write (builder, $"</{edit.Name}>");
 		else
@@ -127,14 +196,14 @@ static class XmpMirror
 		SpliceWrites += text.Length;
 	}
 
-	static string PropertyContent (XmpEdit edit, string value)
+	static string PropertyContent (MirrorFields.MirrorField field, string? rdfPrefix, string value)
 	{
 		var item = XmlText.EscapeXml (value, attribute: false);
 		// The RDF namespace may have no prefix in scope at the property (a declaration on it can hide one);
 		// then the container declares it as its default namespace.
-		var rdf = edit.RdfPrefix is null ? "" : edit.RdfPrefix.Length == 0 ? "" : edit.RdfPrefix + ":";
-		var declare = edit.RdfPrefix is null ? $" xmlns=\"{XmpProperties.RdfNamespace}\"" : "";
-		return edit.Field.Ordered
+		var rdf = rdfPrefix is null ? "" : rdfPrefix.Length == 0 ? "" : rdfPrefix + ":";
+		var declare = rdfPrefix is null ? $" xmlns=\"{XmpProperties.RdfNamespace}\"" : "";
+		return field.Ordered
 			? $"<{rdf}Seq{declare}><{rdf}li>{item}</{rdf}li></{rdf}Seq>"
 			: $"<{rdf}Alt{declare}><{rdf}li xml:lang=\"x-default\">{item}</{rdf}li></{rdf}Alt>";
 	}

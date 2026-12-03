@@ -240,11 +240,12 @@ public class ExifEditMatrixTests
 		}
 	}
 
-	// What each operation asks to remove. A JPEG stores only the comment, so its other setters change nothing.
+	// What each operation asks to remove. A JPEG stores only the comment and the title, so its other setters change
+	// nothing.
 	static HashSet<int> RemovedBy (string operation, string carrier) => operation switch {
 		"Comment" or "Comment null" => [0x9286, 0x9C9C],
 		"Artist" when carrier != "jpeg APP1" => [0x013B, 0x9C9D],
-		"Title" when carrier != "jpeg APP1" => [0x9C9B],
+		"Title" => [0x9C9B],
 		"Description" when carrier != "jpeg APP1" => [0x010E],
 		"Copyright" when carrier != "jpeg APP1" => [0x8298],
 		_ => [],
