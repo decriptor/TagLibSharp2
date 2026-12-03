@@ -90,13 +90,16 @@ public class ImageDetectionTests
 	[DynamicData (nameof (MarkupThatIsNotSvg))]
 	public void DetectFormat_OfMarkup_DoesNotDecodeIt (string name, byte[] data)
 	{
-		_ = MediaFile.DetectFormat (data);
-		var format = MediaFile.DetectFormat (data);
-		Bounds.AssertAllocatesAtMost (Noise, () => format = MediaFile.DetectFormat (data), name);
+		// The least of several runs (Bounds.LeastAllocated). One run measured alone failed twice under a loaded full
+		// suite, though this path allocates 0 bytes, even with the shared pool emptied first; what disturbed those
+		// single measurements is not known.
+		var format = MediaFormat.Unknown;
+		var detected = Bounds.LeastAllocated (() => format = MediaFile.DetectFormat (data));
+		Assert.IsTrue (detected <= Noise, $"{name}: DetectFormat allocated {detected} bytes; the bound is {Noise}");
 		Assert.AreNotEqual (MediaFormat.Svg, format, name);
-		_ = StillImageFile.IsValidFormat (data);
-		var image = StillImageFile.IsValidFormat (data);
-		Bounds.AssertAllocatesAtMost (Noise, () => image = StillImageFile.IsValidFormat (data), name);
+		var image = true;
+		var validated = Bounds.LeastAllocated (() => image = StillImageFile.IsValidFormat (data));
+		Assert.IsTrue (validated <= Noise, $"{name}: IsValidFormat allocated {validated} bytes; the bound is {Noise}");
 		Assert.IsFalse (image, name);
 	}
 
