@@ -82,6 +82,31 @@ static class XmlText
 
 	public static bool IsXmlSpace (char c) => c is ' ' or '\t' or '\r' or '\n';
 
+	/// <summary>
+	/// Where the XML of a packet is: after a UTF-8 byte order mark, which is not part of the XML, and before the NULs
+	/// or white space some writers put after the trailer (XMP Part 1 §7.3: the trailer processing instruction ends
+	/// the packet; ImageIO ends JPEG XMP with a NUL).
+	/// </summary>
+	public static (int Start, int End) PacketXml (string packet)
+	{
+		var start = packet.Length > 0 && packet[0] == '\uFEFF' ? 1 : 0;
+		var end = packet.Length;
+		var last = packet.LastIndexOf ('>');
+		if (last >= start && last < end - 1 && IsPacketTail (packet, last + 1))
+			end = last + 1;
+		return (start, end);
+	}
+
+	static bool IsPacketTail (string packet, int from)
+	{
+		for (var i = from; i < packet.Length; i++) {
+			if (packet[i] != '\0' && !IsXmlSpace (packet[i]))
+				return false;
+		}
+
+		return true;
+	}
+
 	public static bool IsWellFormed (string packet)
 	{
 		var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };

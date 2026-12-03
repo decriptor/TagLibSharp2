@@ -24,35 +24,27 @@ static class XmpMirror
 	/// <returns>False, with an error, when the packet is not well-formed XML or a value cannot be written as XML.</returns>
 	internal static bool TryUpdate (string packet, ImageTag tag, string carrier, out string updated, out string? error)
 	{
-		// A UTF-8 byte order mark before the packet is not part of the XML.
-		if (packet.Length > 0 && packet[0] == '﻿')
-			return TryUpdateAfterBom (packet, tag, carrier, out updated, out error);
+		var (start, end) = XmlText.PacketXml (packet);
+		if (start == 0 && end == packet.Length)
+			return TrySplice (packet, tag, carrier, out updated, out error);
 
-		// XMP Part 1 §7.3: the packet ends with the trailer processing instruction. Some writers follow it with
-		// NULs (ImageIO ends JPEG XMP with one) or padding; those bytes are not XML and are copied back as they are.
-		var last = packet.LastIndexOf ('>');
-		if (last >= 0 && last < packet.Length - 1 && IsPacketTail (packet, last + 1))
-			return TryUpdateBeforeTail (packet, last + 1, tag, carrier, out updated, out error);
-		return TrySplice (packet, tag, carrier, out updated, out error);
-	}
-
-	static bool TryUpdateAfterBom (string packet, ImageTag tag, string carrier, out string updated, out string? error)
-	{
+		// The byte order mark and the tail are not XML; they are copied back as they are.
 		updated = packet;
-		if (!TryUpdate (packet.Substring (1), tag, carrier, out var body, out error))
+		var xml = packet.Substring (start, end - start);
+		if (!TrySplice (xml, tag, carrier, out var edited, out error))
 			return false;
-		updated = body.Length == packet.Length - 1 && string.CompareOrdinal (body, 0, packet, 1, body.Length) == 0 ? packet : "﻿" + body;
+		if (!string.Equals (edited, xml, StringComparison.Ordinal))
+			updated = Join (packet, start, edited, end);
 		return true;
 	}
 
-	static bool TryUpdateBeforeTail (string packet, int tail, ImageTag tag, string carrier, out string updated, out string? error)
-	{
-		updated = packet;
-		if (!TryUpdate (packet.Substring (0, tail), tag, carrier, out var head, out error))
-			return false;
-		updated = head.Length == tail && string.CompareOrdinal (head, 0, packet, 0, head.Length) == 0 ? packet : Join (head, packet, tail);
-		return true;
-	}
+	// The packet with its XML between start and end replaced.
+	static string Join (string packet, int start, string xml, int end) =>
+#if NETSTANDARD2_0 || NETSTANDARD2_1
+		packet.Substring (0, start) + xml + packet.Substring (end);
+#else
+		string.Concat (packet.AsSpan (0, start), xml.AsSpan (), packet.AsSpan (end));
+#endif
 
 	static bool TrySplice (string packet, ImageTag tag, string carrier, out string updated, out string? error)
 	{
@@ -119,23 +111,6 @@ static class XmpMirror
 		else
 			Append (builder, packet, edit.ContentEnd, edit.End);
 		return edit.End;
-	}
-
-	static string Join (string head, string packet, int tail) =>
-#if NETSTANDARD2_0 || NETSTANDARD2_1
-		head + packet.Substring (tail);
-#else
-		string.Concat (head.AsSpan (), packet.AsSpan (tail));
-#endif
-
-	static bool IsPacketTail (string packet, int from)
-	{
-		for (var i = from; i < packet.Length; i++) {
-			if (packet[i] != '\0' && !XmlText.IsXmlSpace (packet[i]))
-				return false;
-		}
-
-		return true;
 	}
 
 	static void Append (StringBuilder builder, string text, int from, int to)

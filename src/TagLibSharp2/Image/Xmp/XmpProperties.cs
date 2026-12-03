@@ -17,19 +17,21 @@ static class XmpProperties
 	// rdf attributes on a property element that say its content is something else; they go with a new value.
 	static readonly string[] ContradictingRdfAttributes = ["resource", "parseType", "datatype", "nodeID"];
 
+	/// <summary>How a packet is read: a DTD is refused (no entity is expanded) and nothing outside the packet is resolved.</summary>
+	public static XmlReaderSettings ReaderSettings () => new () {
+		DtdProcessing = DtdProcessing.Prohibit,
+		XmlResolver = null,
+		IgnoreComments = true,
+		IgnoreProcessingInstructions = false,
+		CloseInput = true
+	};
+
 	public static bool TryFind (string packet, ImageTag tag, string carrier, List<XmpEdit> edits, out string? error)
 	{
 		error = null;
 		var lines = XmlText.LineStarts (packet);
-		var settings = new XmlReaderSettings {
-			DtdProcessing = DtdProcessing.Prohibit,
-			XmlResolver = null,
-			IgnoreComments = true,
-			IgnoreProcessingInstructions = false,
-			CloseInput = true
-		};
 		try {
-			using var reader = XmlReader.Create (new StringReader (packet), settings);
+			using var reader = XmlReader.Create (new StringReader (packet), ReaderSettings ());
 			return TryScan (packet, lines, reader, tag, carrier, edits, out error);
 		} catch (XmlException ex) {
 			// A packet that is not well-formed is read by no XMP reader (exiftool: "Empty XMP"); it can hold a copy only
