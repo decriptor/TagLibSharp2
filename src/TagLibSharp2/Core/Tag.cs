@@ -145,7 +145,7 @@ public abstract class Tag
 	/// <remarks>
 	/// <para>Format-specific limitations:</para>
 	/// <list type="bullet">
-	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only (Unicode characters are lost).</description></item>
+	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only; a save fails on a character beyond U+00FF that no other tag of the file holds.</description></item>
 	/// <item><description>ID3v2, Vorbis, MP4, ASF: Full Unicode support, no practical length limit.</description></item>
 	/// </list>
 	/// </remarks>
@@ -159,7 +159,7 @@ public abstract class Tag
 	/// In ID3v2, APE, Vorbis Comments, ASF, and Matroska, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.</para>
 	/// <para>Format-specific limitations:</para>
 	/// <list type="bullet">
-	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only (Unicode characters are lost).</description></item>
+	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only; a save fails on a character beyond U+00FF that no other tag of the file holds.</description></item>
 	/// <item><description>ID3v2, Vorbis, MP4, ASF: Full Unicode support, no practical length limit.</description></item>
 	/// </list>
 	/// </remarks>
@@ -194,7 +194,7 @@ public abstract class Tag
 	/// <remarks>
 	/// <para>Format-specific limitations:</para>
 	/// <list type="bullet">
-	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only (Unicode characters are lost).</description></item>
+	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only; a save fails on a character beyond U+00FF that no other tag of the file holds.</description></item>
 	/// <item><description>ID3v2, Vorbis, MP4, ASF: Full Unicode support, no practical length limit.</description></item>
 	/// </list>
 	/// </remarks>
@@ -242,7 +242,7 @@ public abstract class Tag
 	/// <remarks>
 	/// <para>Format-specific limitations:</para>
 	/// <list type="bullet">
-	/// <item><description>ID3v1: Truncated to 28 bytes (or 30 if no track number). Latin-1 encoding only.</description></item>
+	/// <item><description>ID3v1: Truncated to 28 bytes (or 30 if no track number). Latin-1 encoding only; a save fails on a character beyond U+00FF that no other tag of the file holds.</description></item>
 	/// <item><description>ID3v2, Vorbis, MP4, ASF: Full Unicode support, no practical length limit.</description></item>
 	/// </list>
 	/// </remarks>

@@ -9,6 +9,11 @@ namespace TagLibSharp2.Id3;
 /// Represents an ID3v1 or ID3v1.1 tag.
 /// ID3v1 is a fixed 128-byte structure stored at the end of an audio file.
 /// </summary>
+/// <remarks>
+/// Title, Artist and Album hold 30 bytes, Comment 30 (28 with a track number) and Year 4. A longer value is cut to
+/// its field on render, as the format holds no more. Text is Latin-1: a save of an MP3, AAC or MPEG-PS file fails,
+/// and writes nothing, when a value has a character beyond U+00FF that no other tag of the file holds.
+/// </remarks>
 public sealed class Id3v1Tag : Tag
 {
 	/// <summary>
@@ -146,6 +151,45 @@ public sealed class Id3v1Tag : Tag
 	/// <returns>A result indicating success, failure, or not found.</returns>
 	public static TagReadResult<Id3v1Tag> Read (byte[] data) =>
 		Read (data.AsSpan ());
+
+	static readonly (string Name, Func<Tag, string?> Read)[] TextFields = [
+		("Title", static tag => tag.Title),
+		("Artist", static tag => tag.Artist),
+		("Album", static tag => tag.Album),
+		("Year", static tag => tag.Year),
+		("Comment", static tag => tag.Comment),
+	];
+
+	/// <summary>
+	/// Why a save that writes this tag is refused, or null. ID3v1 text is Latin-1 (ISO 8859-1), so a character beyond
+	/// U+00FF would be written as '?', the #209 rule. A field whose text one of <paramref name="others"/> also holds is a
+	/// short copy and loses nothing: a write through a file's Tag reaches every tag. Text read from a file is Latin-1,
+	/// so only a value set can be refused. The 30-byte field size is the format's, and a longer value is cut to it.
+	/// </summary>
+	/// <param name="format">The format, as the message names it.</param>
+	/// <param name="owner">The file type whose Id3v2Tag the message points to.</param>
+	/// <param name="others">The file's other tags.</param>
+	internal string? Latin1Refusal (string format, string owner, params Tag?[] others)
+	{
+		foreach (var (name, read) in TextFields) {
+			var value = read (this);
+			if (value is null || !HasNonLatin1 (value) || others.Any (other => other is not null && read (other) == value))
+				continue;
+			return $"Cannot save the {format} file: its ID3v1 tag stores Latin-1 text, and {name} ('{value}') has a character Latin-1 cannot hold. Store that text in {owner}.Id3v2Tag, or remove it from the ID3v1 tag.";
+		}
+
+		return null;
+	}
+
+	static bool HasNonLatin1 (string value)
+	{
+		foreach (var c in value) {
+			if (c > '\u00FF')
+				return true;
+		}
+
+		return false;
+	}
 
 	/// <inheritdoc/>
 	public override BinaryData Render ()

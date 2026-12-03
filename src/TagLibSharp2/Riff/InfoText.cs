@@ -150,6 +150,24 @@ internal static class InfoText
 		return true;
 	}
 
+	/// <summary>
+	/// The value and a NUL terminator as a list with no CSET is read (<see cref="Decode"/> with
+	/// <see cref="InfoCharacterSet.None"/>): Windows-1252 when every character has a byte there and those bytes read back
+	/// as the value, else UTF-8, which reads back as the value whenever it holds a non-ASCII character. A value Windows-1252
+	/// holds can still read back as other text when its bytes are valid UTF-8 (<c>Ã©</c>); that one is written as UTF-8.
+	/// So any value without a NUL that this reader can return is stored and read back unchanged.
+	/// </summary>
+	public static byte[] EncodeByReadRule (string value)
+	{
+		if (CanEncode (value, InfoCharacterSet.Windows1252)) {
+			var windows1252 = Encode (value, InfoCharacterSet.Windows1252);
+			if (Decode (windows1252, InfoCharacterSet.None, out _) == value)
+				return windows1252;
+		}
+
+		return Encode (value, InfoCharacterSet.Utf8);
+	}
+
 	/// <summary>The value and a NUL terminator in <paramref name="characterSet"/>. The value must pass <see cref="CanEncode"/>.</summary>
 	public static byte[] Encode (string value, InfoCharacterSet characterSet)
 	{
@@ -252,9 +270,8 @@ internal static class InfoText
 				return $"is in code page {codePage}, which this library does not decode";
 		}
 
-		return codePage < 0
-			? "is not UTF-8 and the file has no CSET, so its code page is only a guess"
-			: $"is not valid in the declared code page {codePage}";
+		// A list with no CSET is never refused (RiffInfoTag.TryRenderAvi writes it by the read rule).
+		return $"is not valid in the declared code page {codePage}";
 	}
 
 	/// <summary>The value with control characters (C0, DEL, C1) written as \uXXXX, for a message.</summary>

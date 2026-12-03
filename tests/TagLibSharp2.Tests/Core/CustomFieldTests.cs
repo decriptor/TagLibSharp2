@@ -693,13 +693,15 @@ public class CustomFieldTests
 	}
 
 	[TestMethod]
-	public void RiffInfo_OneValueOnlyAndLatin1Only ()
+	public void RiffInfo_OneValueOnly_AnyText ()
 	{
+		// An INFO subchunk holds one value. WAV INFO writes any text by the rule it is read with (#209, #216).
 		var tag = new RiffInfoTag ();
 
 		Assert.IsFalse (tag.SetCustomField ("IXYZ", "a", "b"));
-		Assert.IsFalse (tag.SetCustomField ("IXYZ", "日"));
 		Assert.IsTrue (tag.IsEmpty);
+		Assert.IsTrue (tag.SetCustomField ("IXYZ", "日"));
+		AssertValues (RiffInfoTag.Parse (tag.Render ().Slice (8))!.GetCustomField ("IXYZ"), "日");
 		Assert.IsTrue (tag.SetCustomField ("IXYZ", "ÿ"));
 	}
 

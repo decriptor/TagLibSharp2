@@ -383,6 +383,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		return total > int.MaxValue ? int.MaxValue : (int)total;
 	}
 
+	// ID3v1 text is Latin-1: a value it cannot hold that no other tag holds fails the save (Id3v1Tag.Latin1Refusal).
+	string? Id3v1Refusal () => Id3v1Tag?.Latin1Refusal ("AAC", nameof (AacFile), Id3v2Tag, ApeTag);
+
 	/// <summary>
 	/// Renders the file with the current tags.
 	/// </summary>
@@ -394,9 +397,12 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// trailing tags, the new APEv2 tag, any Lyrics3 block that sat in front of ID3v1, and the new ID3v1 tag.
 	/// The APEv2 tag has a header and a footer unless it is the tag that was read and that tag had only a footer.
 	/// </returns>
+	/// <exception cref="InvalidOperationException">The ID3v1 tag holds text Latin-1 cannot hold that no other tag of the file holds.</exception>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
+		if (Id3v1Refusal () is string refusal)
+			throw new InvalidOperationException (refusal);
 		// The read's tail rule against the read's audio start, so a save keeps every frame the read counted.
 		var audioStart = Math.Min (Id3v2Size, originalData.Length);
 		var tail = AacTail.Locate (new AacTailSource (originalData), Math.Min (_audioStart, originalData.Length), readTags: false);
@@ -435,6 +441,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		if (Id3v1Refusal () is string refusal)
+			return FileWriteResult.Failure (refusal);
 
 		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 			return mismatch;
@@ -465,6 +473,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		if (Id3v1Refusal () is string refusal)
+			return Task.FromResult (FileWriteResult.Failure (refusal));
 
 		if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
@@ -491,6 +501,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		if (Id3v1Refusal () is string refusal)
+			return FileWriteResult.Failure (refusal);
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -507,6 +519,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		if (Id3v1Refusal () is string refusal)
+			return FileWriteResult.Failure (refusal);
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -532,6 +546,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		if (Id3v1Refusal () is string refusal)
+			return Task.FromResult (FileWriteResult.Failure (refusal));
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -614,6 +630,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		if (Id3v1Refusal () is string refusal)
+			return Task.FromResult (FileWriteResult.Failure (refusal));
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 

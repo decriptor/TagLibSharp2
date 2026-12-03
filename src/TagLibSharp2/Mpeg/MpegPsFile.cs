@@ -746,6 +746,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
+	// ID3v1 text is Latin-1: a value it cannot hold that no other tag holds fails the save (Id3v1Tag.Latin1Refusal).
+	string? Id3v1Refusal () => Id3v1Tag?.Latin1Refusal ("MPEG-PS", nameof (MpegPsFile), Id3v2Tag, EarlierTag);
+
 	/// <summary>
 	/// Renders the file with the current tags around the original stream bytes.
 	/// </summary>
@@ -753,9 +756,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// The bytes of the file this instance was read from.
 	/// </remarks>
 	/// <returns>The new file bytes, or empty when <paramref name="originalData"/> is not that file.</returns>
+	/// <exception cref="InvalidOperationException">The ID3v1 tag holds text Latin-1 cannot hold that no other tag of the file holds.</exception>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
 		_creation?.Settle (TagSources ());
+		if (Id3v1Refusal () is string refusal)
+			throw new InvalidOperationException (refusal);
 		if (!SameFile (originalData.Length))
 			return BinaryData.Empty;
 		if (MpegPsScanner.StreamStart (originalData.Slice (Id3v2Size, (int)Math.Min (64, _streamEnd - Id3v2Size))) < 0)
@@ -911,6 +917,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		if (Id3v1Refusal () is string refusal)
+			return FileWriteResult.Failure (refusal);
 
 		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 			return mismatch;
@@ -933,6 +941,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		if (Id3v1Refusal () is string refusal)
+			return FileWriteResult.Failure (refusal);
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -949,6 +959,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		if (Id3v1Refusal () is string refusal)
+			return FileWriteResult.Failure (refusal);
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
@@ -974,6 +986,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		if (Id3v1Refusal () is string refusal)
+			return Task.FromResult (FileWriteResult.Failure (refusal));
 
 		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
@@ -1003,6 +1017,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		if (Id3v1Refusal () is string refusal)
+			return Task.FromResult (FileWriteResult.Failure (refusal));
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
@@ -1103,6 +1119,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		if (Id3v1Refusal () is string refusal)
+			return Task.FromResult (FileWriteResult.Failure (refusal));
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
