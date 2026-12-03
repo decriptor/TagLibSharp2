@@ -253,5 +253,5 @@ public class AsfMalformedInputTests
 	[DataRow (77L, false)]
 	[DataRow (99L, false)]
 	public void HeaderWalk_ReadsAnObjectThatEndsTheData (long offset, bool more) =>
-		Assert.AreEqual (more, AsfFile.MoreObjects (0, 1, offset, 100));
+		Assert.AreEqual (more, AsfFile.MoreObjects (offset, 100));
 }

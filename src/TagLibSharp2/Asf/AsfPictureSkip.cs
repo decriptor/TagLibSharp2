@@ -37,13 +37,12 @@ internal static class AsfPictureSkip
 			return null;
 
 		var length = (long)headerSize;
-		var count = BinaryPrimitives.ReadUInt32LittleEndian (head.AsSpan (24));
 		// The copy is never longer than the header, but the header size is the file's claim, and most of a header
 		// with a picture is the picture: the buffer starts small and grows with what the walk keeps.
 		var kept = new MemoryStream ((int)Math.Min (headerSize, InitialCopyBytes));
 		kept.Write (head, 0, head.Length);
 		var prefix = new byte[ObjectHeaderSize];
-		for (uint i = 0; AsfFile.MoreObjects (i, count, stream.Position, length); i++) {
+		while (AsfFile.MoreObjects (stream.Position, length)) {
 			var objectStart = stream.Position;
 			StreamBytes.Read (stream, prefix, 0, ObjectHeaderSize);
 			var contentSize = AsfFile.ObjectContentSize (prefix, length - objectStart - ObjectHeaderSize, out var guid);

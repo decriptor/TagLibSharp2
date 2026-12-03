@@ -138,8 +138,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (headerSize > (ulong)data.Length)
 			return AsfFileReadResult.Failure ("Invalid ASF file: header size exceeds available data");
 
-		// Read child object count
-		var childCount = BinaryPrimitives.ReadUInt32LittleEndian (data[offset..]);
+		// Skip the child object count: the objects that fill the header size are its objects (#200)
 		offset += 4;
 
 		// Skip reserved bytes (2)
@@ -154,8 +153,10 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		List<AsfMetadataRecord>? library = null;
 		var extensionUnreadable = false;
 
-		for (uint i = 0; MoreObjects (i, childCount, offset, data.Length); i++) {
-			var contentSize = ObjectContentSize (data.Slice (offset, 24), data.Length - offset - 24, out var objectGuid);
+		// The header's objects are those that fill its size, whatever the count says (#200).
+		var headerEnd = (int)headerSize;
+		while (MoreObjects (offset, headerEnd)) {
+			var contentSize = ObjectContentSize (data.Slice (offset, 24), headerEnd - offset - 24, out var objectGuid);
 			if (contentSize < 0)
 				break; // Stop parsing but don't fail completely
 			offset += 24;
@@ -202,11 +203,13 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	// stop at the same object.
 
 	/// <summary>
-	/// Whether another header child is read: the declared count is not reached and a 24-byte header fits, which an
-	/// object of only a header ending the data does (the 27-byte Ogg page twin of #189).
+	/// Whether another header child is read: a 24-byte header fits before the end of the header, which an object of
+	/// only a header ending it does (the 27-byte Ogg page twin of #189). The declared count is not trusted (#200):
+	/// the header's objects are the ones that fill its declared size, so a count short of them reads them all, and a
+	/// save carries them all.
 	/// </summary>
-	internal static bool MoreObjects (uint index, uint count, long offset, long length) =>
-		index < count && offset <= length - 24;
+	internal static bool MoreObjects (long offset, long length) =>
+		offset <= length - 24;
 
 	/// <summary>
 	/// The content size of the object whose GUID and size are <paramref name="header"/>, or -1 when the walk stops:
@@ -504,13 +507,15 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	/// <remarks>
 	/// The original file data to preserve audio content from.
 	/// </remarks>
-	/// <returns>The rendered file bytes.</returns>
+	/// <returns>The rendered file bytes, or empty when the header's objects do not fill it whole (#200).</returns>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
 		// Parse original header to find structure
 		var headerInfo = ParseHeaderStructure (originalData);
 		if (!headerInfo.IsValid)
 			return originalData.ToArray (); // Can't parse, return unchanged
+		if (headerInfo.IsRefused)
+			return [];
 
 		var newHeader = RenderRebuiltHeader (headerInfo);
 
@@ -628,15 +633,23 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		public int HeaderEndOffset { get; }
 		public List<byte[]> PreservedObjects { get; }
 
-		public HeaderParseInfo (bool isValid, int headerEndOffset, List<byte[]> preservedObjects)
+		/// <summary>The header parsed, but its objects do not fill it whole: a save would drop bytes, and fails.</summary>
+		public bool IsRefused { get; }
+
+		public HeaderParseInfo (bool isValid, int headerEndOffset, List<byte[]> preservedObjects, bool isRefused = false)
 		{
 			IsValid = isValid;
 			HeaderEndOffset = headerEndOffset;
 			PreservedObjects = preservedObjects;
+			IsRefused = isRefused;
 		}
 
 		public static HeaderParseInfo Invalid () => new (false, 0, []);
+
+		public static HeaderParseInfo Refused () => new (true, 0, [], isRefused: true);
 	}
+
+	const string HeaderNotWhole = "Cannot save an ASF file whose header objects do not fill its header.";
 
 	static HeaderParseInfo ParseHeaderStructure (ReadOnlySpan<byte> data)
 	{
@@ -655,29 +668,27 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (headerSize > (ulong)data.Length)
 			return HeaderParseInfo.Invalid ();
 
-		// Read child object count
-		var childCount = BinaryPrimitives.ReadUInt32LittleEndian (data[24..]);
 
 		var offset = 30; // After header: GUID (16) + Size (8) + Count (4) + Reserved (2)
 
-		// Parse child objects
-		for (uint i = 0; MoreObjects (i, childCount, offset, data.Length); i++) {
+		// Every object in the header is carried across byte for byte, whatever the count says, and the objects must
+		// fill the header whole: bytes in it that are no object, or an object that runs past its end (a header size
+		// that cuts the header short), would be dropped or written twice, so the save fails instead (#200).
+		var headerEnd = (int)headerSize;
+		while (MoreObjects (offset, headerEnd)) {
 			var guidResult = AsfGuid.Parse (data[offset..]);
 			if (!guidResult.IsSuccess)
-				break;
+				return HeaderParseInfo.Refused ();
 
 			var objectGuid = guidResult.Value;
 
-			if (offset + 24 > data.Length)
-				break;
-
 			var objectSize = BinaryPrimitives.ReadUInt64LittleEndian (data[(offset + 16)..]);
 			if (objectSize < 24 || objectSize > int.MaxValue)
-				break;
+				return HeaderParseInfo.Refused ();
 
 			var objSize = (int)objectSize;
-			if (offset + objSize > data.Length)
-				break;
+			if (offset + objSize > headerEnd)
+				return HeaderParseInfo.Refused ();
 
 			// Preserve all objects except Content Description and Extended Content Description
 			// (those will be re-rendered from the Tag)
@@ -689,6 +700,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			offset += objSize;
 		}
 
+		if (offset != headerEnd)
+			return HeaderParseInfo.Refused ();
 		return new HeaderParseInfo (true, (int)headerSize, preservedObjects);
 	}
 
@@ -714,6 +727,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
+		if (rendered.Length == 0)
+			return FileWriteResult.Failure (HeaderNotWhole);
 		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
 	}
 
@@ -770,6 +785,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 						StreamCopy.Read (opened.Stream, header, 30, headerSize - 30, copyBuffer);
 
 					var info = ParseHeaderStructure (header);
+					if (info.IsRefused)
+						return FileWriteResult.Failure (HeaderNotWhole);
 					if (info.IsValid) {
 						headerBytes = RenderRebuiltHeader (info);
 						copyStart = info.HeaderEndOffset;
@@ -856,6 +873,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
+		if (rendered.Length == 0)
+			return FileWriteResult.Failure (HeaderNotWhole);
 		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
 	}
 
