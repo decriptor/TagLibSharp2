@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using TagLibSharp2.Core;
+using TagLibSharp2.Mpeg;
 
 namespace TagLibSharp2.Mp4;
 
@@ -919,7 +920,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return Mp4FileReadResult.Failure ("Invalid MP4 file: missing moov box");
 
 		// Extract audio and video properties from moov/trak/mdia. A video sample entry is not audio.
-		var (properties, audioCodec, video) = ExtractTrackProperties (moov);
+		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov);
+		if (firstChunk is long chunk && MpegCodecName (ReadAt (data, sampleSource, chunk, MpegFrame.HeaderSize)) is string mpeg)
+			properties = properties with { Codec = mpeg };
 
 		// Extract metadata from moov/udta/meta/ilst or moov/meta/ilst
 		var (tag, placement) = ExtractMetadata (moov);
@@ -981,7 +984,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		return ftypBox.Data.Slice (0, 4).ToStringLatin1 ().TrimEnd ();
 	}
 
-	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video) ExtractTrackProperties (Mp4Box moov)
+	/// <summary>
+	/// The movie's audio and video properties and its audio codec, and for MPEG audio the file offset of the sound
+	/// track's first chunk, where the frame that names its layer starts (<see cref="MpegCodecName"/>).
+	/// </summary>
+	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov)
 	{
 		// First try to get duration from mvhd (movie header) for overall duration
 		uint movieTimescale = 0;
@@ -1029,13 +1036,13 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			sound = moov.FindChild ("trak");
 		if (sound is null) {
 			var durationOnly = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
-			return (new AudioProperties (durationOnly, 0, 0, 0, 0, null), Mp4AudioCodec.Unknown, video);
+			return (new AudioProperties (durationOnly, 0, 0, 0, 0, null), Mp4AudioCodec.Unknown, video, null);
 		}
 
 		var trak = sound;
 		var mdia = trak.FindChild ("mdia");
 		if (mdia is null)
-			return (AudioProperties.Empty, Mp4AudioCodec.Unknown, video);
+			return (AudioProperties.Empty, Mp4AudioCodec.Unknown, video, null);
 
 		// Parse mdhd for track-level timescale (used for sample rate if not found in stsd)
 		uint trackTimescale = movieTimescale;
@@ -1072,7 +1079,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				var codecType = entryData.Slice (4, 4).ToStringLatin1 ();
 				codec = codecType switch {
 					// Audible .aax stores AAC in an "aavd" entry: the mp4a layout, esds included, with encrypted samples.
-					"mp4a" or "aavd" => Mp4AudioCodec.Aac,
+					"mp4a" or "aavd" => AudioObjectType (EsdsObjectType (entryData, AudioBoxesOffset (entryData))),
+					// QuickTime's MPEG audio sound description (QTFF, Sound sample descriptions), which ffmpeg writes in .mov.
+					".mp3" => Mp4AudioCodec.Mp3,
 					"alac" => Mp4AudioCodec.Alac,
 					"fLaC" => Mp4AudioCodec.Flac,
 					"Opus" => Mp4AudioCodec.Opus,
@@ -1110,8 +1119,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 				// Parse codec-specific extensions for bitrate
 				var sampleEntrySize = entryData.ToUInt32BE (0);
-				if (sampleEntrySize > 36 && entryData.Length > 36) {
-					bitrate = ExtractBitrateFromCodecBox (entryData.Slice (36), codec);
+				var boxes = AudioBoxesOffset (entryData);
+				if (sampleEntrySize > boxes && entryData.Length > boxes) {
+					bitrate = ExtractBitrateFromCodecBox (entryData.Slice (boxes), codec);
 				}
 			}
 		}
@@ -1124,6 +1134,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		var codecName = codec switch {
 			Mp4AudioCodec.Aac => "AAC",
+			Mp4AudioCodec.Mp3 => "MP3",
 			Mp4AudioCodec.Alac => "ALAC",
 			Mp4AudioCodec.Flac => "FLAC",
 			Mp4AudioCodec.Opus => "Opus",
@@ -1133,7 +1144,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		};
 
 		var properties = new AudioProperties (audioDuration, bitrate, sampleRate, bitsPerSample, channels, codecName);
-		return (properties, codec, video);
+		return (properties, codec, video, codec == Mp4AudioCodec.Mp3 ? FirstChunkOffset (stbl) : null);
 	}
 
 	// The first sample entry's type: stsd is a FullBox with a 4-byte entry_count, then entries
@@ -1148,7 +1159,41 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 	static bool IsVisualSample (string? fourcc) => fourcc is "avc1" or "avc3" or "hvc1" or "hev1" or "mp4v" or "vp09" or "av01";
 
-	static bool IsAudioSample (string? fourcc) => fourcc is "mp4a" or "aavd" or "alac" or "fLaC" or "Opus" or "ac-3" or "ec-3";
+	static bool IsAudioSample (string? fourcc) => fourcc is "mp4a" or "aavd" or ".mp3" or "alac" or "fLaC" or "Opus" or "ac-3" or "ec-3";
+
+	// The file offset of a track's first chunk: the first stco or co64 entry (ISO/IEC 14496-12 §8.7.5).
+	static long? FirstChunkOffset (Mp4Box? stbl)
+	{
+		if (stbl?.FindChild ("co64") is { } co64)
+			return co64.Data.Length >= 16 && co64.Data.ToUInt32BE (4) > 0 ? (long?)Math.Min (co64.Data.ToUInt64BE (8), long.MaxValue) : null;
+		if (stbl?.FindChild ("stco") is { } stco)
+			return stco.Data.Length >= 12 && stco.Data.ToUInt32BE (4) > 0 ? stco.Data.ToUInt32BE (8) : null;
+		return null;
+	}
+
+	// count bytes at a file offset: from data, the whole file, unless sampleSource is set, when data holds only the
+	// boxes before and after mdat. Null when the file is shorter.
+	static byte[]? ReadAt (ReadOnlySpan<byte> data, Stream? sampleSource, long offset, int count)
+	{
+		if (sampleSource is null)
+			return offset >= 0 && offset <= data.Length - count ? data.Slice ((int)offset, count).ToArray () : null;
+		if (offset < 0 || offset > sampleSource.Length - count)
+			return null;
+		sampleSource.Position = offset;
+		var bytes = StreamBytes.ReadAtMost (sampleSource, count);
+		return bytes.Length == count ? bytes : null;
+	}
+
+	/// <summary>
+	/// The codec name of MPEG audio, from the layer in its first frame's header (ISO/IEC 11172-3 §2.4.2.3), as MP3,
+	/// AVI and MPEG-PS files name it (<see cref="MpegAudioProperties.CodecName"/>): object types 0x6B and 0x69 and
+	/// QuickTime's .mp3 hold MPEG audio of any layer, and MediaInfo names the layer the same way. Null when the chunk
+	/// does not start with a frame header, which leaves "MP3".
+	/// </summary>
+	static string? MpegCodecName (byte[]? header) =>
+		header is not null && MpegFrame.TryParse (header, out var frame) && frame is not null
+			? MpegAudioProperties.CodecName (frame.Version, frame.Layer)
+			: null;
 
 	/// <summary>
 	/// The clockwise rotation in the tkhd matrix, in degrees from 0 to 359. The matrix is {a, b, u, c, d, v, x, y, w}
@@ -1194,8 +1239,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var codec = fourcc switch {
 			"avc1" or "avc3" => "H.264",
 			"hvc1" or "hev1" => "HEVC",
-			"mp4v" => VisualObjectType (EsdsObjectType (entry)),
+			"mp4v" => VisualObjectType (EsdsObjectType (entry, VisualBoxesOffset)),
 			"jpeg" => "JPEG",
+			// Apple ProRes 422 (Proxy, LT, standard, HQ) and 4444 (XQ) (QTFF, Video sample description codecs).
+			"apco" or "apcs" or "apcn" or "apch" or "ap4h" or "ap4x" => "ProRes",
+			"s263" or "h263" => "H.263",
 			"vp09" => "VP9",
 			"av01" => "AV1",
 			_ => fourcc
@@ -1203,18 +1251,40 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		return new VideoProperties (duration, width, height, 0, 0, codec) { Rotation = MatrixRotation (trak) };
 	}
 
+	// A VisualSampleEntry's boxes follow its 8-byte header, 8 bytes of SampleEntry and 70 bytes of VisualSampleEntry
+	// fields (ISO/IEC 14496-12 §12.1.3).
+	const int VisualBoxesOffset = 86;
+
 	/// <summary>
-	/// The objectTypeIndication of the esds box in a VisualSampleEntry, or null. The entry's boxes follow its
-	/// 8-byte header, 8 bytes of SampleEntry and 70 bytes of VisualSampleEntry fields (ISO/IEC 14496-12 §12.1.3);
-	/// mp4v carries an esds there (ISO/IEC 14496-14 §5.6).
+	/// Where an AudioSampleEntry's boxes start: after its 8-byte header, 8 bytes of SampleEntry and 20 bytes of
+	/// AudioSampleEntry fields (ISO/IEC 14496-12 §12.2.3), and after the 16 or 36 more bytes a QuickTime sound
+	/// description of version 1 or 2 has, whose version is the first 2 of the reserved bytes (QTFF, Sound sample
+	/// descriptions).
 	/// </summary>
-	static byte? EsdsObjectType (BinaryData entry)
+	static int AudioBoxesOffset (BinaryData entry) => (entry.Length >= 18 ? entry.ToUInt16BE (16) : 0) switch {
+		1 => 36 + 16,
+		2 => 36 + 36,
+		_ => 36
+	};
+
+	/// <summary>
+	/// The codec an mp4a objectTypeIndication names (https://mp4ra.org/registered-types/object-types): 0x6B and 0x69
+	/// are MPEG audio (ISO/IEC 11172-3 and 13818-3), which ffprobe reads as mp3. AAC, what mp4a is for, is also the
+	/// answer when there is no esds or the value is another one.
+	/// </summary>
+	static Mp4AudioCodec AudioObjectType (byte? objectType) =>
+		objectType is 0x6B or 0x69 ? Mp4AudioCodec.Mp3 : Mp4AudioCodec.Aac;
+
+	/// <summary>
+	/// The objectTypeIndication of the esds box among a sample entry's boxes, which start at <paramref name="boxes"/>,
+	/// or null. mp4v and mp4a carry an esds there (ISO/IEC 14496-14 §5.6).
+	/// </summary>
+	static byte? EsdsObjectType (BinaryData entry, int boxes)
 	{
-		const int Boxes = 86;
 		var size = (int)Math.Min (entry.ToUInt32BE (0), (uint)entry.Length);
-		if (size <= Boxes)
+		if (size <= boxes)
 			return null;
-		foreach (var box in Mp4BoxParser.ParseChildren (entry.Slice (Boxes, size - Boxes).Span)) {
+		foreach (var box in Mp4BoxParser.ParseChildren (entry.Slice (boxes, size - boxes).Span)) {
 			if (box.Type == "esds" && box.Data.Length > 4)
 				return EsdsParser.Parse (box.Data.Span.Slice (4))?.ObjectTypeIndication;
 		}
@@ -1254,7 +1324,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 			var boxType = codecExtensions.Slice (offset + 4, 4).ToStringLatin1 ();
 
-			if (boxType == "esds" && codec == Mp4AudioCodec.Aac) {
+			if (boxType == "esds" && codec is Mp4AudioCodec.Aac or Mp4AudioCodec.Mp3) {
 				// esds box: version(1) + flags(3) + ES_Descriptor, whose DecoderConfigDescriptor holds avgBitrate.
 				if (boxSize < 12)
 					return 0;
