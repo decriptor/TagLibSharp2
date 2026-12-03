@@ -58,7 +58,8 @@ public sealed class MatroskaTag : Tag
 	/// The titles Title reads, the first of which it returns; its setter's write-back check reads the same list.
 	/// TITLE at 30 is the track, and an empty one blocks every broader title. The segment title is the file
 	/// title. Otherwise the most specific file-level TITLE below a collection still displays, so a part,
-	/// edition, or lone album title is not a blank name.
+	/// edition, or lone album title is not a blank name. At 50, ffmpeg's untargeted TITLE comes before an
+	/// explicit album TITLE, which <see cref="Album"/> reads, whichever Tag is first.
 	/// </summary>
 	string[] TitlesRead ()
 	{
@@ -66,8 +67,13 @@ public sealed class MatroskaTag : Tag
 			return AllAt (TrackLevel, "TITLE");
 		if (!string.IsNullOrEmpty (_segmentTitle))
 			return [_segmentTitle!];
-		return MostSpecificFileTitleBelowCollection () is ulong level ? AllAt (level, "TITLE") : [];
+		if (MostSpecificFileTitleBelowCollection () is not ulong level)
+			return [];
+		var untargeted = level == AlbumLevel ? UntargetedTitles () : [];
+		return untargeted.Length > 0 ? untargeted : AllAt (level, "TITLE");
 	}
+
+	string[] UntargetedTitles () => TextsOf (ValuesWhere (IsUntargeted, "TITLE"));
 
 	static string? FirstOf (string[] values) => values.Length > 0 ? values[0] : null;
 
@@ -95,12 +101,52 @@ public sealed class MatroskaTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// <para>
+	/// The Matroska tagging spec stores the album as <c>TITLE</c> at <c>TargetTypeValue</c> 50
+	/// (https://www.matroska.org/technical/tagging.html), and ffmpeg's <c>-metadata album=</c> writes a
+	/// simple tag named <c>ALBUM</c> in a Tag with an empty Targets, whose <c>TargetTypeValue</c> is 50 by
+	/// default (RFC 9559 section 5.1.8.1.1.1). The getter reads the explicit target-50 <c>TITLE</c> first,
+	/// then <c>ALBUM</c>, then a <c>TITLE</c> in a Tag with no <c>TargetTypeValue</c>.
+	/// </para>
+	/// <para>
+	/// Setting the album never changes <see cref="Title"/>, and never makes ffprobe or MediaInfo show the album
+	/// as the title. Both show the <c>TITLE</c> of the last Tag that has one as the file title, and ffprobe lets
+	/// one in a Tag with no <c>TargetType</c> string replace the segment title; both report <c>ALBUM</c> as the
+	/// album. So a file with an explicit target-50 <c>TITLE</c> has that updated, with any <c>ALBUM</c> beside
+	/// it, and any other file gets <c>ALBUM</c> at target 50, in the untargeted Tag ffmpeg writes or in a new
+	/// target-50 Tag, and no <c>TITLE</c>. A target-50 <c>TITLE</c> also titles the track while no narrower
+	/// <c>TITLE</c> exists ("A tag defined for a given TargetTypeValue also applies to all Targets with
+	/// numerically smaller TargetTypeValues"), so before it changes or goes, the title shown is kept at target
+	/// 30, and the Tags with a narrower <c>TITLE</c> are moved after the album's. A clear removes every album
+	/// source, ffmpeg's untargeted <c>TITLE</c> included, after keeping the title the same way.
+	/// </para>
+	/// </remarks>
 	public override string? Album {
-		get => FirstOf (AllAt (AlbumLevel, "TITLE"));
+		get => FirstOf (AlbumValues ());
 		set {
-			if (IsWriteBackAt (value, AllAt (AlbumLevel, "TITLE"), AlbumLevel, "TITLE"))
+			var hasExplicit = ExplicitAlbumTitles ().Length > 0;
+			var hasFlat = FileLevelValues ("ALBUM").Length > 0;
+			// An ALBUM makes AlbumValues non-empty, so the name only matters with no album, where it is TITLE.
+			if (IsWriteBackAt (value, AlbumValues (), AlbumLevel, "TITLE"))
 				return;
-			SetValue (AlbumLevel, "TITLE", value, [], ["ALBUM_SORT"], shadows: false);
+			if (string.IsNullOrEmpty (value)) {
+				KeepTrackTitle ();
+				SetValue (AlbumLevel, "TITLE", null, [], ["ALBUM_SORT"], shadows: false);
+				WriteFlatAlbum (null);
+				return;
+			}
+
+			if (!hasExplicit) {
+				WriteFlatAlbum (value);
+				return;
+			}
+
+			KeepTrackTitle ();
+			WriteExplicitAlbumTitle (value!);
+			KeepTrackTitleLast ();
+			if (hasFlat)
+				WriteFlatAlbum (value);
 		}
 	}
 
@@ -111,6 +157,17 @@ public sealed class MatroskaTag : Tag
 	/// (the name ffmpeg writes) names its album artist there instead: it is read and written, and
 	/// clearing it also removes its flat <c>ALBUM_ARTIST_SORT</c>, so the specification's album-level
 	/// <c>ARTIST</c> shows through.
+	/// <para>
+	/// Setting the album artists on an ffmpeg file does not change <see cref="Artist"/>, or the artist ffprobe
+	/// and MediaInfo show (the <c>ARTIST</c> of the last Tag that has one). A target-50 <c>ARTIST</c> is also the
+	/// track's artist while no narrower <c>ARTIST</c> exists ("A tag defined for a given TargetTypeValue also
+	/// applies to all Targets with numerically smaller TargetTypeValues"). So on a file with ffmpeg's untargeted
+	/// Tag and no explicit target-50 <c>ARTIST</c>, where a write there would change the artist the track reads,
+	/// the album artists go in <c>ALBUM_ARTIST</c> at target 50 instead, which ffprobe, MediaInfo and ExifTool
+	/// report as the album artist, and a clear first keeps that <c>ARTIST</c> at 30 for the track. A file tagged
+	/// by the spec alone keeps the spec's model: its target-50 <c>ARTIST</c> is written or removed, and the track
+	/// inherits it.
+	/// </para>
 	/// </remarks>
 	public override string[] AlbumArtists {
 		get {
@@ -124,6 +181,16 @@ public sealed class MatroskaTag : Tag
 			if (IsListWriteBack (value, AlbumArtists, byName ? AnyText (AlbumArtistName) : AnyTextAt (AlbumLevel, "ARTIST"), clearsOneLevel: !byName))
 				return;
 			if (!UsesAlbumArtistName) {
+				if (IsFfmpegTrackArtist (value)) {
+					if (HasText (value)) {
+						SetAtValues (AlbumLevel, AlbumArtistName, value);
+						return;
+					}
+
+					// A clear takes the album artists, not the artist: the track keeps its ARTIST at 30.
+					SetValues (TrackLevel, "ARTIST", All ("ARTIST"), ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
+				}
+
 				// ALBUM_ARTIST_SORT at 50 is the album artist's whatever the track has, so only ARTIST_SORT can be the track's.
 				SetValues (AlbumLevel, "ARTIST", value, ["ARTIST_SORT"], ["ARTIST_SORT", AlbumArtistSortName], shadows: true);
 				return;
@@ -768,33 +835,15 @@ public sealed class MatroskaTag : Tag
 	// A getter's value is the first of the list its setter's write-back check reads (All, AllAt).
 	string? First (string name) => FirstOf (All (name));
 
-	string[] All (string name)
-	{
-		var values = Values (name);
-		var count = 0;
-		for (var i = 0; i < values.Count; i++) {
-			if (values[i].Length > 0)
-				count++;
-		}
-
-		if (count == 0)
-			return [];
-
-		var result = new string[count];
-		var at = 0;
-		for (var i = 0; i < values.Count; i++) {
-			if (values[i].Length > 0)
-				result[at++] = values[i];
-		}
-
-		return result;
-	}
+	string[] All (string name) => TextsOf (Values (name));
 
 	string? FirstAt (ulong level, string name) => FirstOf (AllAt (level, name));
 
-	string[] AllAt (ulong level, string name)
+	string[] AllAt (ulong level, string name) => TextsOf (ValuesAt (level, name));
+
+	// The values that hold text, in order.
+	static string[] TextsOf (List<string> values)
 	{
-		var values = ValuesAt (level, name);
 		var count = 0;
 		for (var i = 0; i < values.Count; i++) {
 			if (values[i].Length > 0)
@@ -1191,21 +1240,24 @@ public sealed class MatroskaTag : Tag
 		return null;
 	}
 
-	List<string> ValuesAt (ulong level, string name)
+	List<string> ValuesAt (ulong level, string name) =>
+		ValuesWhere (block => block.IsFileLevel && block.Level == level, name);
+
+	// The default-language values when any Tag that matches holds one, else every value.
+	List<string> ValuesWhere (Func<TagBlock, bool> match, string name)
 	{
 		var preferDefault = false;
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level != level)
-				continue;
-			if (block.HasDefault (name))
+			t_levelSteps++;
+			if (match (block) && block.HasDefault (name))
 				preferDefault = true;
 		}
 
 		var values = new List<string> ();
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level != level)
-				continue;
-			block.Collect (name, preferDefault, values);
+			t_levelSteps++;
+			if (match (block))
+				block.Collect (name, preferDefault, values);
 		}
 
 		return values;
@@ -1543,6 +1595,100 @@ public sealed class MatroskaTag : Tag
 	static bool IsExplicitAlbum (TagBlock block) =>
 		block.IsFileLevel && block.HasTargetTypeValue && block.Level == AlbumLevel;
 
+	// TITLE at an explicit target of 50. An untargeted TITLE is not this: ffmpeg's untargeted tag is
+	// the file title's neighbour, and a TITLE added there is what ffprobe reports as the title.
+	string[] ExplicitAlbumTitles () => TextsOf (ValuesWhere (IsExplicitAlbum, "TITLE"));
+
+	string[] FileLevelValues (string name) => TextsOf (ValuesWhere (block => block.IsFileLevel, name));
+
+	// Spec album first, then ffmpeg's ALBUM name, then a TITLE that shares the untargeted tag.
+	string[] AlbumValues ()
+	{
+		var specified = ExplicitAlbumTitles ();
+		if (specified.Length > 0)
+			return specified;
+		var flat = FileLevelValues ("ALBUM");
+		return flat.Length > 0 ? flat : AllAt (AlbumLevel, "TITLE");
+	}
+
+	// Replace every ALBUM simple tag ffmpeg wrote, or add one at target 50. Do not add TITLE beside it.
+	void WriteFlatAlbum (string? value)
+	{
+		if (string.IsNullOrEmpty (value)) {
+			foreach (var block in _blocks) {
+				t_levelSteps++;
+				if (block.IsFileLevel)
+					block.Remove ("ALBUM");
+			}
+
+			return;
+		}
+
+		var home = FirstBlock (candidate => candidate.IsFileLevel && candidate.HasName ("ALBUM"))
+			?? FirstBlock (IsUntargeted)
+			?? AddFileBlock (new TagBlock (AlbumLevel));
+		ReplaceOrAdd (home, "ALBUM", value!);
+		foreach (var block in _blocks) {
+			t_levelSteps++;
+			if (!ReferenceEquals (block, home) && block.IsFileLevel)
+				block.Remove ("ALBUM");
+		}
+	}
+
+	// The album TITLE at an explicit target of 50. ffmpeg's untargeted TITLE is the file title: it stays.
+	void WriteExplicitAlbumTitle (string value) =>
+		SetValuesWhere (IsExplicitAlbum, "TITLE", [value], () => FirstBlock (IsExplicitAlbum) ?? AddFileBlock (new TagBlock (AlbumLevel)));
+
+	/// <summary>
+	/// Before a <c>TITLE</c> at 50 changes: while no narrower <c>TITLE</c> exists the track inherits it, so the
+	/// title the file shows (<see cref="Title"/>, the segment title included) is written at 30. A new 30 Tag
+	/// goes after the album's, where ffprobe and MediaInfo, which show the last Tag's <c>TITLE</c>, read it.
+	/// </summary>
+	void KeepTrackTitle ()
+	{
+		if (!HasFileLevelName (AlbumLevel, "TITLE") || HasFileLevelNameBelow (AlbumLevel, "TITLE"))
+			return;
+		var shown = FirstOf (TitlesRead ());
+		if (!string.IsNullOrEmpty (shown))
+			SetValue (TrackLevel, "TITLE", shown, [], ["TITLE_SORT"], shadows: false);
+	}
+
+	/// <summary>
+	/// ffprobe and MediaInfo show the <c>TITLE</c> of the last Tag that has one, so the Tags holding a narrower
+	/// <c>TITLE</c> move after the last explicit album Tag that has one. Tag order carries no meaning in the
+	/// spec; this only changes which <c>TITLE</c> those readers meet last.
+	/// </summary>
+	void KeepTrackTitleLast ()
+	{
+		var lastAlbum = _blocks.FindLastIndex (IsAlbumTitleBlock);
+		var narrower = new List<TagBlock> ();
+		for (var i = 0; i < lastAlbum; i++) {
+			t_levelSteps++;
+			var block = _blocks[i];
+			if (block.IsFileLevel && block.Level < AlbumLevel && block.HasName ("TITLE"))
+				narrower.Add (block);
+		}
+
+		var moving = new HashSet<TagBlock> (narrower);
+		_blocks.RemoveAll (moving.Contains);
+		_blocks.InsertRange (_blocks.FindLastIndex (IsAlbumTitleBlock) + 1, narrower);
+	}
+
+	static bool IsAlbumTitleBlock (TagBlock block) => IsExplicitAlbum (block) && block.HasName ("TITLE");
+
+	/// <summary>
+	/// An ARTIST at 50 is the track's artist while no narrower ARTIST exists. On a file with ffmpeg's untargeted Tag
+	/// and no explicit target-50 ARTIST, that ARTIST is the one ffmpeg wrote for the track, so a write of other album
+	/// artists there would change the artist every reader shows.
+	/// </summary>
+	bool IsFfmpegTrackArtist (string[]? values) =>
+		FirstBlock (IsUntargeted) is not null
+		&& FirstBlock (block => IsExplicitAlbum (block) && block.HasName ("ARTIST")) is null
+		&& !HasFileLevelNameBelow (AlbumLevel, "ARTIST") && !SameValues (values, All ("ARTIST"));
+
+	bool HasFileLevelNameBelow (ulong level, string name) =>
+		FirstBlock (block => block.IsFileLevel && block.Level < level && block.HasName (name)) is not null;
+
 	// A missing TargetTypeValue is 50, so this is an explicit or an untargeted album block.
 	static bool IsAlbumTarget (TagBlock block) => block.IsFileLevel && block.Level == AlbumLevel;
 
@@ -1821,11 +1967,18 @@ public sealed class MatroskaTag : Tag
 		SetAtValues (level, name, new[] { value! });
 	}
 
-	void SetAtValues (ulong level, string name, string[]? values)
+	void SetAtValues (ulong level, string name, string[]? values) =>
+		SetValuesWhere (block => block.IsFileLevel && block.Level == level, name, values, () => FileBlock (level));
+
+	/// <summary>
+	/// Replaces the values of <paramref name="name"/> in the Tags that match: the default-language ones when there are
+	/// any, in place, keeping the other languages. With none, the values go in <paramref name="home"/>.
+	/// </summary>
+	void SetValuesWhere (Func<TagBlock, bool> match, string name, string[]? values, Func<TagBlock> home)
 	{
 		var matches = new List<SimpleTag> ();
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level != level)
+			if (!match (block))
 				continue;
 			foreach (var tag in block.Tags) {
 				if (tag.Name == name)
@@ -1859,19 +2012,19 @@ public sealed class MatroskaTag : Tag
 		}
 
 		if (primary.Count == 0) {
-			var block = FileBlock (level);
+			var block = home ();
 			foreach (var value in incoming)
 				block.Tags.Add (new SimpleTag (name, value));
 			return;
 		}
 
-		var home = BlockContaining (primary[0]);
+		var holder = BlockContaining (primary[0]);
 		ReplaceTag (primary[0], CopyTag (primary[0], incoming[0]));
 		if (primary.Count > 1)
 			RemoveTags (primary.GetRange (1, primary.Count - 1));
 		for (var i = 1; i < incoming.Count; i++) {
 			var source = i < primary.Count ? primary[i] : primary[0];
-			home.Tags.Add (CopyTag (source, incoming[i]));
+			holder.Tags.Add (CopyTag (source, incoming[i]));
 		}
 	}
 
