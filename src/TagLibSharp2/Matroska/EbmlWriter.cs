@@ -63,6 +63,24 @@ internal static class EbmlWriter
 		return bytes;
 	}
 
+	/// <summary>
+	/// <paramref name="value"/> as a size of exactly <paramref name="width"/> bytes (RFC 8794 §6.1 allows a longer
+	/// encoding than the shortest), or null when it does not fit there without being the unknown size.
+	/// </summary>
+	internal static byte[]? Size (int value, int width)
+	{
+		if (width is < 1 or > 8 || (ulong)value > (1UL << (7 * width)) - 2)
+			return null;
+		var raw = (1UL << (7 * width)) | (uint)value;
+		var bytes = new byte[width];
+		for (var i = width - 1; i >= 0; i--) {
+			bytes[i] = (byte)raw;
+			raw >>= 8;
+		}
+
+		return bytes;
+	}
+
 	static int WidthOf (ulong value)
 	{
 		if (value <= 0xFF)

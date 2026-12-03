@@ -223,7 +223,8 @@ public partial class MatroskaFileTests
 		var tag = MatroskaFile.Read (bytes).File!.Tag;
 		Assert.AreEqual ("Added", tag.Title);
 		Assert.AreEqual ("Someone", tag.Artist);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("Segment Title"u8) >= 0);
+		// The segment title follows the title edit (#210), so no reader shows the old one.
+		Assert.AreEqual (-1, bytes.AsSpan ().IndexOf ("Segment Title"u8));
 	}
 
 	[TestMethod]

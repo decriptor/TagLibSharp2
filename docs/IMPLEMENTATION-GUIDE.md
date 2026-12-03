@@ -149,7 +149,6 @@ how it was broken before.
      remove them.
 
    Known gaps on main are follow-up bugs, not precedent. Do not copy them:
-   - Matroska `Clear()` and `Title = null` keep `Info/Title`, so the title still reads back.
    - Audible `Clear()` keeps `user_alias`, an account name.
 
    *Past example:* an MP4 `Clear()` kept the unmapped `apID` atom, so a "cleaned" file still carried the
