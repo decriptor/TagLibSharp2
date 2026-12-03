@@ -609,12 +609,10 @@ static partial class MatroskaRewrite
 		using var packed = new MemoryStream ();
 		var pieces = new List<Piece> ();
 		var states = new List<ClusterState?> ();
-		var saw = false;
 		foreach (var seg in draft.Segments) {
 			if (seg.Cluster is { } cluster) {
 				pieces.Add (new Piece (MatroskaIds.Cluster, -1, cluster.Length, cluster.UnknownSize));
 				states.Add (cluster);
-				saw = true;
 				continue;
 			}
 
@@ -626,7 +624,7 @@ static partial class MatroskaRewrite
 			}
 
 			var before = pieces.Count;
-			if (!TryParseRun (bytes, baseOffset, ref saw, pieces, out error))
+			if (!TryParseRun (bytes, baseOffset, pieces, out error))
 				return false;
 			for (var n = before; n < pieces.Count; n++)
 				states.Add (null);
@@ -658,18 +656,14 @@ static partial class MatroskaRewrite
 		return true;
 	}
 
-	static bool TryParseRun (byte[] run, int packedBase, ref bool sawElement, List<Piece> pieces, out string error)
+	static bool TryParseRun (byte[] run, int packedBase, List<Piece> pieces, out string error)
 	{
 		error = "";
 		var offset = 0;
 		var end = run.Length;
 		while (offset < end) {
+			// Filler is a piece of its own wherever it is, as in TryPieces.
 			if (!EbmlReader.TryRead (run, offset, end, out var element)) {
-				if (sawElement) {
-					error = "Matroska segment cannot be bounded";
-					return false;
-				}
-
 				var gap = offset;
 				while (offset < end && !EbmlReader.TryRead (run, offset, end, out _))
 					offset++;
@@ -693,7 +687,6 @@ static partial class MatroskaRewrite
 			}
 
 			pieces.Add (new Piece (element.Id, packedBase + element.Position, pieceEnd - element.Position, element.UnknownSize));
-			sawElement = true;
 			offset = pieceEnd;
 		}
 
@@ -805,15 +798,10 @@ static partial class MatroskaRewrite
 		using var packed = new MemoryStream ();
 		var pieces = new List<Piece> ();
 		var states = new List<ClusterState?> ();
-		var saw = false;
 		var cursor = dataOffset;
 		while (cursor < segmentEnd) {
+			// Filler is a piece of its own wherever it is, as in TryPieces.
 			if (!reader.TryElement (cursor, segmentEnd, out var id, out var headerLength, out var dataLength, out var elementEnd)) {
-				if (saw) {
-					error = "Matroska segment cannot be bounded";
-					return false;
-				}
-
 				var gap = cursor;
 				while (cursor < segmentEnd && !reader.TryElement (cursor, segmentEnd, out _, out _, out _, out _))
 					cursor++;
@@ -851,7 +839,6 @@ static partial class MatroskaRewrite
 			} else if (!TryAddStreamPiece (reader, packed, pieces, states, id, cursor, pieceLength, unknown, out error))
 				return false;
 
-			saw = true;
 			cursor = pieceEnd;
 		}
 

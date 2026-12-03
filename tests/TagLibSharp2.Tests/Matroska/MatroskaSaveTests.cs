@@ -1253,17 +1253,17 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
-	public void Save_GarbageAfterARealElement_DoesNotWrite ()
+	public void Save_ByteThatIsNotAnElementAfterARealElement_IsKept ()
 	{
+		// Bytes that are not an element are filler wherever they are in the Segment, as the reads skip them (#208);
+		// the save used to be refused once an element had been seen.
 		var info = Master (0x1549A966, Element (0x7BA9, "T"u8));
 		var original = Matroska (Master (0x18538067, Concat (info, new byte[] { 0x01 })));
-		var parsed = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var parsed = MatroskaFile.Read (original).File!;
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/bad.mkv", new byte[] { 1 });
 		var saved = parsed.SaveToFile ("/bad.mkv", original, fs);
-		Assert.IsFalse (saved.IsSuccess);
-		Assert.IsTrue (saved.Error!.Contains ("cannot be bounded", StringComparison.Ordinal));
-		Assert.AreEqual (1, fs.ReadAllBytes ("/bad.mkv").Length);
+		Assert.IsTrue (saved.IsSuccess, saved.Error);
+		CollectionAssert.AreEqual (original, fs.ReadAllBytes ("/bad.mkv"));
 	}
 
 	static void AssertFailure (MatroskaFile file, MockFileSystem fs, string path, byte[] original, string error)
