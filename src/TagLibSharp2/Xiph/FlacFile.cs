@@ -427,7 +427,12 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
-	static FlacFileReadResult Parse (ReadOnlySpan<byte> data)
+	/// <param name="data">The file's bytes from its start, at least through its metadata.</param>
+	/// <param name="after">
+	/// The first bytes after <paramref name="data"/> when it ends where the metadata ends but the file does not, as a
+	/// stream walk that buffered only the metadata finds them; empty at the end of the file.
+	/// </param>
+	static FlacFileReadResult Parse (ReadOnlySpan<byte> data, ReadOnlySpan<byte> after = default)
 	{
 		if (data.Length < MagicSize)
 			return FlacFileReadResult.Failure ("Invalid FLAC file: data too short for header");
@@ -474,49 +479,90 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 			if (!headerResult.IsSuccess)
 				break;
 
-			offset += FlacMetadataBlockHeader.HeaderSize;
-
-			if (offset + headerResult.Header.DataLength > data.Length)
+			// A block that runs past the end of the data is not read, and the walk stops at its header: a save copies
+			// that header and every byte after it as they were, where it dropped the header's 4 bytes (#204).
+			if (offset + FlacMetadataBlockHeader.HeaderSize + headerResult.Header.DataLength > data.Length)
 				break;
+
+			offset += FlacMetadataBlockHeader.HeaderSize;
 
 			var blockData = data.Slice (offset, headerResult.Header.DataLength);
 			offset += headerResult.Header.DataLength;
 			lastBlock = headerResult.Header.IsLast;
 
 			switch (headerResult.Header.BlockType) {
+				case FlacBlockType.StreamInfo:
+					// Only the first STREAMINFO is the stream's (RFC 9639 §8.2); a save writes that one, so a second is
+					// a block it would not write back.
+					file._blockNotWritten = true;
+					break;
+
 				case FlacBlockType.VorbisComment:
 					var commentResult = VorbisComment.Read (blockData);
+					file.NoteBlock (commentResult.IsSuccess, commentResult.BytesConsumed, blockData.Length, file.VorbisComment is not null);
 					if (commentResult.IsSuccess)
 						file.VorbisComment = commentResult.Tag;
 					break;
 
 				case FlacBlockType.Picture:
 					var pictureResult = FlacPicture.Read (blockData);
+					file.NoteBlock (pictureResult.IsSuccess, pictureResult.BytesConsumed, blockData.Length, duplicate: false);
 					if (pictureResult.IsSuccess)
 						file._pictures.Add (pictureResult.Picture!);
 					break;
 
 				case FlacBlockType.CueSheet:
 					var cueSheetResult = FlacCueSheet.Read (blockData);
+					file.NoteBlock (cueSheetResult.IsSuccess, cueSheetResult.BytesConsumed, blockData.Length, file.CueSheet is not null);
 					if (cueSheetResult.IsSuccess)
 						file.CueSheet = cueSheetResult.CueSheet;
 					break;
 
-				case FlacBlockType.SeekTable:
-				case FlacBlockType.Application:
-					// Preserve these blocks to write back during save
+				case FlacBlockType.Padding:
+					// PADDING is not kept: a save writes fresh padding. Its bytes are zeros (RFC 9639 §8.3), but they
+					// carry no data, so stray bytes in it are no loss. A length grown past the block is: it took in the
+					// next block's header or the first bytes of the audio, which the save would drop. So padding that
+					// holds a byte that is not zero must end where a block header, a frame or the end of the file
+					// begins.
+					if (!AllZero (blockData) && !EndsWhereBlockEnds (data, offset, lastBlock, after))
+						file._blockNotWritten = true;
+					break;
+
+				default:
+					// SEEKTABLE, APPLICATION and the reserved types (7 to 126, RFC 9639 §8.1) are written back as they are.
 					file._preservedBlocks.Add (new FlacPreservedBlock (
 						headerResult.Header.BlockType,
 						new BinaryData (blockData)));
 					break;
-
-					// PADDING is not preserved - we generate fresh padding on save
 			}
 		}
 
 		file.MetadataSize = offset;
 		return FlacFileReadResult.Success (file, offset);
 	}
+
+	/// <summary>
+	/// Whether the read found a metadata block whose bytes a save would not write back (#204). A save writes the first
+	/// STREAMINFO, SEEKTABLE, APPLICATION and the reserved types as they are, and the comment, pictures and cue sheet
+	/// from what it parsed of them, then copies every byte after the last block it read. A block is lost when its
+	/// declared length runs past what it holds (a VORBIS_COMMENT grown into the audio took in the audio's first bytes,
+	/// past its last comment), when it does not parse, when it is a second STREAMINFO, comment or cue sheet, or when it
+	/// is padding that holds a byte that is not zero and does not end where a block header, a frame or the end of the file
+	/// begins (its length grew into what follows it). Nothing else is: stray bytes in padding, a block that runs past the
+	/// end of the file, or bytes after the last block that do not start with a frame.
+	/// </summary>
+	bool _blockNotWritten;
+
+	void NoteBlock (bool parsed, int consumed, int length, bool duplicate)
+	{
+		if (duplicate || (length > 0 && (!parsed || consumed != length)))
+			_blockNotWritten = true;
+	}
+
+	FileWriteResult? RefuseLostBlocks () =>
+		_blockNotWritten ? FileWriteResult.Failure (BlockNotWrittenError) : null;
+
+	const string BlockNotWrittenError = "Cannot save a FLAC file with a metadata block whose bytes the save would not write back.";
 
 	/// <summary>
 	/// Reads FLAC metadata from a stream and stops at the last metadata block.
@@ -549,7 +595,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 				break;
 		}
 
-		return SourceLength.Recorded (Parse (metadata.ToArray ()), stream.Length);
+		return SourceLength.Recorded (Parse (metadata.ToArray (), PeekAfter (stream, metadata.Length)), stream.Length);
 	}
 
 	/// <summary>
@@ -566,6 +612,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		var removedAfter = new List<(long End, long Removed)> ();
 		long removed = 0;
 		var last = false;
+		var pictureNotWhole = false;
 		while (!last && stream.Position < stream.Length) {
 			var headerBytes = StreamBytes.ReadAtMost (stream, FlacMetadataBlockHeader.HeaderSize);
 			if (!TryBeginBlock (stream, headerBytes, out var declared, out var count, out var isLast, out var blockType))
@@ -574,7 +621,12 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 			var whole = count == declared;
 			byte[] body;
 			if (blockType == FlacBlockType.Picture) {
-				PictureSkip.Discard (stream, count);
+				// The picture's data is not read, but its fields before the data are, to tell a block that holds more
+				// than the picture (#204) as a full read does.
+				if (whole && !PictureFillsBlock (stream, count))
+					pictureNotWhole = true;
+				else if (!whole)
+					PictureSkip.Discard (stream, count);
 				body = [];
 			} else if (blockType == FlacBlockType.VorbisComment) {
 				body = VorbisComment.CopyWithoutPictures (stream, count);
@@ -591,7 +643,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 			last = isLast;
 		}
 
-		var parsed = Parse (metadata.ToArray ());
+		var parsed = Parse (metadata.ToArray (), PeekAfter (stream, metadata.Length + removed));
 		if (parsed.IsSuccess && parsed.File is not null) {
 			var before = 0L;
 			foreach (var (end, total) in removedAfter) {
@@ -600,10 +652,96 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 			}
 
 			parsed.File.MetadataSize += (int)before;
+			if (pictureNotWhole)
+				parsed.File._blockNotWritten = true;
 			parsed.File.MarkPicturesSkipped ();
 		}
 
 		return parsed;
+	}
+
+	/// <summary>
+	/// Reads the fields of the PICTURE block of <paramref name="count"/> bytes at the stream position that come before
+	/// its data (type, MIME type, description, dimensions, data length: RFC 9639 §8.8), skips the rest, and says whether
+	/// those fields and the data fill the block exactly, as <see cref="FlacPicture.Read"/> would find on the bytes.
+	/// </summary>
+	static bool PictureFillsBlock (Stream stream, int count)
+	{
+		var start = stream.Position;
+		var fills = false;
+		var head = StreamBytes.ReadAtMost (stream, (int)Math.Min (8, count));
+		if (head.Length == 8) {
+			long consumed = 8 + BinaryPrimitives.ReadUInt32BigEndian (head.AsSpan (4));
+			if (consumed + 4 <= count) {
+				stream.Position = start + consumed;
+				var description = StreamBytes.ReadAtMost (stream, 4);
+				consumed += 4 + BinaryPrimitives.ReadUInt32BigEndian (description) + 16;
+				if (consumed + 4 <= count) {
+					stream.Position = start + consumed;
+					var data = StreamBytes.ReadAtMost (stream, 4);
+					fills = consumed + 4 + BinaryPrimitives.ReadUInt32BigEndian (data) == count;
+				}
+			}
+		}
+
+		stream.Position = start;
+		PictureSkip.Discard (stream, count);
+		return fills;
+	}
+
+
+	/// <summary>
+	/// Whether the bytes at <paramref name="offset"/>, after a block, are what follows a block: the end of the file, the
+	/// header of a block that fits in <paramref name="data"/> (type 127 is not one, RFC 9639 §8.1) when the block was
+	/// not the last, or a frame's sync code (RFC 9639 §9.1: 0xFFF8 or 0xFFF9) when it was.
+	/// </summary>
+	static bool EndsWhereBlockEnds (ReadOnlySpan<byte> data, int offset, bool last, ReadOnlySpan<byte> after)
+	{
+		var next = offset < data.Length ? data.Slice (offset) : after;
+		if (next.IsEmpty)
+			return true;
+		if (last)
+			return next.Length >= 2 && next[0] == 0xFF && (next[1] & 0xFE) == 0xF8;
+		if (next.Length < FlacMetadataBlockHeader.HeaderSize || (next[0] & 0x7F) == 127)
+			return false;
+
+		var header = FlacMetadataBlockHeader.Read (next.Slice (0, FlacMetadataBlockHeader.HeaderSize));
+		return header.IsSuccess && FlacMetadataBlockHeader.HeaderSize + header.Header.DataLength <= next.Length;
+	}
+
+	/// <summary>
+	/// The first bytes at <paramref name="at"/>, where the metadata a stream walk buffered ends in the source (fewer at
+	/// the end of the stream), with the stream left where it was: what a padding block's end is checked against
+	/// (<see cref="EndsWhereBlockEnds"/>). A header the walk could not read whole is not in the buffer, so it is read
+	/// here as a read of the bytes finds it.
+	/// </summary>
+	static byte[] PeekAfter (Stream stream, long at)
+	{
+		var position = stream.Position;
+		stream.Position = at;
+		var after = StreamBytes.ReadAtMost (stream, FlacMetadataBlockHeader.HeaderSize);
+		stream.Position = position;
+		return after;
+	}
+
+	static async Task<byte[]> PeekAfterAsync (Stream stream, long at, CancellationToken cancellationToken)
+	{
+		var position = stream.Position;
+		stream.Position = at;
+		var after = await StreamBytes.ReadAtMostAsync (stream, FlacMetadataBlockHeader.HeaderSize, cancellationToken)
+			.ConfigureAwait (false);
+		stream.Position = position;
+		return after;
+	}
+
+	static bool AllZero (ReadOnlySpan<byte> data)
+	{
+		foreach (var value in data) {
+			if (value != 0)
+				return false;
+		}
+
+		return true;
 	}
 
 	static byte[] WithLength (byte[] header, int length)
@@ -643,7 +781,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 				break;
 		}
 
-		return SourceLength.Recorded (Parse (metadata.ToArray ()), stream.Length);
+		var after = await PeekAfterAsync (stream, metadata.Length, cancellationToken).ConfigureAwait (false);
+		return SourceLength.Recorded (Parse (metadata.ToArray (), after), stream.Length);
 	}
 
 	static bool TryBeginBlock (
@@ -749,6 +888,9 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		if (Source.Refuse ("FLAC", originalData.Length) is { } mismatch)
 			return mismatch;
 
+		if (RefuseLostBlocks () is { } lost)
+			return lost;
+
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render FLAC file");
@@ -798,6 +940,9 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 
 		if (Source.Refuse ("FLAC", originalData.Length) is { } mismatch)
 			return Task.FromResult (mismatch);
+
+		if (RefuseLostBlocks () is { } lost)
+			return Task.FromResult (lost);
 
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
@@ -893,6 +1038,9 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 			if (source!.Length < MetadataSize)
 				return FileWriteResult.Failure ("Failed to render FLAC file");
 
+			if (RefuseLostBlocks () is { } lost)
+				return lost;
+
 			var metadata = RenderWithAudio (ReadOnlySpan<byte>.Empty);
 			if (metadata.IsEmpty)
 				return FileWriteResult.Failure ("Failed to render FLAC file");
@@ -922,6 +1070,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 				StreamCopy.Return (chunk);
 		}
 	}
+
 
 	/// <summary>
 	/// Saves the file back to its source path.
@@ -956,6 +1105,9 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		_tag?.Settle ();
 		// Validate that we have audio data to preserve
 		if (originalData.Length < MetadataSize)
+			return BinaryData.Empty;
+
+		if (RefuseLostBlocks () is not null)
 			return BinaryData.Empty;
 
 		return RenderWithAudio (originalData.Slice (MetadataSize));

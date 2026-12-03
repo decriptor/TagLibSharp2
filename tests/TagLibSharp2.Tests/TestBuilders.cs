@@ -413,6 +413,15 @@ public static class TestBuilders
 		static readonly byte[] Default44100StreamInfo = [0x0A, 0xC4, 0x42, 0xF0, 0x00, 0x00, 0x00, 0x00];
 
 		/// <summary>
+		/// <summary>
+		/// <paramref name="length"/> bytes of audio as a FLAC file holds them after its metadata: a frame sync code
+		/// (RFC 9639 §9.1: 0xFF, 0xF8), then the kit's sound pattern. A save keeps such audio; it fails when the bytes after
+		/// the metadata are not a frame (#204).
+		/// </summary>
+		public static byte[] Frames (int length) =>
+			length <= 0 ? [] : length == 1 ? [0xFF] : [0xFF, 0xF8, .. Core.SpanSaveKit.Sound (length - 2)];
+
+		/// <summary>
 		/// Creates a minimal valid FLAC file with STREAMINFO.
 		/// Default properties: 44100Hz, 2 channels, 16-bit, 0 samples.
 		/// </summary>
