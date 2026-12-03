@@ -157,7 +157,8 @@ public sealed class AiffSaveStreamsAudioTests
 		long allocated)
 	{
 		Assert.IsTrue (save.IsSuccess, save.Error);
-		Assert.AreEqual (1, fs.SourceLengthGets, "source length reads");
+		// Open records the length once. The save then reads the source back to see whether it wrote over it (#212).
+		Assert.AreEqual (2, fs.SourceLengthGets, "source length reads");
 		Assert.IsTrue (
 			allocated < original.Length / 2,
 			$"save allocated {allocated} bytes for a {original.Length} byte file");
