@@ -36,11 +36,12 @@ public enum Mp4AudioCodec
 	Alac,
 
 	/// <summary>
-	/// MP3 audio in MP4 container.
+	/// MPEG-1 or MPEG-2 audio (MP3 and its Layer I and II forms) in an MP4 or QuickTime container.
 	/// </summary>
 	/// <remarks>
-	/// 4CC: "mp4a" with object type 0x6B (MPEG-1 Layer 3).
-	/// Less common in MP4 containers.
+	/// 4CC: "mp4a" with object type 0x6B (ISO/IEC 11172-3) or 0x69 (ISO/IEC 13818-3), or QuickTime's ".mp3".
+	/// The object types cover every layer; <see cref="Core.AudioProperties.Codec"/> names the layer of the first
+	/// frame, "MP3" for Layer III and, for example, "MPEG-1 Layer II".
 	/// </remarks>
 	Mp3,
 

@@ -139,7 +139,7 @@ public class Mp4VideoTrackTests
 	[DataRow ("hvc1", "HEVC")]
 	[DataRow ("vp09", "VP9")]
 	[DataRow ("av01", "AV1")]
-	[DataRow ("ap4h", "ap4h")]
+	[DataRow ("ap4h", "ProRes")]
 	public void SampleWithoutEsds_NamesTheCodecFromItsType (string sampleType, string codec)
 	{
 		// QTFF "Video sample description": jpeg is Photo-JPEG, which AVFoundation and mediainfo report as JPEG.
