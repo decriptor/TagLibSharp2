@@ -16,13 +16,16 @@ enum ImageStores
 	Year = 1 << 4,
 	Comment = 1 << 5,
 	Png = Title | Artist | Description | Copyright | Year | Comment,
+	Jpeg = Title | Comment,
 	CommentOnly = Comment
 }
 
 /// <summary>
 /// Text stored in an image file. PNG keeps the standard text keywords.
-/// GIF and JPEG keep the comment. A field the format does not store reads
-/// back as null, and assigning it changes nothing.
+/// GIF keeps the comment. JPEG keeps the comment (COM) and a title, stored in XMP
+/// <c>dc:title</c> and read from Exif XPTitle when the XMP has none; an edit removes
+/// every XPTitle. A field the format does not store reads back as null, and
+/// assigning it changes nothing.
 /// </summary>
 sealed class ImageTag : Tag
 {

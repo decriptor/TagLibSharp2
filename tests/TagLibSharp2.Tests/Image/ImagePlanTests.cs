@@ -33,6 +33,41 @@ public class ImagePlanTests
 		Assert.AreEqual (0, plan.SourceEnd);
 	}
 
+	// Source bytes 0-19; the plan is source 0-3, the new bytes 90 91, then source 10-12. An insert at each offset:
+	// the start, inside a range, at a range's end, inside new bytes, at their end, and the end of the plan.
+	[TestMethod]
+	[DataRow (0, new byte[] { 7, 7, 0, 1, 2, 3, 90, 91, 10, 11, 12 })]
+	[DataRow (2, new byte[] { 0, 1, 7, 7, 2, 3, 90, 91, 10, 11, 12 })]
+	[DataRow (4, new byte[] { 0, 1, 2, 3, 7, 7, 90, 91, 10, 11, 12 })]
+	[DataRow (5, new byte[] { 0, 1, 2, 3, 90, 7, 7, 91, 10, 11, 12 })]
+	[DataRow (6, new byte[] { 0, 1, 2, 3, 90, 91, 7, 7, 10, 11, 12 })]
+	[DataRow (9, new byte[] { 0, 1, 2, 3, 90, 91, 10, 11, 12, 7, 7 })]
+	public void ImagePlan_Insert_PutsTheBytesAtTheOutputOffset (int at, byte[] expected)
+	{
+		var source = Enumerable.Range (0, 20).Select (n => (byte)n).ToArray ();
+		var plan = new ImagePlan ();
+		plan.Copy (0, 4);
+		plan.Add ([90, 91]);
+		plan.Copy (10, 3);
+
+		plan.Insert (at, [7, 7]);
+
+		Assert.AreEqual (11, plan.Length);
+		CollectionAssert.AreEqual (expected, plan.Materialize (source));
+		Assert.AreEqual (13, plan.SourceEnd, "ranges keep their original offsets");
+	}
+
+	[TestMethod]
+	public void ImagePlan_InsertOutsideTheOutput_Throws_AndEmptyInsertsNothing ()
+	{
+		var plan = new ImagePlan ();
+		plan.Copy (0, 4);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => plan.Insert (5, [1]));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => plan.Insert (-1, [1]));
+		plan.Insert (2, []);
+		Assert.AreEqual (4, plan.Length);
+	}
+
 	[TestMethod]
 	public void ImagePlan_NegativeCopy_Throws ()
 	{

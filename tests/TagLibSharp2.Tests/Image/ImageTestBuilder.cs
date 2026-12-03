@@ -327,6 +327,60 @@ static class ImageTestBuilder
 
 	public static byte[] JpegExif (byte[] tiff) => JpegSegment (0xE1, Concat ("Exif\0\0"u8.ToArray (), tiff));
 
+	/// <summary>The marker and payload of each segment before the scan (T.81 §B.1.1.4), in file order.</summary>
+	public static List<(byte Marker, byte[] Payload)> JpegSegments (byte[] jpeg)
+	{
+		var segments = new List<(byte, byte[])> ();
+		var i = 2;
+		while (i + 4 <= jpeg.Length && jpeg[i] == 0xFF && jpeg[i + 1] is not (0xDA or 0xD9)) {
+			var length = BinaryPrimitives.ReadUInt16BigEndian (jpeg.AsSpan (i + 2));
+			segments.Add ((jpeg[i + 1], jpeg[(i + 4)..(i + 2 + length)]));
+			i += 2 + length;
+		}
+
+		return segments;
+	}
+
+	/// <summary>The packets of the standard XMP APP1 segments (XMP Part 3 §1.1.3), in file order.</summary>
+	public static List<string> JpegXmpPackets (byte[] jpeg) => [
+		.. JpegSegments (jpeg)
+			.Where (s => s.Marker == 0xE1 && s.Payload.AsSpan ().StartsWith ("http://ns.adobe.com/xap/1.0/\0"u8))
+			.Select (s => Encoding.UTF8.GetString (s.Payload, 29, s.Payload.Length - 29))
+	];
+
+	/// <summary>The TIFF of each Exif APP1 segment, in file order.</summary>
+	public static List<byte[]> JpegExifBlocks (byte[] jpeg) => [
+		.. JpegSegments (jpeg).Where (s => s.Marker == 0xE1 && s.Payload.AsSpan ().StartsWith ("Exif\0\0"u8)).Select (s => s.Payload[6..])
+	];
+
+	/// <summary>
+	/// A camera-shaped Exif TIFF in either byte order: IFD0 (Make, the Exif IFD and GPS pointers, and XPTitle when
+	/// <paramref name="xpTitle"/> is set), an Exif IFD with DateTimeOriginal and an interoperability pointer, an
+	/// interoperability IFD, a GPS IFD, and IFD1 with a 4-byte thumbnail. XPTitle is BYTE UTF-16LE with a
+	/// two-byte terminator and no byte order mark in both byte orders, as exiftool 13.55 writes it (measured).
+	/// </summary>
+	public static byte[] CameraExif (string? xpTitle, bool bigEndian = false)
+	{
+		const int Ifd0 = 8, ExifIfd = 62, Interop = 92, Gps = 110, Ifd1 = 128, Make = 158, Date = 164, Values = 184;
+		var title = xpTitle is null ? [] : Encoding.Unicode.GetBytes (xpTitle + "\0");
+		var thumb = Values + title.Length;
+		var tiff = new TiffBuilder (thumb + 4, bigEndian).Header (Ifd0);
+		var ifd0 = new List<(int, int, long, long)> { (0x010F, 2, 6, Make), (0x8769, 4, 1, ExifIfd), (0x8825, 4, 1, Gps) };
+		if (xpTitle is not null)
+			ifd0.Add ((0x9C9B, 1, title.Length, Values));
+		// A table always takes 4 entries' room, so every later offset stays where the layout puts it.
+		while (ifd0.Count < 4)
+			ifd0.Add ((0x0131, 2, 4, bigEndian ? 0x78797A00 : 0x007A7978));
+		ifd0.Sort ((a, b) => a.Item1.CompareTo (b.Item1));
+		tiff.Table (Ifd0, [.. ifd0], next: Ifd1)
+			.Table (ExifIfd, [(0x9003, 2, 20, Date), (0xA005, 4, 1, Interop)])
+			.Table (Interop, [(0x0001, 2, 4, bigEndian ? 0x52393800 : 0x00383952)])
+			.Table (Gps, [(0x0001, 2, 2, bigEndian ? 0x4E000000 : 0x0000004E)])
+			.Table (Ifd1, [(0x0201, 4, 1, thumb), (0x0202, 4, 1, 4)])
+			.Bytes (Make, "Canon\0"u8).Bytes (Date, "2001:01:01 00:00:00\0"u8).Bytes (Values, title).Bytes (thumb, [0xFF, 0xD8, 0xFF, 0xD9]);
+		return tiff.ToArray ();
+	}
+
 	/// <summary>An Exif SRATIONAL (TIFF 6.0 type 10), big-endian.</summary>
 	public static byte[] SRational (int numerator, int denominator)
 	{

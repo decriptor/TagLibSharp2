@@ -39,6 +39,10 @@ public class ImageHostileTests
 		yield return ["gif", "a.gif", Gif (GifComment ("c"), GifApplication ("XMP DataXMP", "<x/>"u8.ToArray ()), GifApplication ("MGKIPTC0000", [1, 2]), GifApplication ("NETSCAPE2.0", [1, 0, 0]))];
 		yield return ["jpeg", "a.jpg", Jpeg (JpegSegment (0xFE, "c"u8.ToArray ()), JpegApp (0xE1, "Exif\0\0", "MM\0*"), JpegApp (0xE1, "http://ns.adobe.com/xmp/extension/\0", "x"), JpegApp (0xEC, "Ducky\0", "x"))];
 		yield return ["jpeg-dnl", "a.jpg", ZeroHeightJpeg];
+		// A title in XMP and in XPTitle, in each byte order: the read, the set (XPTitle removed, dc:title replaced)
+		// and Clear.
+		yield return ["jpeg-title", "a.jpg", Jpeg (JpegExif (CameraExif ("Xp")), JpegXmp (XmpPacket (Alt ("dc:title", "x"))), JpegSegment (0xFE, "c"u8.ToArray ()))];
+		yield return ["jpeg-title-mm", "a.jpg", Jpeg (JpegExif (CameraExif ("Xp", bigEndian: true)), JpegSegment (0xFE, "c"u8.ToArray ()))];
 		yield return ["jpeg-mirrors", "a.jpg", MpfJpeg (
 			Concat (JpegExif (ExifTiff ([(0x010F, "Canon"), (0x9C9C, "xp")], [(0x9286, "ASCII\0\0\0uc")])), JpegXmp (XmpPacket (Alt ("exif:UserComment", "x")))),
 			Concat (Jumbf (3, 1, C2paStore ()), JpegSegment (0xFE, "c"u8.ToArray ())), out _)];

@@ -215,6 +215,24 @@ readonly ref struct TiffReader
 	}
 
 	/// <summary>
+	/// The value bytes of a classic entry: in the entry when they fit in 4 bytes, else at its offset. False when the
+	/// type is not one of TIFF 6.0 §2 types 1-12 or IFD (13), or the value runs past the data.
+	/// </summary>
+	public bool TryValueBytes (long entry, out ReadOnlySpan<byte> value)
+	{
+		value = default;
+		var size = TypeSize (Type (entry));
+		if (size == 0)
+			return false;
+		var bytes = Count (entry) * size;
+		var at = bytes <= 4 ? entry + 8 : Value (entry);
+		if (at < 0 || at > Length || bytes > Length - at)
+			return false;
+		value = Data.Slice ((int)at, (int)bytes);
+		return true;
+	}
+
+	/// <summary>
 	/// A SHORT (3) or LONG (4) array that lies wholly in the data (TIFF 6.0 §2). An inline value is the entry's own
 	/// value field. Any other type, a count of zero, or an array that runs past the data is not located.
 	/// </summary>

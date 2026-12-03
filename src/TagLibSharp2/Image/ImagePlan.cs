@@ -166,6 +166,39 @@ sealed class ImagePlan
 		Length -= count;
 	}
 
+	/// <summary>Inserts new bytes at an output offset. Ranges on either side keep their original-file offsets.</summary>
+	/// <param name="start">Offset in the output, from 0 to <see cref="Length"/>.</param>
+	/// <param name="bytes">The new bytes. Empty inserts nothing. The array is kept.</param>
+	public void Insert (long start, byte[] bytes)
+	{
+		if (bytes.Length == 0)
+			return;
+		if (start < 0 || start > Length)
+			throw new ArgumentOutOfRangeException (nameof (start));
+
+		var next = new List<Piece> (_pieces.Count + 2);
+		long at = 0;
+		var inserted = false;
+		foreach (var piece in _pieces) {
+			if (!inserted && start < at + piece.Length) {
+				AddSlice (next, piece, 0, start - at);
+				AddLiteral (next, bytes);
+				AddSlice (next, piece, start - at, piece.Length - (start - at));
+				inserted = true;
+			} else {
+				AddExisting (next, piece);
+			}
+
+			at += piece.Length;
+		}
+
+		if (!inserted)
+			AddLiteral (next, bytes);
+		_pieces.Clear ();
+		_pieces.AddRange (next);
+		Length += bytes.Length;
+	}
+
 	/// <summary>Replaces an output span with <paramref name="replacement"/> of the same length.</summary>
 	/// <param name="start">Offset in the output.</param>
 	/// <param name="count">Number of bytes replaced.</param>

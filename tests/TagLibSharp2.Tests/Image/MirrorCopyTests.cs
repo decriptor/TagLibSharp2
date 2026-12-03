@@ -284,7 +284,7 @@ public class MirrorCopyTests
 		}
 	}
 
-	// A JPEG or GIF stores only the comment, and its Exif and XMP copies are changed with it (rule 4).
+	// A JPEG or GIF comment edit changes its Exif and XMP copies with it (rule 4).
 	[TestMethod]
 	[DynamicData (nameof (CommentCopies))]
 	public void JpegAndGif_CommentEdit_ChangesTheExifAndXmpCopies (string format, string carrier, byte[] input, string? value)
@@ -342,14 +342,88 @@ public class MirrorCopyTests
 		}
 	}
 
+	// Extended XMP (XMP Part 3 §1.1.3.1) is split over segments and keyed by a digest, so a copy in it cannot be updated:
+	// an edit of a field whose property it names (after a prefix, or as an element) is refused. Its digest and
+	// base64 data hold no ':' or '<', so a name that only appears there does not refuse.
 	[TestMethod]
-	public void JpegAndGif_TitleIsNotStored_SoItsCopiesAreNotTouched ()
+	[DataRow ("Title", "<dc:title><rdf:Alt><rdf:li xml:lang='x-default'>Old</rdf:li></rdf:Alt></dc:title>", "The JPEG extended XMP holds a title, a copy of Title that cannot be updated here.")]
+	[DataRow ("Title", "<title xmlns='http://purl.org/dc/elements/1.1/'>Old</title>", "The JPEG extended XMP holds a title, a copy of Title that cannot be updated here.")]
+	[DataRow ("Title", "GDepth:Data='aGVsbG8titleZ29vZGJ5ZQ=='", null)]
+	[DataRow ("Comment", "<exif:UserComment/>", "The JPEG extended XMP holds a UserComment, a copy of Comment that cannot be updated here.")]
+	[DataRow ("Comment", "GDepth:Data='aGVsbG8UserCommentZ29v'", null)]
+	public void Jpeg_EditOfAFieldTheExtendedXmpHolds_IsRefused (string field, string body, string? reason)
 	{
-		var jpeg = Jpeg (JpegXmp (CommentPacket), JpegSegment (0xFE, "Old"u8.ToArray ()));
-		var file = Open (jpeg, "a.jpg");
+		var extended = JpegApp (0xE1, "http://ns.adobe.com/xmp/extension/\0", "0123456789ABCDEF0123456789ABCDEF\0\0\0\x10\0\0\0\0" + body);
+		var input = Jpeg (extended, JpegSegment (0xFE, "Old"u8.ToArray ()));
+		var file = Open (input, "a.jpg");
+		typeof (Tag).GetProperty (field)!.SetValue (file.Tag, "New");
+
+		var fs = new MockFileSystem ();
+		var save = file.SaveToFile ("/a.jpg", fs);
+
+		Assert.AreEqual (reason, save.Error);
+		if (reason is null)
+			Assert.IsTrue (file.Render ().ToArray ().AsSpan ().IndexOf (extended) >= 0, "the extended XMP keeps its bytes");
+		else
+			Assert.IsFalse (fs.FileExists ("/a.jpg"));
+	}
+
+	[TestMethod]
+	public void Gif_TitleIsNotStored_SoItsCopiesAreNotTouched ()
+	{
+		// GIF89a has a comment extension and no title. Assigning Title changes nothing.
+		var gif = Gif (GifComment ("Old"));
+		var file = Open (gif, "a.gif");
 		file.Tag!.Title = "New";
 		Assert.IsNull (file.Tag.Title);
-		CollectionAssert.AreEqual (jpeg, file.Render ().ToArray ());
+		CollectionAssert.AreEqual (gif, file.Render ().ToArray ());
+	}
+
+	static byte[] TitleExif () => ExifTiff ([(0x010F, "Canon"), (0x9C9B, "Old XP title"), (0x9C9C, "Keep XP comment")], []);
+
+	public static IEnumerable<object[]> TitleCopies ()
+	{
+		foreach (var value in new[] { "New ✓ <&>", null }) {
+			yield return ["APP1 Exif", Jpeg (JpegExif (TitleExif ()), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
+			yield return ["APP1 XMP", Jpeg (JpegXmp (CommentPacket), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
+			yield return ["APP1 Exif and XMP", Jpeg (JpegExif (TitleExif ()), JpegXmp (CommentPacket), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
+			yield return ["APP1 XMP with a space in its signature", Jpeg (JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (CommentPacket))), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
+		}
+	}
+
+	// A JPEG title lives in XMP dc:title (XMP Part 1 §8.2.2.4). An edit replaces it there (or removes it) and removes
+	// every XPTitle (IFD0 0x9C9B); the comment and its copies keep their values.
+	[TestMethod]
+	[DynamicData (nameof (TitleCopies))]
+	public void Jpeg_TitleEdit_ChangesTheXmpTitle_AndRemovesXpTitle (string carrier, byte[] input, string? value)
+	{
+		var file = Open (input, "a.jpg");
+		file.Tag!.Title = value;
+		var save = file.SaveToFile ("/a.jpg", new MockFileSystem ());
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		var output = file.Render ().ToArray ();
+		var reread = Open (output, "a.jpg").Tag!;
+		Assert.AreEqual (value, reread.Title, carrier);
+		Assert.AreEqual ("Old", reread.Comment, carrier);
+
+		if (carrier.Contains ("Exif", StringComparison.Ordinal))
+			AssertOnlyTheCopiesAreGone (TitleExif (), ExifOf (output), carrier, 0x9C9B);
+		// A packet whose signature has a space is a copy; the title's store is a standard packet, new when needed.
+		var packets = JpegSegments (output).Where (s => s.Marker == 0xE1 && s.Payload.AsSpan ().StartsWith ("http://ns.adobe.com/xap/1.0/"u8)).ToList ();
+		var expected = carrier == "APP1 Exif" ? (value is null ? 0 : 1) : carrier.Contains ("space", StringComparison.Ordinal) && value is not null ? 2 : 1;
+		Assert.AreEqual (expected, packets.Count, $"{carrier}: XMP packets");
+		foreach (var packet in packets) {
+			var text = Encoding.UTF8.GetString (packet.Payload);
+			var doc = XDocument.Parse (text[text.IndexOf ('<', StringComparison.Ordinal)..]);
+			var titles = doc.Descendants (Dc + "title").ToList ();
+			Assert.AreEqual (value is null ? 0 : 1, titles.Count, carrier);
+			if (value is not null)
+				Assert.AreEqual (value, titles[0].Element (Rdf + "Alt")!.Elements (Rdf + "li").Single ().Value, carrier);
+			if (doc.Descendants (Exif + "UserComment").Any ())
+				Assert.AreEqual ("Old xmp comment", doc.Descendants (Exif + "UserComment").Single ().Element (Rdf + "Alt")!.Elements ().First ().Value, carrier);
+		}
+
+		Assert.AreEqual (carrier == "APP1 Exif" ? 0 : 1, packets.Count (p => Encoding.UTF8.GetString (p.Payload).Contains ("Old xmp comment", StringComparison.Ordinal)), $"{carrier}: the comment copy stays");
 	}
 
 	static byte[] JoinGifXmpSubBlocks (byte[] gif)

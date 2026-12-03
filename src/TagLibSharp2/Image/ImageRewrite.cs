@@ -19,7 +19,8 @@ static class ImageRewrite
 	{
 		var stores = format switch {
 			MediaFormat.Png => ImageStores.Png,
-			MediaFormat.Gif or MediaFormat.Jpeg => ImageStores.CommentOnly,
+			MediaFormat.Gif => ImageStores.CommentOnly,
+			MediaFormat.Jpeg => ImageStores.Jpeg,
 			_ => ImageStores.None
 		};
 		if (stores == ImageStores.None)
