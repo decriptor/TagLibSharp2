@@ -53,6 +53,7 @@ public sealed class MatroskaTag : Tag
 			SetValue (TrackLevel, "TITLE", value, [], ["TITLE_SORT"], shadows: false);
 			if (string.IsNullOrEmpty (value))
 				ClearUntargeted ("TITLE", "TITLE_SORT");
+			SetSegmentTitleEdit (value);
 		}
 	}
 
@@ -646,6 +647,7 @@ public sealed class MatroskaTag : Tag
 		_blocks.Clear ();
 		_pictures.Clear ();
 		_picturesChanged = true;
+		SetSegmentTitleEdit (null);
 	}
 
 	bool _picturesChanged;
@@ -816,7 +818,29 @@ public sealed class MatroskaTag : Tag
 
 	static bool IsDropped (TagBlock block) => block.Tags.Count == 0 && !block.WasEmpty;
 
-	internal void SetSegmentTitle (string? title) => _segmentTitle = title;
+	internal void SetSegmentTitle (string? title)
+	{
+		_segmentTitle = title;
+		_hasSegmentTitle = title is not null;
+	}
+
+	// Whether Info held a Title when read, and whether a title edit or Clear changed it since (#210).
+	bool _hasSegmentTitle;
+
+	/// <summary>Whether a save must rewrite Info/Title to <see cref="SegmentTitle"/>.</summary>
+	internal bool SegmentTitleChanged { get; private set; }
+
+	/// <summary>The segment title a save writes; null removes it.</summary>
+	internal string? SegmentTitle => _segmentTitle;
+
+	// RFC 9559 §5.1.2.9: Info/Title is the segment's title, which exiftool and MediaInfo show before the TITLE tag.
+	void SetSegmentTitleEdit (string? title)
+	{
+		if (!_hasSegmentTitle)
+			return;
+		_segmentTitle = string.IsNullOrEmpty (title) ? null : title;
+		SegmentTitleChanged = true;
+	}
 
 	internal void AddBlock (TagBlock block) => _blocks.Add (block);
 

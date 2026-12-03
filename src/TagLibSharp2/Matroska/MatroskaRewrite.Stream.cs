@@ -56,6 +56,9 @@ static partial class MatroskaRewrite
 		var tags = (attachmentsChanged ? tag.RenderWithout (removed) : tag.Render ()).ToArray ();
 		if (!tag.IsAsRead (tags) && !TryStageStream (ref doc, MatroskaIds.Tags, tags, false, out error))
 			return false;
+		if (tag.SegmentTitleChanged && RenderInfo (doc.Data, doc.Layout, tag.SegmentTitle) is byte[] info
+			&& !TryStageStream (ref doc, MatroskaIds.Info, info, false, out error))
+			return false;
 
 		byte[]? size = null;
 		if (doc.Changed) {
