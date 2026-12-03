@@ -157,13 +157,13 @@ public class Id3v2TrailingTerminatorTests
 		var frame = TestBuilders.Id3v2.CreateTextFrame ("TPE1", "A/B", TestConstants.Id3v2.Version3);
 		var tag = ReadTag (TestConstants.Id3v2.Version3, frame);
 
+		// ID3v2.4 §4 uses NUL, not "/". The single getter and the list agree on one name.
 		Assert.AreEqual ("A/B", tag.GetTextFrame ("TPE1"));
 		Assert.AreEqual ("A/B", tag.Artist);
 		var values = tag.GetTextFrameValues ("TPE1");
-		Assert.HasCount (2, values);
-		Assert.AreEqual ("A", values[0]);
-		Assert.AreEqual ("B", values[1]);
-		Assert.HasCount (2, tag.Performers);
+		Assert.HasCount (1, values);
+		Assert.AreEqual ("A/B", values[0]);
+		Assert.HasCount (1, tag.Performers);
 	}
 
 	[TestMethod]

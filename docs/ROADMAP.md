@@ -47,7 +47,9 @@ TagLibSharp2 reads and writes tags for the audio and video formats below. JPEG, 
 | Tag Format | Required | Implemented | Notes |
 |------------|----------|-------------|-------|
 | ID3v1 | ✅ | ✅ | Complete |
-| ID3v2 (v2.2/v2.3/v2.4) | ✅ | ✅ | Comprehensive frame support |
+| ID3v2.2 | ✅ | Read | 3-character IDs mapped to 4-character names. A save writes 4-character frame headers, not a v2.2 tag |
+| ID3v2.3 | ✅ | ✅ | Big-endian frame sizes, `TYER`. Text lists split on NUL only; the TPE1 "/" rule is not applied |
+| ID3v2.4 | ✅ | ✅ | Default for a new tag. Syncsafe sizes, UTF-8, `TDRC`. Text lists split on NUL only (structure §4) |
 | Vorbis Comment | ✅ | ✅ | Full field mapping |
 | MP4/iTunes | ✅ | ✅ | Apple atom support |
 | APE Tag | ✅ | ✅ | v2 with binary items |
@@ -95,7 +97,7 @@ src/TagLibSharp2/Asf/
 | Duplicate ID3v2 tags | ✅ | `HasDuplicateTag` detection, auto-removed on save |
 | Apple proprietary v2.3 frames | ✅ | TSOA, TSOT, TSOP, WFED, MVNM, MVIN implemented |
 | MP4 duplicate atoms | ✅ | Multiple data atoms merged with "; " separator |
-| ID3v2.4 genre separator | ✅ | Handles both null and "/" separators |
+| ID3v2 text list separator | ✅ | NUL only, in v2.2, v2.3, and v2.4. A slash stays inside the value. `"(17)"` is still an ID3v1 genre |
 
 ---
 
