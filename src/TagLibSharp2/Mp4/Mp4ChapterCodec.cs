@@ -2302,7 +2302,8 @@ internal static class Mp4ChapterCodec
 
 	static bool IsAudioOrVideo (Mp4Box trak) => HandlerType (trak) is "soun" or "vide";
 
-	static string HandlerType (Mp4Box trak)
+	/// <summary>The handler_type of the trak's mdia/hdlr (§8.4.3): the 4 bytes at payload offset 8, or empty.</summary>
+	internal static string HandlerType (Mp4Box trak)
 	{
 		var hdlr = Payload (trak.FindChild ("mdia")?.FindChild ("hdlr"));
 		if (hdlr.Length < 12)

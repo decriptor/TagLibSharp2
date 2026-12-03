@@ -102,11 +102,8 @@ public static class Mp4TestBuilder
 	/// <returns>Complete mvhd box bytes.</returns>
 	public static byte[] CreateMvhdBox (uint duration, uint timescale, byte version = 0)
 	{
+		// CreateFullBox writes the version and flags.
 		var content = new BinaryDataBuilder ();
-
-		// Version and flags
-		content.Add (version);
-		content.AddUInt24BE (0); // flags
 
 		if (version == 0) {
 			// Version 0: 32-bit values

@@ -1541,6 +1541,7 @@ namespace TagLibSharp2.Core
         public double FrameRate { get; init; }
         public int Height { get; init; }
         public bool IsValid { get; }
+        public int Rotation { get; init; }
         public int Width { get; init; }
         public static TagLibSharp2.Core.VideoProperties Empty { get; }
         public override string ToString() { }
@@ -2797,6 +2798,7 @@ namespace TagLibSharp2.Mp4
         public uint? TotalDiscs { get; set; }
         public uint? TotalTracks { get; set; }
         public uint? Track { get; set; }
+        public TagLibSharp2.Core.VideoProperties? VideoProperties { get; }
         public string? Work { get; set; }
         public string? Year { get; set; }
         public void AddPicture(TagLibSharp2.Core.IPicture picture) { }

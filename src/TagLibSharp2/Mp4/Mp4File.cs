@@ -85,6 +85,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	public AudioProperties Properties { get; }
 
 	/// <summary>
+	/// Gets the video properties when the file has a video track.
+	/// </summary>
+	public VideoProperties? VideoProperties { get; private set; }
+
+	/// <summary>
 	/// Gets the audio codec used in this file.
 	/// </summary>
 	public Mp4AudioCodec AudioCodec { get; }
@@ -109,13 +114,12 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
 
 	/// <inheritdoc />
-	VideoProperties? IMediaFile.VideoProperties => null;
-
-	/// <inheritdoc />
 	ImageProperties? IMediaFile.ImageProperties => null;
 
 	/// <inheritdoc />
-	MediaTypes IMediaFile.MediaTypes => Properties.IsValid ? MediaTypes.Audio : MediaTypes.None;
+	MediaTypes IMediaFile.MediaTypes =>
+		(Properties.IsValid ? MediaTypes.Audio : MediaTypes.None)
+		| (VideoProperties is { IsValid: true } ? MediaTypes.Video : MediaTypes.None);
 
 	/// <inheritdoc />
 	public MediaFormat Format => MediaFormat.Mp4;
@@ -907,15 +911,16 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (moov is null)
 			return Mp4FileReadResult.Failure ("Invalid MP4 file: missing moov box");
 
-		// Extract audio properties from moov/trak/mdia
-		var (properties, audioCodec) = ExtractAudioProperties (moov);
+		// Extract audio and video properties from moov/trak/mdia. A video sample entry is not audio.
+		var (properties, audioCodec, video) = ExtractTrackProperties (moov);
 
 		// Extract metadata from moov/udta/meta/ilst or moov/meta/ilst
 		var (tag, placement) = ExtractMetadata (moov);
 
 		var file = new Mp4File (tag, properties, audioCodec) {
 			FileType = fileType,
-			MetaPlacement = placement
+			MetaPlacement = placement,
+			VideoProperties = video
 		};
 		file._chapters = sampleSource is null
 			? Mp4ChapterCodec.Read (moov, fragments, data, properties.Duration)
@@ -969,7 +974,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		return ftypBox.Data.Slice (0, 4).ToStringLatin1 ().TrimEnd ();
 	}
 
-	static (AudioProperties, Mp4AudioCodec) ExtractAudioProperties (Mp4Box moov)
+	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video) ExtractTrackProperties (Mp4Box moov)
 	{
 		// First try to get duration from mvhd (movie header) for overall duration
 		uint movieTimescale = 0;
@@ -992,14 +997,38 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			}
 		}
 
-		// Navigate to moov/trak/mdia for track info
-		var trak = moov.FindChild ("trak");
-		if (trak is null)
-			return (AudioProperties.Empty, Mp4AudioCodec.Unknown);
+		// ISO/IEC 14496-12 handler_type: "soun" is audio, "vide" is video. A visual sample
+		// entry stores width and height where an audio entry stores the sample rate, so a
+		// video track must not be parsed as audio. A track another track names in a tref/chap
+		// (§8.3.3) is chapter media, such as Apple's chapter images, not the movie's video.
+		var durationSeconds = movieTimescale > 0 ? (double)movieDuration / movieTimescale : 0;
+		var chapterMedia = new HashSet<Mp4Box> (Mp4ChapterCodec.FindChapterTracks (moov, textOnly: false).Select (track => track.Trak));
+		Mp4Box? sound = null;
+		Mp4Box? picture = null;
+		foreach (var child in moov.Children) {
+			if (child.Type != "trak" || chapterMedia.Contains (child))
+				continue;
+			var handler = Mp4ChapterCodec.HandlerType (child);
+			var fourcc = SampleFourCc (child);
+			// A visual sample entry is video even when the handler is missing or is not "vide".
+			if (picture is null && (handler == "vide" || IsVisualSample (fourcc)))
+				picture = child;
+			else if (sound is null && (handler == "soun" || IsAudioSample (fourcc)))
+				sound = child;
+		}
 
+		var video = picture is null ? (VideoProperties?)null : ReadVideoTrack (picture, durationSeconds);
+		if (sound is null && picture is null)
+			sound = moov.FindChild ("trak");
+		if (sound is null) {
+			var durationOnly = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+			return (new AudioProperties (durationOnly, 0, 0, 0, 0, null), Mp4AudioCodec.Unknown, video);
+		}
+
+		var trak = sound;
 		var mdia = trak.FindChild ("mdia");
 		if (mdia is null)
-			return (AudioProperties.Empty, Mp4AudioCodec.Unknown);
+			return (AudioProperties.Empty, Mp4AudioCodec.Unknown, video);
 
 		// Parse mdhd for track-level timescale (used for sample rate if not found in stsd)
 		uint trackTimescale = movieTimescale;
@@ -1084,8 +1113,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (sampleRate == 0 && trackTimescale > 0)
 			sampleRate = (int)trackTimescale;
 
-		// Calculate duration from movie header
-		var durationSeconds = movieTimescale > 0 ? (double)movieDuration / movieTimescale : 0;
 		var audioDuration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
 
 		var codecName = codec switch {
@@ -1099,8 +1126,109 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		};
 
 		var properties = new AudioProperties (audioDuration, bitrate, sampleRate, bitsPerSample, channels, codecName);
-		return (properties, codec);
+		return (properties, codec, video);
 	}
+
+	// The first sample entry's type: stsd is a FullBox with a 4-byte entry_count, then entries
+	// that start with their size and type (ISO/IEC 14496-12 §8.5.2).
+	static string? SampleFourCc (Mp4Box trak)
+	{
+		var stsd = trak.FindChild ("mdia")?.FindChild ("minf")?.FindChild ("stbl")?.FindChild ("stsd");
+		if (stsd is null || stsd.Data.Length < 16)
+			return null;
+		return stsd.Data.Slice (12, 4).ToStringLatin1 ();
+	}
+
+	static bool IsVisualSample (string? fourcc) => fourcc is "avc1" or "avc3" or "hvc1" or "hev1" or "mp4v" or "vp09" or "av01";
+
+	static bool IsAudioSample (string? fourcc) => fourcc is "mp4a" or "aavd" or "alac" or "fLaC" or "Opus" or "ac-3" or "ec-3";
+
+	/// <summary>
+	/// The clockwise rotation in the tkhd matrix, in degrees from 0 to 359. The matrix is {a, b, u, c, d, v, x, y, w}
+	/// at payload offset 40 (version 0) or 52 (version 1), each term 16.16 except u, v and w (ISO/IEC 14496-12
+	/// §8.3.2.3). A point (p, q) is shown at (a·p + c·q + x, b·p + d·q + y), with q growing downwards (§6.2.2), so a
+	/// clockwise turn by θ is a = d = cos θ and b = −c = sin θ, and θ = atan2 (b, a). Any other matrix mirrors or
+	/// skews the picture and has no rotation: 0.
+	/// </summary>
+	static int MatrixRotation (Mp4Box trak)
+	{
+		var tkhd = trak.FindChild ("tkhd");
+		if (tkhd is null || tkhd.Data.Length < 4)
+			return 0;
+		var at = tkhd.Data[0] == 1 ? 52 : 40;
+		if (tkhd.Data.Length < at + 20)
+			return 0;
+		long a = (int)tkhd.Data.ToUInt32BE (at);
+		long b = (int)tkhd.Data.ToUInt32BE (at + 4);
+		long c = (int)tkhd.Data.ToUInt32BE (at + 12);
+		long d = (int)tkhd.Data.ToUInt32BE (at + 16);
+		if (a != d || b != -c)
+			return 0;
+		var degrees = (int)Math.Round (Math.Atan2 (b, a) * 180 / Math.PI);
+		return (degrees + 360) % 360;
+	}
+
+	// VisualSampleEntry: width and height are the 16-bit fields at offsets 32 and 34 of the sample
+	// entry (ISO/IEC 14496-12 §12.1.3), the coded size in pixels, as MPEG-PS, AVI and Matroska report
+	// theirs. The tkhd matrix is returned as the rotation, not applied, and the pixel aspect ratio is
+	// not applied. Those bytes are the audio sample rate when the entry is an AudioSampleEntry.
+	static VideoProperties ReadVideoTrack (Mp4Box trak, double durationSeconds)
+	{
+		var duration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+		var stsd = trak.FindChild ("mdia")?.FindChild ("minf")?.FindChild ("stbl")?.FindChild ("stsd");
+		if (stsd is null || stsd.Data.Length < 8 + 36)
+			return new VideoProperties (duration, 0, 0, 0, 0, null);
+		var entry = stsd.Data.Slice (8);
+		if (entry.Length < 36)
+			return new VideoProperties (duration, 0, 0, 0, 0, null);
+		var fourcc = entry.Slice (4, 4).ToStringLatin1 ();
+		var width = entry.ToUInt16BE (32);
+		var height = entry.ToUInt16BE (34);
+		var codec = fourcc switch {
+			"avc1" or "avc3" => "H.264",
+			"hvc1" or "hev1" => "HEVC",
+			"mp4v" => VisualObjectType (EsdsObjectType (entry)),
+			"jpeg" => "JPEG",
+			"vp09" => "VP9",
+			"av01" => "AV1",
+			_ => fourcc
+		};
+		return new VideoProperties (duration, width, height, 0, 0, codec) { Rotation = MatrixRotation (trak) };
+	}
+
+	/// <summary>
+	/// The objectTypeIndication of the esds box in a VisualSampleEntry, or null. The entry's boxes follow its
+	/// 8-byte header, 8 bytes of SampleEntry and 70 bytes of VisualSampleEntry fields (ISO/IEC 14496-12 §12.1.3);
+	/// mp4v carries an esds there (ISO/IEC 14496-14 §5.6).
+	/// </summary>
+	static byte? EsdsObjectType (BinaryData entry)
+	{
+		const int Boxes = 86;
+		var size = (int)Math.Min (entry.ToUInt32BE (0), (uint)entry.Length);
+		if (size <= Boxes)
+			return null;
+		foreach (var box in Mp4BoxParser.ParseChildren (entry.Slice (Boxes, size - Boxes).Span)) {
+			if (box.Type == "esds" && box.Data.Length > 4)
+				return EsdsParser.Parse (box.Data.Span.Slice (4))?.ObjectTypeIndication;
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// The codec an mp4v objectTypeIndication names (https://mp4ra.org/registered-types/object-types). MPEG-4 Visual
+	/// (0x20), what the mp4v entry is for, is also the answer when there is no esds or the value is not a video one.
+	/// </summary>
+	static string VisualObjectType (byte? objectType) => objectType switch {
+		0x21 => "H.264",
+		0x23 => "HEVC",
+		>= 0x60 and <= 0x65 => "MPEG-2 Video",
+		0x6A => "MPEG-1 Video",
+		0x6C => "JPEG",
+		0x6D => "PNG",
+		0x6E => "JPEG 2000",
+		_ => "MPEG-4"
+	};
 
 	/// <summary>
 	/// Extracts bitrate from codec-specific boxes (esds for AAC, alac for ALAC).
@@ -1120,72 +1248,17 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			var boxType = codecExtensions.Slice (offset + 4, 4).ToStringLatin1 ();
 
 			if (boxType == "esds" && codec == Mp4AudioCodec.Aac) {
-				// esds box: version(1) + flags(3) + ES_Descriptor
-				// Parse ES_Descriptor to find DecoderConfigDescriptor with bitrate
-				return ParseEsdsBitrate (codecExtensions.Slice (offset + 8, (int)boxSize - 8));
+				// esds box: version(1) + flags(3) + ES_Descriptor, whose DecoderConfigDescriptor holds avgBitrate.
+				if (boxSize < 12)
+					return 0;
+				var esds = EsdsParser.Parse (codecExtensions.Slice (offset + 12, (int)boxSize - 12).Span);
+				return esds is { } config ? (int)(config.AvgBitrate / 1000) : 0;
 			}
 
 			offset += (int)boxSize;
 		}
 
 		return 0;
-	}
-
-	/// <summary>
-	/// Parses bitrate from esds (Elementary Stream Descriptor) box.
-	/// </summary>
-	static int ParseEsdsBitrate (BinaryData esdsData)
-	{
-		if (esdsData.Length < 12)
-			return 0;
-
-		// Skip version(1) + flags(3)
-		var offset = 4;
-
-		// ES_Descriptor starts with tag 0x03
-		if (offset >= esdsData.Length || esdsData[offset] != 0x03)
-			return 0;
-		offset++;
-
-		// Skip size (variable length, typically 1 byte for small descriptors)
-		offset += GetDescriptorSizeLength (esdsData.Slice (offset));
-		if (offset + 3 > esdsData.Length)
-			return 0;
-
-		// ES_ID (2 bytes) + flags (1 byte)
-		offset += 3;
-
-		// DecoderConfigDescriptor tag 0x04
-		if (offset >= esdsData.Length || esdsData[offset] != 0x04)
-			return 0;
-		offset++;
-
-		// Skip size
-		offset += GetDescriptorSizeLength (esdsData.Slice (offset));
-		if (offset + 13 > esdsData.Length)
-			return 0;
-
-		// objectTypeIndication (1) + streamType (1) + bufferSizeDB (3) + maxBitrate (4) + avgBitrate (4)
-		// Skip to avgBitrate at offset + 1 + 1 + 3 + 4 = 9
-		var avgBitrate = esdsData.ToUInt32BE (offset + 9);
-
-		// Convert from bits/second to kbits/second
-		return (int)(avgBitrate / 1000);
-	}
-
-	/// <summary>
-	/// Gets the length of a descriptor size field (1-4 bytes, expandable).
-	/// </summary>
-	static int GetDescriptorSizeLength (BinaryData data)
-	{
-		// Expandable size encoding: high bit = more bytes follow
-		var length = 0;
-		for (int i = 0; i < 4 && i < data.Length; i++) {
-			length++;
-			if ((data[i] & 0x80) == 0)
-				break;
-		}
-		return length;
 	}
 
 	static (Mp4Tag? Tag, Mp4MetaPlacement Placement) ExtractMetadata (Mp4Box moov)

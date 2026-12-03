@@ -6,7 +6,7 @@ using System.Buffers.Binary;
 namespace TagLibSharp2.Mp4;
 
 /// <summary>
-/// Parses the Elementary Stream Descriptor (esds) box for AAC audio.
+/// Parses the Elementary Stream Descriptor (esds) box of an MPEG-4 audio or visual sample entry.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -64,8 +64,22 @@ internal static class EsdsParser
 		if (offset + esDescriptorSize > data.Length)
 			return null;
 
-		// Skip ES_ID (2 bytes) and flags (1 byte)
+		// ES_ID (2 bytes), then streamDependenceFlag, URL_Flag, OCRstreamFlag and streamPriority (1 byte).
+		// dependsOn_ES_ID (2 bytes), URLlength + URLstring and OCR_ES_Id (2 bytes) follow when their flag
+		// is set (ISO/IEC 14496-1 §7.2.6.5.1).
+		if (offset + 3 > data.Length)
+			return null;
+		var flags = data[offset + 2];
 		offset += 3;
+		if ((flags & 0x80) != 0)
+			offset += 2;
+		if ((flags & 0x40) != 0) {
+			if (offset >= data.Length)
+				return null;
+			offset += 1 + data[offset];
+		}
+		if ((flags & 0x20) != 0)
+			offset += 2;
 
 		// Find Decoder Config Descriptor
 		if (offset >= data.Length || data[offset] != DecoderConfigDescrTag)
@@ -221,7 +235,9 @@ internal struct EsdsConfig
 	/// Gets the object type indication (codec type).
 	/// </summary>
 	/// <remarks>
+	/// Values are registered at https://mp4ra.org/registered-types/object-types.
 	/// Common values:
+	/// - 0x20 = MPEG-4 Visual, 0x6A = MPEG-1 Video, 0x60 to 0x65 = MPEG-2 Video, 0x6C = JPEG, 0x6D = PNG
 	/// - 0x40 = AAC-LC (Low Complexity)
 	/// - 0x66 = AAC Main
 	/// - 0x67 = AAC LC

@@ -18,7 +18,7 @@ TagLibSharp2 reads and writes tags for the audio and video formats below. JPEG, 
 |--------|----------|-------------|------|-------|----------|-------|
 | MP3 | P0 | ✅ | ✅ | ✅ | - | Production ready |
 | FLAC | P0 | ✅ | ✅ | ✅ | - | Production ready |
-| MP4/M4A | P0 | ✅ | ✅ | ✅ | - | Production ready |
+| MP4/M4A | P0 | ✅ | ✅ | ✅ | - | Production ready. A video track gives coded width, height, codec, and rotation; its sample entry is not read as audio |
 | WAV | P0 | ✅ | ✅ | ✅ | - | Production ready |
 | AIFF | P0 | ✅ | ✅ | ✅ | - | Production ready |
 | DSF | P0 | ✅ | ✅ | ✅ | - | Recently added |
