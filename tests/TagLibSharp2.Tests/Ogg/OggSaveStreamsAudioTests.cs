@@ -109,7 +109,9 @@ public sealed class OggSaveStreamsAudioTests
 
 		OggPageHelper.CopyRenumberedPages (counting, dest, serialNumber: 0x01020304, startSequence: 7);
 
-		var expected = OggPageHelper.RenumberAudioPages (file, 0x01020304, 7);
+		// The pages renumbered, then the bytes after the last whole page as they were (#215), as a save from bytes
+		// writes them.
+		var expected = OggPageHelper.CarryAudioPages (file, 0, 0x01020304, 7)!;
 		AssertSameBytes (expected, dest.ToArray ());
 		Assert.AreEqual (0, counting.PositionSets, "page copy rewound the stream");
 	}
@@ -123,7 +125,9 @@ public sealed class OggSaveStreamsAudioTests
 
 		OggPageHelper.CopyRenumberedPages (counting, dest, serialNumber: 0x01020304, startSequence: 7);
 
-		var expected = OggPageHelper.RenumberAudioPages (file, 0x01020304, 7);
+		// The pages renumbered, then the bytes after the last whole page as they were (#215), as a save from bytes
+		// writes them.
+		var expected = OggPageHelper.CarryAudioPages (file, 0, 0x01020304, 7)!;
 		AssertSameBytes (expected, dest.ToArray ());
 		// FileStream.Length is an fstat on Unix. Once per page dominated the copy.
 		Assert.AreEqual (1, counting.LengthGets, "page copy asked for the stream length");
