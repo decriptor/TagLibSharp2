@@ -275,7 +275,10 @@ public sealed class MatroskaTag : Tag
 	/// <inheritdoc/>
 	public override uint? TotalTracks {
 		get => TrackTotal ();
-		set => SetTrackTotal (value);
+		set {
+			if (!IsWriteBack (value, TrackTotal ()))
+				SetTrackTotal (value);
+		}
 	}
 
 	/// <inheritdoc/>
@@ -283,8 +286,18 @@ public sealed class MatroskaTag : Tag
 		// PART_NUMBER is the disc only when TargetTypeValue is stored and equal to 50.
 		get => ParseLeading (DiscPartNumber ());
 		set {
+			// Writing back the number read leaves a DISCNUMBER, which a set replaces with DISC.
+			if (IsWriteBack (value, DiscNumber))
+				return;
 			// Changing the number keeps TotalDiscs, including a total read from the old "2/3".
 			var total = DiscTotal ();
+			if (!KeepsSpecDisc ()) {
+				WriteDisc (value, value is null ? null : total);
+				if (value is null && total is not null)
+					SetDiscTotal (total);
+				return;
+			}
+
 			RemoveDiscNames ();
 			if (value is null) {
 				RemoveWhere (IsExplicitAlbum, "PART_NUMBER");
@@ -302,7 +315,10 @@ public sealed class MatroskaTag : Tag
 	/// <inheritdoc/>
 	public override uint? TotalDiscs {
 		get => DiscTotal ();
-		set => SetDiscTotal (value);
+		set {
+			if (!IsWriteBack (value, DiscTotal ()))
+				SetDiscTotal (value);
+		}
 	}
 
 	/// <inheritdoc/>
@@ -1562,11 +1578,24 @@ public sealed class MatroskaTag : Tag
 
 	void SetTrackTotal (uint? value)
 	{
+		var keepsTotalParts = KeepsTotalParts ();
 		// The level 30 fallback goes when it is what the getter shows, and on a clear, which would otherwise expose it.
 		if (value is null || SpecTrackTotal () is null)
 			RemoveWhere (IsTrackLevel, "TOTAL_PARTS");
 		RemoveFileLevel ("TRACKTOTAL");
 		RemoveFileLevel ("TOTALTRACKS");
+
+		// As for the disc (#205): ffprobe shows TOTAL_PARTS only as a raw tag, and shows ffmpeg's PART_NUMBER "n/m" as
+		// the track with its total, as MediaInfo does. A file that does not already keep its total as TOTAL_PARTS
+		// (the spec's at 50, ffmpeg's untargeted one, or TagLib's at 30) gets it after its track number; a total
+		// with no number to follow is TOTAL_PARTS.
+		if (value is not null && !keepsTotalParts && ParseLeading (TrackPartNumber ()) is uint number) {
+			RemoveWhere (IsAlbumTarget, "TOTAL_PARTS");
+			StripEmbeddedTotal (IsTrackTarget, "PART_NUMBER");
+			SetTrackNumber (number.ToString (CultureInfo.InvariantCulture) + "/" + value.Value.ToString (CultureInfo.InvariantCulture));
+			return;
+		}
+
 		if (value is null) {
 			RemoveWhere (IsAlbumTarget, "TOTAL_PARTS");
 			StripEmbeddedTotal (IsTrackTarget, "PART_NUMBER");
@@ -1578,6 +1607,8 @@ public sealed class MatroskaTag : Tag
 		RemoveOthers (IsAlbumTarget, home, "TOTAL_PARTS");
 		StripEmbeddedTotal (IsTrackTarget, "PART_NUMBER");
 	}
+
+	bool KeepsTotalParts () => AlbumTotalBlock () is not null || FirstNumberWhere (IsTrackLevel, "TOTAL_PARTS") is not null;
 
 	// The album the file's disc belongs to first, then any stored 50, then a block that omits TargetTypeValue.
 	TagBlock? AlbumTotalBlock () =>
@@ -1602,6 +1633,12 @@ public sealed class MatroskaTag : Tag
 
 	void SetDiscTotal (uint? value)
 	{
+		// A disc written as ffmpeg's DISC keeps its total there, as "n/m".
+		if (!KeepsSpecDisc () && ParseLeading (LowestLevelText ("DISCNUMBER", "DISC")) is uint number) {
+			WriteDisc (number, value);
+			return;
+		}
+
 		// 60 TOTAL_PARTS counts "the first lower TargetTypeValue that is specified in the file"
 		// (tagging.html, Target Types Parts). Without a 40 or 50 tag that is the track, so a known disc
 		// number moves to 50 PART_NUMBER first and the 60 total then counts discs.
@@ -1622,6 +1659,31 @@ public sealed class MatroskaTag : Tag
 		StripEmbeddedTotal (IsExplicitAlbum, "PART_NUMBER");
 		StripEmbeddedTotal (block => block.IsFileLevel, "DISC");
 		StripEmbeddedTotal (block => block.IsFileLevel, "DISCNUMBER");
+	}
+
+	/// <summary>
+	/// Whether the file keeps its disc as the specification's <c>PART_NUMBER</c> at an explicit target of 50
+	/// (tagging.html, Target Types Parts). Any other file gets ffmpeg's <c>DISC</c>: ffprobe shows every
+	/// <c>PART_NUMBER</c> as a track number, whatever its target, and ffprobe, exiftool and MediaInfo show
+	/// <c>DISC</c> as the disc (#205).
+	/// </summary>
+	bool KeepsSpecDisc () => FirstBlock (block => IsExplicitAlbum (block) && block.HasName ("PART_NUMBER")) is not null;
+
+	/// <summary>
+	/// Writes ffmpeg's <c>DISC</c>, "n" or "n/m", in the untargeted Tag ffmpeg writes, else in a Tag at target 50, and
+	/// removes the other copies of the disc and of its total. Null removes the disc.
+	/// </summary>
+	void WriteDisc (uint? number, uint? total)
+	{
+		RemoveDiscNames ();
+		RemoveFileLevel ("DISCTOTAL");
+		RemoveFileLevel ("TOTALDISCS");
+		RemoveWhere (IsVolume, "TOTAL_PARTS");
+		if (number is null)
+			return;
+		var home = FirstBlock (IsUntargeted) ?? FirstBlock (IsExplicitAlbum) ?? AddFileBlock (new TagBlock (AlbumLevel));
+		var text = number.Value.ToString (CultureInfo.InvariantCulture);
+		ReplaceOrAdd (home, "DISC", total is null ? text : text + "/" + total.Value.ToString (CultureInfo.InvariantCulture));
 	}
 
 	/// <summary>

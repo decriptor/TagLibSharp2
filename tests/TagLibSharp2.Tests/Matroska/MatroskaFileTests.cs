@@ -193,7 +193,7 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
-	public void Save_DiscNumberAndTotalDiscs_RoundTripAtAlbumAndVolumeLevels ()
+	public void Save_DiscNumberAndTotalDiscs_RoundTripAsTheDisc ()
 	{
 		var original = FileWith (
 			Tags (Tag (30, Simple ("TITLE", "Song"), Simple ("PART_NUMBER", "4"))),
@@ -218,8 +218,11 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (3u, again.TotalDiscs);
 		Assert.IsNull (again.TotalTracks);
 		Assert.AreEqual (4u, again.Track);
-		Assert.IsTrue (FileTargetHas (bytes, 50, "PART_NUMBER"));
-		Assert.IsTrue (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
+		// A file that does not keep its disc as PART_NUMBER at 50 gets ffmpeg's DISC "n/m" (#205): ffprobe shows
+		// every PART_NUMBER as a track number.
+		Assert.IsTrue (FileTargetHas (bytes, 50, "DISC"));
+		Assert.IsFalse (FileTargetHas (bytes, 50, "PART_NUMBER"));
+		Assert.IsFalse (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
 		Assert.IsFalse (FileTargetHas (bytes, 50, "TOTAL_PARTS"));
 		Assert.IsTrue (FileTargetHas (bytes, 30, "PART_NUMBER"));
 		Assert.IsTrue (bytes.AsSpan ().IndexOf ("DISC_NUMBER"u8) < 0);
@@ -251,7 +254,8 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (2u, again.DiscNumber);
 		Assert.AreEqual (4u, again.TotalDiscs);
 		Assert.AreEqual (3u, again.Track);
-		Assert.IsTrue (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
+		Assert.IsTrue (FileTargetHas (bytes, 50, "DISC"));
+		Assert.IsFalse (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
 		Assert.IsTrue (FileTargetHas (bytes, 50, "GENRE"));
 		Assert.IsTrue (FileTargetHas (bytes, 50, "DATE_RELEASED"));
 		Assert.IsFalse (FileTargetHas (bytes, 60, "GENRE"));
@@ -726,9 +730,10 @@ public partial class MatroskaFileTests
 
 		var again = SaveAndReread (parsed, original, out var bytes);
 		AssertNumbers (again, 4, 12, 2, 3, "saved");
-		CollectionAssert.AreEqual (new ulong[] { 60, 50, 30 }, TargetLevelsInOrder (bytes));
+		CollectionAssert.AreEqual (new ulong[] { 50, 30 }, TargetLevelsInOrder (bytes));
+		Assert.IsTrue (FileTargetHas (bytes, 50, "DISC"));
 
-		// ffmpeg's single untargeted tag holds the track, so the new album and set tags go before it.
+		// ffmpeg's single untargeted tag holds the track; the disc goes there as DISC (#205), so no tag is added.
 		var ffmpeg = FileWith (
 			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("PART_NUMBER", "4/12")))),
 			Master (0x1F43B675, new byte[] { 1 }));
@@ -737,8 +742,8 @@ public partial class MatroskaFileTests
 		fromFfmpeg.Tag.TotalDiscs = 3;
 		var ffAgain = SaveAndReread (fromFfmpeg, ffmpeg, out var ffBytes);
 		AssertNumbers (ffAgain, 4, 12, 2, 3, "ffmpeg saved");
-		CollectionAssert.AreEqual (new ulong[] { 60, 50 }, TargetLevelsInOrder (ffBytes));
-		Assert.IsTrue (ffBytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < ffBytes.AsSpan ().IndexOf ("4/12"u8));
+		CollectionAssert.AreEqual (Array.Empty<ulong> (), TargetLevelsInOrder (ffBytes));
+		Assert.IsTrue (ffBytes.AsSpan ().IndexOf ("2/3"u8) > 0, "DISC 2/3");
 	}
 
 	[TestMethod]
@@ -820,13 +825,14 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (2u, again.DiscNumber);
 		Assert.AreEqual ("Comp", again.Composers.Single ());
 		Assert.AreEqual ("Note", again.Comment);
-		Assert.IsTrue (FileTargetHas (bytes, 50, "PART_NUMBER"));
+		Assert.IsFalse (FileTargetHas (bytes, 50, "PART_NUMBER"));
+		Assert.IsTrue (HasTagName (bytes, "DISC"));
 		Assert.IsFalse (FileTargetHas (bytes, 50, "COMPOSER"), "COMPOSER went into the disc-only tag");
 		Assert.IsFalse (FileTargetHas (bytes, 50, "COMMENT"), "COMMENT went into the disc-only tag");
 	}
 
 	[TestMethod]
-	public void TotalDiscs_Set_OnATrackOnlyFile_MovesAKnownDiscTo50 ()
+	public void TotalDiscs_Set_OnATrackOnlyFile_KeepsTheDiscWithItsTotal ()
 	{
 		// 60 TOTAL_PARTS counts the first lower level in the file. With only a 30 tag that would be tracks.
 		var original = FileWith (
@@ -837,10 +843,10 @@ public partial class MatroskaFileTests
 
 		var again = SaveAndReread (parsed, original, out var bytes);
 		AssertNumbers (again, 4, null, 2, 3, "set");
-		Assert.IsTrue (FileTargetHas (bytes, 50, "PART_NUMBER"));
-		Assert.IsTrue (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
-		Assert.IsFalse (HasTagName (bytes, "DISC"));
-		CollectionAssert.AreEqual (new ulong[] { 60, 50, 30 }, TargetLevelsInOrder (bytes));
+		Assert.IsFalse (FileTargetHas (bytes, 50, "PART_NUMBER"));
+		Assert.IsFalse (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
+		Assert.IsTrue (FileTargetHas (bytes, 50, "DISC"));
+		CollectionAssert.AreEqual (new ulong[] { 50, 30 }, TargetLevelsInOrder (bytes));
 	}
 
 	[TestMethod]
@@ -1154,9 +1160,10 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
-	public void TotalTracks_Set_StripsTheSlashTotal ()
+	public void TotalTracks_Set_ReplacesTheSlashTotal ()
 	{
-		// The getter prefers TOTAL_PARTS, but other readers still see the "/12".
+		// A file that keeps its total after the track number, as ffmpeg writes it, keeps that form (#205): the old
+		// "/12" goes, and no TOTAL_PARTS is added beside the new one.
 		var original = FileWith (Tags (Tag (30, Simple ("PART_NUMBER", "4/12"))), Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.TotalTracks = 20;
@@ -1165,7 +1172,8 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (4u, again.Track);
 		Assert.AreEqual (20u, again.TotalTracks);
 		Assert.IsFalse (HasTagString (bytes, "4/12"));
-		Assert.IsTrue (HasTagString (bytes, "4"));
+		Assert.IsTrue (HasTagString (bytes, "4/20"));
+		Assert.IsFalse (HasTagName (bytes, "TOTAL_PARTS"));
 	}
 
 	static void AssertNumbers (MatroskaTag tag, uint? track, uint? totalTracks, uint? disc, uint? totalDiscs, string context)
