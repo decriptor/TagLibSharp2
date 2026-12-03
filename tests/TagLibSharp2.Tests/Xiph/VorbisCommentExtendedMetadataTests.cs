@@ -417,7 +417,9 @@ public class VorbisCommentExtendedMetadataTests
 		comment.AddField ("ORIGINALYEAR", "1969");
 		comment.OriginalReleaseDate = "";
 
-		Assert.AreEqual ("", comment.OriginalReleaseDate);
+		// "" clears, as null does (#211).
+		Assert.IsNull (comment.OriginalReleaseDate);
+		Assert.HasCount (0, comment.GetValues ("ORIGINALDATE"));
 		Assert.HasCount (0, comment.GetValues ("ORIGINALYEAR"));
 	}
 
@@ -473,15 +475,16 @@ public class VorbisCommentExtendedMetadataTests
 	}
 
 	[TestMethod]
-	public void Movement_SetEmpty_LeavesAnEmptyNameAndRemovesALegacyName ()
+	public void Movement_SetEmpty_RemovesTheNameAndALegacyName ()
 	{
 		var comment = new VorbisComment ("test");
 		comment.AddField ("MOVEMENTNAME", "Adagio");
 		comment.AddField ("MOVEMENT", "Adagio");
 		comment.Movement = "";
 
-		Assert.AreEqual ("", comment.Movement);
-		AssertSingle (comment, "MOVEMENTNAME", "");
+		// "" clears, as null does (#211).
+		Assert.IsNull (comment.Movement);
+		Assert.HasCount (0, comment.GetValues ("MOVEMENTNAME"));
 		Assert.HasCount (0, comment.GetValues ("MOVEMENT"));
 	}
 
@@ -530,9 +533,9 @@ public class VorbisCommentExtendedMetadataTests
 		AssertSingle (reparsed.Tag!, primary, "");
 		AssertSingle (reparsed.Tag!, fallback, fallbackValue);
 
-		// An explicit empty value is not what the getter returned, so it is still a clear.
+		// An explicit empty value is not what the getter returned, so it is still a clear, of both names (#211).
 		info.SetValue (comment, "");
-		AssertSingle (comment, primary, "");
+		Assert.HasCount (0, comment.GetValues (primary));
 		Assert.HasCount (0, comment.GetValues (fallback));
 	}
 

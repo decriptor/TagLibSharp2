@@ -256,12 +256,12 @@ public class AsfRecordLayoutTests
 	[TestMethod]
 	public void EmptyString_OverAnEmptyStringAndANumber_ClearsBoth ()
 	{
-		// mutagen's WM/AlbumTitle = [Unicode '', DWORD 5]: Album reads "", yet "" is not the value read, because
-		// another value of the attribute is not empty. So "" is a clear.
+		// mutagen's WM/AlbumTitle = [Unicode '', DWORD 5]: Album reads null, as an empty value is no value (#211),
+		// yet another value of the attribute is not empty. So "" is a clear.
 		var original = File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord ("WM/AlbumTitle", 3, Dword (5))),
 			AsfDescriptor.CreateString ("WM/AlbumTitle", ""));
 		var file = Read (original);
-		Assert.AreEqual ("", file.Tag.Album);
+		Assert.IsNull (file.Tag.Album);
 		CollectionAssert.AreEqual (Five, file.Tag.GetCustomField ("WM/AlbumTitle").ToArray (), "the DWORD is the one value with text");
 
 		file.Tag.Album = "";

@@ -68,7 +68,7 @@ public sealed class AsfTag : Tag
 	/// Gets or sets the rating field from Content Description.
 	/// </summary>
 	public string Rating {
-		get => ContentDescriptionText ("Rating");
+		get => ContentDescriptionText ("Rating") ?? "";
 		set => SetContentDescriptionValue ("Rating", value);
 	}
 
@@ -78,7 +78,7 @@ public sealed class AsfTag : Tag
 
 	/// <inheritdoc/>
 	public override string? Album {
-		get => GetString ("WM/AlbumTitle") ?? "";
+		get => GetString ("WM/AlbumTitle") is { Length: > 0 } album ? album : null;
 		set => SetString ("WM/AlbumTitle", value);
 	}
 
@@ -90,7 +90,7 @@ public sealed class AsfTag : Tag
 
 	/// <inheritdoc/>
 	public override string? Genre {
-		get => GetString ("WM/Genre") ?? "";
+		get => GetString ("WM/Genre") is { Length: > 0 } genre ? genre : null;
 		set => SetString ("WM/Genre", value);
 	}
 
@@ -1026,10 +1026,12 @@ public sealed class AsfTag : Tag
 	/// string value of that name in the Extended Content Description and then the Metadata or Metadata Library
 	/// Object (<see cref="GetString"/>).
 	/// </summary>
-	string ContentDescriptionText (string name)
+	// An empty field reads as null, as an absent field does in every format (#211).
+	string? ContentDescriptionText (string name)
 	{
 		TryGetContentDescriptionField (name, out var value);
-		return string.IsNullOrEmpty (value) ? GetString (name) ?? value : value;
+		var text = string.IsNullOrEmpty (value) ? GetString (name) ?? value : value;
+		return string.IsNullOrEmpty (text) ? null : text;
 	}
 
 	string? FirstLibraryText (string name)

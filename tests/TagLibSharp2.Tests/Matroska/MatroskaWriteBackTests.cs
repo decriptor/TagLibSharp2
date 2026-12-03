@@ -20,6 +20,8 @@ public partial class MatroskaFileTests
 		("Performers", t => Joined (t.Performers), t => t.Performers = t.Performers),
 		("AlbumArtists", t => Joined (t.AlbumArtists), t => t.AlbumArtists = t.AlbumArtists),
 		("Composers", t => Joined (t.Composers), t => t.Composers = t.Composers),
+		("Composer", t => t.Composer, t => t.Composer = t.Composer),
+		("AlbumArtist", t => t.AlbumArtist, t => t.AlbumArtist = t.AlbumArtist),
 		("Title", t => t.Title, t => t.Title = t.Title),
 		("Album", t => t.Album, t => t.Album = t.Album),
 		("Genre", t => t.Genre, t => t.Genre = t.Genre),
@@ -33,6 +35,35 @@ public partial class MatroskaFileTests
 	];
 
 	static string? Joined (string[] values) => values.Length == 0 ? null : string.Join ("|", values);
+
+	// The one-name Composer and AlbumArtist read the first name of their list and write through it, as
+	// Artist does: they read null and dropped every set before (#211 sweep). Writing the first name back keeps
+	// the other names; another name replaces the list; "" and null clear it.
+	[TestMethod]
+	[DataRow ("COMPOSER", 30)]
+	[DataRow ("ALBUM_ARTIST", 50)]
+	public void OneNameSetter_ReadsAndWritesTheFirstNameOfTheList (string name, int level)
+	{
+		Func<MatroskaTag, string?> one = name == "COMPOSER" ? t => t.Composer : t => t.AlbumArtist;
+		Action<MatroskaTag, string?> set = name == "COMPOSER" ? (t, v) => t.Composer = v : (t, v) => t.AlbumArtist = v;
+		Func<MatroskaTag, string[]> all = name == "COMPOSER" ? t => t.Composers : t => t.AlbumArtists;
+		var data = FileWith (Tags (Tag ((ulong)level, Simple (name, "Ada"), Simple (name, "Bea")), Tag (30, Simple ("TITLE", "Song"))));
+
+		var tag = MatroskaFile.Read (data).File!.Tag;
+		Assert.AreEqual ("Ada", one (tag));
+		var before = tag.Render ().ToArray ();
+		set (tag, "Ada");
+		CollectionAssert.AreEqual (before, tag.Render ().ToArray (), "write-back");
+		set (tag, "Cy");
+		Assert.AreEqual ("Cy", Joined (all (tag)), "set");
+
+		foreach (var empty in new[] { "", null }) {
+			tag = MatroskaFile.Read (data).File!.Tag;
+			set (tag, empty);
+			Assert.IsNull (one (tag), empty is null ? "null" : "\"\"");
+			Assert.IsEmpty (all (tag), empty is null ? "null" : "\"\"");
+		}
+	}
 
 	// A value read back unchanged is a no-op: the bytes stay. Null is a clear: it still reads null afterwards,
 	// and may remove a value a broader level held behind it.

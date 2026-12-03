@@ -51,6 +51,8 @@ public sealed class MatroskaTag : Tag
 			if (IsWriteBackAt (value, TitlesRead (), TrackLevel, "TITLE"))
 				return;
 			SetValue (TrackLevel, "TITLE", value, [], ["TITLE_SORT"], shadows: false);
+			if (string.IsNullOrEmpty (value))
+				ClearUntargeted ("TITLE", "TITLE_SORT");
 		}
 	}
 
@@ -77,6 +79,14 @@ public sealed class MatroskaTag : Tag
 
 	static string? FirstOf (string[] values) => values.Length > 0 ? values[0] : null;
 
+	/// <summary>
+	/// The list a one-name setter writes: the list read when <paramref name="value"/> is its first name, so
+	/// writing it back keeps the other names (a copy still replaces them), else the one name, else empty, which
+	/// the list setter clears or keeps by its own write-back rule.
+	/// </summary>
+	string[] FirstSet (string? value, string[] held) =>
+		string.IsNullOrEmpty (value) ? [] : IsWriteBackAt (value, held, null, "") ? held : [value!];
+
 	/// <inheritdoc/>
 	public override string? Artist {
 		get => FirstOf (All ("ARTIST"));
@@ -84,6 +94,8 @@ public sealed class MatroskaTag : Tag
 			if (IsWriteBackAt (value, All ("ARTIST"), TrackLevel, "ARTIST"))
 				return;
 			SetValue (TrackLevel, "ARTIST", value, ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
+			if (string.IsNullOrEmpty (value))
+				ClearUntargeted ("ARTIST", "ARTIST_SORT");
 		}
 	}
 
@@ -97,6 +109,8 @@ public sealed class MatroskaTag : Tag
 			if (IsListWriteBack (value, Performers, AnyTextAt (TrackLevel, "ARTIST"), clearsOneLevel: true))
 				return;
 			SetValues (TrackLevel, "ARTIST", value, ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
+			if (!HasText (value))
+				ClearUntargeted ("ARTIST", "ARTIST_SORT");
 		}
 	}
 
@@ -148,6 +162,12 @@ public sealed class MatroskaTag : Tag
 			if (hasFlat)
 				WriteFlatAlbum (value);
 		}
+	}
+
+	/// <inheritdoc/>
+	public override string? AlbumArtist {
+		get => FirstOf (AlbumArtists);
+		set => AlbumArtists = FirstSet (value, AlbumArtists);
 	}
 
 	/// <inheritdoc/>
@@ -285,6 +305,12 @@ public sealed class MatroskaTag : Tag
 	}
 
 	/// <inheritdoc/>
+	public override string? Composer {
+		get => FirstOf (Composers);
+		set => Composers = FirstSet (value, Composers);
+	}
+
+	/// <inheritdoc/>
 	public override string[] Composers {
 		get => All ("COMPOSER");
 		set {
@@ -295,6 +321,8 @@ public sealed class MatroskaTag : Tag
 			if (!HasText (value) && ChosenLevel ("COMPOSER") is not null)
 				RemoveVisible ("COMPOSER_SORT");
 			SetItemValues ("COMPOSER", value);
+			if (!HasText (value))
+				ClearUntargeted ("COMPOSER", "COMPOSER_SORT");
 		}
 	}
 
@@ -1701,6 +1729,14 @@ public sealed class MatroskaTag : Tag
 	bool HasAlbumOrPartTarget () => FirstBlock (block => block.IsFileLevel && block.Level is AlbumLevel or PartLevel) is not null;
 
 	static bool HasNumber (TagBlock block, string name) => ParseLeading (Text (block, name)) is not null;
+
+	// ffmpeg's untargeted tag holds the track's own values, so a clear of a track-level field removes them there too,
+	// with their flat sort; an explicit target keeps the specification's inheritance (#211).
+	void ClearUntargeted (string name, string sort)
+	{
+		RemoveWhere (IsUntargeted, name);
+		RemoveWhere (IsUntargeted, sort);
+	}
 
 	void RemoveWhere (Func<TagBlock, bool> match, string name)
 	{

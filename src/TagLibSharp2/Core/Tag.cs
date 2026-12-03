@@ -156,7 +156,7 @@ public abstract class Tag
 	/// </summary>
 	/// <remarks>
 	/// <para>This returns the first performer. For multiple performers, use <see cref="Performers"/>.
-	/// In ID3v2, APE, Vorbis Comments, and ASF, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.</para>
+	/// In ID3v2, APE, Vorbis Comments, ASF, and Matroska, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.</para>
 	/// <para>Format-specific limitations:</para>
 	/// <list type="bullet">
 	/// <item><description>ID3v1: Truncated to 30 bytes. Latin-1 encoding only (Unicode characters are lost).</description></item>
@@ -301,7 +301,7 @@ public abstract class Tag
 	/// </summary>
 	/// <remarks>
 	/// This returns the first album artist. For multiple album artists, use <see cref="AlbumArtists"/>.
-	/// In ID3v2, APE, Vorbis Comments, and ASF, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.
+	/// In ID3v2, APE, Vorbis Comments, ASF, and Matroska, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.
 	/// Not all tag formats support this field. Default implementation returns null.
 	/// </remarks>
 	public virtual string? AlbumArtist { get => null; set { } }
@@ -341,7 +341,7 @@ public abstract class Tag
 	/// </summary>
 	/// <remarks>
 	/// This returns the first composer. For multiple composers, use <see cref="Composers"/>.
-	/// In ID3v2, APE, Vorbis Comments, and ASF, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.
+	/// In ID3v2, APE, Vorbis Comments, ASF, and Matroska, writing back the value read keeps the other names; any other value, and any value <see cref="CopyTo"/> writes, replaces the list.
 	/// Not all tag formats support this field. Default implementation returns null.
 	/// </remarks>
 	public virtual string? Composer { get => null; set { } }
@@ -1135,7 +1135,7 @@ public abstract class Tag
 #pragma warning restore CA1819
 
 	/// <summary>
-	/// Gets a value indicating whether all standard fields are empty or null.
+	/// Gets a value indicating whether all standard fields are empty or null and the tag holds no picture.
 	/// </summary>
 	public virtual bool IsEmpty =>
 		string.IsNullOrEmpty (Title) &&
@@ -1144,7 +1144,8 @@ public abstract class Tag
 		string.IsNullOrEmpty (Year) &&
 		string.IsNullOrEmpty (Comment) &&
 		string.IsNullOrEmpty (Genre) &&
-		Track is null;
+		Track is null &&
+		Pictures.Length == 0;
 
 	/// <summary>
 	/// Whether the tag stores nothing at all: no field, mapped or custom, and no picture. A tag whose

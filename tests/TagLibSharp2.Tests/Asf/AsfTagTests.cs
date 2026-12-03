@@ -235,10 +235,11 @@ public class AsfTagTests
 
 		tag.Clear ();
 
-		Assert.AreEqual ("", tag.Title);
-		Assert.AreEqual ("", tag.Artist);
-		Assert.AreEqual ("", tag.Album);
-		Assert.AreEqual ("", tag.Genre);
+		// A field with no text reads null, as in the other formats (#211).
+		Assert.IsNull (tag.Title);
+		Assert.IsNull (tag.Artist);
+		Assert.IsNull (tag.Album);
+		Assert.IsNull (tag.Genre);
 	}
 
 	// ═══════════════════════════════════════════════════════════════
@@ -250,12 +251,13 @@ public class AsfTagTests
 	{
 		var tag = new AsfTag ();
 
-		Assert.AreEqual ("", tag.Title);
-		Assert.AreEqual ("", tag.Artist);
-		Assert.AreEqual ("", tag.Album);
-		Assert.IsTrue (string.IsNullOrEmpty (tag.Year));
+		// A field with no text reads null, as in the other formats (#211).
+		Assert.IsNull (tag.Title);
+		Assert.IsNull (tag.Artist);
+		Assert.IsNull (tag.Album);
+		Assert.IsNull (tag.Year);
 		Assert.IsNull (tag.Track);
-		Assert.AreEqual ("", tag.Genre);
+		Assert.IsNull (tag.Genre);
 	}
 
 	[TestMethod]
@@ -311,13 +313,13 @@ public class AsfTagTests
 	}
 
 	[TestMethod]
-	public void Copyright_SetNull_SetsEmpty ()
+	public void Copyright_SetNull_Clears ()
 	{
 		var tag = new AsfTag ();
 		tag.Copyright = "Test";
 		tag.Copyright = null;
 
-		Assert.AreEqual ("", tag.Copyright);
+		Assert.IsNull (tag.Copyright);
 	}
 
 	[TestMethod]
@@ -330,13 +332,13 @@ public class AsfTagTests
 	}
 
 	[TestMethod]
-	public void Comment_SetNull_SetsEmpty ()
+	public void Comment_SetNull_Clears ()
 	{
 		var tag = new AsfTag ();
 		tag.Comment = "Test";
 		tag.Comment = null;
 
-		Assert.AreEqual ("", tag.Comment);
+		Assert.IsNull (tag.Comment);
 	}
 
 	[TestMethod]
