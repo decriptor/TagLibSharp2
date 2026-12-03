@@ -94,6 +94,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 		_audioCodec = layout.AudioCodec;
 		_width = layout.Width;
 		_height = layout.Height;
+		_rotation = layout.Rotation;
 		_frameRate = layout.FrameRate;
 		_videoCodec = layout.VideoCodec;
 		Tracks = layout.Tracks is null ? [] : layout.Tracks.ToArray ();
@@ -106,6 +107,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 	readonly string? _audioCodec;
 	readonly int _width;
 	readonly int _height;
+	readonly int _rotation;
 	readonly double _frameRate;
 	readonly string? _videoCodec;
 
@@ -150,7 +152,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 
 	VideoProperties? IMediaFile.VideoProperties =>
 		(MediaTypes & MediaTypes.Video) != 0
-			? new VideoProperties (Duration ?? TimeSpan.Zero, _width, _height, 0, _frameRate, _videoCodec ?? "Matroska")
+			? new VideoProperties (Duration ?? TimeSpan.Zero, _width, _height, 0, _frameRate, _videoCodec ?? "Matroska") { Rotation = _rotation }
 			: null;
 
 	ImageProperties? IMediaFile.ImageProperties => null;
@@ -764,6 +766,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 		var bits = 0;
 		var width = 0;
 		var height = 0;
+		var rotation = 0;
 		double frameRate = 0;
 		var offset = 0;
 		while (offset < entry.Length) {
@@ -795,7 +798,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				sawAudio = true;
 				ReadAudio (payload, ref rate, ref outputRate, ref sawOutputRate, ref channels, ref bits);
 			} else if (element.Id == MatroskaIds.Video)
-				ReadVideoSize (payload, ref width, ref height);
+				ReadVideo (payload, ref width, ref height, ref rotation);
 			offset = element.End;
 		}
 
@@ -835,6 +838,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				layout.VideoRank = rank;
 				layout.Width = width;
 				layout.Height = height;
+				layout.Rotation = rotation;
 				layout.FrameRate = frameRate;
 				layout.VideoCodec = codec;
 			}
@@ -865,7 +869,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			channels = 1;
 	}
 
-	static void ReadVideoSize (ReadOnlySpan<byte> body, ref int width, ref int height)
+	static void ReadVideo (ReadOnlySpan<byte> body, ref int width, ref int height, ref int rotation)
 	{
 		var offset = 0;
 		while (offset < body.Length) {
@@ -876,9 +880,47 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				width = (int)EbmlReader.ReadUInt (payload);
 			else if (element.Id == MatroskaIds.PixelHeight)
 				height = (int)EbmlReader.ReadUInt (payload);
+			else if (element.Id == MatroskaIds.Projection)
+				rotation = ReadRotation (payload);
 			offset = element.End;
 		}
 	}
+
+	/// <summary>
+	/// The clockwise rotation a Projection asks for, in degrees from 0 to 359. RFC 9559 §15: ProjectionPoseRoll
+	/// (§5.1.4.1.28.46) rotates the image for presentation, counter-clockwise, in -180 to 180. Only a rectangular
+	/// projection (ProjectionType 0, §5.1.4.1.28.42) with no yaw or pitch (§5.1.4.1.28.44, .45; a yaw of 180 flips the
+	/// image) is a flat rotation; anything else, or a roll out of range, is 0. Every element has a default of 0.
+	/// </summary>
+	static int ReadRotation (ReadOnlySpan<byte> body)
+	{
+		ulong type = 0;
+		double yaw = 0, pitch = 0, roll = 0;
+		var offset = 0;
+		while (offset < body.Length) {
+			if (!EbmlReader.TryRead (body, offset, body.Length, out var element) || element.UnknownSize)
+				break;
+			var payload = body.Slice (element.DataOffset, (int)element.DataLength);
+			if (element.Id == MatroskaIds.ProjectionType)
+				type = payload.Length > 0 ? EbmlReader.ReadUInt (payload) : 0;
+			else if (element.Id == MatroskaIds.ProjectionPoseYaw)
+				yaw = ReadFloatOrZero (payload);
+			else if (element.Id == MatroskaIds.ProjectionPosePitch)
+				pitch = ReadFloatOrZero (payload);
+			else if (element.Id == MatroskaIds.ProjectionPoseRoll)
+				roll = ReadFloatOrZero (payload);
+			offset = element.End;
+		}
+
+		if (type != 0 || yaw != 0 || pitch != 0 || !(roll is >= -180 and <= 180))
+			return 0;
+		var degrees = (int)Math.Round (-roll);
+		return (degrees + 360) % 360;
+	}
+
+	// RFC 8794 §7.2: an empty element is its default, 0 here.
+	static double ReadFloatOrZero (ReadOnlySpan<byte> payload) =>
+		EbmlReader.TryReadFloat (payload, out var value) ? value : 0;
 
 	static string CodecLabel (string? codecId, string? codecName, ReadOnlySpan<byte> codecPrivate)
 	{
@@ -985,6 +1027,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 		public int AudioRank;
 		public int Width;
 		public int Height;
+		public int Rotation;
 		public double FrameRate;
 		public string? VideoCodec;
 		public bool HasVideo;

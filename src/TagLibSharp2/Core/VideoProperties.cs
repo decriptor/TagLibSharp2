@@ -38,7 +38,9 @@ public readonly record struct VideoProperties (
 	/// </summary>
 	/// <remarks>
 	/// MP4 and QuickTime: the angle of the track header matrix (ISO/IEC 14496-12 §8.3.2), 0 when the matrix mirrors
-	/// or skews the picture. 0 for every other format.
+	/// or skews the picture. Matroska: the negated <c>ProjectionPoseRoll</c> (RFC 9559 §15, §5.1.4.1.28.46), which
+	/// counts counter-clockwise, for a rectangular projection with no yaw or pitch. 0 for every other format, which
+	/// has no rotation field.
 	/// </remarks>
 	public int Rotation { get; init; }
 
