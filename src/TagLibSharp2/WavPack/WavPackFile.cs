@@ -233,7 +233,10 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 				return WavPackFileReadResult.Failure ("Invalid WavPack file: data too short for block header");
 			}
 
-			ApplyBlockHeader (file, block);
+			// The block size counts the block after its first 8 bytes, and the header takes 24 of them. A smaller size
+			// is no block, and its header fields are not the stream's: the properties are unknown (#201).
+			if (HoldsBlockHeader (file.BlockSize))
+				ApplyBlockHeader (file, block);
 		} else if (!ApplyLegacyHeader (file, block, fmt, sawDataChunk, dataChunkSize)) {
 			file.Dispose ();
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: data too short for block header");
@@ -336,9 +339,14 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		return StreamBytes.ReadToEnd (stream);
 	}
 
+	// Whether a version 4 block size can hold the 32-byte block header: the size counts the bytes after its first 8.
+	static bool HoldsBlockHeader (uint blockSize) => blockSize >= BlockHeaderSize - 8;
+
 	static byte[] ReadFirstBlock (Stream stream, byte[] header, uint blockSize)
 	{
-		var total = 8L + blockSize;
+		// A size too small to hold the block header still has the header's 32 bytes read, as a read of the whole file
+		// sees them; the parse then reads no properties from them (#201).
+		var total = 8L + (HoldsBlockHeader (blockSize) ? blockSize : BlockHeaderSize - 8);
 		if (total <= header.Length)
 			return header.AsSpan (0, (int)Math.Min (header.Length, Math.Max (total, 0))).ToArray ();
 		if (total <= 64 * 1024) {
