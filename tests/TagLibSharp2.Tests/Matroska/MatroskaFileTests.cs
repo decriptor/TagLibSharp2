@@ -1525,6 +1525,53 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("VP8", videoProps.Codec);
 	}
 
+	/// <summary>
+	/// RFC 9559 §15: ProjectionPoseRoll asks for a counter-clockwise turn at presentation, so the clockwise rotation is
+	/// its negative. ffmpeg writes -display_rotation 90 as roll 90 and ffprobe reads it back as rotation 90 (counter-
+	/// clockwise); the same picture from MP4 is exiftool's and mediainfo's Rotation 270. Yaw, pitch or a projection
+	/// other than rectangular (0) is not a flat rotation (§5.1.4.1.28.42 to .46), so those report 0.
+	/// </summary>
+	[TestMethod]
+	[DataRow (0u, 0.0, 0.0, 90.0, 270)]
+	[DataRow (0u, 0.0, 0.0, -90.0, 90)]
+	[DataRow (0u, 0.0, 0.0, 180.0, 180)]
+	[DataRow (0u, 0.0, 0.0, -180.0, 180)]
+	[DataRow (0u, 0.0, 0.0, 45.0, 315)]
+	[DataRow (0u, 0.0, 0.0, 0.0, 0)]
+	[DataRow (0u, 180.0, 0.0, 90.0, 0)]
+	[DataRow (0u, 0.0, 30.0, 90.0, 0)]
+	[DataRow (1u, 0.0, 0.0, 90.0, 0)]
+	[DataRow (0u, 0.0, 0.0, 270.0, 0)]
+	public void Read_ProjectionPoseRoll_IsTheClockwiseRotation (uint projectionType, double yaw, double pitch, double roll, int rotation)
+	{
+		var projection = Master (0x7670,
+			Element (0x7671, [(byte)projectionType]),
+			Element (0x7673, Float64 (yaw)),
+			Element (0x7674, Float64 (pitch)),
+			Element (0x7675, Float64 (roll)));
+		var video = Master (0xAE, Concat (
+			Element (0x83, new byte[] { 1 }),
+			Element (0x86, "V_MPEG4/ISO/AVC"u8),
+			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x01, 0x40 }), Element (0xBA, new byte[] { 0xF0 }), projection))));
+		var file = FileWith (Master (0x1654AE6B, video));
+
+		IMediaFile media = MatroskaFile.Read (file).File!;
+
+		Assert.AreEqual (new VideoProperties (TimeSpan.Zero, 320, 240, 0, 0, "H.264") { Rotation = rotation }, media.VideoProperties);
+	}
+
+	[TestMethod]
+	public void Read_VideoWithoutProjection_HasNoRotation ()
+	{
+		var video = Master (0xAE, Concat (
+			Element (0x83, new byte[] { 1 }),
+			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x01, 0x40 }), Element (0xBA, new byte[] { 0xF0 })))));
+
+		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, video))).File!;
+
+		Assert.AreEqual (0, media.VideoProperties!.Value.Rotation);
+	}
+
 	[TestMethod]
 	public void Read_DefaultTrack_WinsOverAnEarlierDisabledTrack ()
 	{
@@ -2643,6 +2690,13 @@ public partial class MatroskaFileTests
 			id >>= 8;
 		}
 
+		return bytes;
+	}
+
+	static byte[] Float64 (double value)
+	{
+		var bytes = new byte[8];
+		System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian (bytes, BitConverter.DoubleToInt64Bits (value));
 		return bytes;
 	}
 

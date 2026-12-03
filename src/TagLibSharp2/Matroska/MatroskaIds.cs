@@ -39,6 +39,11 @@ static class MatroskaIds
 	public const ulong Video = 0xE0;
 	public const ulong PixelWidth = 0xB0;
 	public const ulong PixelHeight = 0xBA;
+	public const ulong Projection = 0x7670;
+	public const ulong ProjectionType = 0x7671;
+	public const ulong ProjectionPoseYaw = 0x7673;
+	public const ulong ProjectionPosePitch = 0x7674;
+	public const ulong ProjectionPoseRoll = 0x7675;
 	public const ulong AttachedFile = 0x61A7;
 	public const ulong FileDescription = 0x467E;
 	public const ulong FileName = 0x466E;
