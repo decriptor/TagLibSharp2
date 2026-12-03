@@ -414,15 +414,15 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		for (var i = 0; i < _urlFrames.Count; i++) {
 			if (_urlFrames[i].Id == frameId) {
-				if (url is null)
+				if (string.IsNullOrEmpty (url))
 					_urlFrames.RemoveAt (i);
 				else
-					_urlFrames[i].Url = url;
+					_urlFrames[i].Url = url!;
 				return;
 			}
 		}
-		if (url is not null)
-			_urlFrames.Add (new UrlFrame (frameId, url));
+		if (!string.IsNullOrEmpty (url))
+			_urlFrames.Add (new UrlFrame (frameId, url!));
 	}
 
 	/// <summary>

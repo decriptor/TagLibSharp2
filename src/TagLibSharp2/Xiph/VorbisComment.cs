@@ -293,16 +293,15 @@ public sealed class VorbisComment : Tag
 		set {
 			if (IsWriteBack (value, Movement))
 				return;
-			// A name in MOVEMENT is kept in step with a new name, and removed by a clear ("" leaves an
-			// empty MOVEMENTNAME, as "" does for any field) or by a numeric name, which MOVEMENT would
-			// turn into the movement number.
+			// A name in MOVEMENT is kept in step with a new name, and removed by a clear (null or "", which
+			// removes MOVEMENTNAME too) or by a numeric name, which MOVEMENT would turn into the movement number.
 			if (LegacyMovementName is not null) {
 				if (string.IsNullOrEmpty (value) || TryParseUInt (value, out _))
 					RemoveAll ("MOVEMENT");
 				else
 					SetValue ("MOVEMENT", value);
 			}
-			SetValue ("MOVEMENTNAME", value);
+			SetValue ("MOVEMENTNAME", string.IsNullOrEmpty (value) ? null : value);
 		}
 	}
 
@@ -987,7 +986,7 @@ public sealed class VorbisComment : Tag
 	void SetValueProperty (string name, string? value, string? current)
 	{
 		if (!IsWriteBack (value, current))
-			SetValue (name, value);
+			SetValue (name, string.IsNullOrEmpty (value) ? null : value);
 	}
 
 	/// <summary>
@@ -1025,7 +1024,7 @@ public sealed class VorbisComment : Tag
 
 		if (string.IsNullOrEmpty (value)) {
 			RemoveAll (fallback);
-			SetValue (name, value);
+			SetValue (name, null);
 			return;
 		}
 
