@@ -88,6 +88,9 @@ public sealed partial class Id3v2Tag : Tag
 	readonly List<SyncLyricsFrame> _syncLyricsFrames = new (2);
 	readonly List<GeneralObjectFrame> _generalObjectFrames = new (2);
 	readonly List<PrivateFrame> _privateFrames = new (4);
+
+	// Frames no branch of the read handles, written back on save (#207).
+	readonly List<UnreadFrame> _unreadFrames = [];
 	readonly List<ChapterFrame> _chapterFrames = new (8);
 	readonly List<TableOfContentsFrame> _tableOfContentsFrames = new (2);
 
@@ -101,8 +104,10 @@ public sealed partial class Id3v2Tag : Tag
 	/// <remarks>
 	/// A version 2 tag is written as ID3v2.3: this library writes 4-character frame IDs only, and holds each
 	/// ID3v2.2 frame under its v2.3 ID. <see cref="Version"/> still reports 2 after a save; reading the saved
-	/// file reports 3. A frame this library does not read is not written back, in any version: here that is a v2.2
-	/// frame with no v2.3 ID (<c>CRM</c>, experimental IDs), and frames such as <c>MCI</c> and <c>CNT</c>.
+	/// file reports 3. A frame this library does not read, or cannot parse, is written back as it was stored, flags
+	/// included, when the tag is saved in the version it was read in, and a v2.2 one under its v2.3 ID (UnreadFrame).
+	/// A v2.2 frame with no v2.3 ID (<c>CRM</c>, experimental IDs) is not written back, nor is a v2.2 <c>LNK</c> or a
+	/// v2.2 <c>PIC</c> that cannot be parsed.
 	/// </remarks>
 	public int Version { get; }
 
@@ -130,6 +135,7 @@ public sealed partial class Id3v2Tag : Tag
 		get => [.. _pictures];
 		set {
 			_pictures.Clear ();
+			DropUnread ("APIC");
 			if (value is not null) {
 				foreach (var pic in value) {
 					if (pic is PictureFrame frame)
@@ -281,6 +287,7 @@ public sealed partial class Id3v2Tag : Tag
 		set {
 			if (value is null) {
 				_popularimeterFrames.Clear ();
+				DropUnread ("POPM");
 				return;
 			}
 			if (_popularimeterFrames.Count == 0)
@@ -412,6 +419,7 @@ public sealed partial class Id3v2Tag : Tag
 	public void SetUrl (string frameId, string? url)
 #pragma warning restore CA1054
 	{
+		DropUnread (frameId);
 		for (var i = 0; i < _urlFrames.Count; i++) {
 			if (_urlFrames[i].Id == frameId) {
 				if (string.IsNullOrEmpty (url))
@@ -1173,6 +1181,7 @@ public sealed partial class Id3v2Tag : Tag
 			_involvedPeopleFrames.Clear ();
 		else
 			_involvedPeopleFrames.RemoveAll (f => f.Id == frameId);
+		_unreadFrames.RemoveAll (f => frameId is null ? f.Id is "TIPL" or "TMCL" or "IPLS" : f.Id == frameId);
 		InvalidatePerformersRoleCache ();
 	}
 
@@ -1204,6 +1213,138 @@ public sealed partial class Id3v2Tag : Tag
 	Id3v2Tag (int version)
 	{
 		Version = version;
+	}
+
+	/// <summary>
+	/// Reads a frame of an ID this library reads into its list, and returns whether it did: false for an ID no branch
+	/// reads, and for a frame its branch rejects (a 1-byte APIC, a POPM with no terminator, an empty TPE1, a TALB with
+	/// an invalid encoding byte). The caller keeps either as stored (<see cref="UnreadFrame"/>).
+	/// </summary>
+	bool ReadFrame (string frameId, ReadOnlySpan<byte> content, Id3v2Version version)
+	{
+		// Handle text frames (T***) - exclude TXXX (user text) and TIPL/TMCL (involved people)
+		// Also handle Apple proprietary text frames: MVNM (movement name), MVIN (movement index/total)
+		if ((frameId[0] == 'T' && frameId != "TXXX" && frameId != "TIPL" && frameId != "TMCL") ||
+			frameId == "MVNM" || frameId == "MVIN") {
+			var frameResult = TextFrame.Read (frameId, content, version);
+			if (frameResult.IsSuccess)
+				_frames.Add (frameResult.Frame!);
+			return frameResult.IsSuccess;
+		}
+
+		// Handle picture frames (APIC)
+		if (frameId == "APIC") {
+			var pictureResult = PictureFrame.Read (content, version);
+			if (pictureResult.IsSuccess)
+				_pictures.Add (pictureResult.Frame!);
+			return pictureResult.IsSuccess;
+		}
+
+		// Handle comment frames (COMM)
+		if (frameId == "COMM") {
+			var commentResult = CommentFrame.Read (content, version);
+			if (commentResult.IsSuccess)
+				_comments.Add (commentResult.Frame!);
+			return commentResult.IsSuccess;
+		}
+
+		// Handle user-defined text frames (TXXX)
+		if (frameId == "TXXX") {
+			var userTextResult = UserTextFrame.Read (content, version);
+			if (userTextResult.IsSuccess)
+				_userTextFrames.Add (userTextResult.Frame!);
+			return userTextResult.IsSuccess;
+		}
+
+		// Handle lyrics frames (USLT)
+		if (frameId == "USLT") {
+			var lyricsResult = LyricsFrame.Read (content, version);
+			if (lyricsResult.IsSuccess)
+				_lyricsFrames.Add (lyricsResult.Frame!);
+			return lyricsResult.IsSuccess;
+		}
+
+		// Handle unique file identifier frames (UFID)
+		if (frameId == "UFID") {
+			var ufidResult = UniqueFileIdFrame.Read (content, version);
+			if (ufidResult.IsSuccess)
+				_uniqueFileIdFrames.Add (ufidResult.Frame!);
+			return ufidResult.IsSuccess;
+		}
+
+		// Handle involved people frames (TIPL, TMCL, IPLS)
+		if (frameId is "TIPL" or "TMCL" or "IPLS") {
+			var involvedResult = InvolvedPeopleFrame.Read (frameId, content, version);
+			if (involvedResult.IsSuccess)
+				_involvedPeopleFrames.Add (involvedResult.Frame!);
+			return involvedResult.IsSuccess;
+		}
+
+		// Handle popularimeter frames (POPM)
+		if (frameId == "POPM") {
+			var popmResult = PopularimeterFrame.Read (content, version);
+			if (popmResult.IsSuccess)
+				_popularimeterFrames.Add (popmResult.Frame!);
+			return popmResult.IsSuccess;
+		}
+
+		// Handle user URL frames (WXXX)
+		if (frameId == "WXXX") {
+			var wxxxResult = UserUrlFrame.Read (content, version);
+			if (wxxxResult.IsSuccess)
+				_userUrlFrames.Add (wxxxResult.Frame!);
+			return wxxxResult.IsSuccess;
+		}
+
+		// Handle standard URL frames (W*** except WXXX)
+		if (UrlFrame.IsUrlFrameId (frameId)) {
+			var urlResult = UrlFrame.Read (frameId, content, version);
+			if (urlResult.IsSuccess)
+				_urlFrames.Add (urlResult.Frame!);
+			return urlResult.IsSuccess;
+		}
+
+		// Handle synchronized lyrics frames (SYLT)
+		if (frameId == "SYLT") {
+			var syltResult = SyncLyricsFrame.Read (content, version);
+			if (syltResult.IsSuccess)
+				_syncLyricsFrames.Add (syltResult.Frame!);
+			return syltResult.IsSuccess;
+		}
+
+		// Handle general encapsulated object frames (GEOB)
+		if (frameId == "GEOB") {
+			var geobResult = GeneralObjectFrame.Read (content, version);
+			if (geobResult.IsSuccess)
+				_generalObjectFrames.Add (geobResult.Frame!);
+			return geobResult.IsSuccess;
+		}
+
+		// Handle private frames (PRIV)
+		if (frameId == "PRIV") {
+			var privResult = PrivateFrame.Read (content, version);
+			if (privResult.IsSuccess)
+				_privateFrames.Add (privResult.Frame!);
+			return privResult.IsSuccess;
+		}
+
+		// Handle chapter frames (CHAP)
+		if (frameId == "CHAP") {
+			var chapResult = ChapterFrame.Read (content, version);
+			if (chapResult.IsSuccess)
+				_chapterFrames.Add (chapResult.Frame!);
+			return chapResult.IsSuccess;
+		}
+
+		// Handle table of contents frames (CTOC)
+		if (frameId == "CTOC") {
+			var ctocResult = TableOfContentsFrame.Read (content, version);
+			if (ctocResult.IsSuccess)
+				_tableOfContentsFrames.Add (ctocResult.Frame!);
+			return ctocResult.IsSuccess;
+		}
+
+		return false;
 	}
 
 	/// <summary>
@@ -1264,8 +1405,10 @@ public sealed partial class Id3v2Tag : Tag
 				break;
 
 			if (step.Kind != FrameStepKind.Frame) {
-				// A size of 0 is illegal, but the next frame starts after this header. A v2.2 frame with no
-				// v2.3 ID is stepped over by its size.
+				// A size of 0 is illegal, but the next frame starts after this header, and the frame is kept as
+				// stored, as a frame a branch rejects is. A v2.2 frame with no v2.3 ID is stepped over by its size.
+				if (step.Kind == FrameStepKind.Empty && step.Id.Length == 4)
+					tag._unreadFrames.Add (new UnreadFrame (step.Id, isV22 ? (byte)0 : frameData[8], isV22 ? (byte)0 : frameData[9], [], header.MajorVersion));
 				frameData = frameData.Slice (frameHeaderSize + step.Size);
 				remaining -= frameHeaderSize + step.Size;
 				continue;
@@ -1287,97 +1430,11 @@ public sealed partial class Id3v2Tag : Tag
 				frameContent = ProcessFrameFlags (frameContent, formatFlags, header.MajorVersion);
 			}
 
-			// Handle text frames (T***) - exclude TXXX (user text) and TIPL/TMCL (involved people)
-			// Also handle Apple proprietary text frames: MVNM (movement name), MVIN (movement index/total)
-			if ((frameId[0] == 'T' && frameId != "TXXX" && frameId != "TIPL" && frameId != "TMCL") ||
-				frameId == "MVNM" || frameId == "MVIN") {
-				var frameResult = TextFrame.Read (frameId, frameContent, (Id3v2Version)header.MajorVersion);
-				if (frameResult.IsSuccess)
-					tag._frames.Add (frameResult.Frame!);
-			}
-			// Handle picture frames (APIC)
-			else if (frameId == "APIC") {
-				var pictureResult = PictureFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (pictureResult.IsSuccess)
-					tag._pictures.Add (pictureResult.Frame!);
-			}
-			// Handle comment frames (COMM)
-			else if (frameId == "COMM") {
-				var commentResult = CommentFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (commentResult.IsSuccess)
-					tag._comments.Add (commentResult.Frame!);
-			}
-			// Handle user-defined text frames (TXXX)
-			else if (frameId == "TXXX") {
-				var userTextResult = UserTextFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (userTextResult.IsSuccess)
-					tag._userTextFrames.Add (userTextResult.Frame!);
-			}
-			// Handle lyrics frames (USLT)
-			else if (frameId == "USLT") {
-				var lyricsResult = LyricsFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (lyricsResult.IsSuccess)
-					tag._lyricsFrames.Add (lyricsResult.Frame!);
-			}
-			// Handle unique file identifier frames (UFID)
-			else if (frameId == "UFID") {
-				var ufidResult = UniqueFileIdFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (ufidResult.IsSuccess)
-					tag._uniqueFileIdFrames.Add (ufidResult.Frame!);
-			}
-			// Handle involved people frames (TIPL, TMCL, IPLS)
-			else if (frameId is "TIPL" or "TMCL" or "IPLS") {
-				var involvedResult = InvolvedPeopleFrame.Read (frameId, frameContent, (Id3v2Version)header.MajorVersion);
-				if (involvedResult.IsSuccess)
-					tag._involvedPeopleFrames.Add (involvedResult.Frame!);
-			}
-			// Handle popularimeter frames (POPM)
-			else if (frameId == "POPM") {
-				var popmResult = PopularimeterFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (popmResult.IsSuccess)
-					tag._popularimeterFrames.Add (popmResult.Frame!);
-			}
-			// Handle user URL frames (WXXX)
-			else if (frameId == "WXXX") {
-				var wxxxResult = UserUrlFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (wxxxResult.IsSuccess)
-					tag._userUrlFrames.Add (wxxxResult.Frame!);
-			}
-			// Handle standard URL frames (W*** except WXXX)
-			else if (UrlFrame.IsUrlFrameId (frameId)) {
-				var urlResult = UrlFrame.Read (frameId, frameContent, (Id3v2Version)header.MajorVersion);
-				if (urlResult.IsSuccess)
-					tag._urlFrames.Add (urlResult.Frame!);
-			}
-			// Handle synchronized lyrics frames (SYLT)
-			else if (frameId == "SYLT") {
-				var syltResult = SyncLyricsFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (syltResult.IsSuccess)
-					tag._syncLyricsFrames.Add (syltResult.Frame!);
-			}
-			// Handle general encapsulated object frames (GEOB)
-			else if (frameId == "GEOB") {
-				var geobResult = GeneralObjectFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (geobResult.IsSuccess)
-					tag._generalObjectFrames.Add (geobResult.Frame!);
-			}
-			// Handle private frames (PRIV)
-			else if (frameId == "PRIV") {
-				var privResult = PrivateFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (privResult.IsSuccess)
-					tag._privateFrames.Add (privResult.Frame!);
-			}
-			// Handle chapter frames (CHAP)
-			else if (frameId == "CHAP") {
-				var chapResult = ChapterFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (chapResult.IsSuccess)
-					tag._chapterFrames.Add (chapResult.Frame!);
-			}
-			// Handle table of contents frames (CTOC)
-			else if (frameId == "CTOC") {
-				var ctocResult = TableOfContentsFrame.Read (frameContent, (Id3v2Version)header.MajorVersion);
-				if (ctocResult.IsSuccess)
-					tag._tableOfContentsFrames.Add (ctocResult.Frame!);
+			// A frame no branch reads, or one its branch rejects, is kept as stored, flags and all, so a save writes it
+			// back. A rejected frame goes when the tag writes or removes every frame of its ID (DropUnread).
+			if (!tag.ReadFrame (frameId, frameContent, (Id3v2Version)header.MajorVersion)) {
+				tag._unreadFrames.Add (new UnreadFrame (frameId, isV22 ? (byte)0 : frameData[8], formatFlags,
+					frameData.Slice (frameHeaderSize, frameSize).ToArray (), header.MajorVersion));
 			}
 
 			// Move to next frame
@@ -1710,10 +1767,44 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		// Remove existing frame
 		_frames.RemoveAll (f => f.Id == frameId);
+		DropUnread (frameId);
 
 		// Add new frame if value is not empty
 		if (!string.IsNullOrEmpty (value))
 			_frames.Add (new TextFrame (frameId, value!, TextEncodingType.Utf8));
+	}
+
+	/// <summary>
+	/// Drops the frames of <paramref name="frameId"/> kept as stored, for a write or removal of every frame of that ID.
+	/// For an ID a branch reads, those are the frames it rejected (<see cref="ReadFrame"/>): a set leaves the one frame
+	/// written, and a clear leaves none, where the rejected frame would still show in another reader.
+	/// </summary>
+	void DropUnread (string frameId) => _unreadFrames.RemoveAll (f => f.Id == frameId);
+
+	/// <summary>
+	/// Drops the TXXX frames kept as stored whose description is <paramref name="description"/> ignoring case, for a
+	/// write or removal of that field, and returns how many went. A rejected frame's description is the text after its
+	/// encoding byte (see <see cref="UnreadDescription"/>). An empty body or an unknown encoding names no field. (WXXX needs no such rule: its reader rejects only a body with nothing after
+	/// the encoding byte or an unknown encoding, which name no field either.)
+	/// </summary>
+	int DropUnreadDescribed (string frameId, string description) =>
+		_unreadFrames.RemoveAll (f => f.Id == frameId && string.Equals (UnreadDescription (f), description, StringComparison.OrdinalIgnoreCase));
+
+	// The TXXX reader rejects a frame only when it is too short, has an unknown encoding, or has no terminator after
+	// its description, so a rejected frame with a known encoding is all description.
+	static string? UnreadDescription (UnreadFrame frame)
+	{
+		var body = frame.Body;
+		if (body.Length == 0)
+			return null;
+		var field = body.AsSpan (1).ToArray ();
+		return (TextEncodingType)body[0] switch {
+			TextEncodingType.Latin1 => Polyfills.Latin1.GetString (field),
+			TextEncodingType.Utf8 => System.Text.Encoding.UTF8.GetString (field),
+			TextEncodingType.Utf16BE => System.Text.Encoding.BigEndianUnicode.GetString (field),
+			TextEncodingType.Utf16WithBom => Utf16Text.Decode (field),
+			_ => null,
+		};
 	}
 
 	/// <summary>
@@ -1777,6 +1868,7 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveAllPictures ()
 	{
 		_pictures.Clear ();
+		DropUnread ("APIC");
 	}
 
 	/// <inheritdoc/>
@@ -1932,6 +2024,18 @@ public sealed partial class Id3v2Tag : Tag
 			framesSize += frameHeader.Length + content.Length;
 		}
 
+		// Frames this library does not read, as they were stored (UnreadFrame.FitsVersion).
+		for (var i = 0; i < _unreadFrames.Count; i++) {
+			var unread = _unreadFrames[i];
+			if (!unread.FitsVersion (WrittenVersion))
+				continue;
+			var frameHeader = RenderFrameHeader (unread.Id, unread.Body.Length,
+				unread.Version == WrittenVersion ? unread.Status : (byte)0, unread.Version == WrittenVersion ? unread.Format : (byte)0);
+			frameDataList.Add (frameHeader);
+			frameDataList.Add (new BinaryData (unread.Body));
+			framesSize += frameHeader.Length + unread.Body.Length;
+		}
+
 		var totalSize = framesSize + paddingSize;
 
 		// Footer is only valid for ID3v2.4
@@ -1970,7 +2074,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	byte WrittenVersion => Version == 2 ? (byte)3 : (byte)Version;
 
-	BinaryData RenderFrameHeader (string frameId, int contentSize)
+	BinaryData RenderFrameHeader (string frameId, int contentSize, byte status = 0, byte format = 0)
 	{
 		// Always render in v2.3/v2.4 format (10-byte headers)
 		using var builder = new BinaryDataBuilder (FrameHeaderSizeV23);
@@ -1985,8 +2089,9 @@ public sealed partial class Id3v2Tag : Tag
 		else
 			builder.AddUInt32BE ((uint)contentSize);
 
-		// Flags (2 bytes, zeros)
-		builder.AddUInt16BE (0);
+		// Flags: status, then format (zero for every frame this library renders itself)
+		builder.Add (status);
+		builder.Add (format);
 
 		return builder.ToBinaryData ();
 	}
@@ -2063,8 +2168,10 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	void SetComment (string? value)
 	{
-		// Remove existing comments with empty description
+		// Remove existing comments with empty description, and a COMM frame that could not be read, whose
+		// description is unknown: the comment written, or cleared, is the one comment shown.
 		_comments.RemoveAll (c => string.IsNullOrEmpty (c.Description));
+		DropUnread ("COMM");
 
 		// Add new comment if value is not empty
 		if (!string.IsNullOrEmpty (value))
@@ -2096,6 +2203,8 @@ public sealed partial class Id3v2Tag : Tag
 		_comments.RemoveAll (c =>
 			(language is null || c.Language == language) &&
 			(description is null || c.Description == description));
+		if (language is null && description is null)
+			DropUnread ("COMM");
 	}
 
 	/// <summary>
@@ -2142,6 +2251,7 @@ public sealed partial class Id3v2Tag : Tag
 		// Remove existing frame with this description
 		_userTextFrames.RemoveAll (f =>
 			string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
+		DropUnreadDescribed ("TXXX", description);
 
 		// Add new frame if value is not empty
 		if (!string.IsNullOrEmpty (value))
@@ -2171,6 +2281,7 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		_userTextFrames.RemoveAll (f =>
 			string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
+		DropUnreadDescribed ("TXXX", description);
 	}
 
 	/// <inheritdoc/>
@@ -2219,6 +2330,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		var at = _userTextFrames.FindIndex (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase));
 		_userTextFrames.RemoveAll (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase));
+		DropUnreadDescribed ("TXXX", name);
 		if (kept.Count == 0)
 			return true;
 
@@ -2236,7 +2348,8 @@ public sealed partial class Id3v2Tag : Tag
 		CustomFieldValues.ThrowIfNull (name);
 		if (!CustomFieldValues.IsUsableName (name))
 			return false;
-		return _userTextFrames.RemoveAll (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase)) > 0;
+		var dropped = DropUnreadDescribed ("TXXX", name);
+		return _userTextFrames.RemoveAll (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase)) + dropped > 0;
 	}
 
 	System.Collections.IList[]? _frameLists;
@@ -2248,7 +2361,7 @@ public sealed partial class Id3v2Tag : Tag
 	System.Collections.IList[] FrameLists => _frameLists ??= [
 		_frames, _pictures, _comments, _userTextFrames, _lyricsFrames, _uniqueFileIdFrames,
 		_involvedPeopleFrames, _popularimeterFrames, _urlFrames, _userUrlFrames, _syncLyricsFrames,
-		_generalObjectFrames, _privateFrames, _chapterFrames, _tableOfContentsFrames,
+		_generalObjectFrames, _privateFrames, _chapterFrames, _tableOfContentsFrames, _unreadFrames,
 	];
 
 	/// <summary>
@@ -2279,8 +2392,9 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	void SetLyrics (string? value)
 	{
-		// Remove existing lyrics with empty description
+		// Remove existing lyrics with empty description, and a USLT frame that could not be read.
 		_lyricsFrames.RemoveAll (l => string.IsNullOrEmpty (l.Description));
+		DropUnread ("USLT");
 
 		// Add new lyrics if value is not empty
 		if (!string.IsNullOrEmpty (value))
@@ -2312,6 +2426,8 @@ public sealed partial class Id3v2Tag : Tag
 		_lyricsFrames.RemoveAll (l =>
 			(language is null || l.Language == language) &&
 			(description is null || l.Description == description));
+		if (language is null && description is null)
+			DropUnread ("USLT");
 	}
 
 	/// <summary>
@@ -2366,11 +2482,14 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="owner">The owner identifier to match (case-insensitive), or null to remove all.</param>
 	public void RemoveUniqueFileIds (string? owner = null)
 	{
-		if (owner is null)
+		if (owner is null) {
 			_uniqueFileIdFrames.Clear ();
-		else
-			_uniqueFileIdFrames.RemoveAll (f =>
-				string.Equals (f.Owner, owner, StringComparison.OrdinalIgnoreCase));
+			DropUnread ("UFID");
+			return;
+		}
+
+		_uniqueFileIdFrames.RemoveAll (f =>
+			string.Equals (f.Owner, owner, StringComparison.OrdinalIgnoreCase));
 	}
 
 	/// <summary>
@@ -2412,12 +2531,15 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="description">The description to match (null matches any).</param>
 	public void RemoveSyncLyrics (string? language = null, string? description = null)
 	{
-		if (language is null && description is null)
+		if (language is null && description is null) {
 			_syncLyricsFrames.Clear ();
-		else
-			_syncLyricsFrames.RemoveAll (f =>
-				(language is null || f.Language == language) &&
-				(description is null || f.Description == description));
+			DropUnread ("SYLT");
+			return;
+		}
+
+		_syncLyricsFrames.RemoveAll (f =>
+			(language is null || f.Language == language) &&
+			(description is null || f.Description == description));
 	}
 
 	/// <summary>
@@ -2456,11 +2578,14 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="description">The description to match (case-insensitive), or null to remove all.</param>
 	public void RemoveGeneralObjects (string? description = null)
 	{
-		if (description is null)
+		if (description is null) {
 			_generalObjectFrames.Clear ();
-		else
-			_generalObjectFrames.RemoveAll (f =>
-				string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
+			DropUnread ("GEOB");
+			return;
+		}
+
+		_generalObjectFrames.RemoveAll (f =>
+			string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
 	}
 
 	/// <summary>
@@ -2499,11 +2624,14 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="ownerId">The owner ID to match (case-insensitive), or null to remove all.</param>
 	public void RemovePrivateFrames (string? ownerId = null)
 	{
-		if (ownerId is null)
+		if (ownerId is null) {
 			_privateFrames.Clear ();
-		else
-			_privateFrames.RemoveAll (f =>
-				string.Equals (f.OwnerId, ownerId, StringComparison.OrdinalIgnoreCase));
+			DropUnread ("PRIV");
+			return;
+		}
+
+		_privateFrames.RemoveAll (f =>
+			string.Equals (f.OwnerId, ownerId, StringComparison.OrdinalIgnoreCase));
 	}
 
 	/// <summary>
@@ -2541,10 +2669,13 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="elementId">The element ID to match (case-sensitive), or null to remove all chapters.</param>
 	public void RemoveChapters (string? elementId = null)
 	{
-		if (elementId is null)
+		if (elementId is null) {
 			_chapterFrames.Clear ();
-		else
-			_chapterFrames.RemoveAll (f => f.ElementId == elementId);
+			DropUnread ("CHAP");
+			return;
+		}
+
+		_chapterFrames.RemoveAll (f => f.ElementId == elementId);
 	}
 
 	/// <summary>
@@ -2600,10 +2731,13 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="elementId">The element ID to match (case-sensitive), or null to remove all.</param>
 	public void RemoveTableOfContents (string? elementId = null)
 	{
-		if (elementId is null)
+		if (elementId is null) {
 			_tableOfContentsFrames.Clear ();
-		else
-			_tableOfContentsFrames.RemoveAll (f => f.ElementId == elementId);
+			DropUnread ("CTOC");
+			return;
+		}
+
+		_tableOfContentsFrames.RemoveAll (f => f.ElementId == elementId);
 	}
 
 	static string GetFrameId (ReadOnlySpan<byte> data)
