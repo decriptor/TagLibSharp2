@@ -307,7 +307,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>True when the data starts an MPEG program stream or video elementary stream.</returns>
 	public static bool IsValidFormat (ReadOnlySpan<byte> data)
 	{
-		var tag = TagLength (data, data.Length);
+		var tag = TagLength (data, data.Length, AfterBody (data));
 		return tag < data.Length && MpegPsScanner.StreamStart (data.Slice (tag)) >= 0;
 	}
 
@@ -320,7 +320,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	public static MpegPsFileReadResult Read (ReadOnlySpan<byte> data)
 	{
 		var length = data.Length;
-		var tagLength = TagLength (data, length);
+		var tagLength = TagLength (data, length, AfterBody (data));
 		var trailer = new TrailerLocator (length, tagLength);
 		while (trailer.Next (out var offset, out var count))
 			trailer.Supply (count > 0 ? data.Slice ((int)offset, count) : []);
@@ -355,7 +355,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 		var length = stream.Length;
 		var first = ReadAt (stream, 0, (int)Math.Min (Id3v2Header.HeaderSize, length));
-		var tagLength = TagLength (first, length);
+		var tagLength = TagLength (first, length, FooterIdentifier (stream, first, length));
 		byte[] tag;
 		if (tagLength <= 0) {
 			tag = [];
@@ -414,7 +414,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 		var length = stream.Length;
 		var first = await ReadAtAsync (stream, 0, (int)Math.Min (Id3v2Header.HeaderSize, length), cancellationToken).ConfigureAwait (false);
-		var tagLength = TagLength (first, length);
+		var tagLength = TagLength (first, length, FooterIdentifier (stream, first, length));
 		var tag = tagLength > 0 ? await ReadAtAsync (stream, 0, tagLength, cancellationToken).ConfigureAwait (false) : [];
 		if (tag.Length != tagLength)
 			return MpegPsFileReadResult.Failure ("The stream ended inside the ID3v2 tag");
@@ -522,7 +522,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		var length = stream.Length;
 		var first = ReadAt (stream, 0, (int)Math.Min (Id3v2Header.HeaderSize, length));
-		var tag = TagLength (first, length);
+		var tag = TagLength (first, length, FooterIdentifier (stream, first, length));
 		if (tag <= 0)
 			return false;
 		var next = ReadAt (stream, tag, (int)Math.Min (64, length - tag));
@@ -536,10 +536,16 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <remarks>
 	/// ID3v2.4 structure 3.1: "ID3", a version and revision below 0xFF, flags, and a syncsafe
 	/// size whose bytes are below 0x80. A version this library does not parse is still skipped,
-	/// as the specification asks, and its bytes are kept on save. A v2.4 footer adds 10 bytes.
+	/// as the specification asks, and its bytes are kept on save. A v2.4 footer adds 10 bytes when it
+	/// is there (3.4: a copy of the header whose identifier is "3DI"); a footer flag with no "3DI"
+	/// after the body does not take the 10 bytes after it from the stream (#202).
 	/// https://id3.org/id3v2.4.0-structure
 	/// </remarks>
-	static int TagLength (ReadOnlySpan<byte> first, long length)
+	/// <param name="first">The tag's first 10 bytes, or more.</param>
+	/// <param name="length">The file's length.</param>
+	/// <param name="afterBody">The bytes after the tag's body, where a footer's "3DI" would be: <see cref="AfterBody"/>
+	/// in data, <see cref="FooterIdentifier"/> from a stream.</param>
+	static int TagLength (ReadOnlySpan<byte> first, long length, ReadOnlySpan<byte> afterBody)
 	{
 		if (first.Length < Id3v2Header.HeaderSize || first[0] != 'I' || first[1] != 'D' || first[2] != '3')
 			return 0;
@@ -548,9 +554,30 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		if ((first[6] | first[7] | first[8] | first[9]) >= 0x80)
 			return 0;
 
-		var size = ((long)first[6] << 21) | ((long)first[7] << 14) | ((long)first[8] << 7) | first[9];
-		var footer = first[3] >= 4 && (first[5] & 0x10) != 0 ? Id3v2Header.FooterSize : 0;
-		return (int)Math.Min (Id3v2Header.HeaderSize + size + footer, length);
+		var body = Id3v2Header.HeaderSize + DeclaredSize (first);
+		var footer = first[3] >= 4 && (first[5] & 0x10) != 0 && Id3v2Header.IsFooterIdentifier (afterBody) ? Id3v2Header.FooterSize : 0;
+		return (int)Math.Min (body + footer, length);
+	}
+
+	static long DeclaredSize (ReadOnlySpan<byte> first) =>
+		((long)first[6] << 21) | ((long)first[7] << 14) | ((long)first[8] << 7) | first[9];
+
+	// The bytes after the body of the ID3v2 tag that starts data, where a v2.4 footer's "3DI" would be, or empty.
+	static ReadOnlySpan<byte> AfterBody (ReadOnlySpan<byte> data)
+	{
+		if (data.Length < Id3v2Header.HeaderSize || (data[6] | data[7] | data[8] | data[9]) >= 0x80)
+			return [];
+		var body = Id3v2Header.HeaderSize + DeclaredSize (data);
+		return body < data.Length ? data.Slice ((int)body) : [];
+	}
+
+	// The stream twin of AfterBody: the three bytes after the body of the tag whose header is first, read there.
+	static byte[] FooterIdentifier (Stream stream, ReadOnlySpan<byte> first, long length)
+	{
+		if (first.Length < Id3v2Header.HeaderSize || first[3] < 4 || (first[5] & 0x10) == 0 || (first[6] | first[7] | first[8] | first[9]) >= 0x80)
+			return [];
+		var body = Id3v2Header.HeaderSize + DeclaredSize (first);
+		return body + 3 > length ? [] : ReadAt (stream, body, 3);
 	}
 
 	/// <summary>

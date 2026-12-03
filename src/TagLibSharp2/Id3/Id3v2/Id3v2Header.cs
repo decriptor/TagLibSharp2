@@ -78,7 +78,41 @@ public readonly struct Id3v2Header : IEquatable<Id3v2Header>
 	/// <summary>
 	/// Gets the total size of the tag including header and optional footer.
 	/// </summary>
+	/// <remarks>
+	/// This trusts the footer flag. A reader that finds where the tag ends asks <see cref="TotalSizeIn(ReadOnlySpan{byte})"/>,
+	/// which counts the footer only when it is there.
+	/// </remarks>
 	public uint TotalSize => (uint)HeaderSize + TagSize + (HasFooter ? (uint)FooterSize : 0u);
+
+	/// <summary>The offset of the footer from the tag's start: the header and the body.</summary>
+	internal uint FooterOffset => (uint)HeaderSize + TagSize;
+
+	/// <summary>
+	/// The size of the tag that starts <paramref name="data"/>: the header, the body, and the footer when the footer
+	/// flag is set and the footer is there. ID3v2.4 §3.4: the footer is a copy of the header whose identifier is "3DI".
+	/// A flag with no "3DI" after the body is not a footer, and the 10 bytes after the body are not the tag's: they are
+	/// the audio's (#202). Data that ends before the footer's identifier has no footer.
+	/// </summary>
+	internal uint TotalSizeIn (ReadOnlySpan<byte> data) =>
+		HasFooter && FooterOffset <= (uint)data.Length && IsFooterIdentifier (data.Slice ((int)FooterOffset))
+			? TotalSize
+			: FooterOffset;
+
+	/// <summary>
+	/// <see cref="TotalSizeIn(ReadOnlySpan{byte})"/> for the tag that starts at <paramref name="tagStart"/> in a seekable
+	/// stream: the footer's identifier is read there. The stream position moves.
+	/// </summary>
+	internal uint TotalSizeIn (Stream stream, long tagStart)
+	{
+		if (!HasFooter || tagStart + FooterOffset > stream.Length)
+			return FooterOffset;
+		stream.Position = tagStart + FooterOffset;
+		return IsFooterIdentifier (StreamBytes.ReadAtMost (stream, 3)) ? TotalSize : FooterOffset;
+	}
+
+	/// <summary>Whether <paramref name="data"/> starts with a footer's identifier, "3DI".</summary>
+	internal static bool IsFooterIdentifier (ReadOnlySpan<byte> data) =>
+		data.Length >= 3 && data[0] == '3' && data[1] == 'D' && data[2] == 'I';
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="Id3v2Header"/> struct.
