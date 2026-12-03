@@ -43,10 +43,15 @@ public interface IMediaFile : IDisposable
 	/// <remarks>
 	/// The returned tag type depends on the file format. For example:
 	/// <list type="bullet">
-	/// <item>FLAC files return VorbisComment</item>
+	/// <item>FLAC files return a FlacTag over the Vorbis comment and the PICTURE blocks</item>
 	/// <item>MP3 files return a combined tag (Id3v2Tag preferred, Id3v1Tag fallback)</item>
 	/// <item>MP4 files return Mp4Tag</item>
 	/// </list>
+	/// A file with no tag, of a format that can store text, returns an empty view (<see cref="Tag.TagType"/> is
+	/// <see cref="TagTypes.None"/>): reading it creates nothing, the first write creates the format's tag, and a write
+	/// that leaves that tag empty removes it again, and a save writes no empty tag the view created, however it was
+	/// emptied. A reference to that tag taken from the file (such as <c>Id3v2Tag</c>) goes dead when a view drops it:
+	/// read the property again, or write through the view. The tag is null for a still image that has no text store.
 	/// </remarks>
 	Tag? Tag { get; }
 

@@ -441,7 +441,7 @@ public class AacFileTests
 	{
 		var file = AacFile.Read (Adts (4)).File!;
 
-		Assert.IsNull (file.Tag);
+		Assert.IsTrue (file.Tag!.IsEmpty);
 		Assert.IsFalse (file.HasId3v2Tag);
 		Assert.IsFalse (file.HasApeTag);
 		Assert.IsFalse (file.HasId3v1Tag);

@@ -35,6 +35,8 @@ namespace TagLibSharp2.Core;
 public class CombinedTag : Tag
 {
 	readonly Tag?[] _tags;
+	readonly Func<Tag?[]>? _source;
+	readonly TagCreation? _creation;
 
 	/// <summary>
 	/// Initializes a new <see cref="CombinedTag"/> with the supplied tags in
@@ -47,16 +49,50 @@ public class CombinedTag : Tag
 	}
 
 	/// <summary>
+	/// A view over the tags a file stores, which may not exist yet. <paramref name="source"/> is read on every get
+	/// and write. A write on a file that stores no tag creates one through <paramref name="creation"/>, and a write
+	/// that leaves that tag empty drops it again. A get creates nothing.
+	/// </summary>
+	CombinedTag (Func<Tag?[]> source, TagCreation creation)
+	{
+		_tags = [];
+		_source = source;
+		_creation = creation;
+	}
+
+	/// <summary>
+	/// The view a file returns over the tags <paramref name="stored"/> reads: over those tags as they are when the
+	/// file has a tag no view created, else over whatever the file stores at each access, so a first write creates
+	/// the tag and a write that leaves it empty drops it (<see cref="TagCreation"/>).
+	/// </summary>
+	internal static CombinedTag Over (Func<Tag?[]> stored, TagCreation creation)
+	{
+		var tags = stored ();
+		return Array.Exists (tags, tag => tag is not null) && !creation.Pending
+			? new CombinedTag (tags)
+			: new CombinedTag (stored, creation);
+	}
+
+	/// <summary>
+	/// The tag of a file that stores one tag: <paramref name="stored"/> itself when the file has one no view created,
+	/// else a view over <paramref name="read"/> whose first write creates it (<see cref="TagCreation"/>).
+	/// </summary>
+	internal static Tag SingleOrView (Tag? stored, Func<Tag?> read, TagCreation creation) =>
+		stored is not null && !creation.Pending ? stored : new CombinedTag (() => [read ()], creation);
+
+	/// <summary>
 	/// Gets the underlying tags in priority order. Null entries are preserved.
 	/// </summary>
-	protected IReadOnlyList<Tag?> Tags => _tags;
+	protected IReadOnlyList<Tag?> Tags => Current;
+
+	Tag?[] Current => _source?.Invoke () ?? _tags;
 
 	/// <summary>Gets the member tags, for code inside the library that must reach each one.</summary>
-	internal IReadOnlyList<Tag?> Members => _tags;
+	internal IReadOnlyList<Tag?> Members => Current;
 
 	T? FirstNonDefault<T> (Func<Tag, T?> selector, Func<T?, bool> isDefault)
 	{
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is null)
 				continue;
 			var value = selector (tag);
@@ -78,7 +114,7 @@ public class CombinedTag : Tag
 	// base returns nothing) does not hide a later tag that does.
 	string[] FirstNonEmptyArray (Func<Tag, string[]?> selector)
 	{
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is null)
 				continue;
 			var value = selector (tag);
@@ -90,7 +126,7 @@ public class CombinedTag : Tag
 
 	string[]? FirstNonEmptyNullableArray (Func<Tag, string[]?> selector)
 	{
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is null)
 				continue;
 			var value = selector (tag);
@@ -105,26 +141,31 @@ public class CombinedTag : Tag
 	// ID3v2 TCMP of 0 is not replaced by a later tag.
 	bool FirstBool (Func<Tag, bool> selector)
 	{
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is not null)
 				return selector (tag);
 		}
 		return false;
 	}
 
+	// A write through a view of a tagless file creates the stored tag first, and drops it again when the write
+	// leaves it storing nothing (TagCreation).
 	void WriteToAll (Action<Tag> setter)
 	{
-		foreach (var tag in _tags) {
+		if (_source is not null)
+			_creation?.BeforeWrite (_source);
+		foreach (var tag in Current) {
 			if (tag is not null)
 				setter (tag);
 		}
+		_creation?.AfterWrite (Current);
 	}
 
 	/// <inheritdoc/>
 	public override TagTypes TagType {
 		get {
 			var types = TagTypes.None;
-			foreach (var tag in _tags) {
+			foreach (var tag in Current) {
 				if (tag is not null)
 					types |= tag.TagType;
 			}
@@ -164,7 +205,7 @@ public class CombinedTag : Tag
 	internal override IEnumerable<Tag> Leaves ()
 	{
 		yield return this;
-		foreach (var inner in _tags) {
+		foreach (var inner in Current) {
 			if (inner is null)
 				continue;
 			foreach (var leaf in inner.Leaves ())
@@ -608,7 +649,7 @@ public class CombinedTag : Tag
 		get {
 			var merged = new List<IPicture> ();
 			var seen = new HashSet<(PictureType, string, BinaryData)> ();
-			foreach (var tag in _tags) {
+			foreach (var tag in Current) {
 				if (tag is null)
 					continue;
 				foreach (var p in tag.Pictures) {
@@ -623,14 +664,19 @@ public class CombinedTag : Tag
 #pragma warning restore CA1819
 
 	/// <inheritdoc/>
-	/// <remarks>True when any underlying tag supports custom fields.</remarks>
+	/// <remarks>
+	/// True when any underlying tag supports custom fields. A view over a file that stores no tag answers for the tag
+	/// its first write creates.
+	/// </remarks>
 	public override bool SupportsCustomFields {
 		get {
-			foreach (var tag in _tags) {
+			var any = false;
+			foreach (var tag in Current) {
 				if (tag is { SupportsCustomFields: true })
 					return true;
+				any |= tag is not null;
 			}
-			return false;
+			return !any && _creation is { CreatesCustomFields: true };
 		}
 	}
 
@@ -639,7 +685,7 @@ public class CombinedTag : Tag
 	public override IReadOnlyList<string> GetCustomField (string name)
 	{
 		CustomFieldValues.ThrowIfNull (name);
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is null)
 				continue;
 			var values = tag.GetCustomField (name);
@@ -666,9 +712,11 @@ public class CombinedTag : Tag
 	public override bool SetCustomField (string name, params string[] values)
 	{
 		CustomFieldValues.ThrowIfNull (name);
+		if (_source is not null)
+			_creation?.BeforeWrite (_source);
 		var stored = false;
 		List<Tag>? refused = null;
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is not { SupportsCustomFields: true })
 				continue;
 			if (tag.SetCustomField (name, values))
@@ -681,6 +729,7 @@ public class CombinedTag : Tag
 			foreach (var tag in refused)
 				tag.RemoveCustomField (name);
 		}
+		_creation?.AfterWrite (Current);
 		return stored;
 	}
 
@@ -690,10 +739,11 @@ public class CombinedTag : Tag
 	{
 		CustomFieldValues.ThrowIfNull (name);
 		var removed = false;
-		foreach (var tag in _tags) {
+		foreach (var tag in Current) {
 			if (tag is not null)
 				removed |= tag.RemoveCustomField (name);
 		}
+		_creation?.AfterWrite (Current);
 		return removed;
 	}
 

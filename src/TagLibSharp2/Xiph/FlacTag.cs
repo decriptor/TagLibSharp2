@@ -25,91 +25,95 @@ namespace TagLibSharp2.Xiph;
 public sealed class FlacTag : Tag
 {
 	readonly FlacFile _file;
+	readonly TagCreation _creation;
 
 	internal FlacTag (FlacFile file)
 	{
 		_file = file;
+		_creation = new TagCreation (() => new VorbisComment ("TagLibSharp2"), tag => _file.VorbisComment = (VorbisComment?)tag);
 	}
 
 	/// <inheritdoc/>
-	public override TagTypes TagType => TagTypes.Xiph | TagTypes.FlacMetadata;
+	/// <remarks>None while the file has no VORBIS_COMMENT and no PICTURE block, as for every view of a tagless file.</remarks>
+	public override TagTypes TagType =>
+		_file.VorbisComment is null && _file.Pictures.Count == 0 ? TagTypes.None : TagTypes.Xiph | TagTypes.FlacMetadata;
 
 	/// <inheritdoc/>
 	public override string? Title {
 		get => _file.VorbisComment?.Title;
-		set => EnsureVorbisComment ().Title = value;
+		set => Write (c => c.Title = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Artist {
 		get => _file.VorbisComment?.Artist;
-		set => EnsureVorbisComment ().Artist = value;
+		set => Write (c => c.Artist = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Album {
 		get => _file.VorbisComment?.Album;
-		set => EnsureVorbisComment ().Album = value;
+		set => Write (c => c.Album = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Year {
 		get => _file.VorbisComment?.Year;
-		set => EnsureVorbisComment ().Year = value;
+		set => Write (c => c.Year = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Comment {
 		get => _file.VorbisComment?.Comment;
-		set => EnsureVorbisComment ().Comment = value;
+		set => Write (c => c.Comment = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Genre {
 		get => _file.VorbisComment?.Genre;
-		set => EnsureVorbisComment ().Genre = value;
+		set => Write (c => c.Genre = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? Track {
 		get => _file.VorbisComment?.Track;
-		set => EnsureVorbisComment ().Track = value;
+		set => Write (c => c.Track = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? OriginalReleaseDate {
 		get => _file.VorbisComment?.OriginalReleaseDate;
-		set => EnsureVorbisComment ().OriginalReleaseDate = value;
+		set => Write (c => c.OriginalReleaseDate = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumArtist {
 		get => _file.VorbisComment?.AlbumArtist;
-		set => EnsureVorbisComment ().AlbumArtist = value;
+		set => Write (c => c.AlbumArtist = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Composer {
 		get => _file.VorbisComment?.Composer;
-		set => EnsureVorbisComment ().Composer = value;
+		set => Write (c => c.Composer = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Conductor {
 		get => _file.VorbisComment?.Conductor;
-		set => EnsureVorbisComment ().Conductor = value;
+		set => Write (c => c.Conductor = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Work {
 		get => _file.VorbisComment?.Work;
-		set => EnsureVorbisComment ().Work = value;
+		set => Write (c => c.Work = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Movement {
 		get => _file.VorbisComment?.Movement;
-		set => EnsureVorbisComment ().Movement = value;
+		set => Write (c => c.Movement = value);
 	}
 
 	/// <inheritdoc/>
@@ -125,320 +129,320 @@ public sealed class FlacTag : Tag
 	/// <inheritdoc/>
 	public override string? Copyright {
 		get => _file.VorbisComment?.Copyright;
-		set => EnsureVorbisComment ().Copyright = value;
+		set => Write (c => c.Copyright = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? PodcastFeedUrl {
 		get => _file.VorbisComment?.PodcastFeedUrl;
-		set => EnsureVorbisComment ().PodcastFeedUrl = value;
+		set => Write (c => c.PodcastFeedUrl = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? DiscSubtitle {
 		get => _file.VorbisComment?.DiscSubtitle;
-		set => EnsureVorbisComment ().DiscSubtitle = value;
+		set => Write (c => c.DiscSubtitle = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Lyrics {
 		get => _file.VorbisComment?.Lyrics;
-		set => EnsureVorbisComment ().Lyrics = value;
+		set => Write (c => c.Lyrics = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Isrc {
 		get => _file.VorbisComment?.Isrc;
-		set => EnsureVorbisComment ().Isrc = value;
+		set => Write (c => c.Isrc = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Publisher {
 		get => _file.VorbisComment?.Publisher;
-		set => EnsureVorbisComment ().Publisher = value;
+		set => Write (c => c.Publisher = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? EncodedBy {
 		get => _file.VorbisComment?.EncodedBy;
-		set => EnsureVorbisComment ().EncodedBy = value;
+		set => Write (c => c.EncodedBy = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? EncoderSettings {
 		get => _file.VorbisComment?.EncoderSettings;
-		set => EnsureVorbisComment ().EncoderSettings = value;
+		set => Write (c => c.EncoderSettings = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Grouping {
 		get => _file.VorbisComment?.Grouping;
-		set => EnsureVorbisComment ().Grouping = value;
+		set => Write (c => c.Grouping = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Subtitle {
 		get => _file.VorbisComment?.Subtitle;
-		set => EnsureVorbisComment ().Subtitle = value;
+		set => Write (c => c.Subtitle = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Remixer {
 		get => _file.VorbisComment?.Remixer;
-		set => EnsureVorbisComment ().Remixer = value;
+		set => Write (c => c.Remixer = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? InitialKey {
 		get => _file.VorbisComment?.InitialKey;
-		set => EnsureVorbisComment ().InitialKey = value;
+		set => Write (c => c.InitialKey = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Mood {
 		get => _file.VorbisComment?.Mood;
-		set => EnsureVorbisComment ().Mood = value;
+		set => Write (c => c.Mood = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MediaType {
 		get => _file.VorbisComment?.MediaType;
-		set => EnsureVorbisComment ().MediaType = value;
+		set => Write (c => c.MediaType = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Language {
 		get => _file.VorbisComment?.Language;
-		set => EnsureVorbisComment ().Language = value;
+		set => Write (c => c.Language = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Barcode {
 		get => _file.VorbisComment?.Barcode;
-		set => EnsureVorbisComment ().Barcode = value;
+		set => Write (c => c.Barcode = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? CatalogNumber {
 		get => _file.VorbisComment?.CatalogNumber;
-		set => EnsureVorbisComment ().CatalogNumber = value;
+		set => Write (c => c.CatalogNumber = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumSort {
 		get => _file.VorbisComment?.AlbumSort;
-		set => EnsureVorbisComment ().AlbumSort = value;
+		set => Write (c => c.AlbumSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ArtistSort {
 		get => _file.VorbisComment?.ArtistSort;
-		set => EnsureVorbisComment ().ArtistSort = value;
+		set => Write (c => c.ArtistSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? TitleSort {
 		get => _file.VorbisComment?.TitleSort;
-		set => EnsureVorbisComment ().TitleSort = value;
+		set => Write (c => c.TitleSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumArtistSort {
 		get => _file.VorbisComment?.AlbumArtistSort;
-		set => EnsureVorbisComment ().AlbumArtistSort = value;
+		set => Write (c => c.AlbumArtistSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackGain {
 		get => _file.VorbisComment?.ReplayGainTrackGain;
-		set => EnsureVorbisComment ().ReplayGainTrackGain = value;
+		set => Write (c => c.ReplayGainTrackGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackPeak {
 		get => _file.VorbisComment?.ReplayGainTrackPeak;
-		set => EnsureVorbisComment ().ReplayGainTrackPeak = value;
+		set => Write (c => c.ReplayGainTrackPeak = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumGain {
 		get => _file.VorbisComment?.ReplayGainAlbumGain;
-		set => EnsureVorbisComment ().ReplayGainAlbumGain = value;
+		set => Write (c => c.ReplayGainAlbumGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumPeak {
 		get => _file.VorbisComment?.ReplayGainAlbumPeak;
-		set => EnsureVorbisComment ().ReplayGainAlbumPeak = value;
+		set => Write (c => c.ReplayGainAlbumPeak = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? R128TrackGain {
 		get => _file.VorbisComment?.R128TrackGain;
-		set => EnsureVorbisComment ().R128TrackGain = value;
+		set => Write (c => c.R128TrackGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? R128AlbumGain {
 		get => _file.VorbisComment?.R128AlbumGain;
-		set => EnsureVorbisComment ().R128AlbumGain = value;
+		set => Write (c => c.R128AlbumGain = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzTrackId {
 		get => _file.VorbisComment?.MusicBrainzTrackId;
-		set => EnsureVorbisComment ().MusicBrainzTrackId = value;
+		set => Write (c => c.MusicBrainzTrackId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseId {
 		get => _file.VorbisComment?.MusicBrainzReleaseId;
-		set => EnsureVorbisComment ().MusicBrainzReleaseId = value;
+		set => Write (c => c.MusicBrainzReleaseId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzArtistId {
 		get => _file.VorbisComment?.MusicBrainzArtistId;
-		set => EnsureVorbisComment ().MusicBrainzArtistId = value;
+		set => Write (c => c.MusicBrainzArtistId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseGroupId {
 		get => _file.VorbisComment?.MusicBrainzReleaseGroupId;
-		set => EnsureVorbisComment ().MusicBrainzReleaseGroupId = value;
+		set => Write (c => c.MusicBrainzReleaseGroupId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzAlbumArtistId {
 		get => _file.VorbisComment?.MusicBrainzAlbumArtistId;
-		set => EnsureVorbisComment ().MusicBrainzAlbumArtistId = value;
+		set => Write (c => c.MusicBrainzAlbumArtistId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseArtistId {
 		get => _file.VorbisComment?.MusicBrainzReleaseArtistId;
-		set => EnsureVorbisComment ().MusicBrainzReleaseArtistId = value;
+		set => Write (c => c.MusicBrainzReleaseArtistId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzRecordingId {
 		get => _file.VorbisComment?.MusicBrainzRecordingId;
-		set => EnsureVorbisComment ().MusicBrainzRecordingId = value;
+		set => Write (c => c.MusicBrainzRecordingId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzWorkId {
 		get => _file.VorbisComment?.MusicBrainzWorkId;
-		set => EnsureVorbisComment ().MusicBrainzWorkId = value;
+		set => Write (c => c.MusicBrainzWorkId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzDiscId {
 		get => _file.VorbisComment?.MusicBrainzDiscId;
-		set => EnsureVorbisComment ().MusicBrainzDiscId = value;
+		set => Write (c => c.MusicBrainzDiscId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseStatus {
 		get => _file.VorbisComment?.MusicBrainzReleaseStatus;
-		set => EnsureVorbisComment ().MusicBrainzReleaseStatus = value;
+		set => Write (c => c.MusicBrainzReleaseStatus = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseType {
 		get => _file.VorbisComment?.MusicBrainzReleaseType;
-		set => EnsureVorbisComment ().MusicBrainzReleaseType = value;
+		set => Write (c => c.MusicBrainzReleaseType = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseCountry {
 		get => _file.VorbisComment?.MusicBrainzReleaseCountry;
-		set => EnsureVorbisComment ().MusicBrainzReleaseCountry = value;
+		set => Write (c => c.MusicBrainzReleaseCountry = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AcoustIdId {
 		get => _file.VorbisComment?.AcoustIdId;
-		set => EnsureVorbisComment ().AcoustIdId = value;
+		set => Write (c => c.AcoustIdId = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AcoustIdFingerprint {
 		get => _file.VorbisComment?.AcoustIdFingerprint;
-		set => EnsureVorbisComment ().AcoustIdFingerprint = value;
+		set => Write (c => c.AcoustIdFingerprint = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? ComposerSort {
 		get => _file.VorbisComment?.ComposerSort;
-		set => EnsureVorbisComment ().ComposerSort = value;
+		set => Write (c => c.ComposerSort = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? DateTagged {
 		get => _file.VorbisComment?.DateTagged;
-		set => EnsureVorbisComment ().DateTagged = value;
+		set => Write (c => c.DateTagged = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Description {
 		get => _file.VorbisComment?.Description;
-		set => EnsureVorbisComment ().Description = value;
+		set => Write (c => c.Description = value);
 	}
 
 	/// <inheritdoc/>
 	public override string? AmazonId {
 		get => _file.VorbisComment?.AmazonId;
-		set => EnsureVorbisComment ().AmazonId = value;
+		set => Write (c => c.AmazonId = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? DiscNumber {
 		get => _file.VorbisComment?.DiscNumber;
-		set => EnsureVorbisComment ().DiscNumber = value;
+		set => Write (c => c.DiscNumber = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? BeatsPerMinute {
 		get => _file.VorbisComment?.BeatsPerMinute;
-		set => EnsureVorbisComment ().BeatsPerMinute = value;
+		set => Write (c => c.BeatsPerMinute = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? MovementNumber {
 		get => _file.VorbisComment?.MovementNumber;
-		set => EnsureVorbisComment ().MovementNumber = value;
+		set => Write (c => c.MovementNumber = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? MovementTotal {
 		get => _file.VorbisComment?.MovementTotal;
-		set => EnsureVorbisComment ().MovementTotal = value;
+		set => Write (c => c.MovementTotal = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? TotalTracks {
 		get => _file.VorbisComment?.TotalTracks;
-		set => EnsureVorbisComment ().TotalTracks = value;
+		set => Write (c => c.TotalTracks = value);
 	}
 
 	/// <inheritdoc/>
 	public override uint? TotalDiscs {
 		get => _file.VorbisComment?.TotalDiscs;
-		set => EnsureVorbisComment ().TotalDiscs = value;
+		set => Write (c => c.TotalDiscs = value);
 	}
 
 	/// <inheritdoc/>
 	public override bool IsCompilation {
 		get => _file.VorbisComment?.IsCompilation ?? false;
-		set => EnsureVorbisComment ().IsCompilation = value;
+		set => Write (c => c.IsCompilation = value);
 	}
 
 	/// <inheritdoc/>
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[] Performers {
 		get => _file.VorbisComment?.Performers ?? [];
-		set => EnsureVorbisComment ().Performers = value;
+		set => Write (c => c.Performers = value);
 	}
 #pragma warning restore CA1819
 
@@ -446,7 +450,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[] Genres {
 		get => _file.VorbisComment?.Genres ?? [];
-		set => EnsureVorbisComment ().Genres = value;
+		set => Write (c => c.Genres = value);
 	}
 #pragma warning restore CA1819
 
@@ -454,7 +458,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[] AlbumArtists {
 		get => _file.VorbisComment?.AlbumArtists ?? [];
-		set => EnsureVorbisComment ().AlbumArtists = value;
+		set => Write (c => c.AlbumArtists = value);
 	}
 #pragma warning restore CA1819
 
@@ -462,7 +466,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[] Composers {
 		get => _file.VorbisComment?.Composers ?? [];
-		set => EnsureVorbisComment ().Composers = value;
+		set => Write (c => c.Composers = value);
 	}
 #pragma warning restore CA1819
 
@@ -470,7 +474,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[]? PerformersSort {
 		get => _file.VorbisComment?.PerformersSort;
-		set => EnsureVorbisComment ().PerformersSort = value;
+		set => Write (c => c.PerformersSort = value);
 	}
 #pragma warning restore CA1819
 
@@ -478,7 +482,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[]? AlbumArtistsSort {
 		get => _file.VorbisComment?.AlbumArtistsSort;
-		set => EnsureVorbisComment ().AlbumArtistsSort = value;
+		set => Write (c => c.AlbumArtistsSort = value);
 	}
 #pragma warning restore CA1819
 
@@ -486,7 +490,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[]? ComposersSort {
 		get => _file.VorbisComment?.ComposersSort;
-		set => EnsureVorbisComment ().ComposersSort = value;
+		set => Write (c => c.ComposersSort = value);
 	}
 #pragma warning restore CA1819
 
@@ -494,7 +498,7 @@ public sealed class FlacTag : Tag
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override string[]? PerformersRole {
 		get => _file.VorbisComment?.PerformersRole;
-		set => EnsureVorbisComment ().PerformersRole = value;
+		set => Write (c => c.PerformersRole = value);
 	}
 #pragma warning restore CA1819
 
@@ -502,8 +506,19 @@ public sealed class FlacTag : Tag
 	// (https://xiph.org/vorbis/doc/v-comment.html, https://wiki.xiph.org/VorbisComment).
 	// PICTURE blocks stay on FlacFile; this view only special-cases Pictures.
 
-	VorbisComment EnsureVorbisComment () =>
-		_file.VorbisComment ??= new VorbisComment ("TagLibSharp2");
+	// A file with no VORBIS_COMMENT gets one on the first write, and loses it again when a write leaves it empty, so a
+	// save writes no empty block (TagCreation).
+	void Write (Action<VorbisComment> write)
+	{
+		_creation.BeforeWrite (Stored);
+		write (_file.VorbisComment!);
+		_creation.AfterWrite (Stored ());
+	}
+
+	Tag?[] Stored () => [_file.VorbisComment];
+
+	/// <summary>Before a save: drops the Vorbis comment this view created when it stores nothing (TagCreation.Settle).</summary>
+	internal void Settle () => _creation.Settle (Stored ());
 
 	/// <inheritdoc/>
 	public override bool SupportsCustomFields => true;
@@ -518,28 +533,24 @@ public sealed class FlacTag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Writes the VORBIS_COMMENT block (RFC 9639 §8.6). The block is created only when the field is stored,
-	/// so a refused name does not add an empty block to the file.
+	/// Writes the VORBIS_COMMENT block (RFC 9639 §8.6). A block this view creates is removed again when the write
+	/// leaves it empty, so a refused name does not add an empty block to the file.
 	/// </remarks>
 	public override bool SetCustomField (string name, params string[] values)
 	{
 		CustomFieldValues.ThrowIfNull (name);
-		if (_file.VorbisComment is { } existing)
-			return existing.SetCustomField (name, values);
-
-		var created = new VorbisComment ("TagLibSharp2");
-		if (!created.SetCustomField (name, values))
-			return false;
-		if (created.Fields.Count > 0)
-			_file.VorbisComment = created;
-		return true;
+		var stored = false;
+		Write (c => stored = c.SetCustomField (name, values));
+		return stored;
 	}
 
 	/// <inheritdoc/>
 	public override bool RemoveCustomField (string name)
 	{
 		CustomFieldValues.ThrowIfNull (name);
-		return _file.VorbisComment?.RemoveCustomField (name) ?? false;
+		var removed = _file.VorbisComment?.RemoveCustomField (name) ?? false;
+		_creation.AfterWrite (Stored ());
+		return removed;
 	}
 
 	/// <inheritdoc/>
@@ -596,5 +607,6 @@ public sealed class FlacTag : Tag
 	{
 		_file.VorbisComment?.Clear ();
 		_file.RemoveAllPictures ();
+		_creation.AfterWrite (Stored ());
 	}
 }

@@ -547,7 +547,7 @@ public static class MediaFile
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse MP3 file");
 		if (sourcePath is { Length: > 0 })
 			result.File.RememberSource (sourcePath, fileSystem);
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Mp3);
+		return MediaFileResult.Success (result.File, MediaFormat.Mp3);
 	}
 
 	static MediaFileResult FromFlac (FlacFileReadResult result, string? sourcePath = null, IFileSystem? fileSystem = null)
@@ -556,119 +556,119 @@ public static class MediaFile
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse FLAC file");
 		if (sourcePath is { Length: > 0 })
 			result.File.RememberSource (sourcePath, fileSystem);
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Flac);
+		return MediaFileResult.Success (result.File, MediaFormat.Flac);
 	}
 
 	static MediaFileResult FromMp4 (Mp4FileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse MP4 file");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Mp4);
+		return MediaFileResult.Success (result.File, MediaFormat.Mp4);
 	}
 
 	static MediaFileResult FromMatroska (MatroskaFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Matroska file");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Matroska);
+		return MediaFileResult.Success (result.File, MediaFormat.Matroska);
 	}
 
 	static MediaFileResult FromOggVorbis (OggVorbisFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Ogg Vorbis file");
-		return MediaFileResult.Success (result.File, result.File.VorbisComment, MediaFormat.OggVorbis);
+		return MediaFileResult.Success (result.File, MediaFormat.OggVorbis);
 	}
 
 	static MediaFileResult FromOpus (OggOpusFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Opus file");
-		return MediaFileResult.Success (result.File, result.File.VorbisComment, MediaFormat.Opus);
+		return MediaFileResult.Success (result.File, MediaFormat.Opus);
 	}
 
 	static MediaFileResult FromOggFlac (OggFlacFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Ogg FLAC file");
-		return MediaFileResult.Success (result.File, result.File.VorbisComment, MediaFormat.OggFlac);
+		return MediaFileResult.Success (result.File, MediaFormat.OggFlac);
 	}
 
 	static MediaFileResult FromAiff (AiffFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse AIFF file");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Aiff);
+		return MediaFileResult.Success (result.File, MediaFormat.Aiff);
 	}
 
 	static MediaFileResult FromWavPack (WavPackFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse WavPack file");
-		return MediaFileResult.Success (result.File, result.File.ApeTag, MediaFormat.WavPack);
+		return MediaFileResult.Success (result.File, MediaFormat.WavPack);
 	}
 
 	static MediaFileResult FromMonkeys (MonkeysAudioFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Monkey's Audio file");
-		return MediaFileResult.Success (result.File, result.File.ApeTag, MediaFormat.MonkeysAudio);
+		return MediaFileResult.Success (result.File, MediaFormat.MonkeysAudio);
 	}
 
 	static MediaFileResult FromMusepack (MusepackFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Musepack file");
-		return MediaFileResult.Success (result.File, result.File.ApeTag, MediaFormat.Musepack);
+		return MediaFileResult.Success (result.File, MediaFormat.Musepack);
 	}
 
 	static MediaFileResult FromDsf (DsfFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse DSF file");
-		return MediaFileResult.Success (result.File, result.File.Id3v2Tag, MediaFormat.Dsf);
+		return MediaFileResult.Success (result.File, MediaFormat.Dsf);
 	}
 
 	static MediaFileResult FromDff (DffFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse DFF file");
-		return MediaFileResult.Success (result.File, result.File.Id3v2Tag, MediaFormat.Dff);
+		return MediaFileResult.Success (result.File, MediaFormat.Dff);
 	}
 
 	static MediaFileResult FromAsf (AsfFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse ASF file");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Asf);
+		return MediaFileResult.Success (result.File, MediaFormat.Asf);
 	}
 
 	static MediaFileResult FromMpegPs (MpegPsFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse MPEG program stream");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.MpegPs);
+		return MediaFileResult.Success (result.File, MediaFormat.MpegPs);
 	}
 
 	static MediaFileResult FromAac (AacFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse AAC file");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Aac);
+		return MediaFileResult.Success (result.File, MediaFormat.Aac);
 	}
 
 	static MediaFileResult FromAudible (AudibleFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse Audible file");
-		return MediaFileResult.Success (result.File, result.File.Tag, MediaFormat.Audible);
+		return MediaFileResult.Success (result.File, MediaFormat.Audible);
 	}
 
 	static MediaFileResult FromAvi (AviFileReadResult result)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse AVI file");
-		return MediaFileResult.Success (result.File, result.File.UnifiedTag, MediaFormat.Avi);
+		return MediaFileResult.Success (result.File, MediaFormat.Avi);
 	}
 
 	static MediaFileResult FromWav (WavFileReadResult result)
@@ -676,10 +676,7 @@ public static class MediaFile
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse WAV file");
 
-		Tag? tag = result.File.Id3v2Tag is not null
-			? result.File.Id3v2Tag
-			: result.File.InfoTag;
-		return MediaFileResult.Success (result.File, tag, MediaFormat.Wav);
+		return MediaFileResult.Success (result.File, MediaFormat.Wav);
 	}
 
 	/// <summary>
@@ -978,7 +975,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Tag, MediaFormat.Flac);
+		return MediaFileResult.Success (result.File!, MediaFormat.Flac);
 	}
 
 	static MediaFileResult OpenOggVorbis (ReadOnlyMemory<byte> data)
@@ -987,7 +984,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.VorbisComment, MediaFormat.OggVorbis);
+		return MediaFileResult.Success (result.File!, MediaFormat.OggVorbis);
 	}
 
 	static MediaFileResult OpenOpus (ReadOnlyMemory<byte> data)
@@ -996,7 +993,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.VorbisComment, MediaFormat.Opus);
+		return MediaFileResult.Success (result.File!, MediaFormat.Opus);
 	}
 
 	static MediaFileResult OpenMp3 (ReadOnlyMemory<byte> data)
@@ -1005,7 +1002,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Tag, MediaFormat.Mp3);
+		return MediaFileResult.Success (result.File!, MediaFormat.Mp3);
 	}
 
 	static MediaFileResult OpenWav (ReadOnlyMemory<byte> data)
@@ -1014,11 +1011,7 @@ public static class MediaFile
 		if (!result.IsSuccess || result.File is null)
 			return MediaFileResult.Failure (result.Error ?? "Failed to parse WAV file");
 
-		// Prefer ID3v2 tag, fall back to RIFF INFO tag
-		Tag? tag = result.File.Id3v2Tag is not null
-			? result.File.Id3v2Tag
-			: result.File.InfoTag;
-		return MediaFileResult.Success (result.File, tag, MediaFormat.Wav);
+		return MediaFileResult.Success (result.File, MediaFormat.Wav);
 	}
 
 	static MediaFileResult OpenAiff (ReadOnlyMemory<byte> data)
@@ -1026,7 +1019,7 @@ public static class MediaFile
 		if (!AiffFile.TryRead (data.Span, out var file) || file is null)
 			return MediaFileResult.Failure ("Failed to parse AIFF file");
 
-		return MediaFileResult.Success (file, file.Tag, MediaFormat.Aiff);
+		return MediaFileResult.Success (file, MediaFormat.Aiff);
 	}
 
 	static MediaFileResult OpenMp4 (ReadOnlyMemory<byte> data)
@@ -1035,7 +1028,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Tag, MediaFormat.Mp4);
+		return MediaFileResult.Success (result.File!, MediaFormat.Mp4);
 	}
 
 	static MediaFileResult OpenDsf (ReadOnlyMemory<byte> data)
@@ -1044,7 +1037,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Id3v2Tag, MediaFormat.Dsf);
+		return MediaFileResult.Success (result.File!, MediaFormat.Dsf);
 	}
 
 	static MediaFileResult OpenDff (ReadOnlyMemory<byte> data)
@@ -1053,7 +1046,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Id3v2Tag, MediaFormat.Dff);
+		return MediaFileResult.Success (result.File!, MediaFormat.Dff);
 	}
 
 	static MediaFileResult OpenOggFlac (ReadOnlyMemory<byte> data)
@@ -1062,7 +1055,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.VorbisComment, MediaFormat.OggFlac);
+		return MediaFileResult.Success (result.File!, MediaFormat.OggFlac);
 	}
 
 	static MediaFileResult OpenWavPack (ReadOnlyMemory<byte> data)
@@ -1071,7 +1064,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.ApeTag, MediaFormat.WavPack);
+		return MediaFileResult.Success (result.File!, MediaFormat.WavPack);
 	}
 
 	static MediaFileResult OpenMonkeysAudio (ReadOnlyMemory<byte> data)
@@ -1080,14 +1073,14 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.ApeTag, MediaFormat.MonkeysAudio);
+		return MediaFileResult.Success (result.File!, MediaFormat.MonkeysAudio);
 	}
 
 	static MediaFileResult OpenImage (ReadOnlyMemory<byte> data, MediaFormat format)
 	{
 		var opened = StillImageFile.Open (OwnedBytes (data), format);
 		return opened.IsSuccess
-			? MediaFileResult.Success (opened.File!, opened.File!.Tag, format)
+			? MediaFileResult.Success (opened.File!, format)
 			: MediaFileResult.Failure (opened.Error!);
 	}
 
@@ -1111,7 +1104,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Tag, MediaFormat.Asf);
+		return MediaFileResult.Success (result.File!, MediaFormat.Asf);
 	}
 
 	static MediaFileResult OpenMusepack (ReadOnlyMemory<byte> data)
@@ -1120,7 +1113,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.ApeTag, MediaFormat.Musepack);
+		return MediaFileResult.Success (result.File!, MediaFormat.Musepack);
 	}
 
 	static MediaFileResult OpenMatroska (ReadOnlyMemory<byte> data)
@@ -1129,7 +1122,7 @@ public static class MediaFile
 		if (!result.IsSuccess)
 			return MediaFileResult.Failure (result.Error!);
 
-		return MediaFileResult.Success (result.File!, result.File!.Tag, MediaFormat.Matroska);
+		return MediaFileResult.Success (result.File!, MediaFormat.Matroska);
 	}
 }
 
@@ -1151,38 +1144,40 @@ public sealed class MediaFileResult
 	/// <summary>
 	/// Gets the underlying file object (FlacFile, Mp3File, etc.).
 	/// </summary>
-	public object? File { get; }
+	public object? File => _file;
+
+	readonly IMediaFile? _file;
 
 	/// <summary>
-	/// Gets the tag from the file (VorbisComment, Id3v2Tag, etc.).
+	/// Gets the tag of <see cref="File"/>: its <see cref="IMediaFile.Tag"/>, read when this is read, so a tagless
+	/// file's view and the tag a write creates are the ones the file has. Null when the file failed to open.
 	/// </summary>
-	public Tag? Tag { get; }
+	public Tag? Tag => _file?.Tag;
 
 	/// <summary>
 	/// Gets the detected media format.
 	/// </summary>
 	public MediaFormat Format { get; }
 
-	MediaFileResult (bool isSuccess, string? error, object? file, Tag? tag, MediaFormat format)
+	MediaFileResult (bool isSuccess, string? error, IMediaFile? file, MediaFormat format)
 	{
 		IsSuccess = isSuccess;
 		Error = error;
-		File = file;
-		Tag = tag;
+		_file = file;
 		Format = format;
 	}
 
 	/// <summary>
 	/// Creates a successful result.
 	/// </summary>
-	internal static MediaFileResult Success (object file, Tag? tag, MediaFormat format) =>
-		new (true, null, file, tag, format);
+	internal static MediaFileResult Success (IMediaFile file, MediaFormat format) =>
+		new (true, null, file, format);
 
 	/// <summary>
 	/// Creates a failed result.
 	/// </summary>
 	internal static MediaFileResult Failure (string error) =>
-		new (false, error, null, null, MediaFormat.Unknown);
+		new (false, error, null, MediaFormat.Unknown);
 
 	/// <summary>
 	/// Gets the file as a specific type.

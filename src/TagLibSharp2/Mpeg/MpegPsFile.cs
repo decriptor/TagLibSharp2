@@ -155,6 +155,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 	IFileSystem? _sourceFileSystem;
 	bool _disposed;
+	TagCreation? _creation;
 
 	// Layout of the file that was read. Render checks the original bytes against it:
 	// [prepended ID3v2][stream][APEv2?][appended ID3v2][APEv2?][ID3v1].
@@ -254,15 +255,19 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets a view over the ID3v2 and ID3v1 tags: ID3v2 wins when it has a value, and a write
 	/// goes to every tag in the view. An appended update tag is followed by the prepended tag it
-	/// updates. Null when the file has neither; call <see cref="EnsureId3v2Tag"/> to add one.
+	/// updates. Reading the view does not create a stored tag. The first write on a tagless file
+	/// creates an ID3v2 tag, and a write that leaves that tag empty removes it again, so a save
+	/// writes no empty tag.
 	/// </summary>
-	public Tag? Tag {
-		get {
-			if (Id3v2Tag is null && Id3v1Tag is null)
-				return null;
-			var earlier = EarlierTag;
-			return earlier is null ? new CombinedTag (Id3v2Tag, Id3v1Tag) : new CombinedTag (Id3v2Tag, earlier, Id3v1Tag);
-		}
+	public Tag? Tag => _disposed ? null : CombinedTag.Over (TagSources,
+		_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
+
+	Tag?[] TagSources ()
+	{
+		var earlier = EarlierTag;
+		return earlier is null
+			? new Tag?[] { Id3v2Tag, Id3v1Tag }
+			: new Tag?[] { Id3v2Tag, earlier, Id3v1Tag };
 	}
 
 	/// <summary>
@@ -750,6 +755,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>The new file bytes, or empty when <paramref name="originalData"/> is not that file.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
+		_creation?.Settle (TagSources ());
 		if (!SameFile (originalData.Length))
 			return BinaryData.Empty;
 		if (MpegPsScanner.StreamStart (originalData.Slice (Id3v2Size, (int)Math.Min (64, _streamEnd - Id3v2Size))) < 0)
@@ -902,6 +908,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -923,6 +930,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -938,6 +946,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -962,6 +971,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -990,6 +1000,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -1089,6 +1100,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle (TagSources ());
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))

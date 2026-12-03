@@ -139,7 +139,24 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	public string? SourcePath { get; private set; }
 
 	/// <inheritdoc />
-	Tag? IMediaFile.Tag => (Tag?)Id3v2Tag ?? InfoTag;
+	/// <remarks>
+	/// The ID3v2 tag when the file has one, else the RIFF INFO tag. A file with neither has a view whose first write
+	/// creates an ID3v2 tag (the <c>id3 </c> chunk), which holds any text and several values per field where INFO
+	/// holds one Latin-1 value; ffprobe, ExifTool and MediaInfo read it. A write that leaves that tag empty removes it
+	/// again. Reading the view creates nothing, so <see cref="InfoTag"/> and <see cref="Id3v2Tag"/> stay null.
+	/// </remarks>
+	Tag? IMediaFile.Tag {
+		get {
+			if (_disposed)
+				return null;
+			if (Id3v2Tag is null && InfoTag is not null)
+				return InfoTag;
+			return CombinedTag.SingleOrView (Id3v2Tag, () => Id3v2Tag,
+				_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
+		}
+	}
+
+	TagCreation? _creation;
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;

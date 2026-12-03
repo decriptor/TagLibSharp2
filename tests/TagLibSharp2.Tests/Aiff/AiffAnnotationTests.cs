@@ -87,7 +87,8 @@ public partial class AiffAnnotationTests
 		Assert.AreEqual ("Take 2", overrun.Tag!.Comment);
 
 		var empty = ReadAiff (Form (Chunk ("COMT", [0x00]), Comm ()));
-		Assert.IsNull (empty.Tag);
+		Assert.IsTrue (empty.Tag!.IsEmpty);
+		Assert.IsNull (empty.Tag.Comment);
 	}
 
 	[TestMethod]
@@ -658,8 +659,8 @@ public partial class AiffAnnotationTests
 	[TestMethod]
 	public void Clear_WithOnlyMarkerNotesLeft_ReportsNoTagType ()
 	{
-		// A marker note is not a tag field: IsEmpty and TagType agree after Clear, and a file
-		// whose only native text is marker notes has no tag view.
+		// A marker note is not a tag field: IsEmpty and TagType agree after Clear.
+		// The view is still present, so a title can be written onto a file that has only marker notes.
 		var file = ReadAiff (Form (Text ("NAME", "Song"), Marked ((5, "Cue")), Comm (), Ssnd ()));
 		Assert.AreEqual (TagTypes.RiffInfo, file.Tag!.TagType);
 
@@ -668,7 +669,10 @@ public partial class AiffAnnotationTests
 		Assert.IsTrue (file.Tag.IsEmpty);
 		Assert.AreEqual (TagTypes.None, file.Tag.TagType);
 		var notesOnly = ReadAiff (Form (Marked ((5, "Cue")), Comm (), Ssnd ()));
-		Assert.IsNull (notesOnly.Tag);
+		Assert.IsTrue (notesOnly.Tag!.IsEmpty);
+		Assert.AreEqual (TagTypes.None, notesOnly.Tag.TagType);
+		notesOnly.Tag.Title = "From the view";
+		Assert.AreEqual ("From the view", notesOnly.Title);
 	}
 
 	[TestMethod]
@@ -825,8 +829,8 @@ public partial class AiffAnnotationTests
 	{
 		var file = ReadAiff (Form (Comm (), Ssnd ()));
 
-		Assert.IsNull (file.Tag);
-		Assert.IsNull (file.Tag?.Comment);
+		Assert.IsTrue (file.Tag!.IsEmpty);
+		Assert.IsNull (file.Tag.Comment);
 		Assert.AreEqual (TimeSpan.FromSeconds (2), file.Properties!.Duration);
 	}
 

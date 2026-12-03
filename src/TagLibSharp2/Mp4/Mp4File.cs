@@ -108,7 +108,14 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	public TimeSpan Duration => Properties.Duration;
 
 	/// <inheritdoc />
-	Tag? IMediaFile.Tag => Tag;
+	/// <remarks>
+	/// <see cref="Tag"/>. A file with no <c>ilst</c> has a view whose first write creates the tag, and a write that
+	/// leaves that tag empty removes it again, so a save writes no metadata. Reading the view creates nothing.
+	/// </remarks>
+	Tag? IMediaFile.Tag => _disposed ? null : CombinedTag.SingleOrView (Tag, () => Tag,
+		_creation ??= new TagCreation (() => new Mp4Tag (), tag => Tag = (Mp4Tag?)tag));
+
+	TagCreation? _creation;
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -2452,6 +2459,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	// Null removes all metadata of every meta, the same as Clear on the tag read.
 	Mp4Tag? TagToSave (Mp4Box originalMoov)
 	{
+		_creation?.Settle ([Tag]);
 		if (Tag is not null && ReferenceEquals (Tag, _readTag))
 			return Tag;
 
@@ -2889,6 +2897,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -2914,6 +2923,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -2938,6 +2948,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -2959,6 +2970,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -2979,6 +2991,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3302,6 +3315,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))

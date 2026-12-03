@@ -159,7 +159,14 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	public ApeTag? ApeTag { get; private set; }
 
 	/// <inheritdoc />
-	public Tag? Tag => ApeTag;
+	/// <remarks>
+	/// The APEv2 tag. A file with none has a view whose first write creates one, and a write that leaves that tag
+	/// empty removes it again, so a save writes no empty tag. Reading the view creates nothing.
+	/// </remarks>
+	public Tag? Tag => _disposed ? null : CombinedTag.SingleOrView (ApeTag, () => ApeTag,
+		_creation ??= new TagCreation (() => new ApeTag (), tag => ApeTag = (ApeTag?)tag));
+
+	TagCreation? _creation;
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -551,6 +558,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
+		_creation?.Settle ([ApeTag]);
 		byte[] tagData = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
 		var location = ApeTagLocation.Locate (originalData);
 		return ApeTagLocation.Rewrite (originalData, location, tagData);
@@ -607,6 +615,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -627,6 +636,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -644,6 +654,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
+		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -667,6 +678,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -691,6 +703,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -710,6 +723,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
+		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))

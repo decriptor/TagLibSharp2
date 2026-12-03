@@ -1147,6 +1147,12 @@ public abstract class Tag
 		Track is null;
 
 	/// <summary>
+	/// Whether the tag stores nothing at all: no field, mapped or custom, and no picture. A tag whose
+	/// <see cref="IsEmpty"/> looks only at the standard fields overrides this.
+	/// </summary>
+	internal virtual bool StoresNothing => IsEmpty;
+
+	/// <summary>
 	/// Gets a value indicating whether this tag can store a field under a name the caller chooses.
 	/// </summary>
 	/// <remarks>

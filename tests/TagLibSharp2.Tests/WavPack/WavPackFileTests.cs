@@ -1034,7 +1034,7 @@ public class WavPackFileTests
 		if (!opened.IsSuccess || opened.File is null)
 			return MediaFileResult.Failure (opened.Error ?? "WavPack stream read failed");
 
-		return MediaFileResult.Success (opened.File, opened.File.Tag, MediaFormat.WavPack);
+		return MediaFileResult.Success (opened.File, MediaFormat.WavPack);
 	}
 
 	static MediaFileResult FromWavPackFile (byte[] data, string name)
@@ -1045,7 +1045,7 @@ public class WavPackFileTests
 		if (!opened.IsSuccess || opened.File is null)
 			return MediaFileResult.Failure (opened.Error ?? "WavPack file read failed");
 
-		return MediaFileResult.Success (opened.File, opened.File.Tag, MediaFormat.WavPack);
+		return MediaFileResult.Success (opened.File, MediaFormat.WavPack);
 	}
 
 	static byte[] WavWithFactChunk ()

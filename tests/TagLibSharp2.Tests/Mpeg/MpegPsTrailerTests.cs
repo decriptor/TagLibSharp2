@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Core;
 using static TagLibSharp2.Tests.Mpeg.MpegPsAppendedTagTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
@@ -61,7 +62,8 @@ public sealed class MpegPsTrailerTests
 
 		var file = MpegPsFile.Read (data).File!;
 
-		Assert.IsNull (file.Tag);
+		TaglessFixtures.AssertStoresNoTag (file);
+		Assert.IsNull (file.Id3v2Tag);
 		file.EnsureId3v2Tag ().Title = "Front";
 		var rendered = file.Render (data).ToArray ();
 		CollectionAssert.AreEqual (Concat (stream, ape), rendered.AsSpan (rendered.Length - stream.Length - ape.Length).ToArray ());

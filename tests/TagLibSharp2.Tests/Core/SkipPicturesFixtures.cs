@@ -216,13 +216,16 @@ internal static class SkipPicturesFixtures
 		return Concat (bytes.AsSpan (0, pages[2]).ToArray (), new byte[100], audio);
 	}
 
-	/// <summary>Reads <paramref name="bytes"/> through one <see cref="MediaFile"/> entry point.</summary>
-	public static MediaFileResult Read (byte[] bytes, string name, string entry, bool skip)
+	/// <summary>
+	/// Reads <paramref name="bytes"/> through one <see cref="MediaFile"/> entry point. A path entry reads them from
+	/// <paramref name="files"/> when given, so the caller can save the file to that file system.
+	/// </summary>
+	public static MediaFileResult Read (byte[] bytes, string name, string entry, bool skip, MockFileSystem? files = null)
 	{
 		var options = new MediaReadOptions { SkipPictures = skip };
 		switch (entry) {
 			case "path": {
-					var files = new MockFileSystem ();
+					files ??= new MockFileSystem ();
 					files.AddFile ("/" + name, bytes);
 					return skip ? MediaFile.Read ("/" + name, options, files) : MediaFile.Read ("/" + name, files);
 				}
@@ -235,7 +238,7 @@ internal static class SkipPicturesFixtures
 			case "data":
 				return skip ? MediaFile.ReadFromData (bytes, options, name) : MediaFile.ReadFromData (bytes, name);
 			case "async-path": {
-					var files = new MockFileSystem ();
+					files ??= new MockFileSystem ();
 					files.AddFile ("/" + name, bytes);
 					return (skip ? MediaFile.ReadAsync ("/" + name, options, files) : MediaFile.ReadAsync ("/" + name, files))
 						.GetAwaiter ().GetResult ();
