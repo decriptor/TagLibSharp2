@@ -81,7 +81,8 @@ public readonly struct ApeTagParseResult : IEquatable<ApeTagParseResult>
 /// </summary>
 public sealed class ApeTag : Tag
 {
-	private readonly Dictionary<string, ApeTagItem> _items;
+	// The items in the order a save writes them: as read, a replaced item in its place, a new one last (#238).
+	private readonly OrderedMap<ApeTagItem> _items;
 
 	// Whether the tag was read with a header; null for a tag created here. The header is optional at the end of a
 	// file (APEv2: "must have at least a footer"), so a save writes the tag back the way it was read.
@@ -157,13 +158,13 @@ public sealed class ApeTag : Tag
 	/// </summary>
 	public ApeTag ()
 	{
-		_items = new Dictionary<string, ApeTagItem> (StringComparer.OrdinalIgnoreCase);
+		_items = new OrderedMap<ApeTagItem> (StringComparer.OrdinalIgnoreCase);
 	}
 
 	/// <summary>
 	/// Creates an APE tag with the specified items, read with or without a header.
 	/// </summary>
-	private ApeTag (Dictionary<string, ApeTagItem> items, bool readWithHeader)
+	private ApeTag (OrderedMap<ApeTagItem> items, bool readWithHeader)
 	{
 		_items = items;
 		_readWithHeader = readWithHeader;
@@ -835,13 +836,7 @@ public sealed class ApeTag : Tag
 	/// <summary>Removes every item <see cref="Pictures"/> would return, and nothing else.</summary>
 	internal void RemovePictureItems ()
 	{
-		var keys = new List<string> ();
-		foreach (var kvp in _items) {
-			if (IsPictureItem (kvp.Value))
-				keys.Add (kvp.Key);
-		}
-
-		foreach (var key in keys)
+		foreach (var key in _items.KeysWhere (static (_, item) => IsPictureItem (item)))
 			_items.Remove (key);
 	}
 
@@ -859,34 +854,32 @@ public sealed class ApeTag : Tag
 				pictures.Add (ApePicture.FromBinaryData (Keys.CoverArtBack, back.BinaryValue!));
 
 			// Check for other cover art keys
-			foreach (var kvp in _items) {
-				if (IsPictureItem (kvp.Value) &&
-					!string.Equals (kvp.Key, Keys.CoverArtFront, StringComparison.OrdinalIgnoreCase) &&
-					!string.Equals (kvp.Key, Keys.CoverArtBack, StringComparison.OrdinalIgnoreCase)) {
-					pictures.Add (ApePicture.FromBinaryData (kvp.Key, kvp.Value.BinaryValue!));
+			foreach (var (key, item) in _items.InOrder ()) {
+				if (IsPictureItem (item) &&
+					!string.Equals (key, Keys.CoverArtFront, StringComparison.OrdinalIgnoreCase) &&
+					!string.Equals (key, Keys.CoverArtBack, StringComparison.OrdinalIgnoreCase)) {
+					pictures.Add (ApePicture.FromBinaryData (key, item.BinaryValue!));
 				}
 			}
 
 			return [.. pictures];
 		}
 		set {
-			// Remove existing cover art
-			var keysToRemove = _items.Keys
-				.Where (k => k.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase))
-				.ToList ();
-			foreach (var key in keysToRemove)
-				_items.Remove (key);
-
-			// Add new pictures
-			if (value is null || value.Length == 0)
-				return;
-
-			foreach (var pic in value) {
+			// Every "Cover Art" item goes, text and locator items too, but a picture whose key was there takes that
+			// item's place, so writing back the pictures read moves nothing (#238).
+			var pictures = new List<(string Key, ApeTagItem Item)> ();
+			var kept = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
+			foreach (var pic in value ?? []) {
 				var apePic = ApePicture.FromPicture (pic);
 				var key = apePic.GetKey ();
-				var data = apePic.PictureData.ToArray ();
-				SetBinaryItem (key, apePic.Filename, data);
+				pictures.Add ((key, ApeTagItem.CreateBinary (key, apePic.Filename, apePic.PictureData.ToArray ())));
+				kept.Add (key);
 			}
+
+			foreach (var key in _items.KeysWhere ((key, _) => key.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase) && !kept.Contains (key)))
+				_items.Remove (key);
+			foreach (var (key, item) in pictures)
+				_items.Set (key, item);
 		}
 	}
 #pragma warning restore CA1819
@@ -904,7 +897,7 @@ public sealed class ApeTag : Tag
 	/// </summary>
 	public void SetValue (string key, string value)
 	{
-		_items[key] = ApeTagItem.CreateText (key, value);
+		_items.Set (key, ApeTagItem.CreateText (key, value));
 	}
 
 	/// <summary>
@@ -977,24 +970,13 @@ public sealed class ApeTag : Tag
 	/// </summary>
 	void SetTextList (string key, string[]? values, string? alias = null)
 	{
-		if (alias is not null)
-			_items.Remove (alias);
-
-		if (values is null || values.Length == 0) {
-			_items.Remove (key);
-			return;
+		var kept = new List<string> (values?.Length ?? 0);
+		foreach (var value in values ?? []) {
+			if (!string.IsNullOrEmpty (value))
+				kept.Add (value);
 		}
 
-		var kept = new List<string> (values.Length);
-		for (var i = 0; i < values.Length; i++) {
-			if (!string.IsNullOrEmpty (values[i]))
-				kept.Add (values[i]);
-		}
-
-		if (kept.Count == 0)
-			_items.Remove (key);
-		else
-			SetValue (key, string.Join ("\0", kept));
+		SetOrRemove (key, kept.Count == 0 ? null : string.Join ("\0", kept), alias);
 	}
 
 	/// <summary>
@@ -1010,7 +992,7 @@ public sealed class ApeTag : Tag
 	/// </summary>
 	public void SetBinaryItem (string key, string filename, byte[] data)
 	{
-		_items[key] = ApeTagItem.CreateBinary (key, filename, data);
+		_items.Set (key, ApeTagItem.CreateBinary (key, filename, data));
 	}
 
 	/// <summary>
@@ -1067,9 +1049,11 @@ public sealed class ApeTag : Tag
 		if (!IsCustomFieldKey (name) || !CustomFieldValues.TryNormalize (values, out var kept))
 			return false;
 
-		_items.Remove (name);
+		// The item takes the place of the one it replaces, whatever the case of its key.
 		if (kept.Count > 0)
-			_items[name] = ApeTagItem.CreateText (name, string.Join ("\0", kept));
+			_items.Set (name, ApeTagItem.CreateText (name, string.Join ("\0", kept)));
+		else
+			_items.Remove (name);
 		return true;
 	}
 
@@ -1087,13 +1071,19 @@ public sealed class ApeTag : Tag
 		ApeTagItem.IsValidKey (name) &&
 		!name.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase);
 
-	private void SetOrRemove (string key, string? value, string? alias = null)
+	/// <summary>
+	/// Stores <paramref name="value"/> as the text item <paramref name="key"/>, or removes that item when it is null or
+	/// empty. <paramref name="alias"/> is removed either way; a value stored when only the alias item was there takes
+	/// its place.
+	/// </summary>
+	void SetOrRemove (string key, string? value, string? alias = null)
 	{
-		if (alias is not null)
-			_items.Remove (alias);
-
 		if (string.IsNullOrEmpty (value)) {
+			if (alias is not null)
+				_items.Remove (alias);
 			_items.Remove (key);
+		} else if (alias is not null) {
+			_items.Set (key, ApeTagItem.CreateText (key, value!), alias);
 		} else {
 			SetValue (key, value!);
 		}
@@ -1147,9 +1137,7 @@ public sealed class ApeTag : Tag
 
 		// Do not size the dictionary from ItemCount. A count that fits the 11-byte minimum
 		// can still allocate more than a megabyte; 0xFF payloads fail in the item parser either way.
-		var items = new Dictionary<string, ApeTagItem> (
-			(int)Math.Min (footer.ItemCount, 256u),
-			StringComparer.OrdinalIgnoreCase);
+		var items = new OrderedMap<ApeTagItem> (StringComparer.OrdinalIgnoreCase, (int)Math.Min (footer.ItemCount, 256u));
 
 		var itemsData = data.Slice (itemsStart, itemsSize);
 		var offset = 0;
@@ -1162,7 +1150,8 @@ public sealed class ApeTag : Tag
 				return ApeTagParseResult.Failure (itemResult.Error!);
 			}
 
-			items[itemResult.Item!.Key] = itemResult.Item;
+			// A key read again (APEv2 allows one) keeps the first item's place and takes the last item's value.
+			items.Set (itemResult.Item!.Key, itemResult.Item);
 			offset += itemResult.BytesConsumed;
 			itemsParsed++;
 		}
@@ -1234,10 +1223,10 @@ public sealed class ApeTag : Tag
 	/// </summary>
 	public BinaryData RenderWithOptions (bool includeHeader = false)
 	{
-		// Render items (optionally sorted by size per spec recommendation)
-		var renderedItems = _items.Values
-			.Select (item => item.Render ())
-			.OrderBy (data => data.Length)
+		// The items in the order they were read, new ones last (#238). APEv2 only recommends sorting by size, and a
+		// sort would change a file that stores them in another order on a save with no edit.
+		var renderedItems = _items.InOrder ()
+			.Select (entry => entry.Value.Render ())
 			.ToList ();
 
 		var itemsSize = renderedItems.Sum (data => data.Length);
