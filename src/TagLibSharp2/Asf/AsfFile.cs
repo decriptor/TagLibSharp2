@@ -560,12 +560,38 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	{
 		var childObjects = new List<byte[]> ();
 
-		// Copy preserved objects (File Properties, Stream Properties, etc.). The Header Extension Object is
-		// rebuilt only when a write changed its Metadata or Metadata Library records.
+		// Every object goes back in the order it was read (#257); the specification sets no order. The Content
+		// Description and Extended Content Description Objects are rendered from the tag where the first of each was,
+		// and a later copy of either (the specification allows one) is dropped. The Header Extension Object is rebuilt
+		// only when a write changed its Metadata or Metadata Library records.
+		var contentDesc = Tag.ContentDescription;
+		var hasDescription = !string.IsNullOrEmpty (contentDesc.Title) ||
+			!string.IsNullOrEmpty (contentDesc.Author) ||
+			!string.IsNullOrEmpty (contentDesc.Copyright) ||
+			!string.IsNullOrEmpty (contentDesc.Description) ||
+			!string.IsNullOrEmpty (contentDesc.Rating);
+		var extendedDesc = Tag.ExtendedContentDescription;
+		var hasExtended = extendedDesc.Descriptors.Count > 0;
 		var wroteExtension = false;
-		foreach (var obj in headerInfo.PreservedObjects) {
-			var isExtension = AsfGuid.Parse (obj).Value == AsfGuids.HeaderExtensionObject;
-			if (isExtension && Tag.HeaderExtensionChanged && !wroteExtension) {
+		var placedDescription = false;
+		var placedExtended = false;
+		foreach (var obj in headerInfo.Objects) {
+			var guid = AsfGuid.Parse (obj).Value;
+			if (guid == AsfGuids.ContentDescriptionObject) {
+				if (!placedDescription && hasDescription)
+					childObjects.Add (RenderContentDescriptionObject (contentDesc));
+				placedDescription = true;
+				continue;
+			}
+
+			if (guid == AsfGuids.ExtendedContentDescriptionObject) {
+				if (!placedExtended && hasExtended)
+					childObjects.Add (RenderExtendedContentDescriptionObject (extendedDesc));
+				placedExtended = true;
+				continue;
+			}
+
+			if (guid == AsfGuids.HeaderExtensionObject && Tag.HeaderExtensionChanged && !wroteExtension) {
 				childObjects.Add (RenderHeaderExtension (obj, Tag));
 				wroteExtension = true;
 				continue;
@@ -575,19 +601,10 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (!wroteExtension && Tag.HeaderExtensionChanged && Tag.LibraryRecords is { Count: > 0 })
 			childObjects.Add (RenderHeaderExtension (null, Tag));
 
-		// Add Content Description if tag has content
-		var contentDesc = Tag.ContentDescription;
-		if (!string.IsNullOrEmpty (contentDesc.Title) ||
-			!string.IsNullOrEmpty (contentDesc.Author) ||
-			!string.IsNullOrEmpty (contentDesc.Copyright) ||
-			!string.IsNullOrEmpty (contentDesc.Description) ||
-			!string.IsNullOrEmpty (contentDesc.Rating)) {
+		// A description object the file did not have goes after the others.
+		if (!placedDescription && hasDescription)
 			childObjects.Add (RenderContentDescriptionObject (contentDesc));
-		}
-
-		// Add Extended Content Description if tag has extended content
-		var extendedDesc = Tag.ExtendedContentDescription;
-		if (extendedDesc.Descriptors.Count > 0)
+		if (!placedExtended && hasExtended)
 			childObjects.Add (RenderExtendedContentDescriptionObject (extendedDesc));
 
 		var header = RenderHeaderObject ([.. childObjects]);
@@ -704,7 +721,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	{
 		public bool IsValid { get; }
 		public int HeaderEndOffset { get; }
-		public List<byte[]> PreservedObjects { get; }
+		/// <summary>Every object of the header, in the order read.</summary>
+		public List<byte[]> Objects { get; }
 
 		/// <summary>The header parsed, but its objects do not fill it whole: a save would drop bytes, and fails.</summary>
 		public bool IsRefused { get; }
@@ -713,7 +731,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		{
 			IsValid = isValid;
 			HeaderEndOffset = headerEndOffset;
-			PreservedObjects = preservedObjects;
+			Objects = preservedObjects;
 			IsRefused = isRefused;
 		}
 
@@ -753,8 +771,6 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			if (!guidResult.IsSuccess)
 				return HeaderParseInfo.Refused ();
 
-			var objectGuid = guidResult.Value;
-
 			var objectSize = BinaryPrimitives.ReadUInt64LittleEndian (data[(offset + 16)..]);
 			if (objectSize < 24 || objectSize > int.MaxValue)
 				return HeaderParseInfo.Refused ();
@@ -763,12 +779,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			if (offset + objSize > headerEnd)
 				return HeaderParseInfo.Refused ();
 
-			// Preserve all objects except Content Description and Extended Content Description
-			// (those will be re-rendered from the Tag)
-			if (objectGuid != AsfGuids.ContentDescriptionObject &&
-				objectGuid != AsfGuids.ExtendedContentDescriptionObject) {
-				preservedObjects.Add (data.Slice (offset, objSize).ToArray ());
-			}
+			// Every object is kept in order; the description objects are rendered from the tag in their place.
+			preservedObjects.Add (data.Slice (offset, objSize).ToArray ());
 
 			offset += objSize;
 		}
