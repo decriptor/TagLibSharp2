@@ -29,7 +29,8 @@ namespace TagLibSharp2.Riff;
 /// </remarks>
 public class RiffInfoTag : Tag
 {
-	readonly Dictionary<string, string> _fields = new (StringComparer.OrdinalIgnoreCase);
+	// The fields in the order a save writes them: as read, a changed value in its field's place, a new field last.
+	readonly OrderedMap<string> _fields = new (StringComparer.OrdinalIgnoreCase);
 
 	/// <summary>
 	/// The stored bytes of each field read from a file, and how surely their text is known (whether they are UTF-8,
@@ -273,9 +274,7 @@ public class RiffInfoTag : Tag
 			_fields.Remove (fourCC);
 			_stored.Remove (fourCC);
 		} else {
-#pragma warning disable CS8601 // Possible null reference assignment - checked above
-			_fields[fourCC] = value;
-#pragma warning restore CS8601
+			_fields.Set (fourCC, value!);
 		}
 	}
 
@@ -335,7 +334,7 @@ public class RiffInfoTag : Tag
 	/// <summary>
 	/// Gets all field identifiers present in this tag.
 	/// </summary>
-	public IEnumerable<string> FieldIds => _fields.Keys;
+	public IEnumerable<string> FieldIds => _fields.InOrder ().Select (entry => entry.Key);
 
 	/// <summary>
 	/// Gets whether this tag has any fields.
@@ -420,7 +419,8 @@ public class RiffInfoTag : Tag
 			if (value.Length > 0)
 				tag._stored[fieldId] = (value, bytes, kind);
 
-			tag._fields[fieldId] = value;
+			// A field read again keeps the first one's place and takes the last one's value.
+			tag._fields.Set (fieldId, value);
 
 			// Field size does not include the pad. Advance in long; a size near int.MaxValue must not throw.
 			var next = (long)offset + fieldSize + (fieldSize & 1);
@@ -444,11 +444,10 @@ public class RiffInfoTag : Tag
 		if (other._fields.Count != _fields.Count)
 			return false;
 
-		using var mine = _fields.GetEnumerator ();
-		using var theirs = other._fields.GetEnumerator ();
-		while (mine.MoveNext () && theirs.MoveNext ()) {
-			if (!string.Equals (mine.Current.Key, theirs.Current.Key, StringComparison.OrdinalIgnoreCase)
-				|| mine.Current.Value != theirs.Current.Value)
+		var mine = _fields.InOrder ();
+		var theirs = other._fields.InOrder ();
+		for (var i = 0; i < mine.Count; i++) {
+			if (!string.Equals (mine[i].Key, theirs[i].Key, StringComparison.OrdinalIgnoreCase) || mine[i].Value != theirs[i].Value)
 				return false;
 		}
 
@@ -470,9 +469,9 @@ public class RiffInfoTag : Tag
 
 		var needsUtf8 = false;
 		var hasGuess = false;
-		foreach (var kvp in _fields) {
-			if (!IsUnchanged (kvp.Key, kvp.Value, out var stored))
-				needsUtf8 |= !InfoText.CanEncode (kvp.Value, _characterSet);
+		foreach (var (id, value) in _fields.InOrder ()) {
+			if (!IsUnchanged (id, value, out var stored))
+				needsUtf8 |= !InfoText.CanEncode (value, _characterSet);
 			else
 				hasGuess |= stored.Kind == InfoTextKind.Guess;
 		}
@@ -516,17 +515,17 @@ public class RiffInfoTag : Tag
 
 		var encodedFields = new List<(string Id, byte[] Bytes)> (_fields.Count);
 		var fieldsSize = 4; // "INFO" type
-		foreach (var kvp in _fields) {
-			if (string.IsNullOrEmpty (kvp.Key) || kvp.Key.Length != 4)
+		foreach (var (id, value) in _fields.InOrder ()) {
+			if (string.IsNullOrEmpty (id) || id.Length != 4)
 				continue;
 
 			// An unchanged value keeps its bytes, except a legacy value (decoded exactly, or a guess) in a list that
 			// became UTF-8: that one is written as the UTF-8 of the text read (#220).
-			var bytes = keepStored && IsUnchanged (kvp.Key, kvp.Value, out var stored)
+			var bytes = keepStored && IsUnchanged (id, value, out var stored)
 					&& !(stored.Kind is InfoTextKind.Exact or InfoTextKind.Guess && target == InfoCharacterSet.Utf8 && _characterSet != InfoCharacterSet.Utf8)
 				? stored.Bytes
-				: _avi && target != InfoCharacterSet.None ? InfoText.Encode (kvp.Value, target) : InfoText.EncodeByReadRule (kvp.Value);
-			encodedFields.Add ((kvp.Key, bytes));
+				: _avi && target != InfoCharacterSet.None ? InfoText.Encode (value, target) : InfoText.EncodeByReadRule (value);
+			encodedFields.Add ((id, bytes));
 			fieldsSize += 8 + bytes.Length + (bytes.Length & 1);
 		}
 
