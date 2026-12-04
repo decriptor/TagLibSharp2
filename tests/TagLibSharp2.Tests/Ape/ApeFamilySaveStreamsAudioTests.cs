@@ -4,6 +4,7 @@
 using TagLibSharp2.Ape;
 using TagLibSharp2.Core;
 using TagLibSharp2.Musepack;
+using TagLibSharp2.Tests.Core;
 using TagLibSharp2.WavPack;
 
 namespace TagLibSharp2.Tests.Ape;
@@ -202,6 +203,54 @@ public sealed class ApeFamilySaveStreamsAudioTests
 		}
 
 		Assert.AreEqual (-1, mismatch, $"first mismatched byte at {mismatch}");
+	}
+
+	/// <summary>
+	/// A path save writes what <see cref="ApeTagLocation.Rewrite"/> writes when Lyrics3 v2 and ID3v1 follow the APE
+	/// tag. The lyrics lengths move LYRICSBEGIN across the first bytes the save reads from the end, so the APE footer
+	/// in front of it is in that read, only partly in it, or not in it.
+	/// </summary>
+	[TestMethod]
+	public void WriteFromSource_ApeTagBeforeLyrics3AndId3v1_WritesWhatRewriteWrites ()
+	{
+		var audio = new byte[4096];
+		audio.AsSpan ().Fill (0x11);
+		var tag = new ApeTag { Title = "Original", Artist = "Someone" }.RenderWithOptions (includeHeader: true).ToArray ();
+		var replacement = new ApeTag { Title = "Edited" }.RenderWithOptions (includeHeader: true).ToArray ();
+		var id3 = TestBuilders.Id3v1.CreateTag (title: "Back");
+		var failures = new List<string> ();
+		for (var length = 0; length <= 80; length++) {
+			var original = Concat (audio, tag, Lyrics3V2 (new string ('l', length)), id3);
+			var fs = new MockFileSystem ();
+			fs.AddFile ("/in.ape", original);
+
+			var saved = ApeTagLocation.WriteFromSource ("/in.ape", "/out.ape", fs, replacement);
+
+			Assert.IsTrue (saved.IsSuccess, saved.Error);
+			var expected = ApeTagLocation.Rewrite (original, ApeTagLocation.Locate (original), replacement);
+			if (!fs.ReadAllBytes ("/out.ape").AsSpan ().SequenceEqual (expected))
+				failures.Add ($"lyrics {length}: {fs.ReadAllBytes ("/out.ape").Length} bytes, expected {expected.Length}");
+		}
+
+		Assert.AreEqual (0, failures.Count, string.Join ("; ", failures));
+	}
+
+	static byte[] Lyrics3V2 (string lyrics)
+	{
+		var body = Concat ("LYRICSBEGIN"u8.ToArray (), System.Text.Encoding.ASCII.GetBytes ($"LYR{lyrics.Length:D5}{lyrics}"));
+		var size = System.Text.Encoding.ASCII.GetBytes (body.Length.ToString ("D6", System.Globalization.CultureInfo.InvariantCulture));
+		return Concat (body, size, "LYRICS200"u8.ToArray ());
+	}
+
+	static byte[] Concat (params byte[][] parts)
+	{
+		var result = new byte[parts.Sum (p => p.Length)];
+		var offset = 0;
+		foreach (var part in parts) {
+			part.CopyTo (result, offset);
+			offset += part.Length;
+		}
+		return result;
 	}
 
 	[TestMethod]
