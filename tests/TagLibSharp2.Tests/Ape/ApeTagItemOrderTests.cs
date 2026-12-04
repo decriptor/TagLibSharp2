@@ -225,7 +225,7 @@ public class ApeTagItemOrderTests
 			2000);
 	}
 
-	static byte[] Carrier (string extension, byte[] tag) => extension switch {
+	internal static byte[] Carrier (string extension, byte[] tag) => extension switch {
 		".ape" => [.. TestBuilders.MonkeysAudio.CreateMinimal (), .. tag],
 		".wv" => [.. TestBuilders.WavPack.CreateMinimal (), .. tag],
 		".aac" => [.. TagLibSharp2.Tests.Aac.AacTestBuilder.Adts (8), .. tag],
@@ -233,7 +233,7 @@ public class ApeTagItemOrderTests
 	};
 
 	/// <summary>An APEv2 tag holding text items "Key=value", in this order, with or without a header.</summary>
-	static byte[] Tag (bool header, string[] items) =>
+	internal static byte[] Tag (bool header, string[] items) =>
 		Tag (header, [.. items.Select (item => (item[..item.IndexOf ('=')], 0u, Encoding.UTF8.GetBytes (item[(item.IndexOf ('=') + 1)..])))]);
 
 	/// <summary>An APEv2 tag holding these items (key, item flags, value), in this order, with or without a header.</summary>

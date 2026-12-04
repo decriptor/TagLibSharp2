@@ -539,6 +539,20 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 	byte[] ApeTagBytes () => ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: false).ToArray ();
 
+	// A save writes no APE tag that holds nothing (#258). After a successful one over the source the file holds no tag,
+	// so the tag the object holds, kept for a caller who holds it (review 2 B1), is no longer the tag read: a value set
+	// next is written with the layout of a tag this file did not read (footer only), as a fresh read's view writes it.
+	// After a save elsewhere the object still describes its source, whose tag it emptied, and keeps the read layout
+	// (contract suite round 3, R1).
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess && ApeTag is { StoresNothing: true } && _readApeTag is not null
+			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem ?? fileSystem, path, fileSystem))
+			_readApeTag = null;
+
+		return Source.Saved (result);
+	}
+
 	/// <summary>
 	/// Ensures an APE tag exists, creating one if necessary.
 	/// </summary>
@@ -627,7 +641,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
-		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs);
 	}
 
 	/// <summary>
@@ -649,7 +663,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
 		var tag = ApeTagBytes ();
-		return Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag));
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag), path, fs);
 	}
 
 	/// <summary>
@@ -690,7 +704,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
-		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs);
 	}
 
 	/// <summary>
@@ -716,7 +730,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
 		var tag = ApeTagBytes ();
-		return Task.FromResult (Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken)));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken), path, fs));
 	}
 
 	/// <summary>

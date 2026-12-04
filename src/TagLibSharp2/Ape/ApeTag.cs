@@ -1201,13 +1201,13 @@ public sealed class ApeTag : Tag
 	public override BinaryData Render () => RenderWithOptions (_readWithHeader ?? false);
 
 	/// <summary>
-	/// The bytes a save writes for <paramref name="tag"/>, or none when it is null, in a file whose read produced
+	/// The bytes a save writes for <paramref name="tag"/>, or none when it is null or holds no item (#258), in a file whose read produced
 	/// <paramref name="readTag"/>. That tag keeps the layout it was read with, so a save with no edit reproduces it.
 	/// Any other tag, one created here or one parsed from other bytes and assigned, gets
 	/// <paramref name="defaultHeader"/>: the carrier's layout for a tag it did not read.
 	/// </summary>
 	internal static BinaryData RenderForSave (ApeTag? tag, ApeTag? readTag, bool defaultHeader) =>
-		tag?.RenderWithOptions (HeaderForSave (tag, readTag, null, defaultHeader)) ?? BinaryData.Empty;
+		tag is null || tag.StoresNothing ? BinaryData.Empty : tag.RenderWithOptions (HeaderForSave (tag, readTag, null, defaultHeader));
 
 	/// <summary>
 	/// Whether a save writes <paramref name="tag"/> with a header (see <see cref="RenderForSave"/>).
