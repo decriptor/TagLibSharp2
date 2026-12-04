@@ -15,6 +15,8 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<!-- Compiles the C# samples in README.md and docs/*.md (Docs/DocSampleTests). -->
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
 		<PackageReference Include="MSTest" />
 		<PackageReference Include="PublicApiGenerator" />
 		<PackageReference Include="Verify.MSTest" />
