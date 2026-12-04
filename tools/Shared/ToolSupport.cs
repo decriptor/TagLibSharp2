@@ -55,7 +55,7 @@ static class ToolSupport
 		// and point the entry file's #:project at the chosen library.
 		foreach (var source in Directory.EnumerateFiles (toolsRoot, "*.cs", SearchOption.AllDirectories)) {
 			var relative = Path.GetRelativePath (toolsRoot, source);
-			if (relative.Split (Path.DirectorySeparatorChar)[0] is not ("compare" or "fuzz" or "Shared"))
+			if (relative.Split (Path.DirectorySeparatorChar)[0] is not ("compare" or "crosscheck" or "fuzz" or "Shared"))
 				continue;
 			var target = Path.Combine (copyRoot, relative);
 			Directory.CreateDirectory (Path.GetDirectoryName (target)!);

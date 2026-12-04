@@ -67,9 +67,9 @@ string Row (string path)
 	if (!read.IsSuccess)
 		return $"{ToolSupport.Cell (name)}\tFAIL {ToolSupport.Cell (read.Error)}";
 
+	// Read every value before the file is disposed: a view tag reads through the file (#295).
 	var tag = read.Tag;
 	var duration = (read.File as IMediaFile)?.AudioProperties?.Duration.TotalMilliseconds;
-	(read.File as IDisposable)?.Dispose ();
 	var cells = new List<string> {
 		ToolSupport.Cell (name), read.Format.ToString (), ToolSupport.Cell (tag?.Title), ToolSupport.Cell (tag?.Artist),
 		ToolSupport.Cell (tag?.Album), ToolSupport.Cell (tag?.Year), tag?.Track?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "-",
@@ -77,21 +77,23 @@ string Row (string path)
 	};
 
 	var original = File.ReadAllBytes (path);
-	cells.Add (SpanAgrees (original, path, read, tag));
+	cells.Add (SpanAgrees (original, path, read, tag?.Title));
+	(read.File as IDisposable)?.Dispose ();
 	foreach (var (editName, apply, check) in edits)
 		cells.Add (Edit (path, original, apply, check));
 	return string.Join ('\t', cells);
 }
 
 // The span entry point must agree with the path entry point on format and title.
-static string SpanAgrees (byte[] original, string path, MediaFileResult read, Tag? tag)
+static string SpanAgrees (byte[] original, string path, MediaFileResult read, string? title)
 {
 	try {
 		var span = MediaFile.ReadFromData (original, path);
+		var spanTitle = span.Tag?.Title;
 		(span.File as IDisposable)?.Dispose ();
-		if (span.IsSuccess && span.Format == read.Format && span.Tag?.Title == tag?.Title)
+		if (span.IsSuccess && span.Format == read.Format && spanTitle == title)
 			return "=";
-		return span.IsSuccess ? $"{span.Format}/{ToolSupport.Cell (span.Tag?.Title)}" : "FAIL";
+		return span.IsSuccess ? $"{span.Format}/{ToolSupport.Cell (spanTitle)}" : "FAIL";
 	} catch (Exception ex) {
 		return "THREW " + ex.GetType ().Name;
 	}

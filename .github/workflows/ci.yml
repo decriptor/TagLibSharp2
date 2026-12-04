@@ -49,7 +49,8 @@ jobs:
 
       - name: Test
         shell: bash
-        run: dotnet dotnet-coverage collect --output-format cobertura --output TestResults/coverage.cobertura.xml "dotnet test --no-build --configuration Release --verbosity normal --logger \"trx;LogFileName=test-results.trx\""
+        # The Nightly category (sequences over the corpus) runs in nightly.yml. The doc-sample test runs here.
+        run: dotnet dotnet-coverage collect --output-format cobertura --output TestResults/coverage.cobertura.xml "dotnet test --no-build --configuration Release --verbosity normal --filter \"TestCategory!=Nightly\" --logger \"trx;LogFileName=test-results.trx\""
 
       - name: Test Summary
         if: always() && matrix.os == 'ubuntu-latest'
@@ -179,6 +180,7 @@ jobs:
         run: dotnet restore
 
       - name: Run security scan
+        shell: bash
         run: |
           dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerabilities.txt
           if grep -q "has the following vulnerable packages" vulnerabilities.txt; then

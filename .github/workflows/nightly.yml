@@ -1,0 +1,285 @@
+name: Nightly
+
+# The slow checks PR CI leaves out: the suite over a real-file corpus (the format contracts on every corpus file and the
+# random save sequences with many seeds), the truncation and byte-flip fuzz over the corpus, and mutation testing of
+# chosen areas with a score threshold. See docs/IMPLEMENTATION-GUIDE.md and tools/README.md.
+#
+# The corpus is a git repository of media files, named by the inputs or by the repository variables
+# TAGLIBSHARP2_CORPUS_REPOSITORY and TAGLIBSHARP2_CORPUS_REF. With neither set, the corpus steps are skipped and the
+# contracts run on the files built in code alone. A scheduled run with no corpus configured says so in a warning and in
+# the job summary, so it is not mistaken for a run over the corpus. The corpus repository must be public: the job has
+# contents: read on this repository only and clones the corpus without credentials.
+#
+# The cross-check job runs the library's saves through ffprobe, exiftool, mediainfo, ffmpeg and flac, and fails on a
+# disagreement that tools/crosscheck/allowlist.tsv does not list with a reason (tools/README.md).
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+    inputs:
+      corpus-repository:
+        description: 'Git URL of the corpus repository (empty: the TAGLIBSHARP2_CORPUS_REPOSITORY variable)'
+        required: false
+        type: string
+      corpus-ref:
+        description: 'Branch or tag of the corpus (empty: the TAGLIBSHARP2_CORPUS_REF variable, else the default branch)'
+        required: false
+        type: string
+      sequence-seeds:
+        description: 'Random save sequences per corpus file'
+        required: false
+        default: '20'
+        type: string
+      mutation-break-at:
+        description: 'Fail when an area''s mutation score is below this (empty: each area''s own threshold)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+  CORPUS_REPOSITORY: ${{ inputs.corpus-repository || vars.TAGLIBSHARP2_CORPUS_REPOSITORY }}
+  CORPUS_REF: ${{ inputs.corpus-ref || vars.TAGLIBSHARP2_CORPUS_REF }}
+  SEQUENCE_SEEDS: ${{ inputs.sequence-seeds || '20' }}
+
+jobs:
+  corpus:
+    name: Corpus, sequences and fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Fetch the corpus
+        id: corpus
+        if: env.CORPUS_REPOSITORY != ''
+        shell: bash
+        run: |
+          git clone --depth 1 ${CORPUS_REF:+--branch "$CORPUS_REF"} -- "$CORPUS_REPOSITORY" "$RUNNER_TEMP/corpus"
+          # A corpus kept in Git LFS is pointer files until pulled; FormatRegistryTests.Corpus_WhenSet_YieldsFiles
+          # fails a run whose corpus yields no file.
+          if git -C "$RUNNER_TEMP/corpus" lfs ls-files 2>/dev/null | grep -q .; then
+            git -C "$RUNNER_TEMP/corpus" lfs pull
+          fi
+          echo "path=$RUNNER_TEMP/corpus" >> "$GITHUB_OUTPUT"
+          echo "files=$(find "$RUNNER_TEMP/corpus" -type f -not -path '*/.git/*' | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: Warn that the corpus steps are skipped
+        if: github.event_name == 'schedule' && env.CORPUS_REPOSITORY == ''
+        shell: bash
+        run: |
+          msg="No corpus is configured (TAGLIBSHARP2_CORPUS_REPOSITORY is empty): the corpus contracts, the ${SEQUENCE_SEEDS}-seed sequences and the fuzz were skipped."
+          echo "::warning title=Nightly corpus steps skipped::$msg"
+          echo "- **$msg** This run covers the built fixtures only." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build
+        run: dotnet build --configuration Release
+
+      - name: Test with the corpus (every category)
+        shell: bash
+        env:
+          TAGLIBSHARP2_TEST_CORPUS: ${{ steps.corpus.outputs.path }}
+        run: |
+          export TAGLIBSHARP2_SEQUENCE_SEEDS="$SEQUENCE_SEEDS"
+          # Both frameworks run even when the first fails.
+          status=0
+          for tfm in net10.0 net8.0; do
+            dotnet test tests/TagLibSharp2.Tests --no-build --configuration Release --framework "$tfm" \
+              --logger "trx;LogFileName=nightly-$tfm.trx" || status=1
+          done
+          exit $status
+
+      - name: Fuzz the corpus
+        if: ${{ !cancelled() && steps.corpus.outputs.path != '' }}
+        env:
+          CORPUS_PATH: ${{ steps.corpus.outputs.path }}
+        run: dotnet run tools/fuzz/fuzz.cs -- --cuts 400 --flips 400 "$CORPUS_PATH"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          CORPUS_FILES: ${{ steps.corpus.outputs.files || 0 }}
+        run: |
+          {
+            echo "## Nightly"
+            echo ""
+            echo "- corpus: ${CORPUS_REPOSITORY:-none} ${CORPUS_REF} ($CORPUS_FILES files)"
+            for trx in $(find . -name "nightly-*.trx" -type f); do
+              echo "- $(basename "$trx"): $(grep -oP 'total="\K[0-9]+' "$trx" | head -1) tests, $(grep -oP 'failed="\K[0-9]+' "$trx" | head -1) failed, $(grep -oP 'inconclusive="\K[0-9]+' "$trx" | head -1) inconclusive"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: nightly-test-results
+          path: "**/TestResults/nightly-*.trx"
+          retention-days: 14
+
+  crosscheck:
+    name: External cross-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Install the readers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libimage-exiftool-perl mediainfo flac
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
+          echo "exiftool $(exiftool -ver)"
+          mediainfo --Version | tail -1
+          flac --version
+
+      - name: Fetch the corpus
+        id: corpus
+        if: env.CORPUS_REPOSITORY != ''
+        shell: bash
+        run: |
+          git clone --depth 1 ${CORPUS_REF:+--branch "$CORPUS_REF"} -- "$CORPUS_REPOSITORY" "$RUNNER_TEMP/corpus"
+          if git -C "$RUNNER_TEMP/corpus" lfs ls-files 2>/dev/null | grep -q .; then
+            git -C "$RUNNER_TEMP/corpus" lfs pull
+          fi
+          echo "path=$RUNNER_TEMP/corpus" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: dotnet build --configuration Release
+
+      # The built fixtures come from the test assembly (edits.cs reads FormatRegistry.Built by reflection); the corpus
+      # is added when one is configured.
+      - name: Apply the edits with the library
+        env:
+          CORPUS_PATH: ${{ steps.corpus.outputs.path }}
+        run: |
+          dotnet run tools/crosscheck/edits.cs -- --out "$RUNNER_TEMP/crosscheck" \
+            --fixtures tests/TagLibSharp2.Tests/bin/Release/net10.0/TagLibSharp2.Tests.dll ${CORPUS_PATH:+"$CORPUS_PATH"}
+
+      - name: Read the outputs with ffprobe, exiftool, mediainfo, ffmpeg and flac
+        # bash, not the default shell: the default has no pipefail, so check.py's exit status would be tee's.
+        shell: bash
+        run: python3 -I tools/crosscheck/check.py "$RUNNER_TEMP/crosscheck" --jobs 4 | tee "$RUNNER_TEMP/crosscheck-report.txt"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Cross-check"
+            echo ""
+            echo '```'
+            grep -v '^ALLOWED' "$RUNNER_TEMP/crosscheck-report.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: crosscheck-report
+          path: ${{ runner.temp }}/crosscheck-report.txt
+          retention-days: 14
+
+  mutation:
+    name: Mutation (${{ matrix.area }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each area mutates its file and runs its own tests and the Kit, which holds the format contracts. Core's tests
+          # are left out: with them, Stryker's coverage capture had not finished after 15 minutes. The wav area runs only
+          # the contract rows of its format, for the same reason (tools/README.md).
+          # break-at sits a few points below the area's score measured at the commit that added it (tools/README.md,
+          # Mutation testing), so a change that lets more mutants survive fails the night it lands.
+          - area: id3v2-picture
+            mutate: '**/Id3/Id3v2/Frames/PictureFrame.cs'
+            tests: 'FullyQualifiedName~TagLibSharp2.Tests.Id3|FullyQualifiedName~TagLibSharp2.Tests.Kit'
+            break-at: 73
+          - area: vorbis-comment
+            mutate: '**/Xiph/VorbisComment.cs'
+            tests: 'FullyQualifiedName~TagLibSharp2.Tests.Xiph|FullyQualifiedName~TagLibSharp2.Tests.Kit'
+            break-at: 79
+          - area: wav
+            mutate: '**/Riff/WavFile.cs'
+            # The Wav tests and the contract rows whose name holds "wav" (Name~ matches a theory row's display name).
+            tests: 'FullyQualifiedName~TagLibSharp2.Tests.Riff.Wav|(FullyQualifiedName~TagLibSharp2.Tests.Kit.Contracts&Name~wav)'
+            break-at: 47
+          - area: ape-tag
+            mutate: '**/Ape/ApeTag.cs'
+            tests: 'FullyQualifiedName~TagLibSharp2.Tests.Ape|FullyQualifiedName~TagLibSharp2.Tests.Kit'
+            break-at: 72
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          # Stryker's VSTest runner needs the 10.0 SDK (tools/README.md, Mutation testing).
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Restore .NET tools
+        run: dotnet tool restore
+
+      - name: Stryker
+        working-directory: tests/TagLibSharp2.Tests
+        env:
+          AREA: ${{ matrix.area }}
+          MUTATE: ${{ matrix.mutate }}
+          TESTS: ${{ matrix.tests }}
+          BREAK_AT: ${{ inputs.mutation-break-at || matrix.break-at }}
+        shell: bash
+        # Stryker requires break-at <= threshold-low <= threshold-high; stryker-config.json sets 60 and 80.
+        run: |
+          low=$(( BREAK_AT > 60 ? BREAK_AT : 60 ))
+          high=$(( low > 80 ? low : 80 ))
+          dotnet stryker \
+            --mutate "$MUTATE" \
+            --test-case-filter "$TESTS" \
+            --break-at "$BREAK_AT" --threshold-low "$low" --threshold-high "$high" \
+            --reporter html --reporter markdown --reporter progress \
+            --output "StrykerOutput/$AREA"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: mutation-${{ matrix.area }}
+          path: tests/TagLibSharp2.Tests/StrykerOutput/${{ matrix.area }}
+          retention-days: 14
