@@ -213,11 +213,9 @@ public class Id3v2WrittenEncodingTests
 
 	static readonly TextEncodingType[] AllEncodings = [TextEncodingType.Latin1, TextEncodingType.Utf16WithBom, TextEncodingType.Utf16BE, TextEncodingType.Utf8];
 
-	// ISO-8859-1 cannot hold the wide text; a frame that asks for it with that text is a separate question.
 	static IEnumerable<(TextEncodingType Encoding, Text Text)> EncodingsAndTexts =>
 		from encoding in AllEncodings
 		from text in Enum.GetValues<Text> ()
-		where !(encoding == TextEncodingType.Latin1 && text == Text.Wide)
 		select (encoding, text);
 
 	public static IEnumerable<object[]> AddedMatrix =>
@@ -227,9 +225,11 @@ public class Id3v2WrittenEncodingTests
 		from row in EncodingsAndTexts
 		select new object[] { kind, version, row.Encoding, row.Text };
 
+	// A file cannot hold the wide text in ISO-8859-1.
 	public static IEnumerable<object[]> ReadMatrix =>
 		from kind in FrameKinds
 		from row in EncodingsAndTexts
+		where !(row.Encoding == TextEncodingType.Latin1 && row.Text == Text.Wide)
 		select new object[] { kind, row.Encoding, row.Text };
 
 	public static string RowName (System.Reflection.MethodInfo method, object[] row) =>
@@ -240,8 +240,17 @@ public class Id3v2WrittenEncodingTests
 	/// it, otherwise ISO-8859-1 when the text fits and UTF-16 with a BOM when it does not.
 	/// </summary>
 	static TextEncodingType V23Encoding (TextEncodingType encoding, Text text) =>
-		encoding is TextEncodingType.Latin1 or TextEncodingType.Utf16WithBom ? encoding
+		encoding == TextEncodingType.Utf16WithBom || (encoding == TextEncodingType.Latin1 && text != Text.Wide) ? encoding
 		: text == Text.Wide ? TextEncodingType.Utf16WithBom : TextEncodingType.Latin1;
+
+	/// <summary>
+	/// The encoding a tag of <paramref name="version"/> writes for a frame that asks for <paramref name="encoding"/>. A
+	/// frame never writes text its encoding cannot hold (#262): ISO-8859-1 with text outside it becomes UTF-16 with a
+	/// BOM in v2.3 and UTF-8 in v2.4.
+	/// </summary>
+	static TextEncodingType ExpectedEncoding (TextEncodingType encoding, Id3v2Version version, Text text) =>
+		version != Id3v2Version.V24 ? V23Encoding (encoding, text)
+		: encoding == TextEncodingType.Latin1 && text == Text.Wide ? TextEncodingType.Utf8 : encoding;
 
 	// A frame a caller builds with its own encoding and adds to the tag: v2.4 writes that encoding, v2.3 one it defines.
 	[TestMethod]
@@ -254,7 +263,7 @@ public class Id3v2WrittenEncodingTests
 
 		var rendered = tag.Render ().ToArray ();
 
-		var expected = version == Id3v2Version.V24 ? encoding : V23Encoding (encoding, text);
+		var expected = ExpectedEncoding (encoding, version, text);
 		Assert.IsNotEmpty (EncodingBytes (rendered));
 		foreach (var (id, written) in EncodingBytes (rendered))
 			Assert.AreEqual ((byte)expected, written, $"{id} encoding byte");
@@ -342,6 +351,106 @@ public class Id3v2WrittenEncodingTests
 		Assert.HasCount (1, encodings, name);
 		Assert.AreEqual ((byte)TextEncodingType.Utf16WithBom, encodings[0].Encoding, name);
 		Assert.AreEqual (expected, get (Id3v2Tag.Read (rendered).Tag!), name);
+	}
+
+	/// <summary>
+	/// Each public property that sets a frame's text or encoding after the frame exists, applied to a frame read in
+	/// ISO-8859-1, with text ISO-8859-1 cannot hold (#262).
+	/// </summary>
+	public static IEnumerable<object[]> EditRows => new (string Name, Func<string, TextEncodingType, object> Create, Action<object> Edit)[] {
+		("TextFrame.Text", (s, e) => new TextFrame ("TIT2", s, e), f => ((TextFrame)f).Text = W),
+		("UserTextFrame.Description", (s, e) => new UserTextFrame (s, s, e), f => ((UserTextFrame)f).Description = W),
+		("UserTextFrame.Value", (s, e) => new UserTextFrame (s, s, e), f => ((UserTextFrame)f).Value = W),
+		("CommentFrame.Text", (s, e) => new CommentFrame (s, "eng", s, e), f => ((CommentFrame)f).Text = W),
+		("CommentFrame.Description", (s, e) => new CommentFrame (s, "eng", s, e), f => ((CommentFrame)f).Description = W),
+		("LyricsFrame.Text", (s, e) => new LyricsFrame (s, "eng", s, e), f => ((LyricsFrame)f).Text = W),
+		("LyricsFrame.Description", (s, e) => new LyricsFrame (s, "eng", s, e), f => ((LyricsFrame)f).Description = W),
+		("UserUrlFrame.Description", (s, e) => new UserUrlFrame ("http://a.b/", s, e), f => ((UserUrlFrame)f).Description = W),
+		("GeneralObjectFrame.FileName", (s, e) => new GeneralObjectFrame ("x/y", s, s, new BinaryData ([1]), e), f => ((GeneralObjectFrame)f).FileName = W),
+		("GeneralObjectFrame.Description", (s, e) => new GeneralObjectFrame ("x/y", s, s, new BinaryData ([1]), e), f => ((GeneralObjectFrame)f).Description = W),
+		("SyncLyricsFrame.Description", CreateSyncLyrics, f => ((SyncLyricsFrame)f).Description = W),
+		("SyncLyricsFrame.AddSyncItem", CreateSyncLyrics, f => ((SyncLyricsFrame)f).AddSyncItem (W, 3000)),
+		("InvolvedPeopleFrame.Add", CreateInvolvedPeople, f => ((InvolvedPeopleFrame)f).Add ("r", W)),
+		("InvolvedPeopleFrame.Set", CreateInvolvedPeople, f => ((InvolvedPeopleFrame)f).Set ("Cover", W)),
+		("CommentFrame.Encoding", (s, e) => new CommentFrame (W, "eng", s, TextEncodingType.Utf8), f => ((CommentFrame)f).Encoding = TextEncodingType.Latin1),
+		("TextFrame.Encoding", (s, e) => new TextFrame ("TIT2", W, TextEncodingType.Utf8), f => ((TextFrame)f).Encoding = TextEncodingType.Latin1),
+	}.SelectMany (r => new[] { Id3v2Version.V23, Id3v2Version.V24 }.Select (v => new object[] { r.Name, r.Create, r.Edit, v }));
+
+	/// <summary>A tag of <paramref name="version"/> holding the frame, read from its bytes, and that frame as read.</summary>
+	static (Id3v2Tag Tag, object Frame) ReadBack (object frame, Id3v2Version version)
+	{
+		var (id, body) = Body (frame);
+		var tag = Id3v2Tag.Read ([.. TestBuilders.Id3v2.CreateHeader ((byte)version, (uint)(10 + body.Length)), .. TestBuilders.Id3v2.CreateFrame (id, body, (byte)version)]).Tag!;
+		object read = frame switch {
+			TextFrame => tag.Frames[0],
+			UserTextFrame => tag.UserTextFrames[0],
+			CommentFrame => tag.Comments[0],
+			LyricsFrame => tag.LyricsFrames[0],
+			UserUrlFrame => tag.UserUrlFrames[0],
+			GeneralObjectFrame => tag.GeneralObjectFrames[0],
+			SyncLyricsFrame => tag.SyncLyricsFrames[0],
+			_ => tag.InvolvedPeopleFrames[0],
+		};
+		return (tag, read);
+	}
+
+	// A frame read in ISO-8859-1 and then given text ISO-8859-1 cannot hold is written in UTF-16 with a BOM in v2.3 and
+	// UTF-8 in v2.4, never as '?' (#262); what the edit set reads back.
+	[TestMethod]
+	[DynamicData (nameof (EditRows), DynamicDataDisplayName = nameof (RowName))]
+	public void Render_FrameEditedToTextLatin1CannotHold_WritesAnEncodingThatHoldsIt (string name, Func<string, TextEncodingType, object> create, Action<object> edit, Id3v2Version version)
+	{
+		var (tag, frame) = ReadBack (create ("Cover", TextEncodingType.Latin1), version);
+		edit (frame);
+		var expected = Describe (frame);
+		Assert.Contains (W, expected, name);
+
+		var rendered = tag.Render ().ToArray ();
+
+		var encodings = EncodingBytes (rendered);
+		Assert.HasCount (1, encodings, name);
+		Assert.AreEqual ((byte)(version == Id3v2Version.V24 ? TextEncodingType.Utf8 : TextEncodingType.Utf16WithBom), encodings[0].Encoding, name);
+		Assert.AreEqual (expected, Describe (ReadBack (frame, version).Frame), name + " (the frame's own render)");
+		var again = Id3v2Tag.Read (rendered).Tag!;
+		Assert.AreEqual (expected, Describe (ReadBack (Frame (again, frame), version).Frame), name + " (fresh read)");
+	}
+
+	/// <summary>Every string a frame holds, in order.</summary>
+	static string Describe (object frame) => frame switch {
+		TextFrame f => f.Text,
+		UserTextFrame f => f.Description + "=" + f.Value,
+		CommentFrame f => f.Description + "=" + f.Text,
+		LyricsFrame f => f.Description + "=" + f.Text,
+		UserUrlFrame f => f.Description + "=" + f.Url,
+		GeneralObjectFrame f => f.FileName + "=" + f.Description,
+		SyncLyricsFrame f => f.Description + "=" + string.Join ("|", f.SyncItems.Select (i => i.Text)),
+		InvolvedPeopleFrame f => string.Join ("|", f.Pairs.Select (p => p.Role + "=" + p.Person)),
+		_ => throw new ArgumentException (frame.GetType ().Name),
+	};
+
+	/// <summary>The frame of <paramref name="like"/>'s kind in <paramref name="tag"/>.</summary>
+	static object Frame (Id3v2Tag tag, object like) => like switch {
+		TextFrame => tag.Frames[0],
+		UserTextFrame => tag.UserTextFrames[0],
+		CommentFrame => tag.Comments[0],
+		LyricsFrame => tag.LyricsFrames[0],
+		UserUrlFrame => tag.UserUrlFrames[0],
+		GeneralObjectFrame => tag.GeneralObjectFrames[0],
+		SyncLyricsFrame => tag.SyncLyricsFrames[0],
+		_ => tag.InvolvedPeopleFrames[0],
+	};
+
+	// A frame's own RenderContent (), outside a tag, writes text ISO-8859-1 cannot hold in UTF-8 (#262), as a v2.4 tag
+	// does; the picture's description too.
+	[TestMethod]
+	public void RenderContent_Latin1FrameWithWideText_WritesUtf8 ()
+	{
+		foreach (var kind in FrameKinds) {
+			var (id, body) = Body (kind.Create (W, TextEncodingType.Latin1));
+			Assert.AreEqual ((byte)TextEncodingType.Utf8, body[0], id);
+			var tag = Id3v2Tag.Read ([.. TestBuilders.Id3v2.CreateHeader (4, (uint)(10 + body.Length)), .. TestBuilders.Id3v2.CreateFrame (id, body, 4)]).Tag!;
+			Assert.AreEqual (kind.Expected (W), kind.Get (tag), id);
+		}
 	}
 
 	// A CHAP or CTOC rendered on its own, outside a tag, embeds its title as ID3v2.4 does: in UTF-8.

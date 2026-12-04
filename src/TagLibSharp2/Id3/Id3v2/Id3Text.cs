@@ -58,21 +58,30 @@ internal static class Id3Text
 	/// The encoding a frame asking for <paramref name="encoding"/> is written with in a tag of <paramref name="version"/>.
 	/// ID3v2.4 defines all four encodings (https://id3.org/id3v2.4.0-structure §4). ID3v2.3 defines only $00 ISO-8859-1
 	/// and $01 UTF-16 with a BOM (https://id3.org/id3v2.3.0 §3.3), so there a frame asking for UTF-16BE or UTF-8 is written
-	/// in ISO-8859-1 when every one of its <paramref name="texts"/> fits, and in UTF-16 with a BOM otherwise.
+	/// in ISO-8859-1 when every one of its <paramref name="texts"/> fits, and in UTF-16 with a BOM otherwise. A frame
+	/// never writes text its encoding cannot hold: one asking for ISO-8859-1 with text outside it is written in UTF-8 in
+	/// v2.4 and in UTF-16 with a BOM in v2.3 (#262).
 	/// </summary>
 	internal static TextEncodingType WrittenEncoding (TextEncodingType encoding, Id3v2Version version, params string[] texts)
 	{
-		if (version >= Id3v2Version.V24 || encoding is TextEncodingType.Latin1 or TextEncodingType.Utf16WithBom)
+		if (encoding == TextEncodingType.Latin1)
+			return FitLatin1 (texts) ? encoding : version >= Id3v2Version.V24 ? TextEncodingType.Utf8 : TextEncodingType.Utf16WithBom;
+		if (version >= Id3v2Version.V24 || encoding == TextEncodingType.Utf16WithBom)
 			return encoding;
+		return FitLatin1 (texts) ? TextEncodingType.Latin1 : TextEncodingType.Utf16WithBom;
+	}
 
+	/// <summary>True when ISO-8859-1 holds every character of every one of <paramref name="texts"/>.</summary>
+	static bool FitLatin1 (string[] texts)
+	{
 		foreach (var text in texts) {
 			foreach (var c in text) {
 				if (c > '\u00FF')
-					return TextEncodingType.Utf16WithBom;
+					return false;
 			}
 		}
 
-		return TextEncodingType.Latin1;
+		return true;
 	}
 
 	static int IndexOfUtf16Nul (ReadOnlySpan<byte> data)

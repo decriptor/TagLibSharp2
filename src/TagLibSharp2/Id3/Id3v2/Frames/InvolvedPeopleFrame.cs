@@ -264,7 +264,8 @@ public sealed class InvolvedPeopleFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content including encoding byte.</returns>
-	public BinaryData RenderContent () => Render (Encoding);
+	/// <remarks>Written as an ID3v2.4 tag writes the frame: in <see cref="Encoding"/>, or in UTF-8 when that is ISO-8859-1 and the text does not fit in it.</remarks>
+	public BinaryData RenderContent () => RenderContent (Id3v2Version.V24);
 
 	/// <summary>
 	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
