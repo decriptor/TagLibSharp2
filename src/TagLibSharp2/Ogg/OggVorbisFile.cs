@@ -128,7 +128,17 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 	}
 
 	/// <inheritdoc />
-	public Tag? Tag => VorbisComment;
+	/// <remarks>
+	/// The Vorbis comment. A file without one (it was removed) has a view whose first write creates one, and a write
+	/// that leaves that comment empty removes it again, as on a FLAC file. Reading the view creates nothing. Null after
+	/// Dispose.
+	/// </remarks>
+	public Tag? Tag => _disposed ? null : CombinedTag.SingleOrView (VorbisComment, () => VorbisComment,
+		_creation ??= new TagCreation (NewComment, tag => VorbisComment = (VorbisComment?)tag));
+
+	TagCreation? _creation;
+
+	static VorbisComment NewComment () => new ("TagLibSharp2");
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -449,7 +459,7 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 
 	VorbisComment EnsureVorbisComment ()
 	{
-		VorbisComment ??= new VorbisComment ("TagLibSharp2");
+		VorbisComment ??= NewComment ();
 		return VorbisComment;
 	}
 
