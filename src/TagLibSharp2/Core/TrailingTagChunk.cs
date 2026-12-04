@@ -103,9 +103,11 @@ internal static class TrailingTagChunk
 		return superseded;
 	}
 
-	// An ID3v2.2, v2.3 or v2.4 tag that reads and holds a field: a picture its copy left out is one.
+	// An ID3v2.2, v2.3 or v2.4 tag that reads and holds a field: a picture its copy left out is one. Deciding that
+	// inflates no compressed frame (#275): one kept as stored is a field all the same.
 	static bool IsTag (ReadOnlySpan<byte> body, bool droppedPictures) =>
-		body.Length > 3 && body[3] is 2 or 3 or 4 && Id3v2Tag.Read (body) is { IsSuccess: true, Tag: { } tag } && (droppedPictures || !tag.IsEmpty);
+		body.Length > 3 && body[3] is 2 or 3 or 4 && Id3v2Tag.Read (body, InflateBudget.None) is { IsSuccess: true, Tag: { } tag }
+		&& (droppedPictures || !tag.IsEmpty);
 
 	// The chunk's identifier is one of the format's tag chunk identifiers, in either case.
 	static bool TryHeader (ReadOnlySpan<byte> header, bool bigEndian, string[] tagIds, out long size)

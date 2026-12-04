@@ -705,8 +705,10 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		};
 		file.Source.Record (length);
 
+		// One inflation budget for both tags this read parses (#275).
+		var budget = new InflateBudget ();
 		if (tag.Length > 0) {
-			var parsed = Id3v2Tag.Read (tag);
+			var parsed = Id3v2Tag.Read (tag, budget);
 			if (parsed.IsSuccess)
 				file.Id3v2Tag = file._readId3v2 = parsed.Tag;
 		}
@@ -715,7 +717,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		// unless the update flag in the extended header (section 3.2) is set." The appended tag
 		// is found after the prepended one, so it replaces it, or updates it.
 		if (!appended.IsEmpty) {
-			var parsed = Id3v2Tag.Read (appended);
+			var parsed = Id3v2Tag.Read (appended, budget);
 			if (parsed.IsSuccess) {
 				file._readAppended = parsed.Tag;
 				if (IsUpdate (appended))
@@ -891,6 +893,10 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	bool WritesAppended => _readAppended is not null && Id3v2Tag is { Version: 4 };
 
+	// The padding the tag a save writes is rendered with (#275): none for an appended tag, whose update form adds a
+	// 7-byte extended header (RenderForEnd), and the default for a prepended one.
+	internal int Id3PaddingSize => WritesAppended ? (EarlierTag is null ? 0 : 7) : Id3v2Tag.DefaultPaddingSize;
+
 	// The tag that was read and still renders as it did keeps its original bytes, padding included.
 	// A prepended tag whose bytes did not parse stays until a tag is written in front in its place.
 	ReadOnlySpan<byte> RenderPrependedId3v2 (ReadOnlySpan<byte> original, bool appendedUnchanged)
@@ -900,7 +906,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			if (unparsed)
 				return original;
 			if (EarlierTag is { } earlier)
-				return KeepIfUnchanged (earlier, _readId3v2, original, earlier.Render (), static tag => tag.Render ());
+				return KeepIfUnchanged (earlier, _readId3v2, original, earlier.Render (), static tag => tag.TryRender ());
 
 			// The appended tag replaced this one (section 5). An unchanged save keeps the file as it was.
 			return appendedUnchanged ? original : [];
@@ -908,7 +914,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 		if (Id3v2Tag is null)
 			return unparsed ? original : [];
-		return KeepIfUnchanged (Id3v2Tag, _readId3v2, original, Id3v2Tag.Render (), static tag => tag.Render ());
+		return KeepIfUnchanged (Id3v2Tag, _readId3v2, original, Id3v2Tag.Render (), static tag => tag.TryRender ());
 	}
 
 	ReadOnlySpan<byte> RenderAppendedId3v2 (ReadOnlySpan<byte> original, out bool unchanged)
@@ -923,7 +929,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 		var update = EarlierTag is not null;
 		var rendered = RenderForEnd (Id3v2Tag!, update);
-		var kept = KeepIfUnchanged (Id3v2Tag!, _readAppended, original, rendered, tag => RenderForEnd (tag, update));
+		var kept = KeepIfUnchanged (Id3v2Tag!, _readAppended, original, rendered, tag => TryRenderForEnd (tag, update));
 		unchanged = kept == original;
 		return kept;
 	}
@@ -933,11 +939,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		Id3v2Tag? read,
 		ReadOnlySpan<byte> original,
 		BinaryData rendered,
-		Func<Id3v2Tag, BinaryData> render)
+		Func<Id3v2Tag, BinaryData?> render)
 	{
+		// The tag as read, rendered again; one that cannot render, too large for its size field, is a changed one (#275).
 		if (ReferenceEquals (tag, read)) {
 			var reread = Id3v2Tag.Read (original);
-			if (reread.IsSuccess && render (reread.Tag!).Span.SequenceEqual (rendered.Span))
+			if (reread.IsSuccess && render (reread.Tag!) is { } again && again.Span.SequenceEqual (rendered.Span))
 				return original;
 		}
 
@@ -948,6 +955,16 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// An appended tag: v2.4 with a footer and no padding. An update tag keeps the extended
 	/// header that says so (3.2): size 7, one flag byte with flag b set, and that flag's empty data.
 	/// </summary>
+	// RenderForEnd, or null when the tag is too large for its size field (#275).
+	static BinaryData? TryRenderForEnd (Id3v2Tag tag, bool update)
+	{
+		try {
+			return RenderForEnd (tag, update);
+		} catch (Id3v2TagTooLargeException) {
+			return null;
+		}
+	}
+
 	static BinaryData RenderForEnd (Id3v2Tag tag, bool update)
 	{
 		var rendered = tag.Render (0, withFooter: true);
@@ -958,6 +975,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		var bytes = rendered.Span;
 		var body = bytes.Slice (Id3v2Header.HeaderSize, bytes.Length - Id3v2Header.HeaderSize - Id3v2Header.FooterSize);
 		var size = body.Length + extended.Length;
+		if (size > Id3v2TagTooLargeException.Limit)
+			throw new Id3v2TagTooLargeException ("tag", size, Id3v2TagTooLargeException.Limit);
 		Span<byte> header = stackalloc byte[Id3v2Header.HeaderSize];
 		bytes.Slice (0, Id3v2Header.HeaderSize).CopyTo (header);
 		header[5] |= 0x40;
@@ -1002,20 +1021,25 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle (TagSources ());
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (Id3v1Refusal () is string refusal)
-			return FileWriteResult.Failure (refusal);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle (TagSources ());
+			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
+				return denied;
+			if (Id3v1Refusal () is string refusal)
+				return FileWriteResult.Failure (refusal);
 
-		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
-			return mismatch;
-		var rendered = Assemble (originalData, out var written);
-		if (rendered.IsEmpty)
-			return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
+			if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
+				return mismatch;
+			var rendered = Assemble (originalData, out var written);
+			if (rendered.IsEmpty)
+				return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
 
-		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, fileSystem);
+			fileSystem ??= _sourceFileSystem;
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, fileSystem);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
@@ -1027,15 +1051,20 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle (TagSources ());
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (Id3v1Refusal () is string refusal)
-			return FileWriteResult.Failure (refusal);
-		if (string.IsNullOrEmpty (SourcePath))
-			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle (TagSources ());
+			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
+				return denied;
+			if (Id3v1Refusal () is string refusal)
+				return FileWriteResult.Failure (refusal);
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return SaveFromSource (path, fileSystem ?? _sourceFileSystem);
+			return SaveFromSource (path, fileSystem ?? _sourceFileSystem);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
@@ -1045,15 +1074,20 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle (TagSources ());
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (Id3v1Refusal () is string refusal)
-			return FileWriteResult.Failure (refusal);
-		if (string.IsNullOrEmpty (SourcePath))
-			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle (TagSources ());
+			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
+				return denied;
+			if (Id3v1Refusal () is string refusal)
+				return FileWriteResult.Failure (refusal);
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return SaveToFile (SourcePath!, fileSystem);
+			return SaveToFile (SourcePath!, fileSystem);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
@@ -1072,20 +1106,25 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle (TagSources ());
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (Id3v1Refusal () is string refusal)
-			return Task.FromResult (FileWriteResult.Failure (refusal));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle (TagSources ());
+			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
+				return Task.FromResult (denied);
+			if (Id3v1Refusal () is string refusal)
+				return Task.FromResult (FileWriteResult.Failure (refusal));
 
-		if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
-			return Task.FromResult (mismatch);
-		var rendered = Assemble (originalData.Span, out var written);
-		if (rendered.IsEmpty)
-			return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
+			if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
+				return Task.FromResult (mismatch);
+			var rendered = Assemble (originalData.Span, out var written);
+			if (rendered.IsEmpty)
+				return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
 
-		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, fileSystem);
+			fileSystem ??= _sourceFileSystem;
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, fileSystem);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	/// <summary>
@@ -1104,15 +1143,20 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle (TagSources ());
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (Id3v1Refusal () is string refusal)
-			return Task.FromResult (FileWriteResult.Failure (refusal));
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle (TagSources ());
+			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
+				return Task.FromResult (denied);
+			if (Id3v1Refusal () is string refusal)
+				return Task.FromResult (FileWriteResult.Failure (refusal));
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return Task.FromResult (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken));
+			return Task.FromResult (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	const string NotTheReadStream = "The original data is not the MPEG stream that was read";
@@ -1209,15 +1253,20 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle (TagSources ());
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (Id3v1Refusal () is string refusal)
-			return Task.FromResult (FileWriteResult.Failure (refusal));
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle (TagSources ());
+			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
+				return Task.FromResult (denied);
+			if (Id3v1Refusal () is string refusal)
+				return Task.FromResult (FileWriteResult.Failure (refusal));
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
+			return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	/// <summary>

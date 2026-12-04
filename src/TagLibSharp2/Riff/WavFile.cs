@@ -174,7 +174,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	public MediaFormat Format => MediaFormat.Wav;
 
 	/// <summary>
-	/// True when an id3 chunk was present and <see cref="Id3v2Tag.Read"/> did not accept it.
+	/// True when an id3 chunk was present and <see cref="Id3v2Tag.Read(ReadOnlySpan{byte})"/> did not accept it.
 	/// A parsed tag that the caller later clears is not this case.
 	/// </summary>
 	bool _keepUnparsedId3;
@@ -698,15 +698,20 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// </returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (SaveRefusal () is { } failure)
-			return failure;
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
+			if (SaveRefusal () is { } failure)
+				return failure;
 
-		if (_skippedChunks.Count == 0)
-			return SaveLoaded (path, fileSystem);
+			if (_skippedChunks.Count == 0)
+				return SaveLoaded (path, fileSystem);
 
-		return SaveFromSource (path, fileSystem, default);
+			return SaveFromSource (path, fileSystem, default);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
@@ -723,16 +728,21 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (SaveRefusal () is { } failure)
-			return Task.FromResult (failure);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
+			if (SaveRefusal () is { } failure)
+				return Task.FromResult (failure);
 
-		if (_skippedChunks.Count == 0)
-			return SaveLoadedAsync (path, fileSystem, cancellationToken);
+			if (_skippedChunks.Count == 0)
+				return SaveLoadedAsync (path, fileSystem, cancellationToken);
 
-		// Length and "was not loaded" are decided before the token, matching the sync save.
-		return Task.FromResult (SaveFromSource (path, fileSystem, cancellationToken));
+			// Length and "was not loaded" are decided before the token, matching the sync save.
+			return Task.FromResult (SaveFromSource (path, fileSystem, cancellationToken));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem)
@@ -769,10 +779,14 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			return true;
 
 		var chunk = _riff.GetChunk (Id3ChunkId);
-		byte[]? read = chunk is { } found && found.Data.Length > 0
-			&& Id3v2Tag.Read (found.Data.Span) is { IsSuccess: true, Tag: { IsEmpty: false } readTag }
-			? readTag.Render ().ToArray ()
-			: null;
+		byte[]? read = null;
+		if (chunk is { } found && found.Data.Length > 0
+			&& Id3v2Tag.Read (found.Data.Span) is { IsSuccess: true, Tag: { IsEmpty: false } readTag }) {
+			// A tag as read that cannot render, too large for its size field, is a changed one (#275).
+			if (readTag.TryRender () is not { } rendered)
+				return true;
+			read = rendered.ToArray ();
+		}
 		byte[]? written = Id3v2Tag is { IsEmpty: false } tag ? tag.Render ().ToArray () : null;
 		return read is null ? written is not null : written is null || !read.AsSpan ().SequenceEqual (written);
 	}
@@ -1113,13 +1127,18 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var fs = fileSystem ?? _sourceFileSystem;
-		return SaveToFileAsync (SourcePath!, fs, cancellationToken);
+			var fs = fileSystem ?? _sourceFileSystem;
+			return SaveToFileAsync (SourcePath!, fs, cancellationToken);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 }
 

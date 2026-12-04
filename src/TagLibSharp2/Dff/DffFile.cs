@@ -748,21 +748,26 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Id3v2Tag]);
-		if (_disposed)
-			throw new ObjectDisposedException (nameof (DffFile));
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-
-		if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
-			return mismatch;
-
-		var fs = fileSystem ?? _sourceFileSystem;
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
-			return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
-		} catch (Exception ex) {
-			return FileWriteResult.Failure ($"Failed to save file: {ex.Message}");
+			_creation?.Settle ([Id3v2Tag]);
+			if (_disposed)
+				throw new ObjectDisposedException (nameof (DffFile));
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
+
+			if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
+				return mismatch;
+
+			var fs = fileSystem ?? _sourceFileSystem;
+			try {
+				var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
+				return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
+			} catch (Exception ex) {
+				return FileWriteResult.Failure ($"Failed to save file: {ex.Message}");
+			}
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
 		}
 	}
 
@@ -780,21 +785,26 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Id3v2Tag]);
-		if (_disposed)
-			throw new ObjectDisposedException (nameof (DffFile));
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-
-		if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
-			return Task.FromResult (mismatch);
-
-		var fs = fileSystem ?? _sourceFileSystem;
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
-			return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
-		} catch (Exception ex) {
-			return Task.FromResult (FileWriteResult.Failure ($"Failed to save file: {ex.Message}"));
+			_creation?.Settle ([Id3v2Tag]);
+			if (_disposed)
+				throw new ObjectDisposedException (nameof (DffFile));
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
+
+			if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
+				return Task.FromResult (mismatch);
+
+			var fs = fileSystem ?? _sourceFileSystem;
+			try {
+				var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
+				return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
+			} catch (Exception ex) {
+				return Task.FromResult (FileWriteResult.Failure ($"Failed to save file: {ex.Message}"));
+			}
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
 	}
 
@@ -810,13 +820,18 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Id3v2Tag]);
-		if (_disposed)
-			throw new ObjectDisposedException (nameof (DffFile));
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle ([Id3v2Tag]);
+			if (_disposed)
+				throw new ObjectDisposedException (nameof (DffFile));
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
 
-		return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default));
+			return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
@@ -826,17 +841,22 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Id3v2Tag]);
-		if (_disposed)
-			throw new ObjectDisposedException (nameof (DffFile));
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle ([Id3v2Tag]);
+			if (_disposed)
+				throw new ObjectDisposedException (nameof (DffFile));
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
 
-		if (string.IsNullOrEmpty (SourcePath))
-			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		fileSystem ??= _sourceFileSystem;
-		return SaveToFile (SourcePath!, fileSystem);
+			fileSystem ??= _sourceFileSystem;
+			return SaveToFile (SourcePath!, fileSystem);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
@@ -847,13 +867,18 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Id3v2Tag]);
-		if (_disposed)
-			throw new ObjectDisposedException (nameof (DffFile));
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle ([Id3v2Tag]);
+			if (_disposed)
+				throw new ObjectDisposedException (nameof (DffFile));
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
 
-		return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+			return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	/// <summary>
@@ -866,17 +891,22 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Id3v2Tag]);
-		if (_disposed)
-			throw new ObjectDisposedException (nameof (DffFile));
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			_creation?.Settle ([Id3v2Tag]);
+			if (_disposed)
+				throw new ObjectDisposedException (nameof (DffFile));
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
 
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		fileSystem ??= _sourceFileSystem;
-		return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
+			fileSystem ??= _sourceFileSystem;
+			return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	// Same bytes as Render. Sound is copied in chunks. The destination is seekable, so the form

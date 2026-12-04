@@ -233,11 +233,14 @@ internal static class AviRewrite
 			return current is { IsEmpty: false };
 		if (original is null)
 			return current is not null;
-		return current is null || !RenderId3 (current).Equals (RenderId3 (original));
+		// A tag as read that cannot render, too large for its size field, is a changed one (#275).
+		return current is null || original.TryRender (0) is not { } read || !RenderId3 (current).Equals (read);
 	}
 
 	/// <summary>An ID3v2 tag in a RIFF chunk needs no padding of its own; JUNK holds the spare room.</summary>
-	static BinaryData RenderId3 (Id3v2Tag tag) => tag.Render (0);
+	internal const int Id3PaddingSize = 0;
+
+	static BinaryData RenderId3 (Id3v2Tag tag) => tag.Render (Id3PaddingSize);
 
 	static byte[] Blob (BinaryData list, byte[]? characterSet, Id3v2Tag? id3, bool id3Changed, string id3FourCC)
 	{
@@ -665,13 +668,15 @@ internal static class AviRewrite
 		AviTopChunk id3Chunk = default;
 		Id3v2Tag? originalId3 = null;
 		walk.Reset ();
+		// One inflation budget for every ID3 chunk this save parses (#275).
+		var budget = new InflateBudget ();
 		while (walk.MoveNext ()) {
 			var item = walk.Current;
 			if (!item.IsId3 || !AviChunks.IsReadable (item))
 				continue;
 			id3Present = true;
 			id3Chunk = item;
-			var result = Id3v2Tag.Read (ReadBody (source, item, length, chunk));
+			var result = Id3v2Tag.Read (ReadBody (source, item, length, chunk), budget);
 			if (result.IsSuccess)
 				originalId3 = result.Tag;
 			break;

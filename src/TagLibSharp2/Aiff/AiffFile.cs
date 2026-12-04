@@ -627,6 +627,10 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	// Marker id 0 is the file comment and ranks above ANNO. Other marker ids stay out of Comment.
 	void FinishNative ()
 	{
+		if (_keptId3Chunk is { } kept && Id3v2Tag.Read (kept.Data.Span, new InflateBudget ()) is { IsSuccess: true } decoded)
+			Id3v2Tag = decoded.Tag;
+		_keptId3Chunk = null;
+
 		if (_markerComments.Count > 0)
 			_commentKind = NativeCommentKind.MarkerComment;
 		else if (_annotations.Count > 0)
@@ -791,12 +795,19 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			Properties = props;
 	}
 
+	// The ID3 chunk a read keeps: the last that reads. Each chunk is read first without inflating anything, and the one
+	// kept is read again with the read's budget when the read finishes (FinishNative), so chunks it supersedes cannot
+	// spend that budget first (#275).
+	AiffChunk? _keptId3Chunk;
+
 	void ParseId3Chunk (AiffChunk chunk)
 	{
 		// The ID3 chunk contains a complete ID3v2 tag. Native text is not copied into it.
-		var result = Id3v2Tag.Read (chunk.Data.Span);
-		if (result.IsSuccess)
+		var result = Id3v2Tag.Read (chunk.Data.Span, InflateBudget.None);
+		if (result.IsSuccess) {
 			Id3v2Tag = result.Tag;
+			_keptId3Chunk = chunk;
+		}
 	}
 
 	/// <summary>
@@ -875,13 +886,21 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (_tagPicturesDropped)
 			return true;
 
-		Id3v2Tag? readTag = null;
+		// The last ID3 chunk that reads, found without inflating anything, then read with the save's budget (#275).
+		AiffChunk? kept = null;
 		foreach (var chunk in _chunks) {
-			if (IsId3Chunk (chunk.FourCC) && Id3v2Tag.Read (chunk.Data.Span) is { IsSuccess: true } result)
-				readTag = result.Tag;
+			if (IsId3Chunk (chunk.FourCC) && Id3v2Tag.Read (chunk.Data.Span, InflateBudget.None).IsSuccess)
+				kept = chunk;
 		}
+		var readTag = kept is null ? null : Id3v2Tag.Read (kept.Data.Span, new InflateBudget ()).Tag;
 
-		byte[]? read = readTag is { IsEmpty: false } ? readTag.Render ().ToArray () : null;
+		byte[]? read = null;
+		if (readTag is { IsEmpty: false }) {
+			// A tag as read that cannot render, too large for its size field, is a changed one (#275).
+			if (readTag.TryRender () is not { } rendered)
+				return true;
+			read = rendered.ToArray ();
+		}
 		byte[]? written = Id3v2Tag is { IsEmpty: false } tag ? tag.Render ().ToArray () : null;
 		return read is null ? written is not null : written is null || !read.AsSpan ().SequenceEqual (written);
 	}
@@ -957,14 +976,19 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	/// <returns>The write result.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (SaveRefusal () is { } refused)
-			return refused;
-		if (_skipped.Count == 0)
-			return SaveLoaded (path, fileSystem);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
+			if (SaveRefusal () is { } refused)
+				return refused;
+			if (_skipped.Count == 0)
+				return SaveLoaded (path, fileSystem);
 
-		return SaveFromSource (path, fileSystem, default);
+			return SaveFromSource (path, fileSystem, default);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem)
@@ -1061,15 +1085,20 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (SaveRefusal () is { } refused)
-			return Task.FromResult (refused);
-		if (_skipped.Count == 0)
-			return SaveLoadedAsync (path, fileSystem, cancellationToken);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
+			if (SaveRefusal () is { } refused)
+				return Task.FromResult (refused);
+			if (_skipped.Count == 0)
+				return SaveLoadedAsync (path, fileSystem, cancellationToken);
 
-		// "Was not loaded" and a short source are decided before the token, matching the sync save.
-		return Task.FromResult (SaveFromSource (path, fileSystem, cancellationToken));
+			// "Was not loaded" and a short source are decided before the token, matching the sync save.
+			return Task.FromResult (SaveFromSource (path, fileSystem, cancellationToken));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	Task<FileWriteResult> SaveLoadedAsync (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
@@ -1307,13 +1336,18 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return Task.FromResult (denied);
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var fs = fileSystem ?? _sourceFileSystem;
-		return SaveToFileAsync (SourcePath!, fs, cancellationToken);
+			var fs = fileSystem ?? _sourceFileSystem;
+			return SaveToFileAsync (SourcePath!, fs, cancellationToken);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 }
 

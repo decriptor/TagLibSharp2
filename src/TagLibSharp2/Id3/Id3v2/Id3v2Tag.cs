@@ -73,7 +73,7 @@ public sealed partial class Id3v2Tag : Tag
 {
 	const int FrameHeaderSizeV23 = 10;  // v2.3 and v2.4: 4-byte ID + 4-byte size + 2-byte flags
 	const int FrameHeaderSizeV22 = 6;   // v2.2: 3-byte ID + 3-byte size (no flags)
-	const int DefaultPaddingSize = 1024;
+	internal const int DefaultPaddingSize = 1024;
 
 	readonly List<TextFrame> _frames = new (16);
 	readonly List<PictureFrame> _pictures = new (2);
@@ -1224,7 +1224,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// reads, and for a frame its branch rejects (a 1-byte APIC, a POPM with no terminator, an empty TPE1, a TALB with
 	/// an invalid encoding byte). The caller keeps either as stored (<see cref="UnreadFrame"/>).
 	/// </summary>
-	bool ReadFrame (string frameId, ReadOnlySpan<byte> content, Id3v2Version version)
+	bool ReadFrame (string frameId, ReadOnlySpan<byte> content, Id3v2Version version, InflateBudget budget)
 	{
 		// Handle text frames (T***) - exclude TXXX (user text) and TIPL/TMCL (involved people)
 		// Also handle Apple proprietary text frames: MVNM (movement name), MVIN (movement index/total)
@@ -1334,7 +1334,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Handle chapter frames (CHAP)
 		if (frameId == "CHAP") {
-			var chapResult = ChapterFrame.Read (content, version);
+			var chapResult = ChapterFrame.Read (content, version, budget);
 			if (chapResult.IsSuccess)
 				_chapterFrames.Add (chapResult.Frame!);
 			return chapResult.IsSuccess;
@@ -1342,7 +1342,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Handle table of contents frames (CTOC)
 		if (frameId == "CTOC") {
-			var ctocResult = TableOfContentsFrame.Read (content, version);
+			var ctocResult = TableOfContentsFrame.Read (content, version, budget);
 			if (ctocResult.IsSuccess)
 				_tableOfContentsFrames.Add (ctocResult.Frame!);
 			return ctocResult.IsSuccess;
@@ -1356,7 +1356,13 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	/// <param name="data">The data to parse.</param>
 	/// <returns>A result indicating success, failure, or not found.</returns>
-	public static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data)
+	public static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data) => Read (data, new InflateBudget ());
+
+	/// <summary>
+	/// Reads a tag, inflating its compressed frames within <paramref name="budget"/>, which a file read that parses more
+	/// than one tag shares among them (#275).
+	/// </summary>
+	internal static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget)
 	{
 		var headerResult = Id3v2Header.Read (data);
 
@@ -1431,12 +1437,14 @@ public sealed partial class Id3v2Tag : Tag
 
 			// Process frame flags (v2.3/v2.4 only)
 			if (!isV22 && formatFlags != 0) {
-				frameContent = ProcessFrameFlags (frameContent, formatFlags, header.MajorVersion);
+				frameContent = ProcessFrameFlags (frameContent, formatFlags, header.MajorVersion, budget);
 			}
 
 			// A frame no branch reads, or one its branch rejects, is kept as stored, flags and all, so a save writes it
 			// back. A rejected frame goes when the tag writes or removes every frame of its ID (DropUnread).
-			if (!tag.ReadFrame (frameId, frameContent, (Id3v2Version)header.MajorVersion)) {
+			// A frame whose flags leave no content (encrypted, not inflating, or past the inflation budget) is rejected by
+			// its branch, as every branch rejects empty content, and kept as stored.
+			if (!tag.ReadFrame (frameId, frameContent, (Id3v2Version)header.MajorVersion, budget)) {
 				tag._unreadFrames.Add (new UnreadFrame (frameId, isV22 ? (byte)0 : frameData[8], formatFlags,
 					frameData.Slice (frameHeaderSize, frameSize).ToArray (), header.MajorVersion));
 			}
@@ -1877,7 +1885,104 @@ public sealed partial class Id3v2Tag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <exception cref="InvalidOperationException">
+	/// The tag, or one of its frames, would be larger than an ID3v2 size can hold (268,435,455 bytes). The message says
+	/// which; a file save reports this as a failure result instead.
+	/// </exception>
 	public override BinaryData Render () => Render (DefaultPaddingSize, withFooter: false);
+
+	/// <summary>
+	/// The tag rendered, or null when it, or one of its frames, would be larger than an ID3v2 size can hold (#275): for a
+	/// save that renders a tag only to compare it, where a tag that cannot render is a changed one.
+	/// </summary>
+	internal BinaryData? TryRender (int paddingSize = DefaultPaddingSize, bool withFooter = false)
+	{
+		try {
+			return Render (paddingSize, withFooter);
+		} catch (Id3v2TagTooLargeException) {
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// A failure when <paramref name="tag"/> would render larger than an ID3v2 size can hold (#275), so a save can
+	/// refuse before it writes anything. Null when the tag fits, or there is none.
+	/// </summary>
+	/// <param name="tag">The tag the save writes, or null.</param>
+	/// <param name="paddingSize">The padding the carrier renders the tag with, so the check refuses exactly the tags its
+	/// render would.</param>
+	internal static FileWriteResult? SizeRefusal (Id3v2Tag? tag, int paddingSize = DefaultPaddingSize)
+	{
+		// The render, which copies the whole tag, runs only when a cheap bound on its size could pass the limit.
+		if (tag is null || tag.SizeBound () <= Id3v2TagTooLargeException.Limit)
+			return null;
+		try {
+			tag.Render (paddingSize, withFooter: false);
+			return null;
+		} catch (Id3v2TagTooLargeException error) {
+			return FileWriteResult.Failure (error.Message);
+		}
+	}
+
+	/// <summary>
+	/// A bound on the bytes <see cref="Render()"/> writes, from each frame's payload without rendering it: the binary
+	/// bytes as they are, <see cref="PerChar"/> bytes for each UTF-16 unit of text, <see cref="PerFrame"/> for each frame,
+	/// and the header, footer, padding and, with a CHAP or CTOC, four times what its embedded frames hold and the save's
+	/// inflation budget, the most a re-encode of them can write.
+	/// </summary>
+	internal long SizeBound ()
+	{
+		static long Text (string? text) => PerChar * (long)(text?.Length ?? 0);
+
+		// The default padding is the most any carrier renders the tag with, so the bound holds for all of them.
+		long size = 2 * Id3v2Header.HeaderSize + DefaultPaddingSize;
+		// A compressed embedded frame inflates within the save budget, and is then re-encoded as above.
+		if (_chapterFrames.Count + _tableOfContentsFrames.Count > 0)
+			size += 4L * InflateBudget.PerSave;
+		foreach (var f in _frames)
+			size += PerFrame + Text (f.Text);
+		foreach (var f in _pictures)
+			size += PerFrame + f.MimeType.Length + Text (f.Description) + f.PictureData.Length;
+		foreach (var f in _comments)
+			size += PerFrame + Text (f.Description) + Text (f.Text);
+		foreach (var f in _lyricsFrames)
+			size += PerFrame + Text (f.Description) + Text (f.Text);
+		foreach (var f in _userTextFrames)
+			size += PerFrame + Text (f.Description) + Text (f.Value);
+		foreach (var f in _uniqueFileIdFrames)
+			size += PerFrame + Text (f.Owner) + f.Identifier.Length;
+		foreach (var f in _involvedPeopleFrames)
+			size += PerFrame + f.Pairs.Sum (p => PerFrame + Text (p.Role) + Text (p.Person));
+		foreach (var f in _popularimeterFrames)
+			size += PerFrame + Text (f.Email);
+		foreach (var f in _urlFrames)
+			size += PerFrame + Text (f.Url);
+		foreach (var f in _userUrlFrames)
+			size += PerFrame + Text (f.Description) + Text (f.Url);
+		foreach (var f in _syncLyricsFrames)
+			size += PerFrame + Text (f.Description) + f.SyncItems.Sum (i => PerFrame + Text (i.Text));
+		foreach (var f in _generalObjectFrames)
+			size += PerFrame + f.MimeType.Length + Text (f.FileName) + Text (f.Description) + f.Data.Length;
+		foreach (var f in _privateFrames)
+			size += PerFrame + Text (f.OwnerId) + f.Data.Length;
+		// A frame a CHAP or CTOC embeds is written as stored, or re-encoded: UTF-8 to UTF-16 doubles it, and a string of NULs
+		// gains a BOM and a terminator a value, so four times what is stored bounds it (#275).
+		foreach (var f in _chapterFrames)
+			size += 2 * PerFrame + Text (f.ElementId) + Text (f.Title) + 4 * f.EmbeddedStoredBytes;
+		foreach (var f in _tableOfContentsFrames)
+			size += 2 * PerFrame + Text (f.ElementId) + Text (f.Title) + f.ChildElementIds.Sum (id => PerFrame + Text (id)) + 4 * f.EmbeddedStoredBytes;
+		foreach (var f in _unreadFrames)
+			size += PerFrame + f.Body.Length;
+		return size;
+	}
+
+	// A UTF-16 unit is at most 3 UTF-8 bytes, 2 UTF-16 bytes with a BOM and a terminator per string, or a URL's 9 bytes
+	// of %XX%XX%XX (#266).
+	const int PerChar = 9;
+
+	// A frame header, its fixed fields (encoding, language, terminators, BOMs, counts, times) and up to 255 kept UTF-16
+	// terminators.
+	const int PerFrame = 10 + 32 + 2 * 255;
 
 	/// <summary>
 	/// Renders the tag to binary data with specified padding.
@@ -1889,14 +1994,19 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="paddingSize">The amount of padding to include.</param>
 	/// <param name="withFooter">If true and version is 2.4, includes a footer.</param>
 	/// <returns>The rendered tag data.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// The tag, or one of its frames, would be larger than an ID3v2 size can hold (268,435,455 bytes).
+	/// </exception>
 	public BinaryData Render (int paddingSize, bool withFooter = false)
 	{
 		// Every frame with a text encoding is written in one this version defines (Id3Text.WrittenEncoding).
 		var version = (Id3v2Version)WrittenVersion;
+		// One inflation budget for the embedded frames a render re-encodes (#275).
+		var budget = new InflateBudget (InflateBudget.PerSave);
 
 		// Render all frames and calculate size in single pass
 		var frameDataList = new List<BinaryData> ((_frames.Count + _pictures.Count + _comments.Count) * 2);
-		var framesSize = 0;
+		long framesSize = 0;
 
 		for (var i = 0; i < _frames.Count; i++) {
 			var content = _frames[i].RenderContent (version);
@@ -2016,7 +2126,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render chapter frames (CHAP)
 		for (var i = 0; i < _chapterFrames.Count; i++) {
-			var content = _chapterFrames[i].RenderContent (version);
+			var content = _chapterFrames[i].RenderContent (version, budget);
 			var frameHeader = RenderFrameHeader ("CHAP", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -2025,7 +2135,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render table of contents frames (CTOC)
 		for (var i = 0; i < _tableOfContentsFrames.Count; i++) {
-			var content = _tableOfContentsFrames[i].RenderContent (version);
+			var content = _tableOfContentsFrames[i].RenderContent (version, budget);
 			var frameHeader = RenderFrameHeader ("CTOC", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -2045,6 +2155,9 @@ public sealed partial class Id3v2Tag : Tag
 		}
 
 		var totalSize = framesSize + paddingSize;
+		var limit = Id3v2TagTooLargeException.Limit;
+		if (totalSize > limit)
+			throw new Id3v2TagTooLargeException ("tag", totalSize, limit);
 
 		// Footer is only valid for ID3v2.4
 		var includeFooter = withFooter && Version == 4;
@@ -2060,7 +2173,7 @@ public sealed partial class Id3v2Tag : Tag
 		var outputSize = Id3v2Header.HeaderSize + totalSize +
 			(includeFooter ? Id3v2Header.FooterSize : 0);
 
-		using var builder = new BinaryDataBuilder (outputSize);
+		using var builder = new BinaryDataBuilder ((int)outputSize);
 		builder.Add (header.Render ());
 
 		foreach (var frameData in frameDataList)
@@ -2889,7 +3002,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// the data length indicator (4 bytes) (https://id3.org/id3v2.4.0-structure §4.1.2).
 	/// </para>
 	/// </remarks>
-	static ReadOnlySpan<byte> ProcessFrameFlags (ReadOnlySpan<byte> content, byte formatFlags, int majorVersion, int inflateAtMost = int.MaxValue)
+	static ReadOnlySpan<byte> ProcessFrameFlags (ReadOnlySpan<byte> content, byte formatFlags, int majorVersion, InflateBudget budget, int inflateAtMost = int.MaxValue)
 	{
 		if (content.Length == 0 || formatFlags == 0)
 			return content;
@@ -2961,9 +3074,10 @@ public sealed partial class Id3v2Tag : Tag
 			data = unsyncBuffer;
 		}
 
-		// A compressed frame that does not inflate is not text. Skip it.
+		// A compressed frame that does not inflate is not text. Skip it. Nor is one whose inflation the tag's budget
+		// cannot hold (#275): the caller keeps it as stored.
 		if (hasCompression) {
-			if (decompressedSize <= 0)
+			if (decompressedSize <= 0 || !budget.TryTake (decompressedSize))
 				return ReadOnlySpan<byte>.Empty;
 
 			var decompressed = DecompressZlib (data, decompressedSize, inflateAtMost);

@@ -66,6 +66,9 @@ public sealed class TableOfContentsFrame
 	// The frames embedded when this frame was read, written back by a save (#265); null for a frame built here.
 	EmbeddedFrames? _embedded;
 
+	/// <summary>The bytes of the embedded frames read, headers included, as stored (<see cref="Id3v2Tag.SizeRefusal"/>).</summary>
+	internal long EmbeddedStoredBytes => _embedded?.Frames.Sum (f => 10L + f.Body.Length) ?? 0;
+
 	/// <summary>
 	/// Gets the list of child element IDs (references to CHAP or other CTOC frames).
 	/// </summary>
@@ -113,7 +116,11 @@ public sealed class TableOfContentsFrame
 	/// <param name="data">The frame content data (excluding frame header).</param>
 	/// <param name="version">The ID3v2 version.</param>
 	/// <returns>A result indicating success or failure.</returns>
-	public static TableOfContentsFrameReadResult Read (ReadOnlySpan<byte> data, Id3v2Version version)
+	public static TableOfContentsFrameReadResult Read (ReadOnlySpan<byte> data, Id3v2Version version) =>
+		Read (data, version, new InflateBudget ());
+
+	/// <summary>Reads the frame, inflating its compressed embedded frames within <paramref name="budget"/> (#275).</summary>
+	internal static TableOfContentsFrameReadResult Read (ReadOnlySpan<byte> data, Id3v2Version version, InflateBudget budget)
 	{
 		// Minimum size: element ID (1 + null) + flags (1) + entry count (1) = 4 bytes minimum
 		if (data.Length < 4)
@@ -161,7 +168,7 @@ public sealed class TableOfContentsFrame
 		}
 
 		// Embedded sub-frames, with the tag's frame header and flags: the title is read, and every frame is kept.
-		frame._embedded = Id3v2Tag.ReadEmbeddedFrames (data.Slice (offset), version);
+		frame._embedded = Id3v2Tag.ReadEmbeddedFrames (data.Slice (offset), version, budget);
 		frame.Title = frame._embedded.Title;
 
 		return TableOfContentsFrameReadResult.Success (frame, data.Length);
@@ -171,13 +178,13 @@ public sealed class TableOfContentsFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content.</returns>
-	public BinaryData RenderContent () => RenderContent (Id3v2Version.V24);
+	public BinaryData RenderContent () => RenderContent (Id3v2Version.V24, new InflateBudget (InflateBudget.PerSave));
 
 	/// <summary>
 	/// Renders the frame content for a tag of <paramref name="version"/>: the embedded TIT2 is in an encoding that
 	/// version defines (<see cref="Id3Text.WrittenEncoding"/>).
 	/// </summary>
-	internal BinaryData RenderContent (Id3v2Version version)
+	internal BinaryData RenderContent (Id3v2Version version, InflateBudget budget)
 	{
 		var elementIdBytes = Polyfills.Latin1.GetBytes (ElementId);
 
@@ -214,7 +221,7 @@ public sealed class TableOfContentsFrame
 		}
 
 		// Embedded frames, with the tag's frame header: the title, and every other frame read (#265)
-		Id3v2Tag.AddEmbeddedFrames (builder, Title, _embedded, version);
+		Id3v2Tag.AddEmbeddedFrames (builder, Title, _embedded, version, budget);
 
 		return builder.ToBinaryData ();
 	}
