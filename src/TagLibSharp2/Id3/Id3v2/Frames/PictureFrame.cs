@@ -76,7 +76,8 @@ public sealed class PictureFrame : Picture
 	/// A description of the image. Use empty string if no description is needed.
 	/// </param>
 	/// <param name="pictureData">The raw image data.</param>
-	/// <param name="encoding">The text encoding for the description. Defaults to UTF-8.</param>
+	/// <param name="encoding">The text encoding for the description. Defaults to UTF-8, which an ID3v2.3 tag writes as one
+	/// that version defines (<see cref="TextEncodingType"/>).</param>
 	/// <exception cref="ArgumentNullException">
 	/// Thrown when <paramref name="mimeType"/>, <paramref name="description"/>,
 	/// or <paramref name="pictureData"/> is null.
@@ -101,7 +102,8 @@ public sealed class PictureFrame : Picture
 	/// A description of the image. Use empty string if no description is needed.
 	/// </param>
 	/// <param name="pictureData">The raw image data as <see cref="BinaryData"/>.</param>
-	/// <param name="encoding">The text encoding for the description. Defaults to UTF-8.</param>
+	/// <param name="encoding">The text encoding for the description. Defaults to UTF-8, which an ID3v2.3 tag writes as one
+	/// that version defines (<see cref="TextEncodingType"/>).</param>
 	/// <exception cref="ArgumentNullException">
 	/// Thrown when <paramref name="mimeType"/> or <paramref name="description"/> is null.
 	/// </exception>
@@ -196,7 +198,7 @@ public sealed class PictureFrame : Picture
 	/// <para>Common failure reasons:</para>
 	/// <list type="bullet">
 	/// <item>Data too short (less than 4 bytes)</item>
-	/// <item>Invalid text encoding byte for the version</item>
+	/// <item>Invalid text encoding byte (above 3)</item>
 	/// <item>MIME type not null-terminated</item>
 	/// </list>
 	/// </remarks>
@@ -207,13 +209,10 @@ public sealed class PictureFrame : Picture
 
 		var offset = 0;
 
-		// Text encoding - validate based on version
+		// ID3v2.3 defines only encodings 0 (Latin1) and 1 (UTF-16 with BOM), and ID3v2.4 adds 2 (UTF-16BE) and 3
+		// (UTF-8). A v2.3 picture in 2 or 3 is read as the other v2.3 frames are, so a picture written that way (as this
+		// library wrote one before #255) shows; a save writes it in an encoding v2.3 defines (Id3Text.WrittenEncoding).
 		var encodingByte = data[offset++];
-
-		// ID3v2.3 only supports encodings 0 (Latin1) and 1 (UTF-16 with BOM)
-		// ID3v2.4 adds encodings 2 (UTF-16BE) and 3 (UTF-8)
-		if (version == Id3v2Version.V23 && encodingByte > 1)
-			return PictureFrameReadResult.Failure ($"Invalid text encoding for ID3v2.3: {encodingByte} (only 0-1 allowed)");
 		if (encodingByte > 3)
 			return PictureFrameReadResult.Failure ($"Invalid text encoding: {encodingByte}");
 
@@ -319,11 +318,20 @@ public sealed class PictureFrame : Picture
 	/// The returned data does NOT include the frame header (frame ID + size + flags).
 	/// Use <see cref="Id3v2Tag.Render()"/> to create a complete tag with frame headers.
 	/// </remarks>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (TextEncoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) =>
+		Render (Id3Text.WrittenEncoding (TextEncoding, version, Description));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
 		var mimeBytes = System.Text.Encoding.ASCII.GetBytes (MimeType);
-		var descBytes = EncodeString (Description, TextEncoding);
-		var nullSize = GetNullTerminatorSize (TextEncoding);
+		var descBytes = EncodeString (Description, encoding);
+		var nullSize = GetNullTerminatorSize (encoding);
 
 		// Calculate total size
 		var totalSize = 1 + // encoding
@@ -333,13 +341,13 @@ public sealed class PictureFrame : Picture
 			PictureData.Length; // image data
 
 		// Add BOM size for UTF-16
-		if (TextEncoding == TextEncodingType.Utf16WithBom)
+		if (encoding == TextEncodingType.Utf16WithBom)
 			totalSize += 2;
 
 		using var builder = new BinaryDataBuilder (totalSize);
 
 		// Encoding byte
-		builder.Add ((byte)TextEncoding);
+		builder.Add ((byte)encoding);
 
 		// MIME type (null-terminated)
 		builder.Add (mimeBytes);
@@ -349,7 +357,7 @@ public sealed class PictureFrame : Picture
 		builder.Add ((byte)PictureType);
 
 		// Description with BOM if UTF-16
-		if (TextEncoding == TextEncodingType.Utf16WithBom) {
+		if (encoding == TextEncodingType.Utf16WithBom) {
 			builder.Add (0xFF);
 			builder.Add (0xFE);
 		}

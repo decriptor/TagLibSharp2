@@ -276,12 +276,21 @@ public sealed class SyncLyricsFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (Encoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) =>
+		Render (Id3Text.WrittenEncoding (Encoding, version, [Description, .. _syncItems.Select (item => item.Text)]));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
 		using var builder = new BinaryDataBuilder ();
 
 		// Encoding
-		builder.Add ((byte)Encoding);
+		builder.Add ((byte)encoding);
 
 		// Language (3 bytes)
 		var normalizedLang = NormalizeLanguage (Language);
@@ -297,14 +306,14 @@ public sealed class SyncLyricsFrame
 		builder.Add ((byte)ContentType);
 
 		// Description (null-terminated)
-		var descBytes = EncodeString (Description, Encoding);
-		var terminatorSize = GetTerminatorSize (Encoding);
+		var descBytes = EncodeString (Description, encoding);
+		var terminatorSize = GetTerminatorSize (encoding);
 		builder.Add (descBytes);
 		builder.AddZeros (terminatorSize);
 
 		// Synchronized items
 		foreach (var item in _syncItems) {
-			var textBytes = EncodeString (item.Text, Encoding);
+			var textBytes = EncodeString (item.Text, encoding);
 			builder.Add (textBytes);
 			builder.AddZeros (terminatorSize);
 

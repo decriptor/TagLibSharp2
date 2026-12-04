@@ -32,7 +32,7 @@ namespace TagLibSharp2.Id3.Id3v2;
 /// <example>
 /// <para><b>Reading basic metadata:</b></para>
 /// <code>
-/// var tag = mp3File.Tag;
+/// var tag = mp3File.Id3v2Tag!;
 /// Console.WriteLine($"Title: {tag.Title}");
 /// Console.WriteLine($"Artist: {tag.Artist}");
 /// Console.WriteLine($"Album: {tag.Album}");
@@ -45,7 +45,7 @@ namespace TagLibSharp2.Id3.Id3v2;
 ///     Console.WriteLine($"Type: {picture.PictureType}, Size: {picture.PictureData.Length}");
 /// }
 /// // Add a new picture
-/// tag.Pictures = [.. tag.Pictures, new PictureFrame(coverArtBytes, "image/jpeg", PictureType.FrontCover)];
+/// tag.Pictures = [.. tag.Pictures, new PictureFrame("image/jpeg", PictureType.FrontCover, "", coverArtBytes)];
 /// </code>
 ///
 /// <para><b>Working with user-defined text frames (TXXX):</b></para>
@@ -54,13 +54,13 @@ namespace TagLibSharp2.Id3.Id3v2;
 /// var customTag = tag.UserTextFrames.FirstOrDefault(f => f.Description == "CUSTOM_FIELD");
 ///
 /// // Add/update custom tag
-/// tag.SetUserTextFrame("CUSTOM_FIELD", "custom value");
+/// tag.SetUserText("CUSTOM_FIELD", "custom value");
 /// </code>
 ///
 /// <para><b>Working with comments (COMM):</b></para>
 /// <code>
 /// // Add a comment
-/// tag.Comments = [.. tag.Comments, new CommentFrame("eng", "My comment text", "Comment description")];
+/// tag.AddComment(new CommentFrame("My comment text", "eng", "Comment description"));
 /// </code>
 ///
 /// <para><b>Copying tags between files:</b></para>
@@ -1887,12 +1887,15 @@ public sealed partial class Id3v2Tag : Tag
 	/// <returns>The rendered tag data.</returns>
 	public BinaryData Render (int paddingSize, bool withFooter = false)
 	{
+		// Every frame with a text encoding is written in one this version defines (Id3Text.WrittenEncoding).
+		var version = (Id3v2Version)WrittenVersion;
+
 		// Render all frames and calculate size in single pass
 		var frameDataList = new List<BinaryData> ((_frames.Count + _pictures.Count + _comments.Count) * 2);
 		var framesSize = 0;
 
 		for (var i = 0; i < _frames.Count; i++) {
-			var content = _frames[i].RenderContent ();
+			var content = _frames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader (_frames[i].Id, content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1901,7 +1904,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render picture frames
 		for (var i = 0; i < _pictures.Count; i++) {
-			var content = _pictures[i].RenderContent ();
+			var content = _pictures[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("APIC", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1910,7 +1913,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render comment frames
 		for (var i = 0; i < _comments.Count; i++) {
-			var content = _comments[i].RenderContent ();
+			var content = _comments[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("COMM", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1919,7 +1922,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render user-defined text frames (TXXX)
 		for (var i = 0; i < _userTextFrames.Count; i++) {
-			var content = _userTextFrames[i].RenderContent ();
+			var content = _userTextFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("TXXX", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1928,7 +1931,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render lyrics frames (USLT)
 		for (var i = 0; i < _lyricsFrames.Count; i++) {
-			var content = _lyricsFrames[i].RenderContent ();
+			var content = _lyricsFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("USLT", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1946,7 +1949,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render involved people frames (TIPL, TMCL)
 		for (var i = 0; i < _involvedPeopleFrames.Count; i++) {
-			var content = _involvedPeopleFrames[i].RenderContent ();
+			var content = _involvedPeopleFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader (_involvedPeopleFrames[i].Id, content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1973,7 +1976,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render user URL frames (WXXX)
 		for (var i = 0; i < _userUrlFrames.Count; i++) {
-			var content = _userUrlFrames[i].RenderContent ();
+			var content = _userUrlFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("WXXX", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1982,7 +1985,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render synchronized lyrics frames (SYLT)
 		for (var i = 0; i < _syncLyricsFrames.Count; i++) {
-			var content = _syncLyricsFrames[i].RenderContent ();
+			var content = _syncLyricsFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("SYLT", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -1991,7 +1994,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render general encapsulated object frames (GEOB)
 		for (var i = 0; i < _generalObjectFrames.Count; i++) {
-			var content = _generalObjectFrames[i].RenderContent ();
+			var content = _generalObjectFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("GEOB", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -2009,7 +2012,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render chapter frames (CHAP)
 		for (var i = 0; i < _chapterFrames.Count; i++) {
-			var content = _chapterFrames[i].RenderContent ();
+			var content = _chapterFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("CHAP", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -2018,7 +2021,7 @@ public sealed partial class Id3v2Tag : Tag
 
 		// Render table of contents frames (CTOC)
 		for (var i = 0; i < _tableOfContentsFrames.Count; i++) {
-			var content = _tableOfContentsFrames[i].RenderContent ();
+			var content = _tableOfContentsFrames[i].RenderContent (version);
 			var frameHeader = RenderFrameHeader ("CTOC", content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
@@ -2318,9 +2321,9 @@ public sealed partial class Id3v2Tag : Tag
 	/// (https://id3.org/id3v2.4.0-structure §4).
 	/// </para>
 	/// <para>
-	/// An ID3v2.4 tag writes UTF-8. An older tag writes UTF-16 with a byte order mark, because ID3v2.3
-	/// defines only ISO-8859-1 and UCS-2 text (https://id3.org/id3v2.3.0 §3.3). ID3v2.3 has no multiple-value
-	/// text: a reader that follows it strictly shows only the first value.
+	/// An ID3v2.4 tag writes UTF-8. An older tag writes ISO-8859-1 when the text fits and UTF-16 with a byte order
+	/// mark otherwise, because ID3v2.3 defines only ISO-8859-1 and UCS-2 text (https://id3.org/id3v2.3.0 §3.3). ID3v2.3
+	/// has no multiple-value text: a reader that follows it strictly shows only the first value.
 	/// </para>
 	/// </remarks>
 	public override bool SetCustomField (string name, params string[] values)
@@ -2335,9 +2338,8 @@ public sealed partial class Id3v2Tag : Tag
 		if (kept.Count == 0)
 			return true;
 
-		var encoding = Version >= 4 ? TextEncodingType.Utf8 : TextEncodingType.Utf16WithBom;
-		// ID3v2.3 §3.3: every Unicode string begins with a BOM.
-		var frame = new UserTextFrame (name, string.Join ("\0", kept), encoding) { Utf16Layout = Utf16Layout.BomOnEvery };
+		// Written in an encoding the tag's version defines (Id3Text.WrittenEncoding).
+		var frame = new UserTextFrame (name, string.Join ("\0", kept));
 		_userTextFrames.Insert (at < 0 ? _userTextFrames.Count : at, frame);
 		return true;
 	}

@@ -86,14 +86,24 @@ public sealed class TextFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content including encoding byte.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (Encoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) => Render (Id3Text.WrittenEncoding (Encoding, version, Text));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
-		var textBytes = Encoding == TextEncodingType.Utf16WithBom
-			? Utf16Text.Encode (Text, Utf16Layout)
-			: EncodeText (Text, Encoding);
+		// A value written in UTF-16 that was held in another encoding has no layout of its own; it gets a BOM before
+		// every string, as ID3v2.3 §3.3 asks.
+		var textBytes = encoding == TextEncodingType.Utf16WithBom
+			? Utf16Text.Encode (Text, encoding == Encoding ? Utf16Layout : Utf16Layout.BomOnEvery)
+			: EncodeText (Text, encoding);
 
 		using var builder = new BinaryDataBuilder (1 + textBytes.Length);
-		builder.Add ((byte)Encoding);
+		builder.Add ((byte)encoding);
 		builder.Add (textBytes);
 		return builder.ToBinaryData ();
 	}

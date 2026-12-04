@@ -261,28 +261,31 @@ public class PictureFrameTests
 		StringAssert.Contains (result.Error!, "Invalid text encoding");
 	}
 
+	// ID3v2.3 defines only encodings 0 and 1, but a v2.3 picture in UTF-8 or UTF-16BE (as this library wrote one
+	// before #255) is read, as the other v2.3 frames are.
 	[TestMethod]
-	public void Read_Utf8InV23_ReturnsFailure ()
+	public void Read_Utf8InV23_ReadsLeniently ()
 	{
-		// UTF-8 (0x03) is not valid in ID3v2.3 - only Latin1 and UTF-16 with BOM
-		var data = new byte[] { 0x03, (byte)'i', (byte)'m', (byte)'g', 0x00, 0x03, 0x00, 0x01 };
+		var data = new byte[] { 0x03, (byte)'i', (byte)'m', (byte)'g', 0x00, 0x03, 0xC3, 0xA9, 0x00, 0x01 };
 
 		var result = PictureFrame.Read (data, Id3v2Version.V23);
 
-		Assert.IsFalse (result.IsSuccess);
-		StringAssert.Contains (result.Error!, "Invalid text encoding for ID3v2.3");
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("\u00E9", result.Frame!.Description);
+		Assert.AreEqual (TextEncodingType.Utf8, result.Frame.TextEncoding);
+		CollectionAssert.AreEqual (new byte[] { 0x01 }, result.Frame.PictureData.ToArray ());
 	}
 
 	[TestMethod]
-	public void Read_Utf16BEInV23_ReturnsFailure ()
+	public void Read_Utf16BEInV23_ReadsLeniently ()
 	{
-		// UTF-16BE (0x02) is not valid in ID3v2.3
-		var data = new byte[] { 0x02, (byte)'i', (byte)'m', (byte)'g', 0x00, 0x03, 0x00, 0x00, 0x01 };
+		var data = new byte[] { 0x02, (byte)'i', (byte)'m', (byte)'g', 0x00, 0x03, 0x00, 0xE9, 0x00, 0x00, 0x01 };
 
 		var result = PictureFrame.Read (data, Id3v2Version.V23);
 
-		Assert.IsFalse (result.IsSuccess);
-		StringAssert.Contains (result.Error!, "Invalid text encoding for ID3v2.3");
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("\u00E9", result.Frame!.Description);
+		CollectionAssert.AreEqual (new byte[] { 0x01 }, result.Frame.PictureData.ToArray ());
 	}
 
 	[TestMethod]

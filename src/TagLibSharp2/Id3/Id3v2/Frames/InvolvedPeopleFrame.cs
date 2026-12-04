@@ -264,11 +264,20 @@ public sealed class InvolvedPeopleFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content including encoding byte.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (Encoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) =>
+		Render (Id3Text.WrittenEncoding (Encoding, version, [.. _pairs.SelectMany (pair => new[] { pair.Role, pair.Person })]));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
 		if (_pairs.Count == 0) {
 			using var emptyBuilder = new BinaryDataBuilder (1);
-			emptyBuilder.Add ((byte)Encoding);
+			emptyBuilder.Add ((byte)encoding);
 			return emptyBuilder.ToBinaryData ();
 		}
 
@@ -281,13 +290,13 @@ public sealed class InvolvedPeopleFrame
 
 		// Build the content - encode directly without intermediate list
 		using var builder = new BinaryDataBuilder (estimatedSize);
-		builder.Add ((byte)Encoding);
+		builder.Add ((byte)encoding);
 
-		var terminator = GetTerminatorBytes (Encoding);
+		var terminator = GetTerminatorBytes (encoding);
 		for (var i = 0; i < _pairs.Count; i++) {
-			builder.Add (EncodeText (_pairs[i].Role, Encoding));
+			builder.Add (EncodeText (_pairs[i].Role, encoding));
 			builder.Add (terminator);
-			builder.Add (EncodeText (_pairs[i].Person, Encoding));
+			builder.Add (EncodeText (_pairs[i].Person, encoding));
 			builder.Add (terminator);
 		}
 

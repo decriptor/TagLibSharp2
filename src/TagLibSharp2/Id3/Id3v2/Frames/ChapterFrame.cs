@@ -180,14 +180,18 @@ public sealed class ChapterFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => RenderContent (Id3v2Version.V24);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>: the embedded TIT2 is in an encoding that
+	/// version defines (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version)
 	{
 		// Render embedded TIT2 if title is set
 		BinaryData? titleFrameData = null;
-		if (!string.IsNullOrEmpty (Title)) {
-			var titleFrame = new TextFrame ("TIT2", Title!, TextEncodingType.Utf8);
-			titleFrameData = titleFrame.RenderContent ();
-		}
+		if (!string.IsNullOrEmpty (Title))
+			titleFrameData = new TextFrame ("TIT2", Title!).RenderContent (version);
 
 		var elementIdBytes = Polyfills.Latin1.GetBytes (ElementId);
 		var baseSize = elementIdBytes.Length + 1 + 16; // +1 for null, +16 for times/offsets

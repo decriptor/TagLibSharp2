@@ -109,18 +109,27 @@ public sealed class LyricsFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content including encoding byte, language, description, and lyrics.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (Encoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) =>
+		Render (Id3Text.WrittenEncoding (Encoding, version, Description, Text));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
-		var descriptionBytes = EncodeText (Description, Encoding);
-		var textBytes = EncodeText (Text, Encoding);
-		var terminatorSize = GetTerminatorSize (Encoding);
+		var descriptionBytes = EncodeText (Description, encoding);
+		var textBytes = EncodeText (Text, encoding);
+		var terminatorSize = GetTerminatorSize (encoding);
 
 		var totalSize = 1 + LanguageSize + descriptionBytes.Length + terminatorSize + textBytes.Length;
 
 		using var builder = new BinaryDataBuilder (totalSize);
 
 		// Encoding byte
-		builder.Add ((byte)Encoding);
+		builder.Add ((byte)encoding);
 
 		// Language (3 bytes, ASCII, padded with spaces)
 		var langBytes = System.Text.Encoding.ASCII.GetBytes (NormalizeLanguage (Language));
