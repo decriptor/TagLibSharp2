@@ -147,16 +147,34 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (2UL, second.DefaultEdition!.Uid);
 	}
 
+	// ChapterUID is mandatory and not 0 (RFC 9559 section 5.1.7.1.4.1), but a read keeps a missing or 0 UID as it is, so
+	// two reads of the file are the same and a save that leaves the chapter alone writes it as it was (#244). A save
+	// that writes the chapter changed gives it a new random UID, which the chapter keeps.
 	[TestMethod]
-	public void ReadChapters_MissingOrZeroUid_GetsANonzeroUid ()
+	[DataRow ("matroska")]
+	[DataRow ("webm")]
+	public void ReadChapters_MissingOrZeroUid_ReadsAs0_AndAnEditWritesANewUid (string docType)
 	{
 		var chapters = ChaptersElement (EditionEntry (
-			Master (0xB6, UInt (0x91, 0)),
-			Master (0xB6, Concat (UInt (0x73C4, 0), UInt (0x91, 0)))));
-		var edition = MatroskaFile.Read (FileWith (chapters)).File!.Chapters.Editions[0];
+			Master (0xB6, Concat (UInt (0x91, 0), Display ("A"))),
+			Master (0xB6, Concat (UInt (0x73C4, 0), UInt (0x91, 0), Display ("B")))));
+		var original = Matroska (Master (0x18538067, chapters), docType);
+		var file = MatroskaFile.Read (original).File!;
+		var edition = file.Chapters.Editions[0];
+		Assert.AreEqual (0UL, edition.Chapters[0].Uid);
+		Assert.AreEqual (0UL, edition.Chapters[1].Uid);
+		CollectionAssert.AreEqual (original, file.Render (original).ToArray (), "a save with no edit");
 
-		Assert.AreNotEqual (0UL, edition.Chapters[0].Uid);
-		Assert.AreNotEqual (0UL, edition.Chapters[1].Uid);
+		edition.Chapters[0].Title = "Changed";
+		var saved = file.Render (original).ToArray ();
+
+		var back = MatroskaFile.Read (saved).File!.Chapters.Editions[0];
+		Assert.AreNotEqual (0UL, back.Chapters[0].Uid, "the chapter written changed");
+		Assert.AreEqual (0UL, edition.Chapters[0].Uid, "a render is no save over the source: the object has no UID yet");
+		Assert.AreEqual (0UL, back.Chapters[1].Uid, "the chapter left alone");
+		// WebM writes the chapter left alone from the model, a Matroska file from its bytes: either way its UID of 0.
+		Assert.AreEqual (1, CountOf (saved, UInt (0x73C4, 0)), "the ChapterUID of 0, as read");
+		CollectionAssert.AreEqual (saved, file.Render (original).ToArray (), "the UID drawn for the chapter is the same on every write");
 	}
 
 	[TestMethod]
@@ -399,13 +417,52 @@ public partial class MatroskaFileTests
 		for (var i = 0; i < 64; i++) {
 			var chapter = chapters.AddChapter (TimeSpan.FromSeconds (i));
 			Assert.AreNotEqual (0UL, chapter.Uid);
+			// Always 8 bytes wide, so a save's size does not depend on the draw (#244).
+			Assert.IsTrue (chapter.Uid >= 1UL << 63, $"{chapter.Uid:X}");
 			Assert.IsTrue (seen.Add (chapter.Uid));
 		}
 
 		Assert.AreNotEqual (0UL, chapters.Editions[0].Uid);
 		Assert.AreNotEqual (0UL, new MatroskaChapter ().Uid);
-		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => new MatroskaChapter ().Uid = 0);
 		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => new MatroskaChapter ().Start = TimeSpan.FromSeconds (-1));
+	}
+
+	// A Uid of 0 means what a read 0 means: no UID yet. A chapter is not given one until a save writes it with values
+	// that changed; then it keeps the UID written (#244). So a read chapter's Uid can be copied to another.
+	[TestMethod]
+	public async Task ChapterUid_0_IsNoUidYet_AndASaveGivesOne ()
+	{
+		var original = Matroska (Master (0x18538067, Concat (
+			ChaptersElement (EditionEntry (Master (0xB6, Concat (UInt (0x91, 0), Display ("A"))), Atom (5, 0, null, Display ("B")))),
+			Master (0x1F43B675, new byte[] { 1 }))));
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/in.mka", original);
+		var file = (MatroskaFile)MediaFile.Read ("/in.mka", fs).File!;
+		var edition = file.Chapters.Editions[0];
+		var copy = new MatroskaChapter { Uid = edition.Chapters[0].Uid, Title = "Copy" };
+		edition.Chapters[1].Uid = 0;
+		edition.Chapters.Add (copy);
+		Assert.AreEqual (0UL, copy.Uid);
+		Assert.AreEqual (0UL, edition.Chapters[1].Uid);
+
+		Assert.IsTrue (file.SaveToFile (fs).IsSuccess);
+
+		var back = MatroskaFile.Read (fs.ReadAllBytes ("/in.mka")).File!.Chapters.Editions[0];
+		Assert.AreEqual (0UL, back.Chapters[0].Uid, "the chapter left alone has none, as read");
+		Assert.AreNotEqual (0UL, back.Chapters[1].Uid, "set to 0: a new one");
+		Assert.AreNotEqual (5UL, back.Chapters[1].Uid, "set to 0: a new one");
+		Assert.AreNotEqual (0UL, back.Chapters[2].Uid, "a new chapter set to 0: one is drawn");
+		Assert.AreEqual (back.Chapters[1].Uid, edition.Chapters[1].Uid, "the object keeps the UID the save wrote");
+		Assert.AreEqual (back.Chapters[2].Uid, copy.Uid, "the object keeps the UID the save wrote");
+		Assert.IsTrue ((await file.SaveToFileAsync (fs)).IsSuccess);
+		CollectionAssert.AreEqual (back.Chapters.Select (c => c.Uid).ToArray (), MatroskaFile.Read (fs.ReadAllBytes ("/in.mka")).File!.Chapters.Editions[0].Chapters.Select (c => c.Uid).ToArray (), "a second save keeps them");
+
+		// Set to 0 again: a new one, not the one written before.
+		var written = copy.Uid;
+		copy.Uid = 0;
+		Assert.IsTrue (file.SaveToFile (fs).IsSuccess);
+		Assert.AreNotEqual (0UL, copy.Uid);
+		Assert.AreNotEqual (written, copy.Uid);
 	}
 
 	[TestMethod]

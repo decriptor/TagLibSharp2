@@ -24,7 +24,7 @@ static partial class MatroskaRewrite
 		rewritten = [];
 		if (!TryParse (data, out var layout, out error) || layout is null)
 			return false;
-		var editChapters = chapters.IsModified;
+		var editChapters = chapters.IsModified || !ChaptersAsIn (data, layout, chapters);
 		if (editChapters && !chapters.TryValidate (out error))
 			return false;
 
@@ -44,8 +44,8 @@ static partial class MatroskaRewrite
 			return false;
 
 		// Removed attachments also drop the tags that targeted only them.
-		var tags = (attachmentsChanged ? tag.RenderWithout (removed) : tag.Render ()).ToArray ();
-		if (!tag.IsAsRead (tags) && !TryStage (data, ref staged, ref layout, MatroskaIds.Tags, tags, false, out error))
+		var tags = TagsToWrite (staged is null ? data : staged, layout, tag, attachmentsChanged ? removed : null, out var tagsAsIn);
+		if (!tagsAsIn && !TryStage (data, ref staged, ref layout, MatroskaIds.Tags, tags, false, out error))
 			return false;
 		if (tag.SegmentTitleChanged && RenderInfo (staged ?? data, layout, tag.SegmentTitle) is byte[] info
 			&& !TryStage (data, ref staged, ref layout, MatroskaIds.Info, info, false, out error))
@@ -101,6 +101,49 @@ static partial class MatroskaRewrite
 
 		return false;
 	}
+
+	/// <summary>
+	/// After a save that rewrote the source with <paramref name="written"/>, the object describes that file, as a read
+	/// of it would (#244): the tags are the ones written, with an emptied Tag gone; the segment title is the one written,
+	/// with no edit pending; and the chapters take the bytes written as the ones read, each keeping the UID written
+	/// for it. A save that fails or goes elsewhere changes none of this.
+	/// </summary>
+	internal static void Adopt (byte[] written, MatroskaTag tag, MatroskaChapters chapters)
+	{
+		if (TryParse (written, out var layout, out _) && layout is not null)
+			Adopt (written, layout, tag, chapters);
+	}
+
+	/// <inheritdoc cref="Adopt(byte[], MatroskaTag, MatroskaChapters)"/>
+	internal static void Adopt (StreamPlan plan, MatroskaTag tag, MatroskaChapters chapters) =>
+		Adopt (plan.Document.Data, plan.Document.Layout, tag, chapters);
+
+	static void Adopt (ReadOnlySpan<byte> data, Layout layout, MatroskaTag tag, MatroskaChapters chapters)
+	{
+		tag.Adopt (MatroskaFile.TagsIn (data, RangesOf (layout, MatroskaIds.Tags)), MatroskaFile.SegmentTitleIn (data, RangesOf (layout, MatroskaIds.Info)));
+		chapters.Rebase (MatroskaFile.ChaptersIn (data, RangesOf (layout, MatroskaIds.Chapters), layout.IsWebM));
+	}
+
+	/// <summary>
+	/// The <c>Tags</c> element a save writes over <paramref name="data"/>, and whether it is the one a read of those bytes
+	/// renders, so the save can leave that element as it is (#244). The bytes a save rewrites are compared, not the
+	/// file the object read: after a save over its source they are the file it saved.
+	/// </summary>
+	static byte[] TagsToWrite (ReadOnlySpan<byte> data, Layout layout, MatroskaTag tag, HashSet<ulong>? removed, out bool asIn)
+	{
+		var inData = MatroskaFile.TagsIn (data, RangesOf (layout, MatroskaIds.Tags));
+		var tags = tag.RenderOver (inData, removed).ToArray ();
+		asIn = tags.AsSpan ().SequenceEqual (inData.Render ().Span);
+		return tags;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="chapters"/> renders the <c>Chapters</c> element a read of <paramref name="data"/>
+	/// renders (#244). An edit undone after a save over the source is not an edit of what was read, but it is one of
+	/// the file the save rewrites.
+	/// </summary>
+	static bool ChaptersAsIn (ReadOnlySpan<byte> data, Layout layout, MatroskaChapters chapters) =>
+		chapters.Render ().Span.SequenceEqual (MatroskaFile.RenderChaptersIn (data, RangesOf (layout, MatroskaIds.Chapters), layout.IsWebM));
 
 	static List<(int Offset, int Length)> RangesOf (Layout layout, ulong id)
 	{

@@ -81,6 +81,10 @@ public sealed class MatroskaChapters
 	readonly List<KeptElement> _kept = new ();
 	// The editions as read, to tell an edit (including a removal through the list) from a no-op.
 	MatroskaEdition?[] _readEditions = [];
+
+	// The Chapters element the editions and chapters were read from (or last written over the source); a node whose
+	// source is retired is in no file now (Rebase).
+	ChapterSource? _bytes;
 	bool _hadElement;
 	bool _cleared;
 
@@ -193,6 +197,41 @@ public sealed class MatroskaChapters
 
 			return false;
 		}
+	}
+
+	/// <summary>
+	/// After a save over the source wrote <paramref name="written"/> (a read of the Chapters element written, or null
+	/// when it wrote none), the chapters take what was written as what was read (#244), so a later save compares and
+	/// copies as a fresh read of that file would: each edition and chapter keeps its object and values, takes the bytes
+	/// written as its source, and a chapter written with a drawn UID keeps it. An edition or chapter read before that the
+	/// save did not write is no longer from the file. If the written tree does not pair with this one,
+	/// the chapters are left as they were: a save still compares them with the bytes it rewrites.
+	/// </summary>
+	internal void Rebase (MatroskaChapters? written)
+	{
+		var mine = new List<MatroskaEdition> ();
+		foreach (var edition in _editions) {
+			if (edition is not null && edition.HasAtoms)
+				mine.Add (edition);
+		}
+
+		var theirs = written?._editions ?? [];
+		if (mine.Count != theirs.Count)
+			return;
+		for (var i = 0; i < mine.Count; i++) {
+			if (!mine[i].Pairs (theirs[i]))
+				return;
+		}
+
+		// What was read before is in no file now: an edition or chapter the save did not write (one emptied, or removed
+		// and added back) is one added in code again.
+		_bytes?.Retire ();
+		_bytes = written?._bytes;
+		for (var i = 0; i < mine.Count; i++)
+			mine[i].Rebase (theirs[i], IsWebM);
+		_readEditions = [.. _editions.Where (edition => edition is not null && !IsUnwritten (edition))];
+		_hadElement = written is not null && written._hadElement;
+		_cleared = false;
 	}
 
 	/// <summary>An edition added in code without a chapter is never written, so it is not an edit.</summary>
@@ -313,13 +352,14 @@ public sealed class MatroskaChapters
 	internal static MatroskaChapters Read (ReadOnlySpan<byte> body, bool isWebM)
 	{
 		// One copy of the element, so an untouched edition or chapter is written back byte for byte.
-		var source = body.ToArray ();
-		var chapters = new MatroskaChapters (isWebM) { _hadElement = true };
+		var bytes = new ChapterSource (body.ToArray ());
+		var source = bytes.Bytes;
+		var chapters = new MatroskaChapters (isWebM) { _hadElement = true, _bytes = bytes };
 		var budget = MaxEntries;
 		var offset = 0;
 		while (TryNext (source, ref offset, ref budget, chapters._kept, out var element)) {
 			if (element.Id == MatroskaIds.EditionEntry)
-				chapters._editions.Add (MatroskaEdition.Read (source, element, isWebM, ref budget));
+				chapters._editions.Add (MatroskaEdition.Read (bytes, element, isWebM, ref budget));
 			else
 				KeepUnknown (chapters._kept, source, element);
 		}
@@ -333,18 +373,16 @@ public sealed class MatroskaChapters
 	[ThreadStatic]
 	static byte[]? _uidBytes;
 
-	/// <summary>A random UID. RFC 9559 gives the UID elements the range "not 0".</summary>
+	/// <summary>
+	/// A random UID. RFC 9559 gives the UID elements the range "not 0". The top bit is set: 63 random bits, always 8
+	/// bytes wide, so the size of what a save writes does not depend on the draw (#244).
+	/// </summary>
 	internal static ulong NewUid ()
 	{
 		var bytes = _uidBytes ??= new byte[8];
-		ulong value;
-		do {
-			// RandomNumberGenerator instance methods are thread-safe.
-			Random.GetBytes (bytes);
-			value = EbmlReader.ReadUInt (bytes);
-		} while (value == 0);
-
-		return value;
+		// RandomNumberGenerator instance methods are thread-safe.
+		Random.GetBytes (bytes);
+		return EbmlReader.ReadUInt (bytes) | (1UL << 63);
 	}
 
 	internal static ReadOnlySpan<byte> Payload (ReadOnlySpan<byte> body, EbmlElement element) =>
@@ -482,10 +520,12 @@ public sealed class MatroskaEdition : IReadFromFile
 
 	MatroskaEdition (ulong uid) => Uid = uid;
 
-	bool IReadFromFile.IsFromFile => _fromFile;
+	bool IReadFromFile.IsFromFile => FromFile;
 
-	bool _fromFile;
-	byte[]? _source;
+	// Read from the Chapters element the object last read or wrote over its source.
+	bool FromFile => _source is { IsCurrent: true };
+
+	ChapterSource? _source;
 	int _sourceAt;
 	int _sourceLength;
 	string? _readState;
@@ -498,7 +538,7 @@ public sealed class MatroskaEdition : IReadFromFile
 	/// Gets a value indicating whether the edition is new or its own values (UID, flags) changed.
 	/// WebM stores none of them, so there only a new edition counts.
 	/// </summary>
-	internal bool ValuesChanged (bool isWebM) => !_fromFile || (!isWebM && OwnState != _readState);
+	internal bool ValuesChanged (bool isWebM) => !FromFile || (!isWebM && OwnState != _readState);
 
 	/// <summary>Gets a value indicating whether the edition is new, or its own values or chapter list changed.</summary>
 	internal bool OwnChanged (bool isWebM) => ValuesChanged (isWebM) || !MatroskaChapters.SameItems (_chapters, _readChapters);
@@ -512,7 +552,7 @@ public sealed class MatroskaEdition : IReadFromFile
 				unchanged = false;
 		}
 
-		_unchanged = unchanged && _source is not null;
+		_unchanged = unchanged && FromFile;
 		return _unchanged;
 	}
 
@@ -568,7 +608,7 @@ public sealed class MatroskaEdition : IReadFromFile
 	{
 		// An unchanged edition in a Matroska file goes back byte for byte. WebM keeps to its subset instead.
 		if (!isWebM && _unchanged) {
-			writer.Add (_source.AsSpan (_sourceAt, _sourceLength));
+			writer.Add (_source!.Bytes.AsSpan (_sourceAt, _sourceLength));
 			return;
 		}
 
@@ -589,12 +629,30 @@ public sealed class MatroskaEdition : IReadFromFile
 		writer.End ();
 	}
 
-	internal static MatroskaEdition Read (byte[] source, EbmlElement entry, bool isWebM, ref int budget)
+	// Whether a read of what this edition wrote has its chapters, nested alike (Rebase).
+	internal bool Pairs (MatroskaEdition written) => MatroskaChapter.Pairs (_chapters, written._chapters, 1);
+
+	internal void Rebase (MatroskaEdition written, bool isWebM)
 	{
+		_source = written._source;
+		_sourceAt = written._sourceAt;
+		_sourceLength = written._sourceLength;
+		var at = 0;
+		foreach (var chapter in _chapters) {
+			if (chapter is not null && at < written._chapters.Count)
+				chapter.Rebase (written._chapters[at++], this, isWebM);
+		}
+
+		_readState = OwnState;
+		_readChapters = _chapters.ToArray ();
+	}
+
+	internal static MatroskaEdition Read (ChapterSource bytes, EbmlElement entry, bool isWebM, ref int budget)
+	{
+		var source = bytes.Bytes;
 		// EditionUID is optional, so an edition read without one keeps 0.
 		var edition = new MatroskaEdition (0) {
-			_fromFile = true,
-			_source = source,
+			_source = bytes,
 			_sourceAt = entry.Position,
 			_sourceLength = entry.End - entry.Position
 		};
@@ -617,7 +675,7 @@ public sealed class MatroskaEdition : IReadFromFile
 					edition.IsOrdered = MatroskaChapters.ReadFlag (payload, false);
 					break;
 				case MatroskaIds.ChapterAtom:
-					edition._chapters.Add (MatroskaChapter.Read (source, bodyAt, element, 1, isWebM, ref budget, edition));
+					edition._chapters.Add (MatroskaChapter.Read (bytes, bodyAt, element, 1, isWebM, ref budget, edition));
 					break;
 				default:
 					MatroskaChapters.KeepUnknown (edition._kept, body, element);
@@ -639,12 +697,17 @@ public sealed class MatroskaChapter : IReadFromFile
 	readonly List<KeptElement> _kept = new ();
 	ulong _uid;
 
+	// The file's ChapterUID was there and 0. A chapter written as read writes it back so; a missing one stays missing.
+	bool _zeroUidRead;
+
 	MatroskaChapter (ulong uid) => _uid = uid;
 
-	bool IReadFromFile.IsFromFile => _fromFile;
+	bool IReadFromFile.IsFromFile => FromFile;
 
-	bool _fromFile;
-	byte[]? _source;
+	// Read from the Chapters element the object last read or wrote over its source.
+	bool FromFile => _source is { IsCurrent: true };
+
+	ChapterSource? _source;
 	int _sourceAt;
 	int _sourceLength;
 	ulong _readUid;
@@ -689,7 +752,7 @@ public sealed class MatroskaChapter : IReadFromFile
 	/// The flags WebM does not store are not compared in a WebM file.
 	/// </summary>
 	internal bool OwnChanged (bool isWebM) =>
-		!_fromFile
+		!FromFile
 		|| _uid != _readUid
 		|| StringUid != _readStringUid
 		|| StartNanoseconds != _readStart
@@ -713,7 +776,7 @@ public sealed class MatroskaChapter : IReadFromFile
 				unchanged = false;
 		}
 
-		_unchanged = unchanged && _source is not null;
+		_unchanged = unchanged && FromFile;
 		return _unchanged;
 	}
 
@@ -722,16 +785,20 @@ public sealed class MatroskaChapter : IReadFromFile
 	{
 	}
 
-	/// <summary>Gets or sets the <c>ChapterUID</c>. RFC 9559 does not allow 0.</summary>
-	/// <exception cref="ArgumentOutOfRangeException">The value is 0.</exception>
+	/// <summary>
+	/// Gets or sets the <c>ChapterUID</c>. RFC 9559 does not allow 0. A chapter read without one, or with 0, reads 0 and
+	/// is written as it was. 0 means no UID yet, set or read: a save that writes the chapter's values changed (or the
+	/// chapter new) writes a new random UID, and a save over the source leaves the chapter holding it.
+	/// </summary>
 	public ulong Uid {
 		get => _uid;
-		set {
-			if (value == 0)
-				throw new ArgumentOutOfRangeException (nameof (value), "A ChapterUID cannot be 0.");
-			_uid = value;
-		}
+		set => _uid = value;
 	}
+
+	// The UID drawn for a write of this chapter while it has none. It is part of no file until a save over the source
+	// writes it, and then the chapter takes it as read (MatroskaChapters.Rebase); a save that fails or goes elsewhere
+	// leaves Uid as it was, so the chapter's values alone decide whether it changed.
+	ulong? _drawnUid;
 
 	/// <summary>Gets or sets the <c>ChapterStringUID</c>, such as a WebVTT cue identifier, or null to leave it out.</summary>
 	public string? StringUid { get; set; }
@@ -830,12 +897,17 @@ public sealed class MatroskaChapter : IReadFromFile
 	{
 		// An unchanged chapter in a Matroska file goes back byte for byte. WebM keeps to its subset instead.
 		if (!isWebM && _unchanged) {
-			writer.Add (_source.AsSpan (_sourceAt, _sourceLength));
+			writer.Add (_source!.Bytes.AsSpan (_sourceAt, _sourceLength));
 			return;
 		}
 
 		writer.Begin (MatroskaIds.ChapterAtom);
-		writer.Unsigned (MatroskaIds.ChapterUid, _uid);
+		// ChapterUID is mandatory and not 0 (RFC 9559 section 5.1.7.1.4.1): a chapter without one written with values of
+		// its own gets a drawn one. One written unchanged, as WebM writes it, keeps what it was read with.
+		if (_uid == 0 && OwnChanged (isWebM))
+			writer.Unsigned (MatroskaIds.ChapterUid, _drawnUid ??= MatroskaChapters.NewUid ());
+		else if (_uid != 0 || _zeroUidRead)
+			writer.Unsigned (MatroskaIds.ChapterUid, _uid);
 		if (StringUid is not null)
 			writer.String (MatroskaIds.ChapterStringUid, StringUid);
 		writer.Unsigned (MatroskaIds.ChapterTimeStart, StartNanoseconds);
@@ -859,13 +931,50 @@ public sealed class MatroskaChapter : IReadFromFile
 		writer.End ();
 	}
 
-	internal static MatroskaChapter Read (byte[] source, int parentAt, EbmlElement atom, int depth, bool isWebM, ref int budget, object container)
+	// Whether the written chapters are these, nested alike, to the depth a write goes.
+	internal static bool Pairs (List<MatroskaChapter> mine, List<MatroskaChapter> written, int depth)
 	{
+		var count = 0;
+		foreach (var chapter in mine) {
+			if (chapter is null)
+				continue;
+			if (count >= written.Count)
+				return false;
+			var nested = depth < MatroskaChapters.MaxDepth ? chapter._chapters : [];
+			if (!Pairs (nested, written[count]._chapters, depth + 1))
+				return false;
+			count++;
+		}
+
+		return count == written.Count;
+	}
+
+	internal void Rebase (MatroskaChapter written, object container, bool isWebM)
+	{
+		_source = written._source;
+		_sourceAt = written._sourceAt;
+		_sourceLength = written._sourceLength;
+		if (_uid == 0)
+			_uid = written._uid;
+		_drawnUid = null;
+		_readContainer = container;
+		var at = 0;
+		foreach (var chapter in _chapters) {
+			if (chapter is not null && at < written._chapters.Count)
+				chapter.Rebase (written._chapters[at++], this, isWebM);
+		}
+
+		MarkRead (isWebM);
+	}
+
+	internal static MatroskaChapter Read (ChapterSource bytes, int parentAt, EbmlElement atom, int depth, bool isWebM, ref int budget, object container)
+	{
+		var source = bytes.Bytes;
 		ulong uid = 0;
+		var hasUid = false;
 		var chapter = new MatroskaChapter (0) {
 			_readContainer = container,
-			_fromFile = true,
-			_source = source,
+			_source = bytes,
 			_sourceAt = parentAt + atom.Position,
 			_sourceLength = atom.End - atom.Position
 		};
@@ -877,6 +986,7 @@ public sealed class MatroskaChapter : IReadFromFile
 			switch (element.Id) {
 				case MatroskaIds.ChapterUid:
 					uid = EbmlReader.ReadUInt (payload);
+					hasUid = true;
 					break;
 				case MatroskaIds.ChapterStringUid:
 					chapter.StringUid = EbmlReader.ReadString (payload);
@@ -897,7 +1007,7 @@ public sealed class MatroskaChapter : IReadFromFile
 					chapter._displays.Add (MatroskaChapterDisplay.Read (payload, ref budget));
 					break;
 				case MatroskaIds.ChapterAtom when depth < MatroskaChapters.MaxDepth:
-					chapter._chapters.Add (Read (source, bodyAt, element, depth + 1, isWebM, ref budget, chapter));
+					chapter._chapters.Add (Read (bytes, bodyAt, element, depth + 1, isWebM, ref budget, chapter));
 					break;
 				default:
 					// Too deep or not modelled: the bytes go back as they were.
@@ -906,9 +1016,10 @@ public sealed class MatroskaChapter : IReadFromFile
 			}
 		}
 
-		// ChapterUID is mandatory and nonzero. A missing or 0 UID gets a new one, written only when the
-		// chapter itself is rewritten; until then the chapter keeps its bytes.
-		chapter._uid = uid != 0 ? uid : MatroskaChapters.NewUid ();
+		// A missing or 0 ChapterUID is kept as read, so a read is the same every time and a chapter written unchanged,
+		// as WebM always writes it, keeps its bytes; Prepare gives it a UID when its values change (#244).
+		chapter._uid = uid;
+		chapter._zeroUidRead = hasUid && uid == 0;
 		chapter.MarkRead (isWebM);
 		return chapter;
 	}
@@ -940,7 +1051,7 @@ public sealed class MatroskaChapter : IReadFromFile
 		// (RFC 9559 section 20.2.4 applies to a leaf moved into an ordered edition).
 		all |= !ReferenceEquals (_readContainer, container);
 		var changed = all || OwnChanged (isWebM);
-		var name = "Matroska chapter (" + path + ", UID " + _uid.ToString (System.Globalization.CultureInfo.InvariantCulture) + ")";
+		var name = "Matroska chapter (" + path + (_uid == 0 ? ", no UID)" : ", UID " + _uid.ToString (System.Globalization.CultureInfo.InvariantCulture) + ")");
 		if (changed && EndNanoseconds is ulong end && end < StartNanoseconds) {
 			error = name + " ends before it starts (RFC 9559 section 20.2.2)";
 			return false;
@@ -1208,4 +1319,17 @@ internal readonly struct KeptElement
 
 	/// <summary>Gets a value indicating whether this holds the rest of a parent past the entry budget, which comes last.</summary>
 	public bool IsRest { get; }
+}
+
+/// <summary>
+/// The bytes of a Chapters element the chapters were read from. Once a save over the source writes another, these are
+/// retired: an edition or chapter that still points here is in no file.
+/// </summary>
+internal sealed class ChapterSource (byte[] bytes)
+{
+	public byte[] Bytes { get; } = bytes;
+
+	public bool IsCurrent { get; private set; } = true;
+
+	public void Retire () => IsCurrent = false;
 }
