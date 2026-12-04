@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
 ### Breaking Changes
 
 - **Changed**: `IMediaFile` has a new `PicturesLoaded` property. A type outside the library that implements `IMediaFile` must add it. Audio and video files return true unless they were read with `SkipPictures`. `StillImageFile` returns true even then, because the image is the picture (#157)
@@ -793,6 +795,8 @@ Some of these entries fix features that are new in 0.7.0 (Matroska/WebM, MPEG-PS
 ### Changed
 - `BinaryData(byte[])` constructor now copies the array to ensure true immutability
 
+[Unreleased]: https://github.com/decriptor/TagLibSharp2/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.7.0
 [0.6.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.6.0
 [0.5.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.5.0
 [0.4.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.4.0
