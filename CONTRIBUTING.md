@@ -5,7 +5,7 @@ Thank you for your interest in contributing to TagLibSharp2! This document provi
 ## Getting Started
 
 1. Fork the repository
-2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/tagsharp.git`
+2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/TagLibSharp2.git`
 3. Create a branch: `git checkout -b feature/your-feature-name`
 4. Make your changes
 5. Run tests: `dotnet test`
@@ -16,7 +16,7 @@ Thank you for your interest in contributing to TagLibSharp2! This document provi
 
 ### Prerequisites
 
-- .NET 8.0 SDK or later
+- .NET 10 SDK or later (it builds every target framework)
 - Your preferred IDE (VS Code, Visual Studio, Rider)
 
 ### Build & Test
@@ -109,7 +109,7 @@ We use MSTest. Tests should be:
 [TestMethod]
 public void AddUInt32BE_WritesCorrectBytes ()
 {
-    var builder = new BinaryDataBuilder ();
+    using var builder = new BinaryDataBuilder ();
 
     builder.AddUInt32BE (0x12345678);
 
@@ -158,24 +158,19 @@ Benchmark when modifying:
 ### Performance Guidelines
 
 1. **Avoid allocations in hot paths** - Use `Span<T>` and `stackalloc`
-2. **Use `[AggressiveInlining]`** - For small, frequently-called methods (all `Add*` methods use this)
+2. **Use `[AggressiveInlining]`** - For small, frequently-called methods (the fixed-width integer `Add*` methods use this)
 3. **Pre-size builders** - When final size is known
 4. **Prefer `.Span` over `.Slice()`** - Span is zero-copy; Slice allocates
 
-### Benchmarking (Future)
+### Benchmarking
 
-For significant performance changes, benchmarks will be added to `tests/TagLibSharp2.Benchmarks/`:
+`benchmarks/TagLibSharp2.Benchmarks` uses BenchmarkDotNet. `MediaFileReadBenchmark` measures one `MediaFile.Read` of an MP3, a WAV and a FLAC file with a 1 MiB payload; the number to watch is Allocated, which should stay far under the payload. Run it with:
 
-```csharp
-[MemoryDiagnoser]
-public class BinaryDataBenchmarks
-{
-    [Benchmark]
-    public void ParseHeader_1KB () { ... }
-}
+```bash
+dotnet run -c Release --project benchmarks/TagLibSharp2.Benchmarks -f net10.0 -- --filter '*'
 ```
 
-Run with: `dotnet run -c Release --project tests/TagLibSharp2.Benchmarks`
+`-- --list flat` lists the benchmarks. `-- --scan [rounds]` reads the three sample files repeatedly and prints the time; `-- --scan --retain` keeps every result and prints `READY` so a memory profiler can attach. For a significant performance change, add a benchmark beside the existing one.
 
 ## Architecture
 

@@ -9,7 +9,7 @@ Immutable wrapper for binary data with parsing utilities.
 ### Creation
 
 ```csharp
-// From byte array (wraps, no copy)
+// From byte array (copies the array)
 var data = new BinaryData(new byte[] { 0x49, 0x44, 0x33 });
 
 // From span (copies data)
@@ -98,7 +98,6 @@ All methods support an optional `offset` parameter (default 0).
 | `ToInt64BE(offset)` | `long` | Big-endian 64-bit signed |
 | `ToInt64LE(offset)` | `long` | Little-endian 64-bit signed |
 | `ToUInt24BE(offset)` | `uint` | Big-endian 24-bit unsigned |
-| `ToUInt24LE(offset)` | `uint` | Little-endian 24-bit unsigned |
 | `ToSyncSafeUInt32(offset)` | `uint` | ID3v2 syncsafe integer |
 
 ```csharp
@@ -153,8 +152,8 @@ var combined = data1 + data2;            // Operator overload
 
 ```csharp
 // To hex string
-string hex = data.ToHexString();         // "0102030405"
-string hex = data.ToHexStringUpper();    // "0102030405"
+string hex = data.ToHexString();         // "0102030405"; bytes AB CD give "abcd"
+string hex = data.ToHexStringUpper();    // "0102030405"; bytes AB CD give "ABCD"
 
 // From hex string
 var data = BinaryData.FromHexString("0102030405");
@@ -196,7 +195,8 @@ ushort crc16 = data.ComputeCrc16Ccitt();
 | Exception | Condition |
 |-----------|-----------|
 | `ArgumentOutOfRangeException` | Negative length in constructor |
-| `ArgumentOutOfRangeException` | Index/offset out of bounds |
+| `IndexOutOfRangeException` | Indexer (`data[i]`) out of bounds |
+| `ArgumentOutOfRangeException` | Offset or length out of bounds in `Slice` and the `To*` readers |
 | `ArgumentOutOfRangeException` | Syncsafe value > 0x0FFFFFFF |
 | `ArgumentOutOfRangeException` | 24-bit value > 0xFFFFFF |
 | `FormatException` | Invalid hex string |
@@ -207,14 +207,16 @@ ushort crc16 = data.ComputeCrc16Ccitt();
 
 Mutable builder for constructing `BinaryData` instances.
 
+`BinaryDataBuilder` is `IDisposable`. A buffer of 1 KB or more is rented from `ArrayPool<byte>.Shared`, both at construction and when the builder grows, and `Dispose` (or `Reset`) returns it to the pool. Dispose a builder when you are done with it, with `using`. A disposed builder can still be used; it allocates a new buffer.
+
 ### Creation
 
 ```csharp
 // Default capacity (256 bytes)
-var builder = new BinaryDataBuilder();
+using var builder = new BinaryDataBuilder();
 
-// Custom initial capacity (recommended when size is known)
-var builder = new BinaryDataBuilder(1024);
+// Custom initial capacity (recommended when size is known). 1 KB or more is rented from ArrayPool.
+using var pooled = new BinaryDataBuilder(1024);
 ```
 
 ### Properties
@@ -232,7 +234,8 @@ var builder = new BinaryDataBuilder(1024);
 All `Add*` methods return `this` for fluent chaining.
 
 ```csharp
-var builder = new BinaryDataBuilder()
+using var builder = new BinaryDataBuilder();
+builder
     .Add(0x49)                          // Single byte
     .Add(0x44, 0x33)                    // Multiple bytes (params)
     .Add(existingData.Span)             // From span
@@ -334,7 +337,7 @@ byte[] array = builder.ToArray();
 
 | Operation | Allocates? | Notes |
 |-----------|-----------|-------|
-| `new BinaryData(byte[])` | No | Wraps existing array |
+| `new BinaryData(byte[])` | **Yes** | Copies the array |
 | `new BinaryData(ReadOnlySpan<byte>)` | **Yes** | Copies to new array |
 | `data.Span` | No | Zero-copy view |
 | `data.Slice(...)` | **Yes** | Creates new BinaryData with copied data |
@@ -345,7 +348,7 @@ byte[] array = builder.ToArray();
 ### Zero-Allocation Parsing Pattern
 
 ```csharp
-// Read from file - one allocation
+// Wrap the file bytes - the constructor copies the array once
 var data = new BinaryData(fileBytes);
 
 // Parse using Span (zero allocations)
@@ -369,7 +372,8 @@ var tagData = data.Slice(10, (int)size);
 ```csharp
 public BinaryData CreateId3v2Header(uint tagSize)
 {
-    return new BinaryDataBuilder()
+    using var builder = new BinaryDataBuilder();
+    return builder
         .Add(0x49, 0x44, 0x33)      // "ID3" magic
         .Add(0x04, 0x00)            // Version 2.4.0
         .Add(0x00)                  // Flags
@@ -384,7 +388,8 @@ public BinaryData CreateId3v2Header(uint tagSize)
 public BinaryData CreateVorbisComment(string vendor, string[] comments)
 {
     var vendorBytes = Encoding.UTF8.GetByteCount(vendor);
-    var builder = new BinaryDataBuilder()
+    using var builder = new BinaryDataBuilder();
+    builder
         .AddUInt32LE((uint)vendorBytes)  // Vendor string length
         .AddStringUtf8(vendor)
         .AddUInt32LE((uint)comments.Length);  // Number of comments
@@ -410,7 +415,8 @@ public BinaryData CreateStreamInfoBlock(
     uint minFrameSize,
     uint maxFrameSize)
 {
-    return new BinaryDataBuilder()
+    using var builder = new BinaryDataBuilder();
+    return builder
         .AddUInt16BE(minBlockSize)
         .AddUInt16BE(maxBlockSize)
         .AddUInt24BE(minFrameSize)
@@ -500,7 +506,7 @@ string mime = Picture.DetectMimeType(imageData);  // "image/jpeg"
 string mime = Picture.DetectMimeType(data, "cover.unknown");
 ```
 
-Supported formats: JPEG, PNG, GIF, BMP, WebP, TIFF.
+Magic bytes identify JPEG, PNG, GIF, BMP and WebP (RIFF data whose form type at offset 8 is `WEBP`; WAV, AVI and other RIFF forms are not WebP). When they match none, the file extension is used: `.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp`, `.tif` or `.tiff`. Anything else is `application/octet-stream`.
 
 ---
 
@@ -542,9 +548,9 @@ Interface for audio/video stream properties. Implemented by `AudioProperties` st
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Duration` | `TimeSpan` | Duration of the media |
-| `Bitrate` | `int` | Bitrate in kbps (0 if unknown) |
-| `SampleRate` | `int` | Sample rate in Hz (0 if unknown) |
+| `Duration` | `TimeSpan` | Duration of the media (`TimeSpan.Zero` if unknown, including a duration a `TimeSpan` cannot hold) |
+| `Bitrate` | `int` | Bitrate in kbps (0 if unknown or too large for an `int`) |
+| `SampleRate` | `int` | Sample rate in Hz (0 if unknown or past `int.MaxValue`) |
 | `BitsPerSample` | `int` | Bit depth (0 for lossy formats) |
 | `Channels` | `int` | Number of audio channels |
 | `Codec` | `string?` | Codec name (e.g., "FLAC", "MP3") |
@@ -553,8 +559,8 @@ Interface for audio/video stream properties. Implemented by `AudioProperties` st
 
 ```csharp
 // Access through IMediaFile interface
-IMediaFile file = MediaFile.Open("song.flac");
-IMediaProperties? props = file.AudioProperties;
+using var file = MediaFile.Read("song.flac").GetFileAs<IMediaFile>();
+IMediaProperties? props = file?.AudioProperties;
 
 if (props is not null)
 {
@@ -587,9 +593,9 @@ public readonly record struct AudioProperties(
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Duration` | `TimeSpan` | Audio duration |
-| `Bitrate` | `int` | Bitrate in kbps |
-| `SampleRate` | `int` | Sample rate in Hz |
+| `Duration` | `TimeSpan` | Audio duration (`TimeSpan.Zero` if unknown) |
+| `Bitrate` | `int` | Bitrate in kbps (0 if unknown or too large for an `int`) |
+| `SampleRate` | `int` | Sample rate in Hz (0 if unknown or past `int.MaxValue`) |
 | `BitsPerSample` | `int` | Bit depth |
 | `Channels` | `int` | Channel count |
 | `Codec` | `string?` | Codec name |
@@ -665,6 +671,7 @@ public readonly record struct VideoProperties(
 | `Bitrate` | `int` | Bitrate in kbps |
 | `FrameRate` | `double` | Frames per second |
 | `Codec` | `string?` | Codec name (e.g., "H.264", "VP9") |
+| `Rotation` | `int` | Clockwise rotation in degrees (0-359) a player should apply; init-only, not in the constructor. Read from the MP4/QuickTime track matrix and Matroska `ProjectionPoseRoll`; 0 for other formats |
 | `IsValid` | `bool` | True if Width > 0 and Height > 0 |
 
 ### Static Members
@@ -787,20 +794,23 @@ Interface for media file containers with tags and properties.
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `Tag` | `Tag?` | Primary metadata tag |
+| `Tag` | `Tag?` | Primary metadata tag. On a tagless audio or video file this is an empty view, not null; the first value written creates the format's tag. Null after `Dispose`, and for still images with no text store |
 | `AudioProperties` | `IMediaProperties?` | Audio stream properties |
 | `VideoProperties` | `VideoProperties?` | Video stream properties |
 | `ImageProperties` | `ImageProperties?` | Image properties |
 | `MediaTypes` | `MediaTypes` | Types of media in the file |
 | `SourcePath` | `string?` | File path if read from disk |
 | `Format` | `MediaFormat` | Detected file format |
+| `PicturesLoaded` | `bool` | False when the file was read with `MediaReadOptions.SkipPictures` (a still image returns true) |
 
 ### Usage
 
 ```csharp
-using IMediaFile file = MediaFile.Open("song.flac");
+using var file = MediaFile.Read("song.flac").GetFileAs<IMediaFile>();
+if (file is null)
+    return;
 
-// Access tag metadata
+// Access tag metadata (an empty view when the file has no tag)
 if (file.Tag is not null)
 {
     Console.WriteLine($"Title: {file.Tag.Title}");
@@ -825,14 +835,21 @@ Console.WriteLine($"Format: {file.Format}");
 |--------|:-----:|:-----:|:-----:|
 | FLAC | ✓ | | |
 | MP3 | ✓ | | |
+| Raw AAC (ADTS/ADIF) | ✓ | | |
 | Ogg Vorbis | ✓ | | |
 | Ogg Opus | ✓ | | |
+| Ogg FLAC | ✓ | | |
 | WAV | ✓ | | |
 | AIFF | ✓ | | |
-| MP4/M4A | ✓ | | |
+| MP4/M4A (including Audible .aax) | ✓ | ✓ | |
 | ASF/WMA | ✓ | | |
 | DSF (DSD) | ✓ | | |
 | DFF (DSDIFF) | ✓ | | |
 | Monkey's Audio | ✓ | | |
 | WavPack | ✓ | | |
 | Musepack | ✓ | | |
+| Audible .aa | ✓ | | |
+| Matroska/WebM | ✓ | ✓ | |
+| MPEG program stream / video elementary stream | ✓ | ✓ | |
+| AVI | ✓ | ✓ | |
+| JPEG, PNG, GIF, BMP, PCX, Netpbm, TIFF, DNG, SVG | | | ✓ |

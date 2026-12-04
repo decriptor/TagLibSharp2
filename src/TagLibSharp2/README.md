@@ -32,6 +32,8 @@ A modern .NET library for reading and writing metadata in media files.
 | Musepack | ✅ | ✅ | ✅ |
 | ASF/WMA | ✅ | ✅ | ✅ |
 | Matroska/WebM | ✅ | ✅ | ✅ |
+| MPEG program stream / video elementary stream | ✅ | ✅ | ✅ |
+| AVI (including OpenDML) | ✅ | ✅ | ✅ |
 | Audible .aa | ✅ | ✅¹ | ✅ |
 | Audible .aax (as MP4) | ✅ | ✅ | ✅ |
 | APE Tags (standalone) | ✅ | ✅ | — |
@@ -53,10 +55,10 @@ if (result.IsSuccess)
     Console.WriteLine($"{mp3.Title} by {mp3.Artist}");
     Console.WriteLine($"Duration: {mp3.Duration}");
 
-    // Modify tags
+    // Modify tags and save back to song.mp3
     mp3.Title = "New Title";
     mp3.Artist = "New Artist";
-    mp3.SaveToFile("song.mp3", File.ReadAllBytes("song.mp3"));
+    mp3.SaveToFile();
 }
 
 // Read FLAC tags
@@ -100,8 +102,10 @@ else
 ## Documentation
 
 - [GitHub Repository](https://github.com/decriptor/TagLibSharp2)
+- [Quick Start Guide](https://github.com/decriptor/TagLibSharp2/blob/main/docs/QuickStart.md)
+- [Cookbook](https://github.com/decriptor/TagLibSharp2/blob/main/docs/Cookbook.md)
 - [Migration Guide](https://github.com/decriptor/TagLibSharp2/blob/main/docs/MIGRATION-FROM-TAGLIB.md)
-- [API Documentation](https://github.com/decriptor/TagLibSharp2/blob/main/docs/CORE-TYPES.md)
+- [Core Types](https://github.com/decriptor/TagLibSharp2/blob/main/docs/CORE-TYPES.md)
 - [Examples](https://github.com/decriptor/TagLibSharp2/tree/main/examples)
 
 ## License
