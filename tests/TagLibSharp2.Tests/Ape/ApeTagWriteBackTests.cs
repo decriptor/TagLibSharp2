@@ -35,7 +35,7 @@ public class ApeTagWriteBackTests
 	/// </summary>
 	static List<string> Snapshot (ApeTag tag)
 	{
-		var data = tag.Render ().ToArray ();
+		var data = tag.RenderWithOptions (includeHeader: false).ToArray ();
 		var rows = new List<string> ();
 		var pos = 0;
 		var end = data.Length - 32;

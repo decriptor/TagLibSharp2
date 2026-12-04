@@ -91,13 +91,6 @@ public sealed class AacSaveStreamsAudioTests
 	}
 
 	// Lyrics3 v2 (https://id3.org/Lyrics3v2): body, a 6-digit size of that body, then LYRICS200.
-	static byte[] Lyrics3V2 ()
-	{
-		var body = Concat ("LYRICSBEGIN"u8.ToArray (), "IND00003110"u8.ToArray (), "LYR00008la la la"u8.ToArray ());
-		var size = System.Text.Encoding.ASCII.GetBytes (body.Length.ToString ("D6", System.Globalization.CultureInfo.InvariantCulture));
-		return Concat (body, size, "LYRICS200"u8.ToArray ());
-	}
-
 	static void AssertSameBytes (byte[] expected, byte[] actual)
 	{
 		Assert.AreEqual (expected.Length, actual.Length, "saved length");

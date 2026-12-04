@@ -112,14 +112,13 @@ internal readonly struct AacTail
 	const int LyricsEndLength = 9;
 	const int LyricsV1SearchLimit = 64 * 1024;
 
-	AacTail (long audioEnd, long apeStart, long lyricsStart, long id3v1Start, ApeTag? apeTag, bool apeHasHeader, Id3v1Tag? id3v1Tag)
+	AacTail (long audioEnd, long apeStart, long lyricsStart, long id3v1Start, ApeTag? apeTag, Id3v1Tag? id3v1Tag)
 	{
 		AudioEnd = audioEnd;
 		ApeStart = apeStart;
 		LyricsStart = lyricsStart;
 		Id3v1Start = id3v1Start;
 		ApeTag = apeTag;
-		ApeHasHeader = apeHasHeader;
 		Id3v1Tag = id3v1Tag;
 	}
 
@@ -137,9 +136,6 @@ internal readonly struct AacTail
 
 	/// <summary>Gets the trailing APEv2 tag when it was asked for and parsed, or null.</summary>
 	public ApeTag? ApeTag { get; }
-
-	/// <summary>Gets a value indicating whether the APEv2 tag had a header in front of its items.</summary>
-	public bool ApeHasHeader { get; }
 
 	/// <summary>Gets the ID3v1 tag, or null.</summary>
 	public Id3v1Tag? Id3v1Tag { get; }
@@ -161,14 +157,14 @@ internal readonly struct AacTail
 	{
 		var length = source.Length;
 		if (!HasMarker (source))
-			return new AacTail (length, -1, -1, -1, null, false, null);
+			return new AacTail (length, -1, -1, -1, null, null);
 
 		var scratch = new byte[ApeTagItem.MeasureWindow];
 
 		// An APEv2 footer that ends the file decides first: nothing follows it, so "TAG" 128 bytes before the end
 		// is inside the APE tag, not an ID3v1 tag (https://id3.org/ID3v1: ID3v1 is the last 128 bytes).
-		if (TryApe (source, length, audioStart, readTags, skipPictures, scratch, out var eofApe, out var eofHeader, out var eofStart))
-			return new AacTail (eofStart >= 0 ? eofStart : length, eofStart, -1, -1, eofApe, eofHeader, null);
+		if (TryApe (source, length, audioStart, readTags, skipPictures, scratch, out var eofApe, out var eofStart))
+			return new AacTail (eofStart >= 0 ? eofStart : length, eofStart, -1, -1, eofApe, null);
 
 		Id3v1Tag? id3v1 = null;
 		long id3Start = -1;
@@ -184,10 +180,9 @@ internal readonly struct AacTail
 
 		// The APEv2 footer in front of Lyrics3, else in front of ID3v1.
 		ApeTag? ape = null;
-		var apeHasHeader = false;
 		long apeStart = -1;
 		if (id3Start >= 0)
-			TryApe (source, lyricsStart >= 0 ? lyricsStart : id3Start, audioStart, readTags, skipPictures, scratch, out ape, out apeHasHeader, out apeStart);
+			TryApe (source, lyricsStart >= 0 ? lyricsStart : id3Start, audioStart, readTags, skipPictures, scratch, out ape, out apeStart);
 
 		var audioEnd = length;
 		if (apeStart >= 0)
@@ -196,7 +191,7 @@ internal readonly struct AacTail
 			audioEnd = Math.Min (audioEnd, lyricsStart);
 		if (id3Start >= 0)
 			audioEnd = Math.Min (audioEnd, id3Start);
-		return new AacTail (audioEnd, apeStart, lyricsStart, id3Start, ape, apeHasHeader, id3v1);
+		return new AacTail (audioEnd, apeStart, lyricsStart, id3Start, ape, id3v1);
 	}
 
 	// "TAG" opens the last 128 bytes, or an APEv2 footer ends the file. Without either there is no trailing tag:
@@ -208,10 +203,9 @@ internal readonly struct AacTail
 	// True when a valid footer (not a header) ends at tagEnd. A footer that is found decides, whether or not its tag
 	// is valid; a footer that is not found leaves the next placement to try. The tag is placed only when its items
 	// pass the same rules ApeTag.Parse applies (ItemsAreValid); its object is built only for a read.
-	static bool TryApe (AacTailSource source, long tagEnd, long audioStart, bool readTags, bool skipPictures, byte[] scratch, out ApeTag? tag, out bool hasHeader, out long start)
+	static bool TryApe (AacTailSource source, long tagEnd, long audioStart, bool readTags, bool skipPictures, byte[] scratch, out ApeTag? tag, out long start)
 	{
 		tag = null;
-		hasHeader = false;
 		start = -1;
 		var footerBytes = source.Read (tagEnd - ApeTagFooter.Size, ApeTagFooter.Size);
 		if (footerBytes.IsEmpty)
@@ -234,7 +228,6 @@ internal readonly struct AacTail
 			return true;
 
 		start = tagEnd - total;
-		hasHeader = total > parsed.TagSize;
 		if (readTags) {
 			var bytes = skipPictures && source.Stream is { } stream && ApeTagTail.TryWithoutCovers (stream, start, tagEnd, parsed, out var stripped)
 				? stripped

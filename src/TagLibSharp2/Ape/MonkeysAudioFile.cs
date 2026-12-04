@@ -158,6 +158,9 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// <summary>APEv2 tag (null if not present)</summary>
 	public ApeTag? ApeTag { get; private set; }
 
+	// The tag this file's read produced. A save writes it back with the header it had; any other tag is footer-only.
+	ApeTag? _readApeTag;
+
 	/// <inheritdoc />
 	/// <remarks>
 	/// The APEv2 tag. A file with none has a view whose first write creates one, and a write that leaves that tag
@@ -533,8 +536,11 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		var result = ApeTag.Parse (data);
 		if (result.IsSuccess) {
 			ApeTag = result.Tag;
+			_readApeTag = result.Tag;
 		}
 	}
+
+	byte[] ApeTagBytes () => ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: false).ToArray ();
 
 	/// <summary>
 	/// Ensures an APE tag exists, creating one if necessary.
@@ -559,7 +565,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
 		_creation?.Settle ([ApeTag]);
-		byte[] tagData = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
+		byte[] tagData = ApeTagBytes ();
 		var location = ApeTagLocation.Locate (originalData);
 		return ApeTagLocation.Rewrite (originalData, location, tagData);
 	}
@@ -645,7 +651,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		var tag = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
+		var tag = ApeTagBytes ();
 		return Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag));
 	}
 
@@ -712,7 +718,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var tag = ApeTag is null ? [] : ApeTag.Render ().ToArray ();
+		var tag = ApeTagBytes ();
 		return Task.FromResult (Source.Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken)));
 	}
 
@@ -741,6 +747,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			return;
 
 		ApeTag = null;
+		_readApeTag = null;
 		Properties = default;
 		_originalData = Array.Empty<byte> ();
 		SourcePath = null;

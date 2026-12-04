@@ -167,6 +167,17 @@ public static class AacTestBuilder
 	/// <summary>An ID3v1 tag with a title.</summary>
 	public static byte[] Id3v1Bytes (string title) => new Id3v1Tag { Title = title }.Render ().ToArray ();
 
+	/// <summary>
+	/// A Lyrics3 v2 block: "LYRICSBEGIN", the fields, a 6-digit size of everything before it, and "LYRICS200".
+	/// It sits between an APEv2 tag and ID3v1.
+	/// </summary>
+	public static byte[] Lyrics3V2 ()
+	{
+		var body = Concat ("LYRICSBEGIN"u8.ToArray (), "IND00003110"u8.ToArray (), "LYR00008la la la"u8.ToArray ());
+		var size = System.Text.Encoding.ASCII.GetBytes (body.Length.ToString ("D6", System.Globalization.CultureInfo.InvariantCulture));
+		return Concat (body, size, "LYRICS200"u8.ToArray ());
+	}
+
 	/// <summary>An APEv2 tag with a title.</summary>
 	public static byte[] ApeBytes (string title) => new ApeTag { Title = title }.Render ().ToArray ();
 

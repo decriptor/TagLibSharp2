@@ -738,7 +738,10 @@ internal readonly struct ApeTagLocation
 		return parsed == footer.ItemCount || (offset == items.Length && parsed > 0);
 	}
 
-	private static int HeaderSpan (ReadOnlySpan<byte> data, ApeTagFooter footer, int tagEnd)
+	/// <summary>
+	/// The 32 bytes of a header when the footer sets bit 31 and the bytes before the items are "APETAGEX", else 0.
+	/// </summary>
+	internal static int HeaderSpan (ReadOnlySpan<byte> data, ApeTagFooter footer, int tagEnd)
 	{
 		if (!footer.HasHeader)
 			return 0;
