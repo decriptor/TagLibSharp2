@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
 > [!IMPORTANT]
 > **This release has breaking changes.** Read [Breaking changes](#breaking-changes) before upgrading: some code no longer compiles, `Tag` is no longer null on untagged files, and ID3v2 lists, durations and bitrates read differently.
 
@@ -791,6 +793,8 @@ Hardening against crafted files:
 ### Changed
 - `BinaryData(byte[])` constructor now copies the array to ensure true immutability
 
+[Unreleased]: https://github.com/decriptor/TagLibSharp2/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.7.0
 [0.6.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.6.0
 [0.5.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.5.0
 [0.4.0]: https://github.com/decriptor/TagLibSharp2/releases/tag/v0.4.0
