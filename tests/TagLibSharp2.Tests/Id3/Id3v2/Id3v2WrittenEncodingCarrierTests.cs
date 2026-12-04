@@ -24,7 +24,28 @@ public class Id3v2WrittenEncodingCarrierTests
 	static readonly byte[] Front = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 1, 0xFF, 0xD9];
 	static readonly byte[] Back = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 2, 0xFF, 0xD9];
 
-	static readonly string[] Saves = ["render", "path-with-data", "async-path-with-data", "path", "async-path", "in-place", "async-in-place"];
+	/// <summary>Every save entry point the carriers have.</summary>
+	internal static readonly string[] Saves = ["render", "path-with-data", "async-path-with-data", "path", "async-path", "in-place", "async-in-place"];
+
+	/// <summary>Whether <paramref name="format"/> has the save <paramref name="save"/>: WAV and AIFF have none that takes the original bytes.</summary>
+	internal static bool HasSave (string format, string save) =>
+		!(format is "wav" or "aiff" && save.EndsWith ("with-data", StringComparison.Ordinal));
+
+	/// <summary>
+	/// Reads <paramref name="original"/> as a file named for <paramref name="extension"/> (from data for the span render,
+	/// from a path otherwise), edits its ID3v2 tag, saves it through <paramref name="save"/> and returns the bytes saved.
+	/// </summary>
+	internal static async Task<byte[]> ReadEditAndSaveAsync (byte[] original, string extension, string save, Action<Id3v2Tag> edit)
+	{
+		var files = new MockFileSystem ();
+		var name = "/file" + extension;
+		files.AddFile (name, original);
+		var read = save == "render" ? MediaFile.ReadFromData (original, name) : MediaFile.Read (name, files);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		var file = (IMediaFile)read.File!;
+		edit (Id3v22CarrierBuilder.Id3 (file)!);
+		return await SaveAsync (file, original, files, name, save);
+	}
 	static readonly byte[] Versions = [3, 4];
 	static readonly string[] Texts = ["Cover", "日本語"];
 
@@ -33,8 +54,7 @@ public class Id3v2WrittenEncodingCarrierTests
 		from version in Versions
 		from text in Texts
 		from save in Saves
-			// WAV and AIFF have no save that takes the original bytes.
-		where !(format.Format is "wav" or "aiff" && save.EndsWith ("with-data", StringComparison.Ordinal))
+		where HasSave (format.Format, save)
 		select new object[] { format.Format, format.Extension, version, text, save };
 
 	[TestMethod]
@@ -112,7 +132,7 @@ public class Id3v2WrittenEncodingCarrierTests
 	}
 
 	/// <summary>The ID3v2.3 or ID3v2.4 tag in a saved carrier.</summary>
-	static byte[] WrittenTag (byte[] file)
+	internal static byte[] WrittenTag (byte[] file)
 	{
 		for (var at = file.AsSpan ().IndexOf ("ID3"u8); at >= 0;) {
 			if (file[at + 3] is 3 or 4 && file[at + 4] == 0) {

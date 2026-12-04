@@ -116,25 +116,29 @@ public sealed partial class Id3v2Tag
 	}
 
 	/// <summary>
-	/// The title among the frames a CHAP or CTOC embeds, which use "the same frame header format as the tag" (ID3v2
-	/// Chapter Frame Addendum §3.1, §3.2): each header is read by <see cref="NextFrame"/> and each frame's format flags
-	/// by <see cref="ProcessFrameFlags"/>, as a top-level frame of <paramref name="version"/> is. The last TIT2 that
-	/// reads wins; null when none does.
+	/// The frames a CHAP or CTOC embeds, which use "the same frame header format as the tag" (ID3v2 Chapter Frame
+	/// Addendum §3.1, §3.2): each header is read by <see cref="NextFrame"/> and each frame's format flags by
+	/// <see cref="ProcessFrameFlags"/>, as a top-level frame of <paramref name="version"/> is. Every frame is kept as
+	/// stored, so a save writes it back (#265); the title is the last TIT2 that reads, or null.
 	/// </summary>
-	internal static string? ReadEmbeddedTitle (ReadOnlySpan<byte> subFrames, Id3v2Version version)
+	internal static EmbeddedFrames ReadEmbeddedFrames (ReadOnlySpan<byte> subFrames, Id3v2Version version)
 	{
 		var major = (byte)version;
 		var headerSize = FrameHeaderLength (major);
 		string? title = null;
+		var frames = new List<UnreadFrame> ();
 		while (true) {
 			var step = NextFrame (subFrames, subFrames.Length, major);
 			if (step.Kind == FrameStepKind.Stop)
 				break;
 
+			var status = major == 2 ? (byte)0 : subFrames[8];
+			var format = major == 2 ? (byte)0 : subFrames[9];
+			var body = subFrames.Slice (headerSize, step.Size);
+			if (step.Id.Length == 4)
+				frames.Add (new UnreadFrame (step.Id, status, format, body.ToArray (), major));
 			if (step.Kind == FrameStepKind.Frame && step.Id == "TIT2") {
-				var format = major == 2 ? (byte)0 : subFrames[9];
-				var content = ProcessFrameFlags (subFrames.Slice (headerSize, step.Size), format, major);
-				var read = TextFrame.Read (step.Id, content, version);
+				var read = TextFrame.Read (step.Id, ProcessFrameFlags (body, format, major), version);
 				if (read.IsSuccess)
 					title = read.Frame!.Text;
 			}
@@ -142,7 +146,126 @@ public sealed partial class Id3v2Tag
 			subFrames = subFrames.Slice (headerSize + step.Size);
 		}
 
-		return title;
+		return new EmbeddedFrames (title, frames);
+	}
+
+	/// <summary>
+	/// Adds the frames a CHAP or CTOC embeds, for a tag written as <paramref name="version"/> (#265). While
+	/// <paramref name="title"/> is the one read, every frame read is written as stored, in order. A changed title is
+	/// written as a new TIT2 where the first TIT2 was, or first, and the frames read are written without their TIT2s.
+	/// A frame read from a tag of another version (a CHAP moved between tags) is written as <see cref="AddConverted"/>
+	/// says.
+	/// </summary>
+	internal static void AddEmbeddedFrames (BinaryDataBuilder builder, string? title, EmbeddedFrames? read, Id3v2Version version)
+	{
+		var written = (int)version;
+		var stored = read?.Frames ?? [];
+		var keepTitle = read is not null && title == read.Title;
+		var titlePending = !keepTitle && !string.IsNullOrEmpty (title);
+		if (titlePending && !stored.Any (f => f.Id == "TIT2"))
+			titlePending = AddTitle (builder, title!, version);
+
+		foreach (var frame in stored) {
+			if (frame.Id == "TIT2" && !keepTitle) {
+				if (titlePending)
+					titlePending = AddTitle (builder, title!, version);
+				continue;
+			}
+
+			if (frame.FitsVersion (written) && !InUndefinedEncoding (frame, version)) {
+				var same = frame.Version == written;
+				AddFrameHeader (builder, frame.Id, frame.Body.Length, version, same ? frame.Status : (byte)0, same ? frame.Format : (byte)0);
+				builder.Add (frame.Body);
+			} else {
+				AddConverted (builder, frame, version);
+			}
+		}
+	}
+
+	static bool AddTitle (BinaryDataBuilder builder, string title, Id3v2Version version)
+	{
+		var content = new TextFrame ("TIT2", title).RenderContent (version);
+		AddFrameHeader (builder, "TIT2", content.Length, version);
+		builder.Add (content);
+		return false;
+	}
+
+	/// <summary>
+	/// Adds an embedded frame that cannot be written as stored: one read from a tag of another version than
+	/// <paramref name="version"/>, or one whose text encoding <paramref name="version"/> does not define
+	/// (<see cref="InUndefinedEncoding"/>). A frame this library reads is written as a tag of <paramref name="version"/>
+	/// writes it, in an encoding that version defines; one re-encoded in its own version keeps its status flags and group
+	/// byte, but not its compression, encryption or data length indicator. Any other frame is written with no format flags and its content
+	/// as its flags give it: decompressed, re-synchronised, and without a group byte. An encrypted frame, or one that
+	/// does not decompress, has no content to carry and is left out. A CHAP or CTOC inside one is not read here, so a
+	/// file cannot make this recurse; it is kept as bytes, and its own embedded headers stay in the size form of the
+	/// version it was read from.
+	/// </summary>
+	static void AddConverted (BinaryDataBuilder builder, UnreadFrame frame, Id3v2Version version)
+	{
+		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version);
+		if (frame.Id is not ("CHAP" or "CTOC")) {
+			var tag = new Id3v2Tag (version);
+			if (tag.ReadFrame (frame.Id, content, (Id3v2Version)frame.Version)) {
+				var rendered = tag.Render (0, withFooter: false).Span.Slice (Id3v2Header.HeaderSize);
+				if (frame.Version != (int)version) {
+					builder.Add (rendered);
+					return;
+				}
+
+				// Re-encoded in its own version: the status flags and the group byte stay. The frame is written again,
+				// so its compression, encryption and data length indicator do not.
+				var body = rendered.Slice (FrameHeaderSizeV23);
+				var group = GroupByte (frame);
+				var grouping = version == Id3v2Version.V24 ? (byte)0x40 : (byte)0x20;
+				AddFrameHeader (builder, frame.Id, body.Length + (group < 0 ? 0 : 1), version, frame.Status, group < 0 ? (byte)0 : grouping);
+				if (group >= 0)
+					builder.Add ((byte)group);
+				builder.Add (body);
+				return;
+			}
+		}
+
+		// A frame of the tag's own version that cannot be converted is written as stored, never dropped.
+		if (frame.Version == (int)version) {
+			AddFrameHeader (builder, frame.Id, frame.Body.Length, version, frame.Status, frame.Format);
+			builder.Add (frame.Body);
+			return;
+		}
+
+		if (content.IsEmpty && frame.Body.Length > 0)
+			return;
+		AddFrameHeader (builder, frame.Id, content.Length, version);
+		builder.Add (content);
+	}
+
+	/// <summary>
+	/// The group byte of a grouped frame, or -1: in ID3v2.4 it comes first (§4.1.2); in ID3v2.3 after the 4-byte
+	/// decompressed size of a compressed frame (§3.3.1), as <see cref="ProcessFrameFlags"/> reads it (#272).
+	/// </summary>
+	static int GroupByte (UnreadFrame frame)
+	{
+		int at;
+		if (frame.Version == 4)
+			at = (frame.Format & 0x40) != 0 ? 0 : -1;
+		else
+			at = (frame.Format & 0x20) != 0 ? ((frame.Format & 0x80) != 0 ? 4 : 0) : -1;
+		return at >= 0 && at < frame.Body.Length ? frame.Body[at] : -1;
+	}
+
+	/// <summary>
+	/// True when <paramref name="frame"/> starts with a text encoding byte that a tag of <paramref name="version"/> does
+	/// not define: 2 or 3 in ID3v2.3, which defines only 0 and 1 (https://id3.org/id3v2.3.0 §3.3). Every frame written
+	/// into a v2.3 tag uses an encoding v2.3 defines (#255), so such a frame, as 0.6 and earlier wrote a chapter title,
+	/// is written again rather than as stored.
+	/// </summary>
+	static bool InUndefinedEncoding (UnreadFrame frame, Id3v2Version version)
+	{
+		if (version == Id3v2Version.V24 || !(frame.Id[0] == 'T' || frame.Id is "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "IPLS"))
+			return false;
+		// The encoding byte is the first: a compressed frame is inflated that far only.
+		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version, inflateAtMost: 1);
+		return !content.IsEmpty && content[0] is 2 or 3;
 	}
 
 	/// <summary>

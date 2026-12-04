@@ -74,6 +74,9 @@ public sealed class ChapterFrame
 	/// </summary>
 	public string? Title { get; set; }
 
+	// The frames embedded when this frame was read, written back by a save (#265); null for a frame built here.
+	EmbeddedFrames? _embedded;
+
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ChapterFrame"/> class.
 	/// </summary>
@@ -134,8 +137,9 @@ public sealed class ChapterFrame
 			EndByteOffset = endOffset
 		};
 
-		// Embedded sub-frames, with the tag's frame header and flags. Only the title is read.
-		frame.Title = Id3v2Tag.ReadEmbeddedTitle (data.Slice (offset), version);
+		// Embedded sub-frames, with the tag's frame header and flags: the title is read, and every frame is kept.
+		frame._embedded = Id3v2Tag.ReadEmbeddedFrames (data.Slice (offset), version);
+		frame.Title = frame._embedded.Title;
 
 		return ChapterFrameReadResult.Success (frame, data.Length);
 	}
@@ -152,17 +156,10 @@ public sealed class ChapterFrame
 	/// </summary>
 	internal BinaryData RenderContent (Id3v2Version version)
 	{
-		// Render embedded TIT2 if title is set
-		BinaryData? titleFrameData = null;
-		if (!string.IsNullOrEmpty (Title))
-			titleFrameData = new TextFrame ("TIT2", Title!).RenderContent (version);
-
 		var elementIdBytes = Polyfills.Latin1.GetBytes (ElementId);
 		var baseSize = elementIdBytes.Length + 1 + 16; // +1 for null, +16 for times/offsets
 		var totalSize = baseSize;
 
-		if (titleFrameData.HasValue)
-			totalSize += 10 + titleFrameData.Value.Length; // 10 for frame header
 
 		using var builder = new BinaryDataBuilder (totalSize);
 
@@ -182,11 +179,8 @@ public sealed class ChapterFrame
 		// End byte offset (4 bytes, big-endian)
 		AddUInt32BE (builder, EndByteOffset);
 
-		// Embedded TIT2 frame, with the tag's frame header
-		if (titleFrameData.HasValue) {
-			Id3v2Tag.AddFrameHeader (builder, "TIT2", titleFrameData.Value.Length, version);
-			builder.Add (titleFrameData.Value);
-		}
+		// Embedded frames, with the tag's frame header: the title, and every other frame read (#265)
+		Id3v2Tag.AddEmbeddedFrames (builder, Title, _embedded, version);
 
 		return builder.ToBinaryData ();
 	}

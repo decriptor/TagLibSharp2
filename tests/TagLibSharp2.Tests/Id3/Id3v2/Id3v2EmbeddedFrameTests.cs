@@ -207,6 +207,346 @@ public class Id3v2EmbeddedFrameTests
 		Assert.AreEqual ("Outro", Title (Id3v2Tag.Read (data).Tag!, holder));
 	}
 
+	/// <summary>A sub-frame with its header in <paramref name="version"/>, its status byte and its format byte.</summary>
+	static byte[] SubFrame (string id, byte version, byte[] body, byte status = 0, byte format = 0)
+	{
+		var header = SubFrameHeader (id, body.Length, version, format);
+		header[8] = status;
+		return [.. header, .. body];
+	}
+
+	/// <summary>One embedded frame as stored: its ID, status and format flags, and body.</summary>
+	public sealed record Stored (string Id, byte[] Body, byte Status = 0, byte Format = 0)
+	{
+		public byte[] Bytes (byte version) => SubFrame (Id, version, Body, Status, Format);
+	}
+
+	/// <summary>The sub-frames each kind of CHAP or CTOC under test holds, in a tag of <paramref name="version"/>.</summary>
+	static Stored[] SubFrames (string set, byte version) => set switch {
+		// The frames chapter writers embed (ID3v2 Chapter Frame Addendum §3.1 example): a subtitle in UTF-16, the
+		// title after it, a link and an image with a status flag, and a second TIT2, which the last-read rule makes the
+		// title.
+		"subtitle-title-url-picture-title" => [
+			new ("TIT3", [1, 0xFF, 0xFE, (byte)'s', 0, (byte)'u', 0, (byte)'b', 0]),
+			new ("TIT2", [0, .. "Intro"u8]),
+			new ("WXXX", [0, .. "link"u8, 0, .. "http://a.b/c"u8], Status: version == 4 ? (byte)0x20 : (byte)0x40),
+			new ("APIC", [0, .. "image/jpeg"u8, 0, 3, .. "img"u8, 0, 0xFF, 0xD8, 0xFF, 0xD9]),
+			new ("TIT2", [0, .. "Again"u8])],
+		// A frame of an ID this library does not know, grouped (v2.3 0x20, v2.4 0x40), and an empty one.
+		_ => [
+			new ("TIT2", [0, .. "Intro"u8]),
+			new ("ZZZ1", [0x07, 1, 2, 3, 0, 255], Format: version == 4 ? (byte)0x40 : (byte)0x20),
+			new ("ZZZ2", [])],
+	};
+
+	static readonly string[] Sets = ["subtitle-title-url-picture-title", "unknown"];
+	static readonly string[] Edits = ["none", "title", "other-field"];
+	static readonly byte[] VersionBytes = [3, 4];
+
+	public static IEnumerable<object[]> KeepMatrix =>
+		from format in Id3v22CarrierBuilder.Formats
+		from holder in Enum.GetValues<Holder> ()
+		from version in VersionBytes
+		from set in Sets
+		from edit in Edits
+		from save in Id3v2WrittenEncodingCarrierTests.Saves
+		where Id3v2WrittenEncodingCarrierTests.HasSave (format.Format, save)
+		select new object[] { format.Format, format.Extension, holder, version, set, edit, save };
+
+	// Every frame a CHAP or CTOC embeds is written back on every save, in every carrier (#265). A save that does not
+	// change the title writes the CHAP or CTOC as it was read; one that does writes the new TIT2 where the first TIT2
+	// was, drops any other TIT2, and writes every other sub-frame as it was stored, flags and all.
+	[TestMethod]
+	[DynamicData (nameof (KeepMatrix))]
+	public async Task Save_EmbeddedSubFrames_AreWrittenBack (string format, string extension, Holder holder, byte version, string set, string edit, string save)
+	{
+		var stored = SubFrames (set, version);
+		byte[] subFrames = [.. stored.SelectMany (f => f.Bytes (version))];
+		var tag = TagWith (holder, version, subFrames);
+		var id = holder == Holder.Chapter ? "CHAP" : "CTOC";
+		var originalBody = Id3v2WrittenEncodingTests.WrittenFrames (tag).First (f => f.Id == id).Body;
+		var original = Id3v22CarrierBuilder.Build (format, tag);
+
+		var saved = Id3v2WrittenEncodingCarrierTests.WrittenTag (await Id3v2WrittenEncodingCarrierTests.ReadEditAndSaveAsync (original, extension, save, t => {
+			if (edit == "title") {
+				if (holder == Holder.Chapter)
+					t.GetChapter ("ch1")!.Title = "Changed";
+				else
+					t.GetTableOfContents ()!.Title = "Changed";
+			} else if (edit == "other-field")
+				t.Title = "Song";
+		}));
+
+		var savedBody = Id3v2WrittenEncodingTests.WrittenFrames (saved).First (f => f.Id == id).Body;
+		if (edit != "title") {
+			CollectionAssert.AreEqual (originalBody, savedBody, "an unchanged " + id + " is written as read");
+			return;
+		}
+		var fixedLength = originalBody.Length - subFrames.Length;
+		CollectionAssert.AreEqual (originalBody[..fixedLength], savedBody[..fixedLength], "the fields before the sub-frames");
+		// A new title is UTF-8 in v2.4 and ISO-8859-1 in v2.3 (#255), where the first TIT2 was; a later TIT2 goes.
+		var newTitle = new Stored ("TIT2", [version == 4 ? (byte)3 : (byte)0, .. "Changed"u8]);
+		var firstTitle = Array.FindIndex (stored, f => f.Id == "TIT2");
+		var expected = stored.Where ((f, i) => f.Id != "TIT2" || i == firstTitle).Select ((f, i) => f.Id == "TIT2" ? newTitle : f);
+		CollectionAssert.AreEqual (expected.SelectMany (f => f.Bytes (version)).ToArray (), savedBody[fixedLength..], "the sub-frames");
+		Assert.AreEqual ("Changed", Title (Id3v2Tag.Read (saved).Tag!, holder));
+	}
+
+	// ID3v2.3 defines only encodings 0 and 1 (#255), and embedded frames count: a CHAP or CTOC read from a v2.3 tag with
+	// a text frame in UTF-8 or UTF-16BE, as 0.6 and earlier wrote a chapter title, writes it in ISO-8859-1 or UTF-16 with
+	// a BOM on any save, with the same text. An embedded frame in 0 or 1 keeps its bytes.
+	[TestMethod]
+	[DataRow (Holder.Chapter, (byte)3)]
+	[DataRow (Holder.Chapter, (byte)2)]
+	[DataRow (Holder.TableOfContents, (byte)3)]
+	[DataRow (Holder.TableOfContents, (byte)2)]
+	public void Render_V23EmbeddedTextInUndefinedEncoding_IsRewrittenInV23 (Holder holder, byte encoding)
+	{
+		byte[] Text (string text) => encoding == 3
+			? [3, .. System.Text.Encoding.UTF8.GetBytes (text)]
+			: [2, .. System.Text.Encoding.BigEndianUnicode.GetBytes (text)];
+		var kept = new Stored ("TIT1", [1, 0xFF, 0xFE, (byte)'k', 0]);
+		byte[] subFrames = [
+			.. SubFrame ("TIT2", 3, Text ("Caf\u00E9")),
+			.. SubFrame ("TIT3", 3, Text ("\u65E5\u672C")),
+			.. kept.Bytes (3)];
+		var tag = Id3v2Tag.Read (TagWith (holder, 3, subFrames)).Tag!;
+		tag.Album = "edited";
+
+		var written = tag.Render ().ToArray ();
+
+		var frames = Id3v2WrittenEncodingTests.WrittenFrames (written);
+		var holderAt = frames.FindIndex (f => f.Id == (holder == Holder.Chapter ? "CHAP" : "CTOC"));
+		var sub = frames.Skip (holderAt + 1).Take (3).ToList ();
+		Assert.AreEqual ("TIT2,TIT3,TIT1", string.Join (",", sub.Select (f => f.Id)));
+		byte[] title = [0, .. System.Text.Encoding.Latin1.GetBytes ("Caf\u00E9")];
+		byte[] subtitle = [1, 0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes ("\u65E5\u672C")];
+		CollectionAssert.AreEqual (title, sub[0].Body);
+		CollectionAssert.AreEqual (subtitle, sub[1].Body);
+		CollectionAssert.AreEqual (kept.Body, sub[2].Body);
+		Assert.AreEqual ("Caf\u00E9", Title (Id3v2Tag.Read (written).Tag!, holder));
+	}
+
+	/// <summary>
+	/// A body in UTF-8 of each frame ID whose first byte is a text encoding, built by the frame's own render (#255's
+	/// rule for embedded frames).
+	/// </summary>
+	public static IEnumerable<object[]> EncodedIds => new (string Id, byte[] Body)[] {
+		("TIT3", new TextFrame ("TIT3", "\u00E9t\u00E9", TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("TXXX", new UserTextFrame ("d\u00E9", "v", TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("COMM", new CommentFrame ("t\u00E9", "eng", "d", TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("USLT", new LyricsFrame ("t\u00E9", "eng", "d", TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("APIC", new PictureFrame ("image/jpeg", TagLibSharp2.Core.PictureType.FrontCover, "d\u00E9", [0xFF, 0xD8], TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("WXXX", new UserUrlFrame ("http://a.b/", "d\u00E9", TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("GEOB", new GeneralObjectFrame ("x/y", "f\u00E9", "d", new TagLibSharp2.Core.BinaryData ([1]), TextEncodingType.Utf8).RenderContent ().ToArray ()),
+		("SYLT", SyltBody ()),
+		("IPLS", IplsBody ()),
+	}.Select (r => new object[] { r.Id, r.Body });
+
+	static byte[] SyltBody ()
+	{
+		var frame = new SyncLyricsFrame { Description = "d\u00E9", Encoding = TextEncodingType.Utf8 };
+		frame.AddSyncItem ("l\u00E9", 1000);
+		return frame.RenderContent ().ToArray ();
+	}
+
+	static byte[] IplsBody ()
+	{
+		var frame = new InvolvedPeopleFrame (InvolvedPeopleFrameType.InvolvedPeople) { Encoding = TextEncodingType.Utf8 };
+		frame.Add ("r\u00E9", "p");
+		return frame.RenderContent ().ToArray ();
+	}
+
+	// Every frame ID whose first byte is a text encoding is held to it when embedded in a v2.3 CHAP: one in UTF-8 is
+	// written in ISO-8859-1 on a save (#255), whichever frame it is.
+	[TestMethod]
+	[DynamicData (nameof (EncodedIds))]
+	public void Render_V23EmbeddedFrameOfEachEncodedIdInUtf8_IsRewrittenInV23 (string id, byte[] body)
+	{
+		Assert.AreEqual (3, body[0], id);
+		var tag = Id3v2Tag.Read (TagWith (Holder.Chapter, 3, SubFrame (id, 3, body))).Tag!;
+		tag.Album = "edited";
+
+		var written = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ());
+
+		var sub = written.Single (f => f.Id == id);
+		Assert.AreEqual (0, sub.Body[0], id + " encoding byte");
+	}
+
+	// A frame re-encoded for its tag's version keeps its status flags and group byte (v2.3: status 0x20 read-only,
+	// format 0x20 grouping). Its compression does not carry: the frame is written again, uncompressed.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Render_V23GroupedEmbeddedFrameReEncoded_KeepsStatusAndGroupByte (bool compressed)
+	{
+		byte[] text = [3, .. "Sub"u8];
+		byte[] body = compressed ? [0, 0, 0, (byte)text.Length, 0x07, .. Deflate (text)] : [0x07, .. text];
+		var tag = Id3v2Tag.Read (TagWith (Holder.Chapter, 3, SubFrame ("TIT3", 3, body, status: 0x20, format: compressed ? (byte)0xA0 : (byte)0x20))).Tag!;
+		tag.Album = "edited";
+
+		var rendered = tag.Render ().ToArray ();
+
+		var at = rendered.AsSpan ().IndexOf ("TIT3"u8);
+		byte[] expected = [.. "TIT3"u8, 0, 0, 0, 5, 0x20, 0x20, 0x07, 0, .. "Sub"u8];
+		CollectionAssert.AreEqual (expected, rendered[at..(at + expected.Length)]);
+	}
+
+	// Deciding whether a compressed embedded text frame needs a new encoding inflates its first byte only: a save's
+	// allocation does not grow with how far the frame inflates.
+	[TestMethod]
+	public void Render_V23CompressedEmbeddedText_DoesNotInflateTheWholeFrame ()
+	{
+		static Id3v2Tag TagInflatingTo (int size)
+		{
+			byte[] text = [0, .. Enumerable.Repeat ((byte)'a', size)];
+			byte[] body = [(byte)(text.Length >> 24), (byte)(text.Length >> 16), (byte)(text.Length >> 8), (byte)text.Length, .. Deflate (text)];
+			return Id3v2Tag.Read (TagWith (Holder.Chapter, 3, SubFrame ("TIT3", 3, body, format: 0x80))).Tag!;
+		}
+
+		var small = TagInflatingTo (1 << 20);
+		var large = TagInflatingTo (4 << 20);
+		small.Render ();
+		large.Render ();
+
+		var smallBytes = Bounds.AllocatedBytes (() => small.Render ());
+		var largeBytes = Bounds.AllocatedBytes (() => large.Render ());
+
+		Assert.IsLessThan (512 * 1024, largeBytes - smallBytes, $"N: {smallBytes} bytes, 4N: {largeBytes} bytes");
+	}
+
+	// A compressed v2.3 text frame in UTF-8 whose stream inflates past its declared size cannot be read or re-encoded;
+	// it is written as stored, never dropped, on a save with no edit and on one that changes the title.
+	[TestMethod]
+	[DataRow ("TIT2", false)]
+	[DataRow ("TIT2", true)]
+	[DataRow ("TIT3", false)]
+	[DataRow ("TIT3", true)]
+	public void Render_V23CompressedTextLongerThanDeclared_IsKeptAsStored (string id, bool editTitle)
+	{
+		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 5000)];
+		var refused = SubFrame (id, 3, [0, 0, 0, 100, .. Deflate (text)], format: 0x80);
+		byte[] subFrames = [.. SubFrame ("XAAA", 3, [1, 2]), .. refused, .. SubFrame ("XZZZ", 3, [3, 4])];
+		var tag = TagWith (Holder.Chapter, 3, subFrames);
+		var originalBody = Id3v2WrittenEncodingTests.WrittenFrames (tag).First (f => f.Id == "CHAP").Body;
+		var read = Id3v2Tag.Read (tag).Tag!;
+		if (editTitle)
+			read.GetChapter ("ch1")!.Title = "Changed";
+
+		var body = Id3v2WrittenEncodingTests.WrittenFrames (read.Render ().ToArray ()).First (f => f.Id == "CHAP").Body;
+
+		var fixedLength = originalBody.Length - subFrames.Length;
+		if (!editTitle) {
+			CollectionAssert.AreEqual (originalBody, body);
+			return;
+		}
+		// The refused TIT2 is the title being replaced, in its place; a refused TIT3 stays as stored, and the new title,
+		// with no TIT2 to take the place of, comes first.
+		var title = SubFrame ("TIT2", 3, [0, .. "Changed"u8]);
+		byte[] expected = id == "TIT2"
+			? [.. SubFrame ("XAAA", 3, [1, 2]), .. title, .. SubFrame ("XZZZ", 3, [3, 4])]
+			: [.. title, .. SubFrame ("XAAA", 3, [1, 2]), .. refused, .. SubFrame ("XZZZ", 3, [3, 4])];
+		CollectionAssert.AreEqual (expected, body[fixedLength..]);
+	}
+
+	// An embedded frame in UTF-8 in a v2.3 tag that this library cannot read (a COMM too short for its language) cannot
+	// be re-encoded; it is written as stored, its status flag too, never dropped.
+	[TestMethod]
+	public void Render_V23UnreadableEmbeddedFrameInUtf8_IsKeptAsStored ()
+	{
+		byte[] subFrames = [.. SubFrame ("TIT2", 3, [0, .. "Intro"u8]), .. SubFrame ("COMM", 3, [3, (byte)'e'], status: 0x20)];
+		var tag = TagWith (Holder.Chapter, 3, subFrames);
+		var read = Id3v2Tag.Read (tag).Tag!;
+		read.Album = "edited";
+
+		var body = Id3v2WrittenEncodingTests.WrittenFrames (read.Render ().ToArray ()).First (f => f.Id == "CHAP").Body;
+
+		CollectionAssert.AreEqual (Id3v2WrittenEncodingTests.WrittenFrames (tag).First (f => f.Id == "CHAP").Body, body);
+	}
+
+	// ID3v2.4 defines UTF-16BE and UTF-8, so an embedded frame in either keeps its bytes there.
+	[TestMethod]
+	[DataRow (Holder.Chapter)]
+	[DataRow (Holder.TableOfContents)]
+	public void Render_V24EmbeddedTextInUtf8OrUtf16BE_KeepsItsBytes (Holder holder)
+	{
+		byte[] subFrames = [
+			.. SubFrame ("TIT2", 4, [3, .. "Caf\u00E9"u8]),
+			.. SubFrame ("TIT3", 4, [2, 0, (byte)'s'])];
+		var tag = TagWith (holder, 4, subFrames);
+		var id = holder == Holder.Chapter ? "CHAP" : "CTOC";
+		var read = Id3v2Tag.Read (tag).Tag!;
+		read.Album = "edited";
+
+		var body = Id3v2WrittenEncodingTests.WrittenFrames (read.Render ().ToArray ()).First (f => f.Id == id).Body;
+
+		CollectionAssert.AreEqual (Id3v2WrittenEncodingTests.WrittenFrames (tag).First (f => f.Id == id).Body, body);
+	}
+
+	// A CHAP moved between versions keeps a frame this library does not read that has format flags: its content is
+	// carried without them, the decompressed bytes of a compressed frame and the bytes after a group byte (#265).
+	[TestMethod]
+	[DataRow (Holder.Chapter, (byte)3)]
+	[DataRow (Holder.Chapter, (byte)4)]
+	[DataRow (Holder.TableOfContents, (byte)3)]
+	[DataRow (Holder.TableOfContents, (byte)4)]
+	public void Render_FlaggedUnknownEmbeddedFrameMovedAcrossVersions_KeepsItsContent (Holder holder, byte from)
+	{
+		byte grouped = from == 4 ? (byte)0x40 : (byte)0x20;
+		byte[] subFrames = [
+			.. SubFrame ("TIT2", from, [0, .. "Intro"u8]),
+			.. SubFrame ("ZZZ1", from, [0x07, 1, 2, 3], format: grouped),
+			// An encrypted frame (v2.3 0x40, v2.4 0x04) has no content to carry, and is left out.
+			.. SubFrame ("ZZZ3", from, [0x80, 9, 9], format: from == 4 ? (byte)0x04 : (byte)0x40)];
+		var source = Id3v2Tag.Read (TagWith (holder, from, subFrames)).Tag!;
+		var target = new Id3v2Tag (from == 4 ? Id3v2Version.V23 : Id3v2Version.V24);
+		if (holder == Holder.Chapter)
+			target.AddChapter (source.GetChapter ("ch1")!);
+		else
+			target.AddTableOfContents (source.GetTableOfContents ()!);
+
+		var written = target.Render ().ToArray ();
+
+		var frames = Id3v2WrittenEncodingTests.WrittenFrames (written);
+		Assert.IsFalse (frames.Any (f => f.Id == "ZZZ3"), "the encrypted frame");
+		var unknown = frames.Single (f => f.Id == "ZZZ1");
+		byte[] content = [1, 2, 3];
+		CollectionAssert.AreEqual (content, unknown.Body);
+		Assert.AreEqual ("Intro", Title (Id3v2Tag.Read (written).Tag!, holder));
+	}
+
+	// A CHAP read from a v2.4 tag and added to a v2.3 one: each sub-frame this library reads is written as that version
+	// writes it (#255's encodings), and a frame it does not read with no format flags is kept as stored.
+	[TestMethod]
+	[DataRow (Holder.Chapter)]
+	[DataRow (Holder.TableOfContents)]
+	public void Render_EmbeddedSubFramesFromV24InV23Tag_AreWrittenInV23 (Holder holder)
+	{
+		byte[] subFrames = [
+			.. SubFrame ("TIT2", 4, [3, .. "Intro"u8]),
+			.. SubFrame ("TIT3", 4, [3, .. "Sub \u00E9"u8]),
+			.. SubFrame ("ZZZ1", 4, [9, 8, 7])];
+		var source = Id3v2Tag.Read (TagWith (holder, 4, subFrames)).Tag!;
+		var target = new Id3v2Tag (Id3v2Version.V23);
+		if (holder == Holder.Chapter)
+			target.AddChapter (source.GetChapter ("ch1")!);
+		else
+			target.AddTableOfContents (source.GetTableOfContents ()!);
+
+		var written = target.Render ().ToArray ();
+
+		var frames = Id3v2WrittenEncodingTests.WrittenFrames (written);
+		var sub = frames.Skip (1).ToList ();
+		byte[] intro = [0, .. "Intro"u8];
+		byte[] subtitle = [0, .. System.Text.Encoding.Latin1.GetBytes ("Sub \u00E9")];
+		byte[] unknown = [9, 8, 7];
+		Assert.AreEqual ("TIT2,TIT3,ZZZ1", string.Join (",", sub.Select (f => f.Id)));
+		CollectionAssert.AreEqual (intro, sub[0].Body);
+		CollectionAssert.AreEqual (subtitle, sub[1].Body);
+		CollectionAssert.AreEqual (unknown, sub[2].Body);
+		Assert.AreEqual ("Intro", Title (Id3v2Tag.Read (written).Tag!, holder));
+	}
+
 	// The embedded walk takes sizes and flags from the file: no cut or changed byte makes a read or a save throw.
 	[TestMethod]
 	[DataRow (Holder.Chapter, (byte)3)]
