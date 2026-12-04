@@ -14,6 +14,7 @@ Developer and contributor resources for the TagLibSharp2 library.
 | [CORE-TYPES.md](CORE-TYPES.md) | API reference for `BinaryData`, `BinaryDataBuilder`, pictures, properties and `IMediaFile` |
 | [IMPLEMENTATION-GUIDE.md](IMPLEMENTATION-GUIDE.md) | How to take a change from issue to pull request |
 | [NEW-FORMAT-CHECKLIST.md](NEW-FORMAT-CHECKLIST.md) | Everything a new format needs |
+| [design/mp4-box-reference.md](design/mp4-box-reference.md) | MP4 box and metadata reference, a design note written for v0.4.0 |
 
 ## Quick Links
 
