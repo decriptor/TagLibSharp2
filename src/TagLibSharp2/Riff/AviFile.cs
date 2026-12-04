@@ -464,16 +464,21 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag, AviRewrite.Id3PaddingSize) is { } denied)
+				return denied;
 
-		if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
-			return mismatch;
+			if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
+				return mismatch;
 
-		if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error))
-			return FileWriteResult.Failure (error);
+			if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error))
+				return FileWriteResult.Failure (error);
 
-		return Source.Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem));
+			return Source.Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>Saves the tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -483,12 +488,17 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// <remarks>Sample bytes are copied in chunks. <see cref="Render"/> and the span overloads still build one buffer.</remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (string.IsNullOrEmpty (SourcePath))
-			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag, AviRewrite.Id3PaddingSize) is { } denied)
+				return denied;
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None));
+			return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>Saves the tags back to <see cref="SourcePath"/>.</summary>
@@ -496,12 +506,17 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// <returns>The write result.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return denied;
-		if (string.IsNullOrEmpty (SourcePath))
-			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag, AviRewrite.Id3PaddingSize) is { } denied)
+				return denied;
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return SaveToFile (SourcePath!, fileSystem);
+			return SaveToFile (SourcePath!, fileSystem);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>Saves the tags into <paramref name="path"/> using <paramref name="originalData"/> as the container.</summary>
@@ -517,16 +532,21 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag, AviRewrite.Id3PaddingSize) is { } denied)
+				return Task.FromResult (denied);
 
-		if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
-			return Task.FromResult (mismatch);
+			if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
+				return Task.FromResult (mismatch);
 
-		if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error))
-			return Task.FromResult (FileWriteResult.Failure (error));
+			if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error))
+				return Task.FromResult (FileWriteResult.Failure (error));
 
-		return Source.Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken));
+			return Source.Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	/// <summary>Saves the tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -540,12 +560,17 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag, AviRewrite.Id3PaddingSize) is { } denied)
+				return Task.FromResult (denied);
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+			return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	// Copies the file in chunks. movi payload is not read into one buffer. Indexes are patched
@@ -593,12 +618,17 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		if (PictureSkip.Refuse (this) is { } denied)
-			return Task.FromResult (denied);
-		if (string.IsNullOrEmpty (SourcePath))
-			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag, AviRewrite.Id3PaddingSize) is { } denied)
+				return Task.FromResult (denied);
+			if (string.IsNullOrEmpty (SourcePath))
+				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
+			return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
+		}
 	}
 
 	/// <summary>Releases the tags held by this instance.</summary>

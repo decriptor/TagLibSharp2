@@ -90,6 +90,15 @@ internal static class PictureSkip
 	/// <summary>A failure when <see cref="IMediaFile.PicturesLoaded"/> is false. Null when a save may proceed.</summary>
 	public static FileWriteResult? Refuse (IMediaFile file) =>
 		file.PicturesLoaded ? null : FileWriteResult.Failure (SaveRefused);
+
+	/// <summary>
+	/// The save gate of a file that carries an ID3v2 tag: <see cref="Refuse(IMediaFile)"/>, then a failure when the tag would render
+	/// larger than an ID3v2 size can hold (#275), so the save writes nothing and does not throw. Null when a save may
+	/// proceed.
+	/// </summary>
+	public static FileWriteResult? Refuse (IMediaFile file, Id3.Id3v2.Id3v2Tag? id3v2,
+		int paddingSize = Id3.Id3v2.Id3v2Tag.DefaultPaddingSize) =>
+		Refuse (file) ?? Id3.Id3v2.Id3v2Tag.SizeRefusal (id3v2, paddingSize);
 }
 
 /// <summary>A file type whose read can leave its pictures out.</summary>

@@ -121,7 +121,7 @@ public sealed partial class Id3v2Tag
 	/// <see cref="ProcessFrameFlags"/>, as a top-level frame of <paramref name="version"/> is. Every frame is kept as
 	/// stored, so a save writes it back (#265); the title is the last TIT2 that reads, or null.
 	/// </summary>
-	internal static EmbeddedFrames ReadEmbeddedFrames (ReadOnlySpan<byte> subFrames, Id3v2Version version)
+	internal static EmbeddedFrames ReadEmbeddedFrames (ReadOnlySpan<byte> subFrames, Id3v2Version version, InflateBudget budget)
 	{
 		var major = (byte)version;
 		var headerSize = FrameHeaderLength (major);
@@ -138,7 +138,7 @@ public sealed partial class Id3v2Tag
 			if (step.Id.Length == 4)
 				frames.Add (new UnreadFrame (step.Id, status, format, body.ToArray (), major));
 			if (step.Kind == FrameStepKind.Frame && step.Id == "TIT2") {
-				var read = TextFrame.Read (step.Id, ProcessFrameFlags (body, format, major), version);
+				var read = TextFrame.Read (step.Id, ProcessFrameFlags (body, format, major, budget), version);
 				if (read.IsSuccess)
 					title = read.Frame!.Text;
 			}
@@ -156,7 +156,7 @@ public sealed partial class Id3v2Tag
 	/// A frame read from a tag of another version (a CHAP moved between tags) is written as <see cref="AddConverted"/>
 	/// says.
 	/// </summary>
-	internal static void AddEmbeddedFrames (BinaryDataBuilder builder, string? title, EmbeddedFrames? read, Id3v2Version version)
+	internal static void AddEmbeddedFrames (BinaryDataBuilder builder, string? title, EmbeddedFrames? read, Id3v2Version version, InflateBudget budget)
 	{
 		var written = (int)version;
 		var stored = read?.Frames ?? [];
@@ -172,12 +172,15 @@ public sealed partial class Id3v2Tag
 				continue;
 			}
 
-			if (frame.FitsVersion (written) && !InUndefinedEncoding (frame, version)) {
+			// The encoding peek charges a compressed frame's declared size once; the conversion it leads to reuses that
+			// charge rather than taking it again.
+			var undefined = frame.FitsVersion (written) && InUndefinedEncoding (frame, version, budget);
+			if (frame.FitsVersion (written) && !undefined) {
 				var same = frame.Version == written;
 				AddFrameHeader (builder, frame.Id, frame.Body.Length, version, same ? frame.Status : (byte)0, same ? frame.Format : (byte)0);
 				builder.Add (frame.Body);
 			} else {
-				AddConverted (builder, frame, version);
+				AddConverted (builder, frame, version, undefined ? InflateBudget.Charged : budget);
 			}
 		}
 	}
@@ -201,12 +204,13 @@ public sealed partial class Id3v2Tag
 	/// file cannot make this recurse; it is kept as bytes, and its own embedded headers stay in the size form of the
 	/// version it was read from.
 	/// </summary>
-	static void AddConverted (BinaryDataBuilder builder, UnreadFrame frame, Id3v2Version version)
+	static void AddConverted (BinaryDataBuilder builder, UnreadFrame frame, Id3v2Version version, InflateBudget budget)
 	{
-		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version);
-		if (frame.Id is not ("CHAP" or "CTOC")) {
+		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version, budget);
+		var undecoded = content.IsEmpty && frame.Body.Length > 0;
+		if (!undecoded && frame.Id is not ("CHAP" or "CTOC")) {
 			var tag = new Id3v2Tag (version);
-			if (tag.ReadFrame (frame.Id, content, (Id3v2Version)frame.Version)) {
+			if (tag.ReadFrame (frame.Id, content, (Id3v2Version)frame.Version, budget)) {
 				var rendered = tag.Render (0, withFooter: false).Span.Slice (Id3v2Header.HeaderSize);
 				if (frame.Version != (int)version) {
 					builder.Add (rendered);
@@ -233,7 +237,7 @@ public sealed partial class Id3v2Tag
 			return;
 		}
 
-		if (content.IsEmpty && frame.Body.Length > 0)
+		if (undecoded)
 			return;
 		AddFrameHeader (builder, frame.Id, content.Length, version);
 		builder.Add (content);
@@ -259,12 +263,12 @@ public sealed partial class Id3v2Tag
 	/// into a v2.3 tag uses an encoding v2.3 defines (#255), so such a frame, as 0.6 and earlier wrote a chapter title,
 	/// is written again rather than as stored.
 	/// </summary>
-	static bool InUndefinedEncoding (UnreadFrame frame, Id3v2Version version)
+	static bool InUndefinedEncoding (UnreadFrame frame, Id3v2Version version, InflateBudget budget)
 	{
 		if (version == Id3v2Version.V24 || !(frame.Id[0] == 'T' || frame.Id is "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "IPLS"))
 			return false;
 		// The encoding byte is the first: a compressed frame is inflated that far only.
-		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version, inflateAtMost: 1);
+		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version, budget, inflateAtMost: 1);
 		return !content.IsEmpty && content[0] is 2 or 3;
 	}
 
@@ -276,6 +280,10 @@ public sealed partial class Id3v2Tag
 	internal static void AddFrameHeader (BinaryDataBuilder builder, string frameId, int contentSize, Id3v2Version version,
 		byte status = 0, byte format = 0)
 	{
+		// A v2.4 size is syncsafe (28 bits); the tag's own size, also syncsafe, bounds a v2.3 frame (#275). A lower limit
+		// is the tag's to check, once per render (Id3v2Tag.Render).
+		if (contentSize > Id3v2TagTooLargeException.MaxSyncSafe)
+			throw new Id3v2TagTooLargeException (frameId + " frame", contentSize);
 		var idBytes = System.Text.Encoding.ASCII.GetBytes (frameId);
 		builder.Add (idBytes.AsSpan ().Slice (0, 4));
 		if (version == Id3v2Version.V24)

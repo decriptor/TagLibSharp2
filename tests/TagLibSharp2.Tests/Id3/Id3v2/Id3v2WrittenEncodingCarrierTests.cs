@@ -97,6 +97,17 @@ public class Id3v2WrittenEncodingCarrierTests
 		if (save == "render")
 			return SkipPicturesFixtures.Render (file, original)!;
 
+		var result = await SaveResultAsync (file, original, files, name, save);
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		return files.ReadAllBytes (save.EndsWith ("in-place", StringComparison.Ordinal) ? name : "/out");
+	}
+
+	/// <summary>
+	/// The result of saving <paramref name="file"/> through <paramref name="save"/>, any entry but the span render: to
+	/// "/out", or over <paramref name="name"/> in place.
+	/// </summary>
+	internal static async Task<FileWriteResult> SaveResultAsync (IMediaFile file, byte[] original, MockFileSystem files, string name, string save)
+	{
 		var type = file.GetType ();
 		var result = save switch {
 			"path-with-data" => file switch {
@@ -127,8 +138,7 @@ public class Id3v2WrittenEncodingCarrierTests
 				? (FileWriteResult)inPlace.Invoke (file, [files])!
 				: (FileWriteResult)type.GetMethod ("SaveToFile", [typeof (string), typeof (IFileSystem)])!.Invoke (file, [name, files])!,
 		};
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		return files.ReadAllBytes (save.EndsWith ("in-place", StringComparison.Ordinal) ? name : "/out");
+		return result;
 	}
 
 	/// <summary>The ID3v2.3 or ID3v2.4 tag in a saved carrier.</summary>
