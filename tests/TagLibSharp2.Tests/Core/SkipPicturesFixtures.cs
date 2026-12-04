@@ -304,13 +304,12 @@ internal static class SkipPicturesFixtures
 
 	// Every binary item whose key starts with "Cover Art" (APEv2 item types and the cover keys,
 	// https://wiki.hydrogenaud.io/index.php?title=APE_Tag_Item). ApeTag has no public item list, so the test reads
-	// its dictionary.
+	// its item list.
 	static List<string> ApePictureKeys (ApeTag tag)
 	{
-		var items = (System.Collections.Generic.Dictionary<string, ApeTagItem>)typeof (ApeTag)
+		var items = (OrderedMap<ApeTagItem>)typeof (ApeTag)
 			.GetField ("_items", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue (tag)!;
-		return items.Where (item => item.Value.ItemType == ApeItemType.Binary && item.Key.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase))
-			.Select (item => item.Key).ToList ();
+		return items.KeysWhere ((key, item) => item.ItemType == ApeItemType.Binary && key.StartsWith ("Cover Art", StringComparison.OrdinalIgnoreCase));
 	}
 
 	static PictureFrame Picture () => new ("image/jpeg", PictureType.FrontCover, "Front", new BinaryData (s_cover));
