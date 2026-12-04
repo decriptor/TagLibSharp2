@@ -107,9 +107,21 @@ public sealed partial class Id3v2Tag : Tag
 	/// file reports 3. A frame this library does not read, or cannot parse, is written back as it was stored, flags
 	/// included, when the tag is saved in the version it was read in, and a v2.2 one under its v2.3 ID (UnreadFrame).
 	/// A v2.2 frame with no v2.3 ID (<c>CRM</c>, experimental IDs) is not written back, nor is a v2.2 <c>LNK</c> or a
-	/// v2.2 <c>PIC</c> that cannot be parsed.
+	/// v2.2 <c>PIC</c> that cannot be parsed. A WAV, AIFF or AVI file that keeps this tag after a save over its source
+	/// wrote it empty makes it a new tag, as a view creates one: version 4 from then on.
 	/// </remarks>
-	public int Version { get; }
+	public int Version { get; private set; }
+
+	/// <summary>
+	/// Makes this tag the one a view creates for a file that holds no ID3v2 tag (<c>new Id3v2Tag ()</c>): no frame, and
+	/// ID3v2.4. A file whose save over its source wrote no ID3v2 tag, as this one was empty, keeps this instance for a
+	/// caller who holds it (review 2 B1, review 3 B1), so its next value is written as a fresh read's view would write it.
+	/// </summary>
+	internal void ResetToNew ()
+	{
+		Clear ();
+		Version = (int)Id3v2Version.V24;
+	}
 
 	/// <inheritdoc/>
 	public override TagTypes TagType => TagTypes.Id3v2;

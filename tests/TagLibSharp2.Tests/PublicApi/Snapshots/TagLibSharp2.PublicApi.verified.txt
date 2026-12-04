@@ -125,6 +125,7 @@ namespace TagLibSharp2.Aiff
         public void Dispose() { }
         public TagLibSharp2.Aiff.AiffChunk? GetChunk(string fourCC) { }
         public TagLibSharp2.Core.BinaryData Render() { }
+        public TagLibSharp2.Core.FileWriteResult SaveToFile(TagLibSharp2.Core.IFileSystem? fileSystem = null) { }
         public TagLibSharp2.Core.FileWriteResult SaveToFile(string path, TagLibSharp2.Core.IFileSystem? fileSystem = null) { }
         public System.Threading.Tasks.Task<TagLibSharp2.Core.FileWriteResult> SaveToFileAsync(TagLibSharp2.Core.IFileSystem? fileSystem = null, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<TagLibSharp2.Core.FileWriteResult> SaveToFileAsync(string path, TagLibSharp2.Core.IFileSystem? fileSystem = null, System.Threading.CancellationToken cancellationToken = default) { }
@@ -3374,6 +3375,7 @@ namespace TagLibSharp2.Riff
         public TagLibSharp2.Core.MediaTypes MediaTypes { get; }
         public bool PicturesLoaded { get; }
         public string? SourcePath { get; }
+        public TagLibSharp2.Core.Tag Tag { get; }
         public TagLibSharp2.Core.VideoProperties? VideoProperties { get; }
         public void Dispose() { }
         public TagLibSharp2.Core.BinaryData Render(System.ReadOnlySpan<byte> originalData) { }
@@ -3564,11 +3566,13 @@ namespace TagLibSharp2.Riff
         public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
         public string? SourcePath { get; }
+        public TagLibSharp2.Core.Tag? Tag { get; }
         public string? Title { get; }
         public uint? Track { get; }
         public string? Year { get; }
         public void Dispose() { }
         public TagLibSharp2.Core.BinaryData Render() { }
+        public TagLibSharp2.Core.FileWriteResult SaveToFile(TagLibSharp2.Core.IFileSystem? fileSystem = null) { }
         public TagLibSharp2.Core.FileWriteResult SaveToFile(string path, TagLibSharp2.Core.IFileSystem? fileSystem = null) { }
         public System.Threading.Tasks.Task<TagLibSharp2.Core.FileWriteResult> SaveToFileAsync(TagLibSharp2.Core.IFileSystem? fileSystem = null, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<TagLibSharp2.Core.FileWriteResult> SaveToFileAsync(string path, TagLibSharp2.Core.IFileSystem? fileSystem = null, System.Threading.CancellationToken cancellationToken = default) { }

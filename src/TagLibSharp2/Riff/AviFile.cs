@@ -111,7 +111,24 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// null removes the chunk the tag was read from. A chunk this reader could not parse is kept
 	/// while this property stays null.
 	/// </remarks>
-	public Id3v2Tag? Id3v2Tag { get; set; }
+	public Id3v2Tag? Id3v2Tag {
+		get => _id3v2Tag;
+		set {
+			_id3v2Tag = value;
+			_id3Gone = false;
+		}
+	}
+
+	Id3v2Tag? _id3v2Tag;
+
+	// The ID3v2 tag the view shows: an emptied tag a save over the source did not write is held for a caller who holds
+	// it (review 2 B1) and written again once it holds a value, but the file holds no such chunk, so the view goes on as
+	// a fresh read of that file does, over the INFO list alone (review 1 N7).
+	Id3v2Tag? ViewId3 => _id3Gone && _id3v2Tag is { IsEmpty: true } ? null : _id3v2Tag;
+
+	// Whether the source holds no chunk for the tag held: set by a save over the source that wrote none, cleared by one
+	// that wrote it, and by an assignment. A save elsewhere leaves it as it was (contract suite round 3).
+	bool _id3Gone;
 
 	/// <summary>Gets the duration of the file.</summary>
 	/// <remarks>
@@ -138,11 +155,20 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// <summary>Gets <see cref="MediaFormat.Avi"/>.</summary>
 	public MediaFormat Format => MediaFormat.Avi;
 
-	/// <inheritdoc />
-	/// <remarks>The INFO tag, combined with the ID3v2 tag when there is one. The INFO tag comes first.</remarks>
-	Tag? IMediaFile.Tag => UnifiedTag;
+	/// <summary>Gets the file's tag view.</summary>
+	/// <remarks>
+	/// The INFO tag, combined with the ID3v2 tag when there is one; the INFO tag comes first, and a set or
+	/// <see cref="Tag.Clear"/> writes both. INFO holds only its own fields (title, artist, album, comment, genre, year,
+	/// track, copyright and custom INFO fields): on a file with no ID3v2 tag a field it cannot hold, such as a
+	/// MusicBrainz ID, is not stored; assign <see cref="Id3v2Tag"/> first to keep one. A save writes no empty ID3v2 tag,
+	/// and after a successful save over the source that emptied it this view is the INFO tag alone, as a fresh read of
+	/// the file finds no ID3v2 tag; <see cref="Id3v2Tag"/> keeps it, as a new ID3v2.4 tag, so a value set later through it is written. A save
+	/// to another path changes neither. Never null, after <see cref="Dispose"/> too, as <c>AsfFile.Tag</c> and <c>MatroskaFile.Tag</c>.
+	/// </remarks>
+	public Tag Tag => ViewId3 is { } id3 ? new CombinedTag (InfoTag, id3) : InfoTag;
 
-	internal Tag UnifiedTag => Id3v2Tag is null ? InfoTag : new CombinedTag (InfoTag, Id3v2Tag);
+	/// <inheritdoc />
+	Tag? IMediaFile.Tag => Tag;
 
 	IMediaProperties? IMediaFile.AudioProperties => AudioProperties;
 
@@ -475,7 +501,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error))
 				return FileWriteResult.Failure (error);
 
-			return Source.Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem));
+			return Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem), path, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -495,7 +521,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (string.IsNullOrEmpty (SourcePath))
 				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-			return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None));
+			return Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None), path, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -543,7 +569,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error))
 				return Task.FromResult (FileWriteResult.Failure (error));
 
-			return Source.Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken));
+			return Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -567,7 +593,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (string.IsNullOrEmpty (SourcePath))
 				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-			return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+			return Task.FromResult (Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -630,6 +656,26 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
 	}
+
+	// A successful save describes the file it wrote (SourceLength). It writes no empty ID3v2 tag, so after one over the
+	// source the file holds none, and the view goes on as a fresh read's (ViewId3); the tag itself stays attached. After a
+	// save elsewhere the object still describes its source, which holds the tag (contract suite round 3).
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess && (_id3v2Tag is { IsEmpty: true } || _id3Gone)
+			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem, path, fileSystem ?? _sourceFileSystem)) {
+			_id3Gone = _id3v2Tag is { IsEmpty: true };
+			// The tag kept is now a new one, as a tag assigned to the saved file would be, so its next value is written as
+			// that one's (review 3 B1).
+			if (_id3Gone)
+				_id3v2Tag!.ResetToNew ();
+		}
+
+		return Source.Saved (result);
+	}
+
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem);
 
 	/// <summary>Releases the tags held by this instance.</summary>
 	public void Dispose ()
