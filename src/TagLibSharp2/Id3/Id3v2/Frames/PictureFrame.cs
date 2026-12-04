@@ -317,8 +317,9 @@ public sealed class PictureFrame : Picture
 	/// <remarks>
 	/// The returned data does NOT include the frame header (frame ID + size + flags).
 	/// Use <see cref="Id3v2Tag.Render()"/> to create a complete tag with frame headers.
+	/// <para>Written as an ID3v2.4 tag writes the frame: in <see cref="TextEncoding"/>, or in UTF-8 when that is ISO-8859-1 and the text does not fit in it.</para>
 	/// </remarks>
-	public BinaryData RenderContent () => Render (TextEncoding);
+	public BinaryData RenderContent () => RenderContent (Id3v2Version.V24);
 
 	/// <summary>
 	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
