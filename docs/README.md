@@ -6,9 +6,15 @@ Developer and contributor resources for the TagLibSharp2 library.
 
 | Document | Description |
 |----------|-------------|
+| [QuickStart.md](QuickStart.md) | Read and write tags in a few lines |
+| [Cookbook.md](Cookbook.md) | Recipes for common tasks, by format |
+| [MIGRATION-FROM-TAGLIB.md](MIGRATION-FROM-TAGLIB.md) | Moving from TagLib# |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Core architecture, design patterns, and project structure |
 | [BUILDING.md](BUILDING.md) | Build commands, target frameworks, and troubleshooting |
-| [CORE-TYPES.md](CORE-TYPES.md) | API reference for `BinaryData` and `BinaryDataBuilder` |
+| [CORE-TYPES.md](CORE-TYPES.md) | API reference for `BinaryData`, `BinaryDataBuilder`, pictures, properties and `IMediaFile` |
+| [IMPLEMENTATION-GUIDE.md](IMPLEMENTATION-GUIDE.md) | How to take a change from issue to pull request |
+| [NEW-FORMAT-CHECKLIST.md](NEW-FORMAT-CHECKLIST.md) | Everything a new format needs |
+| [design/mp4-box-reference.md](design/mp4-box-reference.md) | MP4 box and metadata reference, a design note written for v0.4.0 |
 
 ## Quick Links
 

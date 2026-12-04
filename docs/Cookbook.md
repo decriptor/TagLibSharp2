@@ -2,6 +2,8 @@
 
 Practical recipes for common audio tagging tasks.
 
+The recipes are fragments. They assume `using TagLibSharp2.Core;` (`MediaFile`, `Tag`, `PictureType`, `BinaryData`, `BatchProcessor`) and the namespace of the format they use: `TagLibSharp2.Mpeg` (`Mp3File`), `TagLibSharp2.Id3.Id3v2` and `TagLibSharp2.Id3.Id3v2.Frames` (ID3v2 tags and frames), `TagLibSharp2.Xiph` (FLAC and Vorbis comments), `TagLibSharp2.Ogg` (Ogg Vorbis, Opus, Ogg FLAC), `TagLibSharp2.Mp4`, `TagLibSharp2.Dsf`, `TagLibSharp2.Ape` or `TagLibSharp2.Matroska`. Some continue from the recipe before them (`result`, `mp3`, `file`).
+
 ## Table of Contents
 
 1. [Reading Tags](#reading-tags)
@@ -75,7 +77,7 @@ if (result.IsSuccess)
     Console.WriteLine($"ReplayGain: {vorbis?.ReplayGainTrackGain}");
 
     // Access stream info
-    var streamInfo = flac.StreamInfo;
+    var streamInfo = flac.Properties;
     Console.WriteLine($"Sample Rate: {streamInfo.SampleRate} Hz");
     Console.WriteLine($"Channels: {streamInfo.Channels}");
     Console.WriteLine($"Bits: {streamInfo.BitsPerSample}");
@@ -103,8 +105,8 @@ var customField = id3v2.GetUserText("MY_APP_DATA");
 
 // Vorbis Comment - Any field
 var vorbis = flac.VorbisComment!;
-var acoustId = vorbis.GetValue("ACOUSTID_ID");
-var customField = vorbis.GetValue("MY_APP_DATA");
+var vorbisAcoustId = vorbis.GetValue("ACOUSTID_ID");
+var vorbisCustomField = vorbis.GetValue("MY_APP_DATA");
 ```
 
 ---
@@ -124,41 +126,41 @@ if (result.IsSuccess)
     mp3.Album = "New Album";
     mp3.Year = "2024";
     mp3.Track = 1;
-    mp3.TotalTracks = 12;
+    mp3.Tag!.TotalTracks = 12;
     mp3.Genre = "Rock";
 
-    var originalData = File.ReadAllBytes("song.mp3");
-    mp3.SaveToFile("song.mp3", originalData);
+    mp3.SaveToFile(); // writes back to song.mp3, copying the audio in 64 KB pieces
 }
 ```
 
 ### Write Extended Metadata
 
 ```csharp
-var mp3 = result.File!;
+// Writes go to every tag the file has; a tagless MP3 gets an ID3v2 tag
+var tag = result.File!.Tag!;
 
 // Disc information
-mp3.DiscNumber = 1;
-mp3.TotalDiscs = 2;
+tag.DiscNumber = 1;
+tag.TotalDiscs = 2;
 
 // Credits
-mp3.Composer = "Composer Name";
-mp3.Conductor = "Conductor Name";
-mp3.AlbumArtist = "Various Artists";
+tag.Composer = "Composer Name";
+tag.Conductor = "Conductor Name";
+tag.AlbumArtist = "Various Artists";
 
 // Production
-mp3.Copyright = "2024 Record Label";
-mp3.Publisher = "Record Label";
-mp3.Isrc = "USRC12345678";
-mp3.BeatsPerMinute = 120;
+tag.Copyright = "2024 Record Label";
+tag.Publisher = "Record Label";
+tag.Isrc = "USRC12345678";
+tag.BeatsPerMinute = 120;
 
 // Classification
-mp3.Grouping = "Holiday";
-mp3.Subtitle = "Radio Edit";
-mp3.InitialKey = "Am";
+tag.Grouping = "Holiday";
+tag.Subtitle = "Radio Edit";
+tag.InitialKey = "Am";
 
 // Compilation flag
-mp3.IsCompilation = true;
+tag.IsCompilation = true;
 ```
 
 ### Write MusicBrainz IDs
@@ -205,7 +207,7 @@ tag.R128AlbumGain = "256";   // +1 dB
 
 Any tag, whatever the format. The field is stored where the format keeps named fields: a Vorbis comment, an
 APE item, an ID3v2 `TXXX` frame, an MP4 `----:com.apple.iTunes:` atom, an ASF attribute, a Matroska
-`SimpleTag`, or a RIFF INFO chunk (four-character names only). `SetCustomField` returns false and changes
+`SimpleTag`, or a RIFF INFO chunk (four-character names, one value). `SetCustomField` returns false and changes
 nothing when the format cannot store the name or the values; ID3v1 stores none.
 
 ```csharp
@@ -237,9 +239,10 @@ vorbis.SetValue("CATALOG_ID", "ABC-12345");
 
 ```csharp
 var result = Mp3File.ReadFromFile("song.mp3");
-if (result.IsSuccess && result.File!.Pictures.Length > 0)
+if (result.IsSuccess && result.File!.Tag!.Pictures.Length > 0)
 {
-    foreach (var picture in result.File.Pictures)
+    var index = 0;
+    foreach (var picture in result.File.Tag.Pictures)
     {
         Console.WriteLine($"Type: {picture.PictureType}");
         Console.WriteLine($"MIME: {picture.MimeType}");
@@ -251,7 +254,8 @@ if (result.IsSuccess && result.File!.Pictures.Length > 0)
             "image/png" => ".png",
             _ => ".bin"
         };
-        File.WriteAllBytes($"cover{extension}", picture.PictureData.ToArray());
+        // One file per picture, so a front and a back cover do not overwrite each other
+        File.WriteAllBytes($"cover-{index++}-{picture.PictureType}{extension}", picture.PictureData.ToArray());
     }
 }
 ```
@@ -262,6 +266,7 @@ if (result.IsSuccess && result.File!.Pictures.Length > 0)
 using TagLibSharp2.Id3.Id3v2.Frames;
 
 var mp3 = result.File!;
+var id3v2 = mp3.Id3v2Tag ??= new Id3v2Tag();
 var imageBytes = File.ReadAllBytes("cover.jpg");
 
 var picture = new PictureFrame(
@@ -270,7 +275,7 @@ var picture = new PictureFrame(
     "Album Cover",
     imageBytes);
 
-mp3.Id3v2Tag?.AddPicture(picture);
+id3v2.AddPicture(picture);
 
 // Add back cover
 var backCover = new PictureFrame(
@@ -278,7 +283,7 @@ var backCover = new PictureFrame(
     PictureType.BackCover,
     "Back Cover",
     File.ReadAllBytes("back.jpg"));
-mp3.Id3v2Tag?.AddPicture(backCover);
+id3v2.AddPicture(backCover);
 ```
 
 ### Add Album Art to FLAC
@@ -291,16 +296,16 @@ var imageBytes = File.ReadAllBytes("cover.jpg");
 
 // Get image dimensions (simplified - use actual image library)
 var picture = new FlacPicture(
-    PictureType.FrontCover,
     "image/jpeg",
+    PictureType.FrontCover,
     "Album Cover",
+    new BinaryData(imageBytes),
     width: 500,
     height: 500,
     colorDepth: 24,
-    colorCount: 0,
-    new BinaryData(imageBytes));
+    colorCount: 0);
 
-flac.VorbisComment?.AddPicture(picture);
+flac.AddPicture(picture); // a FLAC PICTURE metadata block
 ```
 
 ### Remove Album Art
@@ -338,16 +343,16 @@ if (result.IsSuccess)
 
     // Audio properties
     Console.WriteLine($"Duration: {mp4.Duration}");
-    Console.WriteLine($"Codec: {mp4.AudioCodec}");  // Aac, Alac, or Unknown
-    Console.WriteLine($"Sample Rate: {mp4.Properties?.SampleRate} Hz");
-    Console.WriteLine($"Bitrate: {mp4.Properties?.Bitrate} kbps");
-    Console.WriteLine($"Channels: {mp4.Properties?.Channels}");
+    Console.WriteLine($"Codec: {mp4.AudioCodec}");  // Aac, Alac, Mp3, Opus, Flac, Ac3, Eac3, or Unknown
+    Console.WriteLine($"Sample Rate: {mp4.Properties.SampleRate} Hz");
+    Console.WriteLine($"Bitrate: {mp4.Properties.Bitrate} kbps");
+    Console.WriteLine($"Channels: {mp4.Properties.Channels}");
 
     // Album art
-    if (mp4.CoverArt is { } cover)
+    if (mp4.Pictures is [var cover, ..])
     {
-        Console.WriteLine($"Cover: {cover.MimeType}, {cover.Data.Length} bytes");
-        File.WriteAllBytes("cover.jpg", cover.Data.ToArray());
+        Console.WriteLine($"Cover: {cover.MimeType}, {cover.PictureData.Length} bytes");
+        File.WriteAllBytes("cover.jpg", cover.PictureData.ToArray());
     }
 }
 ```
@@ -366,7 +371,7 @@ if (result.IsSuccess)
     mp4.Title = "My Song";
     mp4.Artist = "My Artist";
     mp4.Album = "My Album";
-    mp4.Year = 2024;
+    mp4.Year = "2024";
     mp4.Track = 1;
     mp4.TotalTracks = 12;
     mp4.DiscNumber = 1;
@@ -376,16 +381,17 @@ if (result.IsSuccess)
     // Extended metadata
     mp4.Composer = "Composer Name";
     mp4.AlbumArtist = "Album Artist";
-    mp4.Grouping = "Holiday";
-    mp4.Description = "Song description";
-    mp4.Copyright = "2024 Record Label";
+    var tag = mp4.Tag!; // the ilst tag, created by the setters above when the file had none
+    tag.Grouping = "Holiday";
+    tag.Description = "Song description";
+    tag.Copyright = "2024 Record Label";
 
     // Compilation flag
-    mp4.IsCompilation = true;
+    tag.IsCompilation = true;
 
     // MusicBrainz IDs
-    mp4.MusicBrainzTrackId = "f4e7c9d8-1234-5678-9abc-def012345678";
-    mp4.MusicBrainzReleaseId = "a1b2c3d4-5678-90ab-cdef-1234567890ab";
+    tag.MusicBrainzTrackId = "f4e7c9d8-1234-5678-9abc-def012345678";
+    tag.MusicBrainzReleaseId = "a1b2c3d4-5678-90ab-cdef-1234567890ab";
 
     // Save (uses SourcePath)
     mp4.SaveToFile();
@@ -398,6 +404,7 @@ if (result.IsSuccess)
 ### Add Album Art to MP4
 
 ```csharp
+using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
 
 var result = Mp4File.ReadFromFile("song.m4a");
@@ -405,9 +412,9 @@ if (result.IsSuccess)
 {
     var mp4 = result.File!;
 
-    // Add cover art (auto-detects JPEG vs PNG)
+    // Add cover art (the covr data type is taken from the image bytes: JPEG, PNG, GIF or BMP)
     var imageBytes = File.ReadAllBytes("cover.jpg");
-    mp4.SetCoverArt(new BinaryData(imageBytes));
+    mp4.AddPicture(new Mp4Picture("image/jpeg", PictureType.FrontCover, "", new BinaryData(imageBytes)));
 
     mp4.SaveToFile();
 }
@@ -448,19 +455,15 @@ if (result.IsSuccess)
 
     // Audio properties
     var props = opus.Properties;
-    Console.WriteLine($"Duration: {props?.Duration}");
-    Console.WriteLine($"Sample Rate: {props?.SampleRate} Hz");
-    Console.WriteLine($"Channels: {props?.Channels}");
+    Console.WriteLine($"Duration: {props.Duration}");
+    Console.WriteLine($"Sample Rate: {props.SampleRate} Hz");  // always 48000 (Opus output rate)
+    Console.WriteLine($"Channels: {props.Channels}");
+    Console.WriteLine($"Input Sample Rate: {opus.InputSampleRate} Hz");
 
-    // R128 gain (per RFC 7845)
-    Console.WriteLine($"Output Gain: {props?.OutputGain} dB");
-    Console.WriteLine($"R128 Track Gain: {props?.R128TrackGain}");
-    Console.WriteLine($"R128 Album Gain: {props?.R128AlbumGain}");
-
-    // Multi-stream info
-    Console.WriteLine($"Mapping Family: {props?.MappingFamily}");
-    Console.WriteLine($"Stream Count: {props?.StreamCount}");
-    Console.WriteLine($"Coupled Count: {props?.CoupledCount}");
+    // Gain (per RFC 7845): header output gain, then the R128 tags
+    Console.WriteLine($"Output Gain: {opus.OutputGainDb} dB");  // OutputGain is the raw Q7.8 value
+    Console.WriteLine($"R128 Track Gain: {opus.VorbisComment?.R128TrackGain}");
+    Console.WriteLine($"R128 Album Gain: {opus.VorbisComment?.R128AlbumGain}");
 }
 ```
 
@@ -473,7 +476,7 @@ var result = OggOpusFile.ReadFromFile("song.opus");
 if (result.IsSuccess)
 {
     var opus = result.File!;
-    var vorbis = opus.VorbisComment ?? new VorbisComment();
+    var vorbis = opus.VorbisComment!; // read from the OpusTags header every Opus stream has
 
     vorbis.Title = "My Song";
     vorbis.Artist = "My Artist";
@@ -482,8 +485,7 @@ if (result.IsSuccess)
     vorbis.SetValue("R128_TRACK_GAIN", "-512");  // -2 dB in Q7.8
     vorbis.SetValue("R128_ALBUM_GAIN", "256");   // +1 dB in Q7.8
 
-    var data = File.ReadAllBytes("song.opus");
-    opus.SaveToFile("song.opus", data);
+    opus.SaveToFile();
 }
 ```
 
@@ -511,7 +513,7 @@ if (result.IsSuccess)
     Console.WriteLine($"Sample Rate: {props?.SampleRate} Hz");
     Console.WriteLine($"DSD Format: {GetDsdFormat(props?.SampleRate)}");
     Console.WriteLine($"Channels: {props?.Channels}");
-    Console.WriteLine($"Channel Type: {props?.ChannelType}");  // Mono, Stereo, Surround
+    Console.WriteLine($"Channel Type: {props?.ChannelType}");  // values 5 and 6 are misnamed (#260); trust Channels for the count
     Console.WriteLine($"Duration: {props?.Duration}");
     Console.WriteLine($"Bits Per Sample: {props?.BitsPerSample}");
 }
@@ -557,8 +559,8 @@ if (result.IsSuccess)
 {
     var dsf = result.File!;
 
-    // Modify ID3v2 tag (creates one if not present)
-    var tag = dsf.Id3v2Tag ?? new Id3v2Tag();
+    // Modify the tag (the first write creates an ID3v2 tag if the file has none)
+    var tag = dsf.Tag!;
     tag.Title = "My DSD Song";
     tag.Artist = "My Artist";
     tag.Album = "My Album";
@@ -585,7 +587,7 @@ if (result.IsSuccess)
     Console.WriteLine($"Duration: {dsf.Properties?.Duration}");
 
     // Async write
-    dsf.Id3v2Tag!.Title = "Updated Title";
+    dsf.Tag!.Title = "Updated Title";
     await dsf.SaveToFileAsync();
 }
 ```
@@ -672,6 +674,9 @@ ape.SetValue("ENCODER", "My Encoder v1.0");
 
 // Render to binary (with optional header)
 var tagData = ape.RenderWithOptions(includeHeader: true);
+
+// Render() writes a tag read from a file with the header it was read with, and a new tag footer-only.
+// Saving a Monkey's Audio, WavPack or Musepack file keeps the layout of the tag it read.
 ```
 
 ### APE Tag with Binary Data (Cover Art)
@@ -710,7 +715,7 @@ ape.TotalDiscs = 2;
 
 // MusicBrainz identifiers
 ape.MusicBrainzTrackId = "12345678-1234-1234-1234-123456789012";
-ape.MusicBrainzReleaseId = "abcdefgh-abcd-abcd-abcd-abcdefghijkl";
+ape.MusicBrainzReleaseId = "a1b2c3d4-5678-90ab-cdef-1234567890ab";
 ape.MusicBrainzArtistId = "11111111-2222-3333-4444-555555555555";
 
 // Item count
@@ -730,14 +735,12 @@ var results = await BatchProcessor.ProcessAsync(
     files,
     async (path, ct) =>
     {
-        var result = await Mp3File.ReadFromFileAsync(path, ct: ct);
-        if (!result.IsSuccess) return null;
+        // SkipPictures reads the tags without loading embedded cover art
+        var options = new MediaReadOptions { SkipPictures = true };
+        var result = await MediaFile.ReadAsync(path, options, cancellationToken: ct);
+        if (!result.IsSuccess) throw new InvalidDataException(result.Error); // reported as a failure
 
-        return new {
-            Path = path,
-            Title = result.File!.Title,
-            Artist = result.File.Artist
-        };
+        return (Title: result.Tag?.Title, Artist: result.Tag?.Artist);
     },
     maxDegreeOfParallelism: 4,
     progress: new Progress<BatchProgress>(p =>
@@ -760,19 +763,19 @@ var results = await BatchProcessor.ProcessAsync(
     files,
     async (path, ct) =>
     {
-        var result = await Mp3File.ReadFromFileAsync(path, ct: ct);
+        var result = await Mp3File.ReadFromFileAsync(path, cancellationToken: ct);
         if (!result.IsSuccess) return false;
 
         var mp3 = result.File!;
         mp3.Album = "Corrected Album Name";
         mp3.AlbumArtist = "Various Artists";
 
-        var data = await File.ReadAllBytesAsync(path, ct);
-        await mp3.SaveToFileAsync(path, data, ct);
-        return true;
+        var save = await mp3.SaveToFileAsync(path, cancellationToken: ct);
+        return save.IsSuccess;
     });
 
-Console.WriteLine($"Updated {results.SuccessCount()} files");
+// SuccessCount() counts every file whose delegate did not throw, including the ones that returned false
+Console.WriteLine($"Updated {results.Count(r => r.IsSuccess && r.Value)} files");
 ```
 
 ### Find Files Missing Metadata
@@ -784,23 +787,23 @@ var missingData = await BatchProcessor.ProcessAsync(
     files,
     async (path, ct) =>
     {
-        var result = await Mp3File.ReadFromFileAsync(path, ct: ct);
-        if (!result.IsSuccess) return null;
+        var result = await Mp3File.ReadFromFileAsync(path, cancellationToken: ct);
+        var issues = new List<string>();
+        if (!result.IsSuccess) { issues.Add(result.Error!); return issues; }
 
         var mp3 = result.File!;
-        var issues = new List<string>();
 
         if (string.IsNullOrEmpty(mp3.Title)) issues.Add("Missing title");
         if (string.IsNullOrEmpty(mp3.Artist)) issues.Add("Missing artist");
-        if (mp3.Pictures.Length == 0) issues.Add("Missing album art");
+        if (mp3.Tag!.Pictures.Length == 0) issues.Add("Missing album art");
 
-        return issues.Count > 0 ? new { Path = path, Issues = issues } : null;
+        return issues;
     });
 
-foreach (var item in missingData.WhereSucceeded().Where(r => r.Value is not null))
+foreach (var item in missingData.WhereSucceeded().Where(r => r.Value!.Count > 0))
 {
-    Console.WriteLine($"{item.Value!.Path}:");
-    foreach (var issue in item.Value.Issues)
+    Console.WriteLine($"{item.Path}:");
+    foreach (var issue in item.Value!)
         Console.WriteLine($"  - {issue}");
 }
 ```
@@ -818,7 +821,7 @@ var flacResult = FlacFile.ReadFromFile("song.flac");
 if (mp3Result.IsSuccess && flacResult.IsSuccess)
 {
     var sourceTag = mp3Result.File!.Id3v2Tag;
-    var targetTag = flacResult.File!.VorbisComment ?? new VorbisComment();
+    var targetTag = flacResult.File!.Tag!; // the FLAC view: Vorbis comment and PICTURE blocks
 
     if (sourceTag is not null)
     {
@@ -832,8 +835,7 @@ if (mp3Result.IsSuccess && flacResult.IsSuccess)
             TagCopyOptions.Pictures);
     }
 
-    var data = File.ReadAllBytes("song.flac");
-    flacResult.File.SaveToFile("song.flac", data);
+    flacResult.File.SaveToFile();
 }
 ```
 
@@ -884,7 +886,7 @@ if (!validation.IsValid)
 }
 
 // Safe to save
-mp3.SaveToFile(path, originalData);
+mp3.SaveToFile();
 ```
 
 ### Work with Chapters (Podcasts/Audiobooks)
@@ -894,8 +896,8 @@ using TagLibSharp2.Id3.Id3v2.Frames;
 
 var tag = mp3.Id3v2Tag!;
 
-// Read chapters
-var chapters = tag.GetChapters();
+// Read chapters (CHAP frames)
+var chapters = tag.ChapterFrames;
 foreach (var chapter in chapters)
 {
     Console.WriteLine($"Chapter: {chapter.ElementId}");
@@ -909,11 +911,13 @@ foreach (var chapter in chapters)
 var newChapter = new ChapterFrame(
     elementId: "chp01",
     startTimeMs: 0,
-    endTimeMs: 300000);  // 5 minutes
+    endTimeMs: 300000)  // 5 minutes
+{
+    Title = "Introduction"  // stored as a TIT2 sub-frame
+};
+tag.AddChapter(newChapter);
 
-// Add title to chapter
-newChapter.AddSubFrame(new TextFrame("TIT2", "Introduction"));
-tag.AddFrame(newChapter);
+// A save keeps every sub-frame a chapter was read with (subtitle, link, image, unknown frames), not only its title
 ```
 
 MP4, M4A and M4B files (audiobooks) keep chapters in a QuickTime chapter track and a Nero `chpl` box.
@@ -959,7 +963,9 @@ foreach (var edition in mkv.Chapters.Editions)
     foreach (var chapter in edition.Chapters)
         Console.WriteLine($"{chapter.Start} {chapter.Title} ({chapter.Displays.Count} displays)");
 
-// Add, edit, and remove. New chapters and editions get random nonzero UIDs.
+// Add and edit (RemoveChapter on an edition or chapter, and RemoveEdition, remove).
+// New chapters and editions get random nonzero UIDs. A chapter read without a ChapterUID reads Uid 0,
+// and setting Uid to 0 means "no UID yet": a save that writes the chapter gives it one.
 var intro = mkv.Chapters.AddChapter(TimeSpan.Zero, TimeSpan.FromMinutes(2), "Introduction");
 intro.AddChapter(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60), "Opening titles");
 mkv.Chapters.DefaultEdition!.Chapters[0].Title = "Cold open";
@@ -967,7 +973,8 @@ mkv.Chapters.DefaultEdition!.Chapters[0].Title = "Cold open";
 // Chapter titles never become mkv.Tag.Title. A save that does not change the
 // chapters keeps the original Chapters bytes. A WebM save writes only the chapter elements WebM
 // supports, so hidden and disabled flags are dropped there. A chapter that ends before it starts,
-// or a lowest-level chapter without an end in an ordered edition, fails the save (RFC 9559 section 20.2).
+// or a lowest-level chapter without an end in an ordered edition, fails the save (RFC 9559 section 20.2),
+// as does one past the 65,536 elements a read models inside Chapters (about 9,300 titled chapters).
 mkv.SaveToFile();
 ```
 
@@ -991,7 +998,7 @@ if (syncLyrics is not null)
 // Add synchronized lyrics
 var newLyrics = new SyncLyricsFrame
 {
-    Encoding = TextEncodingType.Utf8,
+    Encoding = TextEncodingType.Utf8,  // ID3v2.4; in an ID3v2.3 tag it is written as ISO-8859-1 or UTF-16
     Language = "eng",
     ContentType = SyncLyricsType.Lyrics,
     Description = "Lyrics"
@@ -999,7 +1006,7 @@ var newLyrics = new SyncLyricsFrame
 
 newLyrics.AddSyncItem("First line", 0);
 newLyrics.AddSyncItem("Second line", 3000);
-tag.AddFrame(newLyrics);
+tag.AddSyncLyrics(newLyrics);
 ```
 
 ### Access Popularimeter (Ratings/Play Counts)
@@ -1010,18 +1017,19 @@ using TagLibSharp2.Id3.Id3v2.Frames;
 var tag = mp3.Id3v2Tag!;
 
 // Read ratings
-var popm = tag.GetPOPM("my-email@example.com");
+var popm = tag.GetPopularimeter("my-email@example.com");
 if (popm is not null)
 {
     Console.WriteLine($"Rating: {popm.Rating}/255");
     Console.WriteLine($"Play Count: {popm.PlayCount}");
 }
 
-// Simple rating access (uses any email)
+// Simple rating access (the first POPM frame, whatever its email)
 Console.WriteLine($"Rating: {tag.Rating}");
 
-// Add/update rating
+// Add/update rating (creates a POPM frame with a default email when there is none)
 tag.Rating = 200;  // ~4 stars
+tag.SetPopularimeter("my-email@example.com", rating: 255, playCount: 12);
 ```
 
 ### Safe Async Pattern
@@ -1031,7 +1039,7 @@ async Task ProcessFileAsync(string path, CancellationToken ct)
 {
     try
     {
-        var result = await Mp3File.ReadFromFileAsync(path, ct: ct);
+        var result = await Mp3File.ReadFromFileAsync(path, cancellationToken: ct);
         if (!result.IsSuccess)
         {
             Console.WriteLine($"Failed to read: {result.Error}");
@@ -1041,8 +1049,9 @@ async Task ProcessFileAsync(string path, CancellationToken ct)
         var mp3 = result.File!;
         mp3.Title = "Updated";
 
-        var data = await File.ReadAllBytesAsync(path, ct);
-        await mp3.SaveToFileAsync(path, data, ct);
+        var save = await mp3.SaveToFileAsync(path, cancellationToken: ct);
+        if (!save.IsSuccess)
+            Console.WriteLine($"Failed to save: {save.Error}");
     }
     catch (OperationCanceledException)
     {
@@ -1075,7 +1084,7 @@ public class TagService
     }
 }
 
-// Test code uses mock
+// Test code passes a fake IFileSystem (MockFileSystem and CreateTestMp3 are your own test helpers)
 [TestMethod]
 public async Task GetTitle_ValidFile_ReturnsTitle()
 {

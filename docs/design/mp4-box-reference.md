@@ -1,4 +1,6 @@
-# MP4/M4A Comprehensive Specification Roadmap
+# MP4/M4A Box and Metadata Reference
+
+> Design reference written for v0.4.0 (2025-12-31). Parts of it are out of date: the code and CHANGELOG.md are authoritative, and its planning sections describe that release, not current work. Its code blocks are pseudo-code that names no real API.
 
 **Version:** 1.0
 **Date:** 2025-12-31
@@ -14,14 +16,14 @@
 4. [Audio Property Extraction Path](#3-audio-property-extraction-path)
 5. [Metadata Atom Complete Reference](#4-metadata-atom-complete-reference)
 6. [Edge Cases and Compatibility Matrix](#5-edge-cases-and-compatibility-matrix)
-7. [Implementation Roadmap by Priority](#6-implementation-roadmap-by-priority)
+7. [Implementation Priorities for v0.4.0](#6-implementation-priorities-for-v040)
 8. [Authoritative Sources](#authoritative-sources)
 
 ---
 
 ## Executive Summary
 
-This document provides a **complete** specification roadmap for implementing MP4/M4A support in TagLibSharp2, covering the full ISO Base Media File Format (ISO 14496-12), MP4 File Format (ISO 14496-14), Apple QuickTime extensions, and iTunes-specific metadata.
+This document is a specification reference for implementing MP4/M4A support in TagLibSharp2, covering the full ISO Base Media File Format (ISO 14496-12), MP4 File Format (ISO 14496-14), Apple QuickTime extensions, and iTunes-specific metadata.
 
 **Key Standards:**
 - **ISO/IEC 14496-12** - ISO Base Media File Format (ISOBMFF)
@@ -132,7 +134,7 @@ All box types defined in ISO 14496-12 and registered extensions. Each box is cat
 | `alac` | Apple Lossless Audio Codec | Audio/ALAC | **P0** | Apple Extension |
 | `ac-3` | Dolby Digital (AC-3) | Audio | P1 | ETSI TS 102 366 |
 | `ec-3` | Dolby Digital Plus (E-AC-3) | Audio | P1 | ETSI TS 102 366 |
-| `Opus` | Opus Audio | Audio | P2 | RFC 8486 |
+| `Opus` | Opus Audio | Audio | P2 | Opus in ISOBMFF (opus-codec.org) |
 | `mp3.` | MP3 Audio | Audio | P2 | ISO 14496-3 Amd.3 |
 | `sawb` | AMR-WB Audio | Audio | P3 | 3GPP TS 26.244 |
 | `samr` | AMR-NB Audio | Audio | P3 | 3GPP TS 26.244 |
@@ -145,7 +147,7 @@ All box types defined in ISO 14496-12 and registered extensions. Each box is cat
 | `alac` | ALAC Magic Cookie | Leaf | ALAC only | **P0** | Apple ALAC spec |
 | `dac3` | Dolby Digital (AC-3) Info | Leaf | AC-3 only | P1 | ETSI TS 102 366 |
 | `dec3` | E-AC-3 Specific Box | Leaf | E-AC-3 only | P1 | ETSI TS 102 366 |
-| `dOps` | Opus Specific Box | Leaf | Opus only | P2 | RFC 8486 |
+| `dOps` | Opus Specific Box | Leaf | Opus only | P2 | Opus in ISOBMFF (opus-codec.org) |
 | `wave` | Wave Atom (legacy) | Container | Legacy | P2 | QuickTime legacy |
 | `chan` | Channel Layout | Leaf | Optional | P1 | Apple Extension |
 | `btrt` | Bit Rate Box | Leaf | Optional | P2 | ISO 14496-12 §8.5.2.2 |
@@ -249,7 +251,7 @@ All box types defined in ISO 14496-12 and registered extensions. Each box is cat
 **Range:** -32,768.0 to +32,767.99998 (resolution: 1.5×10^-5)
 
 **Conversion:**
-```csharp
+```text
 // Float to 16.16 fixed point
 int32 ToFixed16_16(double value) => (int)Math.Round(value * 65536.0);
 
@@ -302,7 +304,7 @@ double FromFixed16_16(int32 fixedValue) => fixedValue / 65536.0;
 **Units:** Seconds since epoch
 
 **Conversion to Unix Timestamp:**
-```csharp
+```text
 // ISO BMFF time to Unix timestamp
 const long MacToUnixEpochOffset = 2082844800L; // Seconds between 1904 and 1970
 long unixTime = isoTime - MacToUnixEpochOffset;
@@ -468,7 +470,7 @@ duration:  uint32/64  // Duration in timescale units (version-dependent)
 ```
 
 **Calculation:**
-```csharp
+```text
 double durationSeconds = (double)duration / timescale;
 ```
 
@@ -488,7 +490,7 @@ duration:  uint32/64  // Duration in media timescale units
 ```
 
 **Calculation:**
-```csharp
+```text
 double trackDurationSeconds = (double)duration / timescale;
 ```
 
@@ -510,7 +512,7 @@ For each entry:
 ```
 
 **Calculation:**
-```csharp
+```text
 uint totalDuration = 0;
 foreach (var entry in entries) {
     totalDuration += entry.sample_count * entry.sample_delta;
@@ -558,7 +560,7 @@ Bits 33-36: channelConfiguration (4 bits)
 ```
 
 **Sampling Frequency Index Lookup Table:**
-```csharp
+```text
 private static readonly int[] SamplingFrequencies = {
     96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
     16000, 12000, 11025, 8000, 7350, 0, 0, 0 // explicit in stream
@@ -588,7 +590,7 @@ Offset  Size  Field
 ```
 
 **Extract:**
-```csharp
+```text
 byte[] magicCookie = ReadAlacMagicCookie(36);
 int sampleRate = (magicCookie[23] << 24) | (magicCookie[24] << 16) |
                  (magicCookie[25] << 8) | magicCookie[26];
@@ -613,7 +615,7 @@ Offset  Size  Field
 ```
 
 **Extract:**
-```csharp
+```text
 uint32 sampleRateFixed = ReadUInt32BigEndian(offset + 24);
 double sampleRate = (sampleRateFixed >> 16) + ((sampleRateFixed & 0xFFFF) / 65536.0);
 ```
@@ -661,7 +663,7 @@ channelConfiguration (4 bits):
 #### From ALAC Magic Cookie
 
 **Extract:**
-```csharp
+```text
 byte channels = magicCookie[12]; // Offset 12, range 1-8
 ```
 
@@ -696,7 +698,7 @@ samplesize: uint16  // Offset 18 in AudioSampleEntry
 #### From ALAC Magic Cookie
 
 **Extract:**
-```csharp
+```text
 byte sampleSize = magicCookie[8]; // Offset 8: 16, 20, 24, or 32 bits
 ```
 
@@ -719,7 +721,7 @@ avgBitrate: uint32   // Average bitrate in bps (0 = unknown)
 #### Method 2: From ALAC Magic Cookie
 
 **Extract:**
-```csharp
+```text
 uint avgBitrate = ReadUInt32BigEndian(magicCookie, offset: 19); // 0 = unknown
 ```
 
@@ -730,7 +732,7 @@ uint avgBitrate = ReadUInt32BigEndian(magicCookie, offset: 19); // 0 = unknown
 **Path:** `stbl` → `stsz` (Sample Size Box) + `mdhd` (duration)
 
 **Algorithm:**
-```csharp
+```text
 // Read all sample sizes
 uint totalBytes = 0;
 if (stsz.sample_size != 0) {
@@ -1115,8 +1117,8 @@ covr
 - `----:org.musicbrainz:Track Id` = MusicBrainz recording UUID
 
 **Registration:**
-```csharp
-// Mutagen-style registration
+```text
+// Registration of a freeform key
 RegisterFreeformKey("musicbrainz_artistid", "MusicBrainz Artist Id", "org.musicbrainz");
 ```
 
@@ -1140,7 +1142,7 @@ chpl (Chapter List) - FullBox
 ```
 
 **Timestamp Conversion:**
-```csharp
+```text
 double seconds = timestamp / 10_000_000.0;  // 100ns to seconds
 ```
 
@@ -1173,7 +1175,7 @@ double seconds = timestamp / 10_000_000.0;  // 100ns to seconds
 - **Version 1:** Uses `uint64` for the same fields (for dates after 2040 or very long files)
 
 **Handling:**
-```csharp
+```text
 if (version == 0) {
     creation_time = ReadUInt32();
     modification_time = ReadUInt32();
@@ -1241,7 +1243,7 @@ if (version == 0) {
 
 #### Implementation
 
-```csharp
+```text
 bool IsProtected(Mp4File file) {
     // Check for pssh boxes
     if (file.HasBox("pssh")) return true;
@@ -1324,7 +1326,7 @@ Some MP4 files contain multiple audio tracks:
 
 ---
 
-## 6. Implementation Roadmap by Priority
+## 6. Implementation Priorities for v0.4.0
 
 ### P0 (Must Have for v0.4.0) - **Core Audio Tagging**
 
@@ -1491,39 +1493,32 @@ Some MP4 files contain multiple audio tracks:
 
 ## Authoritative Sources
 
-This roadmap is compiled from the following authoritative sources:
+The project works from the specifications and documents below, and from the output of other tools run as black boxes (ffprobe, exiftool, MediaInfo and the like) on files they write or read. It does not use any other implementation's source code.
 
 ### Official Specifications
 1. [ISO/IEC 14496-12:2015](https://www.iso.org/standard/68960.html) - ISO Base Media File Format (ISOBMFF)
 2. [ISO/IEC 14496-14:2020](https://www.iso.org/standard/79110.html) - MP4 File Format
 3. [MP4 Registration Authority](https://mp4ra.org/) - Official registry of box types, codecs, brands
 4. [Apple QuickTime File Format Specification](https://developer.apple.com/library/archive/documentation/QuickTime/QTFF/QTFFPreface/qtffPreface.html) - Official Apple documentation
-5. [RFC 8486](https://www.opus-codec.org/docs/opus_in_isobmff.html) - Opus in ISOBMFF
-
-### Implementation References
-6. [Mutagen](https://mutagen.readthedocs.io/en/latest/api/mp4.html) - Python MP4 library (well-documented)
-7. [AtomicParsley](https://atomicparsley.sourceforge.net/) - Command-line MP4 metadata tool
-8. [mp4v2 iTunes Metadata Wiki](https://github.com/sergiomb2/libmp4v2/wiki/iTunesMetadata) - Reverse-engineered iTunes tags
-9. [Bento4](https://www.bento4.com/) - Professional MP4 library and tools
-10. [FFmpeg isom.c](https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/isom.c) - Production MP4 parser
+5. [Encapsulation of Opus in ISO Base Media File Format](https://www.opus-codec.org/docs/opus_in_isobmff.html) - Opus in ISOBMFF, version 0.6.8, hosted on opus-codec.org (not an RFC)
 
 ### Technical Articles
-11. [Auphonic Blog: MPEG-4 iTunes-style Metadata](https://auphonic.com/blog/2012/02/18/podcast-comparison-part-4-mpeg-4-itunes-style-metadata-aac-audio-m4a-mp4/)
-12. [Understanding AAC - MultimediaWiki](https://wiki.multimedia.cx/index.php/Understanding_AAC)
-13. [ALAC Magic Cookie Description](https://github.com/macosforge/alac/blob/master/ALACMagicCookieDescription.txt)
-14. [Language tagging in GPAC](https://github.com/gpac/gpac/wiki/Language-tagging-in-GPAC)
+6. [Auphonic Blog: MPEG-4 iTunes-style Metadata](https://auphonic.com/blog/2012/02/18/podcast-comparison-part-4-mpeg-4-itunes-style-metadata-aac-audio-m4a-mp4/)
+7. [Understanding AAC - MultimediaWiki](https://wiki.multimedia.cx/index.php/Understanding_AAC)
+8. [ALAC Magic Cookie Description](https://github.com/macosforge/alac/blob/master/ALACMagicCookieDescription.txt)
+9. [Language tagging in GPAC](https://github.com/gpac/gpac/wiki/Language-tagging-in-GPAC)
 
 ### Format Documentation
-15. [Library of Congress - ISO Base Media File Format](https://www.loc.gov/preservation/digital/formats/fdd/fdd000079.shtml)
-16. [Library of Congress - MPEG-4 File Format](https://www.loc.gov/preservation/digital/formats/fdd/fdd000155.shtml)
-17. [QuickTime File Format 2001 PDF](https://developer.apple.com/standards/qtff-2001.pdf)
+10. [Library of Congress - ISO Base Media File Format](https://www.loc.gov/preservation/digital/formats/fdd/fdd000079.shtml)
+11. [Library of Congress - MPEG-4 File Format](https://www.loc.gov/preservation/digital/formats/fdd/fdd000155.shtml)
+12. [QuickTime File Format 2001 PDF](https://developer.apple.com/standards/qtff-2001.pdf)
 
 ---
 
 ## Notes for Implementation
 
 ### Clean Room Development
-- **Do NOT reference TagLib# source code** for MP4 implementation
+- **Do NOT read the source code** of TagLib#, ffmpeg, mutagen, MP4v2, AtomicParsley, Bento4 or any other implementation; run other tools only as black boxes and compare their output
 - **Do reference** format specifications, official docs, and test files
 - **OK to design** similar APIs (APIs aren't copyrightable)
 - **OK to use** existing MP4 files as test inputs
@@ -1547,6 +1542,3 @@ This roadmap is compiled from the following authoritative sources:
 - **DRM detected:** Return "protected file" error
 - **Truncated data:** Gracefully degrade (return what's available)
 
----
-
-**End of Roadmap**

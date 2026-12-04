@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- **.NET SDK 8.0** or later (includes support for all target frameworks)
-- Optional: .NET 10 SDK for net10.0 target
+- **.NET SDK 10.0** or later (builds every target framework, including net10.0)
+- The .NET 8 runtime, to run the tests on net8.0
 
 Verify your installation:
 
@@ -15,7 +15,7 @@ dotnet --list-sdks
 
 ```bash
 git clone https://github.com/decriptor/TagLibSharp2.git
-cd tagsharp
+cd TagLibSharp2
 dotnet build
 dotnet test
 ```
@@ -24,8 +24,8 @@ dotnet test
 
 | Command | Description |
 |---------|-------------|
-| `dotnet build` | Build all projects (Release by default) |
-| `dotnet build -c Debug` | Build in Debug configuration |
+| `dotnet build` | Build all projects (Debug by default) |
+| `dotnet build -c Release` | Build in Release configuration |
 | `dotnet test` | Run all tests on all target frameworks |
 | `dotnet pack` | Create NuGet package |
 | `dotnet clean` | Clean build outputs |
@@ -160,18 +160,21 @@ dotnet format
 ## Project Structure
 
 ```
-tagsharp/
+TagLibSharp2/
 ├── Directory.Build.props      # Shared build settings
 ├── Directory.Packages.props   # Central package management
 ├── TagLibSharp2.slnx              # Solution file
 ├── src/
 │   └── TagLibSharp2/
 │       ├── TagLibSharp2.csproj    # Library project
-│       └── Core/              # Source files
-└── tests/
-    └── TagLibSharp2.Tests/
-        ├── TagLibSharp2.Tests.csproj
-        └── Core/              # Test files
+│       ├── Core/              # Shared types
+│       └── Mp4/, Xiph/, ...   # One folder per format
+├── tests/
+│   └── TagLibSharp2.Tests/
+│       ├── TagLibSharp2.Tests.csproj
+│       └── Core/, Mp4/, ...   # Tests mirror the source folders
+├── examples/                  # Sample projects
+└── tools/                     # Comparison, fuzzing and mutation tools
 ```
 
 ## Build Configuration

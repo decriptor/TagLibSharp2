@@ -30,7 +30,7 @@ Create files following existing patterns:
 
 ```
 src/TagLibSharp2/{Format}/
-├── {Format}File.cs              # Main file class (extends MediaFile)
+├── {Format}File.cs              # Main file class (implements IMediaFile)
 ├── {Format}FileReadResult.cs    # Result type (if complex)
 ├── {Format}Tag.cs               # Tag implementation (if format-specific)
 ├── {Format}AudioProperties.cs   # Audio properties (if format-specific)
@@ -48,16 +48,16 @@ tests/TagLibSharp2.Tests/{Format}/
 
 ### File Class (`{Format}File.cs`)
 
-- [ ] Inherit from `MediaFile` base class
-- [ ] Implement `IDisposable` pattern (call `base.Dispose()`)
-- [ ] Static `Parse(ReadOnlySpan<byte> data)` method returning result type
+- [ ] Implement `IMediaFile` (which extends `IDisposable`); `MediaFile` is the static factory, not a base class
+- [ ] Static `Read(ReadOnlySpan<byte> data)` method returning the result type, and a `Read(Stream, ...)` that takes `MediaReadOptions`
 - [ ] Static `ReadFromFile(string path, IFileSystem? fileSystem = null)` method
-- [ ] Static `ReadFromFileAsync(string path, IFileSystem? fileSystem = null, CancellationToken ct = default)` method
+- [ ] Static `ReadFromFileAsync(string path, IFileSystem? fileSystem = null, CancellationToken cancellationToken = default)` method
 - [ ] `Render()` method returning `BinaryData` (for write support)
-- [ ] `SaveToFile(string path, IFileSystem? fileSystem = null)` method
-- [ ] `SaveToFileAsync(string path, IFileSystem? fileSystem = null, CancellationToken ct = default)` method
-- [ ] Override `Tag` property (create lazily if needed)
-- [ ] Override `AudioProperties` property
+- [ ] `SaveToFile(string path, IFileSystem? fileSystem = null)` method that copies the payload from `SourcePath` in 64 KB pieces (`PathSave` and `StreamCopy`), not through one buffer
+- [ ] `SaveToFileAsync(string path, IFileSystem? fileSystem = null, CancellationToken cancellationToken = default)` method
+- [ ] `IMediaFile.Tag`: a view that is never null on a tagless file (`CombinedTag.SingleOrView` with a `TagCreation`), so the first write creates the tag and an emptied tag is not written; null after `Dispose`
+- [ ] `IMediaFile.AudioProperties`, `VideoProperties`, `ImageProperties`, `MediaTypes` and `PicturesLoaded`
+- [ ] `MediaReadOptions.SkipPictures`: leave picture payloads out, and refuse a save of a file read that way (`PictureSkip.Refuse`)
 - [ ] Convenience properties delegating to Tag (Title, Artist, Album, etc.)
 
 ### Result Types
@@ -107,11 +107,10 @@ If format needs custom tag:
 
 Update `src/TagLibSharp2/Core/MediaFile.cs`:
 
-- [ ] Add magic bytes constant: `private static readonly byte[] {Format}Magic = ...`
-- [ ] Add detection in `DetectFormat()` method
-- [ ] Add case in `OpenFromData()` switch
-- [ ] Add `Open{Format}()` helper method (optional)
-- [ ] Update `SupportedExtensions` if applicable
+- [ ] Add magic bytes constant: `static readonly byte[] {Format}Magic = ...`
+- [ ] Add detection in `DetectFormat()`, and an extension fallback if the format has a known extension
+- [ ] Add a case to the `OpenDetected` switch (path and stream reads) and to the `ReadFromData` path
+- [ ] Add an `Open{Format}()` helper method (optional)
 
 ## Code Style Requirements
 
