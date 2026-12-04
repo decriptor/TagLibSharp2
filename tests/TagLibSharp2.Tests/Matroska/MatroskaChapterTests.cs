@@ -263,10 +263,15 @@ public partial class MatroskaFileTests
 		var file = MatroskaFile.Read (data).File!;
 
 		Assert.IsTrue (file.Chapters.Editions.Count < count);
+		// A title adds a display to a chapter that had none: two more entries, which would push the last edition read
+		// past the budget, so the save is refused (#247). A start time keeps the count, and is saved.
 		file.Chapters.Editions[0].Chapters[0].Title = "First";
+		Assert.IsFalse (file.SaveToFile ("/out.mka", data, new TagLibSharp2.Tests.Core.MockFileSystem ()).IsSuccess);
+		file.Chapters.Editions[0].Chapters[0].Title = null;
+		file.Chapters.Editions[0].Chapters[0].StartNanoseconds = 5;
 		var bytes = Save (file, data);
 		var again = MatroskaFile.Read (bytes).File!;
-		Assert.AreEqual ("First", again.Chapters.Editions[0].Chapters[0].Title);
+		Assert.AreEqual (5UL, again.Chapters.Editions[0].Chapters[0].StartNanoseconds);
 		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
 	}
 

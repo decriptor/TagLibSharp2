@@ -40,8 +40,10 @@ static partial class MatroskaRewrite
 		var editChapters = chapters.IsModified || !ChaptersAsIn (doc.Data, doc.Layout, chapters);
 		if (editChapters && !chapters.TryValidate (out error))
 			return false;
+		if (editChapters && !chapters.TryFitBudget (out error))
+			return false;
 
-		HashSet<ulong>? removed = null;
+		ISet<ulong>? removed = null;
 		var attachmentsChanged = false;
 		if (tag.PicturesChanged) {
 			if (!MatroskaAttachments.TryBuild (doc.Data, RangesOf (doc.Layout, MatroskaIds.Attachments), tag.Pictures, doc.Layout.IsWebM, out var attachments, out attachmentsChanged, out removed, out error))
@@ -53,7 +55,12 @@ static partial class MatroskaRewrite
 		if (editChapters && !TryStageStream (ref doc, MatroskaIds.Chapters, chapters.Render ().ToArray (), chapters.HasOrderedEdition, out error))
 			return false;
 
-		var tags = TagsToWrite (doc.Data, doc.Layout, tag, attachmentsChanged ? removed : null, out var tagsAsIn);
+		var tags = TagsToWrite (doc.Data, doc.Layout, tag, attachmentsChanged ? removed : null, out var tagsAsIn, out var refusal);
+		if (refusal is not null) {
+			error = refusal;
+			return false;
+		}
+
 		if (!tagsAsIn && !TryStageStream (ref doc, MatroskaIds.Tags, tags, false, out error))
 			return false;
 		if (tag.SegmentTitleChanged && RenderInfo (doc.Data, doc.Layout, tag.SegmentTitle) is byte[] info
