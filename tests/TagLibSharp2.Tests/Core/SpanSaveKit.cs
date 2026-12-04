@@ -17,6 +17,7 @@ using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Asf;
 using TagLibSharp2.Tests.Audible;
+using TagLibSharp2.Tests.Kit.Contracts;
 using TagLibSharp2.Tests.Mpeg;
 using TagLibSharp2.Tests.Riff;
 using TagLibSharp2.WavPack;
@@ -31,31 +32,32 @@ namespace TagLibSharp2.Tests.Core;
 /// </summary>
 internal static class SpanSaveKit
 {
-	/// <summary>Each fixture's format name, as the refusal message gives it, and the file built for it.</summary>
-	public static readonly Dictionary<string, (string Name, Func<byte[]> Build)> Fixtures = new () {
-		[".flac"] = ("FLAC", () => [.. TestBuilders.Flac.CreateWithVorbisComment (title: "Title"), .. Sound (4096)]),
-		[".ogg"] = ("Ogg Vorbis", () => TestBuilders.Ogg.CreateMinimalFile ()),
-		[".opus"] = ("Ogg Opus", () => TestBuilders.Opus.CreateMinimalFile ()),
-		[".oga"] = ("Ogg FLAC", () => TestBuilders.OggFlac.CreateMinimal ()),
-		// More frames than the read's 32 KB audio probe, so a stream read takes the prefix and tail windows.
-		[".mp3"] = ("MP3", () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
-		[".aac"] = ("AAC", () => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8)]),
-		[".ape"] = ("Monkey's Audio", () => TestBuilders.MonkeysAudio.CreateWithMetadata (title: "Title")),
-		[".mpc"] = ("Musepack", () => TestBuilders.Musepack.CreateWithMetadata (title: "Title")),
-		// SV7: "MP+", version 7, a 32-bit frame count, then the rest of the 16-byte header.
-		[".sv7.mpc"] = ("Musepack", () => [(byte)'M', (byte)'P', (byte)'+', 7, 10, 0, 0, 0, .. new byte[8], .. Sound (512), .. TestBuilders.Ape.CreateTag ("Title")]),
-		[".wv"] = ("WavPack", () => TestBuilders.WavPack.CreateWithMetadata (title: "Title")),
-		// A legacy WavPack stream inside RIFF/WAVE, read through the RIFF walk.
-		[".riff.wv"] = ("WavPack", () => [.. TagLibSharp2.Tests.WavPack.WavPackFileTests.CreateLegacyRiffWavPack (3, 44100, 4096), .. TestBuilders.Ape.CreateTag ("Title")]),
-		[".avi"] = ("AVI", () => new AviTestBuilder ().Build ()),
-		[".aa"] = ("Audible", () => AudibleTestBuilder.Create ()),
-		[".wma"] = ("ASF", () => AsfTestBuilder.CreateMinimalWma (title: "Title")),
-		[".mpg"] = ("MPEG-PS", () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options { VideoFrames = 1, AudioFrames = 0, AudioKind = MpegPsTestBuilder.Audio.None })]),
-		[".dsf"] = ("DSF", () => TestBuilders.Dsf.CreateWithMetadata (title: "Title", artist: "Artist")),
-		// No ID3 tag, so no metadata offset: the sound runs to the end of the file.
-		[".untagged.dsf"] = ("DSF", () => TestBuilders.Dsf.CreateMinimal ()),
-		[".dff"] = ("DFF", Dff),
-	};
+	/// <summary>
+	/// Each fixture's format name, as the refusal message gives it, and the file built for it: a copy of the
+	/// <see cref="FormatRegistry"/> fixture its key names.
+	/// </summary>
+	public static readonly Dictionary<string, (string Name, Func<byte[]> Build)> Fixtures = new (
+		new (string Key, string Name, string Fixture)[] {
+			(".flac", "FLAC", "flac"),
+			(".ogg", "Ogg Vorbis", "ogg"),
+			(".opus", "Ogg Opus", "opus"),
+			(".oga", "Ogg FLAC", "oga"),
+			(".mp3", "MP3", "mp3.v24+v1"),
+			(".aac", "AAC", "aac"),
+			(".ape", "Monkey's Audio", "ape"),
+			(".mpc", "Musepack", "mpc"),
+			(".sv7.mpc", "Musepack", "mpc.sv7"),
+			(".wv", "WavPack", "wv"),
+			(".riff.wv", "WavPack", "wv.riff"),
+			(".avi", "AVI", "avi"),
+			(".aa", "Audible", "aa"),
+			(".wma", "ASF", "wma"),
+			(".mpg", "MPEG-PS", "mpg"),
+			(".dsf", "DSF", "dsf"),
+			// No ID3 tag, so no metadata offset: the sound runs to the end of the file.
+			(".untagged.dsf", "DSF", "dsf.bare"),
+			(".dff", "DFF", "dff"),
+		}.ToDictionary (entry => entry.Key, entry => (entry.Name, FormatRegistry.Copy (entry.Fixture))));
 
 	/// <summary>The fixtures that are not DSF or DFF.</summary>
 	public static IEnumerable<string> NotDsd => Fixtures.Keys.Where (key => Extension (key) is not (".dsf" or ".dff"));
@@ -81,13 +83,6 @@ internal static class SpanSaveKit
 		}
 
 		return frames;
-	}
-
-	static byte[] Dff ()
-	{
-		var file = DffFile.Read (TestBuilders.Dff.CreateMinimal ()).File!;
-		file.EnsureId3v2Tag ().Title = "Title";
-		return file.Render ().ToArray ();
 	}
 
 	/// <summary>

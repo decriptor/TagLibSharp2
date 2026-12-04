@@ -6,6 +6,7 @@ using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Image;
 using TagLibSharp2.Tests.Kit;
+using TagLibSharp2.Tests.Kit.Contracts;
 using TagLibSharp2.Tests.Matroska;
 
 namespace TagLibSharp2.Tests.Core;
@@ -37,33 +38,19 @@ public sealed class SaveNeverThrowsTests
 			return aiff;
 		},
 		[".m4a"] = () => TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac),
-		[".png"] = () => ImageTestBuilder.Png (ImageTestBuilder.Text ("Comment", "Old"), ImageTestBuilder.PngChunk ("prVt", SpanSaveKit.Sound (256))),
-		[".gif"] = () => ImageTestBuilder.Concat (ImageTestBuilder.GifScreen (1, 1, flags: 0), ImageTestBuilder.GifComment ("Old"), ImageTestBuilder.GifImage (512), [0x3B]),
-		[".jpg"] = () => ImageTestBuilder.Concat (
-			[0xFF, 0xD8],
-			ImageTestBuilder.JpegSegment (0xFE, "Old"u8.ToArray ()),
-			ImageTestBuilder.JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
-			ImageTestBuilder.JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]),
-			SpanSaveKit.Sound (512).Select (b => b == 0xFF ? (byte)0x11 : b).ToArray (),
-			[0xFF, 0xD9]),
+		[".png"] = FormatRegistry.Copy ("png"),
+		[".gif"] = FormatRegistry.Copy ("gif"),
+		[".jpg"] = FormatRegistry.Copy ("jpg"),
 		[".mkv"] = () => MatroskaFileTests.Matroska (MatroskaFileTests.Master (0x18538067,
 			MatroskaFileTests.Master (0x1549A966, MatroskaFileTests.Element (0x4489, MatroskaFileTests.Float32 (1000f))),
 			MatroskaFileTests.Master (0x1F43B675, MatroskaFileTests.Element (0xA3, SpanSaveKit.Sound (256))))),
 		// Review 4's six formats with no fixture here; each carries pixels, or bytes after the image, past the mutated span.
-		[".bmp"] = () => {
-			var bmp = ImageTestBuilder.Bmp (4, 2, length: 54 + 24);
-			BinaryPrimitives.WriteInt32LittleEndian (bmp.AsSpan (2), bmp.Length);
-			BinaryPrimitives.WriteInt32LittleEndian (bmp.AsSpan (10), 54);
-			SpanSaveKit.Sound (24).CopyTo (bmp, 54);
-			return [.. bmp, .. SpanSaveKit.Sound (96)];
-		},
-		[".pcx"] = () => [.. ImageTestBuilder.Pcx (0, 0, 7, 7, planes: 1), .. SpanSaveKit.Sound (128)],
-		[".pgm"] = () => [.. "P5\n8 8\n255\n"u8.ToArray (), .. SpanSaveKit.Sound (64), .. SpanSaveKit.Sound (96)],
-		[".tif"] = () => [.. ImageTestBuilder.TiffImage (2, 3), .. new byte[64], .. SpanSaveKit.Sound (96)],
-		[".dng"] = () => [.. ImageTestBuilder.TiffImage (2, 3, dng: true), .. new byte[64], .. SpanSaveKit.Sound (96)],
-		[".svg"] = () => Encoding.UTF8.GetBytes (
-			"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"3\"><rect width=\"2\" height=\"3\" fill=\"#123456\"/>" +
-			"<desc>a description long enough to run past the mutated span of the file</desc></svg>"),
+		[".bmp"] = FormatRegistry.Copy ("bmp"),
+		[".pcx"] = FormatRegistry.Copy ("pcx"),
+		[".pgm"] = FormatRegistry.Copy ("pgm"),
+		[".tif"] = FormatRegistry.Copy ("tif"),
+		[".dng"] = FormatRegistry.Copy ("dng"),
+		[".svg"] = FormatRegistry.Copy ("svg"),
 	};
 
 	// What the property finds on main as well, each an issue of its own: the mutated bytes, and what the save does. A
