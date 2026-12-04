@@ -100,7 +100,7 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
-	public void SaveChapters_EditionsPastTheBudget_StayBeforeAnAddedEdition ()
+	public void SaveChapters_AnEditionAddedPastTheBudget_IsRefused ()
 	{
 		var count = 30_000;
 		var editions = new byte[count][];
@@ -114,10 +114,13 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (file.Chapters.Editions.Count < count);
 		file.Chapters.AddEdition ().AddChapter (TimeSpan.Zero, null, "ADDED EDITION");
 
-		var bytes = Save (file, data);
+		// An added edition goes after the editions kept past the budget, where a read never reaches it, so the save is
+		// refused rather than reporting a success no read shows (#247).
+		var result = file.SaveToFile ("/out.mka", data, new TagLibSharp2.Tests.Core.MockFileSystem ());
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) < bytes.AsSpan ().IndexOf ("ADDED EDITION"u8));
+		Assert.IsFalse (result.IsSuccess);
+		StringAssert.Contains (result.Error, "65,536");
+		_ = last;
 	}
 
 	[TestMethod]

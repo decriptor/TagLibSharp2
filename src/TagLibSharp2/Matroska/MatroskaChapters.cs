@@ -365,7 +365,78 @@ public sealed class MatroskaChapters
 		}
 
 		chapters._readEditions = chapters._editions.ToArray ();
+		chapters._budgetSpent = budget <= 0;
 		return chapters;
+	}
+
+	// The read reached MaxEntries: what followed it is kept as bytes.
+	bool _budgetSpent;
+
+	/// <summary>
+	/// Whether a read of the <c>Chapters</c> this object writes models every value it holds. A read models
+	/// <see cref="MaxEntries"/> elements and keeps the rest as bytes, so a chapter added at the budget, or a change that
+	/// pushes part of the last chapter read past it (its title, its language), would be written and never read back; the
+	/// save is refused instead (#247).
+	/// </summary>
+	internal bool TryFitBudget (out string error)
+	{
+		error = "";
+		var rendered = Render ().ToArray ();
+		if (rendered.Length == 0 || !EbmlReader.TryRead (rendered, 0, rendered.Length, out var element))
+			return true;
+		var back = Read (rendered.AsSpan (element.DataOffset, (int)element.DataLength), IsWebM);
+		if (!back._budgetSpent || HeldBy (_editions, LastRead (_editions), back._editions, edition => edition.HasAtoms, (mine, read) => mine.HeldBy (read, IsWebM)))
+			return true;
+		error = $"Cannot save this Matroska file: its chapters would pass the {MaxEntries.ToString ("N0", System.Globalization.CultureInfo.InvariantCulture)} entries a read models, so the edit would not read back";
+		return false;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="read"/>, the items a read of what <paramref name="mine"/> wrote, holds each written item with
+	/// <paramref name="holds"/>. A write puts the bytes kept past the budget after the item at <paramref name="anchor"/>,
+	/// so the items up to it begin the read list and the ones after it end it; between them is what the read takes back
+	/// from those bytes when the edit made room.
+	/// </summary>
+	internal static bool HeldBy<T> (List<T> mine, int anchor, List<T> read, Func<T, bool> written, Func<T, T, bool> holds) where T : class
+	{
+		var count = 0;
+		var after = 0;
+		for (var i = 0; i < mine.Count; i++) {
+			if (mine[i] is { } item && written (item)) {
+				count++;
+				if (i > anchor)
+					after++;
+			}
+		}
+
+		if (count > read.Count)
+			return false;
+		var head = 0;
+		var tail = read.Count - after;
+		for (var i = 0; i < mine.Count; i++) {
+			if (mine[i] is { } item && written (item) && !holds (item, read[i > anchor ? tail++ : head++]))
+				return false;
+		}
+
+		return true;
+	}
+
+	// Whether a read holds every written item of a list whose items are all written before the kept bytes.
+	internal static bool HeldBy<T> (List<T> mine, List<T> read, Func<T, T, bool> holds) where T : class =>
+		HeldBy (mine, mine.Count - 1, read, _ => true, holds);
+
+	// Whether a read holds the values of a list of strings: the ones written begin it.
+	internal static bool HeldBy (List<string> mine, List<string> read)
+	{
+		var at = 0;
+		foreach (var value in mine) {
+			if (value is null)
+				continue;
+			if (at >= read.Count || read[at++] != value)
+				return false;
+		}
+
+		return true;
 	}
 
 	static readonly RandomNumberGenerator Random = RandomNumberGenerator.Create ();
@@ -465,7 +536,7 @@ public sealed class MatroskaChapters
 		}
 	}
 
-	static int LastRead<T> (IList<T> items) where T : class, IReadFromFile
+	internal static int LastRead<T> (IList<T> items) where T : class, IReadFromFile
 	{
 		for (var i = items.Count - 1; i >= 0; i--) {
 			if (items[i] is { IsFromFile: true })
@@ -628,6 +699,14 @@ public sealed class MatroskaEdition : IReadFromFile
 		MatroskaChapters.WriteChapters (writer, _chapters, _kept, isWebM, 1);
 		writer.End ();
 	}
+
+	/// <summary>
+	/// Whether <paramref name="read"/>, a read of what this edition wrote, holds every value it does. A value at its
+	/// default holds nothing, so a read past the budget may have it otherwise.
+	/// </summary>
+	internal bool HeldBy (MatroskaEdition read, bool isWebM) =>
+		(isWebM || ((Uid == 0 || read.Uid == Uid) && (!IsDefault || read.IsDefault) && (!IsOrdered || read.IsOrdered) && (!IsHidden || read.IsHidden)))
+		&& MatroskaChapters.HeldBy (_chapters, MatroskaChapters.LastRead (_chapters), read._chapters, _ => true, (mine, back) => mine.HeldBy (back, isWebM, 1));
 
 	// Whether a read of what this edition wrote has its chapters, nested alike (Rebase).
 	internal bool Pairs (MatroskaEdition written) => MatroskaChapter.Pairs (_chapters, written._chapters, 1);
@@ -931,6 +1010,21 @@ public sealed class MatroskaChapter : IReadFromFile
 		writer.End ();
 	}
 
+	/// <summary>
+	/// Whether <paramref name="read"/>, a read of what this chapter wrote, holds every value it does, to the depth a write
+	/// goes. A UID of 0 is drawn when written, and a value at its default holds nothing.
+	/// </summary>
+	internal bool HeldBy (MatroskaChapter read, bool isWebM, int depth) =>
+		(_uid == 0 || read._uid == _uid)
+		&& (StringUid is null || read.StringUid == StringUid)
+		&& (StartNanoseconds == 0 || read.StartNanoseconds == StartNanoseconds)
+		&& (EndNanoseconds is null || read.EndNanoseconds == EndNanoseconds)
+		&& (isWebM || ((!IsHidden || read.IsHidden) && (IsEnabled || !read.IsEnabled)))
+		// Displays are written before the kept bytes, and nested chapters as an edition's are.
+		&& MatroskaChapters.HeldBy (_displays, read._displays, (mine, back) => mine.HeldBy (back, isWebM))
+		&& (depth >= MatroskaChapters.MaxDepth
+			|| MatroskaChapters.HeldBy (_chapters, MatroskaChapters.LastRead (_chapters), read._chapters, _ => true, (mine, back) => mine.HeldBy (back, isWebM, depth + 1)));
+
 	// Whether the written chapters are these, nested alike, to the depth a write goes.
 	internal static bool Pairs (List<MatroskaChapter> mine, List<MatroskaChapter> written, int depth)
 	{
@@ -1117,6 +1211,13 @@ public sealed class MatroskaChapterDisplay
 
 	/// <summary>Gets the <c>ChapCountry</c> values.</summary>
 	public IList<string> Countries => _countries;
+
+	/// <summary>Whether <paramref name="read"/>, a read of what this display wrote, holds every value it does.</summary>
+	internal bool HeldBy (MatroskaChapterDisplay read, bool isWebM) =>
+		(string.IsNullOrEmpty (Text) || read.Text == Text)
+		&& MatroskaChapters.HeldBy (_languages, read._languages)
+		&& (isWebM || MatroskaChapters.HeldBy (_languagesBcp47, read._languagesBcp47))
+		&& MatroskaChapters.HeldBy (_countries, read._countries);
 
 	/// <summary>Gets the display's values as one string, to tell an edit from a no-op. WebM stores no BCP 47 language.</summary>
 	internal string State (bool isWebM) =>

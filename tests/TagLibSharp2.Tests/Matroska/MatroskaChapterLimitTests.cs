@@ -60,12 +60,17 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
-	public void ReadChapters_DisplaysPastTheBudget_AreKeptAndWrittenBack ()
+	[DataRow (true, DisplayName = "displays with a language")]
+	[DataRow (false, DisplayName = "displays without a language")]
+	public void ReadChapters_DisplaysPastTheBudget_AreKeptAndWrittenBack (bool languages)
 	{
 		var count = 70_000;
 		var displays = new byte[count][];
-		for (var i = 0; i < count; i++)
-			displays[i] = Master (0x80, Element (0x85, new[] { (byte)('a' + (i % 26)) }));
+		for (var i = 0; i < count; i++) {
+			var text = Element (0x85, new[] { (byte)('a' + (i % 26)) });
+			displays[i] = Master (0x80, languages ? Concat (text, Element (0x437C, "fre"u8)) : text);
+		}
+
 		var last = Master (0x80, Element (0x85, "LAST"u8));
 		var atom = BigElement (0xB6, Concat (UInt (0x73C4, 1), UInt (0x91, 0), Concat (displays), last));
 		var data = Matroska (BigElement (0x18538067, Concat (
@@ -77,9 +82,20 @@ public partial class MatroskaFileTests
 
 		Assert.IsTrue (chapter.Displays.Count < count);
 		chapter.Title = "First";
+		if (!languages) {
+			// Each display read without a language is written with the default "eng" the read took, one element more,
+			// so the displays read last would go past the budget, where a read never reaches them: refused (#247).
+			var refused = file.SaveToFile ("/out.mka", data, new TagLibSharp2.Tests.Core.MockFileSystem ());
+			Assert.IsFalse (refused.IsSuccess);
+			StringAssert.Contains (refused.Error, "65,536");
+			return;
+		}
+
 		var bytes = Save (file, data);
 		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
-		Assert.AreEqual ("First", MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Title);
+		var back = MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0];
+		Assert.AreEqual ("First", back.Title);
+		Assert.AreEqual (chapter.Displays.Count, back.Displays.Count, "every display read is read again");
 	}
 
 	[TestMethod]
@@ -98,14 +114,22 @@ public partial class MatroskaFileTests
 		var edition = file.Chapters.Editions[0];
 
 		Assert.IsTrue (edition.Chapters.Count < count);
-		edition.Chapters[0].Title = "First";
+		// An added atom would go after the kept ones, where a read never reaches it: the save is refused (#247).
 		edition.AddChapter (TimeSpan.FromSeconds (5), null, "ADDED");
+		var refused = file.SaveToFile ("/out.mka", data, new TagLibSharp2.Tests.Core.MockFileSystem ());
+		Assert.IsFalse (refused.IsSuccess);
+		StringAssert.Contains (refused.Error, "65,536");
+		edition.Chapters.RemoveAt (edition.Chapters.Count - 1);
+
+		// These atoms hold only a UID, so any edit of one writes its start time too, one entry more, and pushes the last
+		// atom read past the budget: refused as well. With the added atom taken out, a save leaves the atoms read and the
+		// ones kept past the budget as they were.
+		edition.Chapters[0].Uid = 424_242;
+		Assert.IsFalse (file.SaveToFile ("/out.mka", data, new TagLibSharp2.Tests.Core.MockFileSystem ()).IsSuccess);
+		edition.Chapters[0].Uid = 1;
 		var bytes = Save (file, data);
 		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
-		// File order holds: the kept atoms stay after the parsed ones, and an added atom comes last.
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) < bytes.AsSpan ().IndexOf ("ADDED"u8));
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Master (0xB6, UInt (0x73C4, (ulong)count))) > bytes.AsSpan ().IndexOf ("First"u8));
-		Assert.AreEqual ("First", MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Title);
+		CollectionAssert.AreEqual (data, bytes);
 	}
 
 	[TestMethod]

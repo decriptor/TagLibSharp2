@@ -27,9 +27,11 @@ static partial class MatroskaRewrite
 		var editChapters = chapters.IsModified || !ChaptersAsIn (data, layout, chapters);
 		if (editChapters && !chapters.TryValidate (out error))
 			return false;
+		if (editChapters && !chapters.TryFitBudget (out error))
+			return false;
 
 		byte[]? staged = null;
-		HashSet<ulong>? removed = null;
+		ISet<ulong>? removed = null;
 		var attachmentsChanged = false;
 		if (tag.PicturesChanged) {
 			if (!MatroskaAttachments.TryBuild (data, RangesOf (layout, MatroskaIds.Attachments), tag.Pictures, layout.IsWebM, out var attachments, out attachmentsChanged, out removed, out error))
@@ -44,7 +46,12 @@ static partial class MatroskaRewrite
 			return false;
 
 		// Removed attachments also drop the tags that targeted only them.
-		var tags = TagsToWrite (staged is null ? data : staged, layout, tag, attachmentsChanged ? removed : null, out var tagsAsIn);
+		var tags = TagsToWrite (staged is null ? data : staged, layout, tag, attachmentsChanged ? removed : null, out var tagsAsIn, out var refusal);
+		if (refusal is not null) {
+			error = refusal;
+			return false;
+		}
+
 		if (!tagsAsIn && !TryStage (data, ref staged, ref layout, MatroskaIds.Tags, tags, false, out error))
 			return false;
 		if (tag.SegmentTitleChanged && RenderInfo (staged ?? data, layout, tag.SegmentTitle) is byte[] info
@@ -129,11 +136,16 @@ static partial class MatroskaRewrite
 	/// renders, so the save can leave that element as it is (#244). The bytes a save rewrites are compared, not the
 	/// file the object read: after a save over its source they are the file it saved.
 	/// </summary>
-	static byte[] TagsToWrite (ReadOnlySpan<byte> data, Layout layout, MatroskaTag tag, HashSet<ulong>? removed, out bool asIn)
+	static byte[] TagsToWrite (ReadOnlySpan<byte> data, Layout layout, MatroskaTag tag, ISet<ulong>? removed, out bool asIn, out string? refusal)
 	{
 		var inData = MatroskaFile.TagsIn (data, RangesOf (layout, MatroskaIds.Tags));
-		var tags = tag.RenderOver (inData, removed).ToArray ();
+		var tags = tag.RenderOver (inData, removed, out var entries).ToArray ();
 		asIn = tags.AsSpan ().SequenceEqual (inData.Render ().Span);
+		// A read models MatroskaTag.MaxEntries Tags and SimpleTags and keeps the rest as bytes, so Tags past it would be
+		// written and never read: a new Tag, or a SimpleTag that pushes the last Tag read past the budget (#247).
+		refusal = entries > MatroskaTag.MaxEntries
+			? $"Cannot save this Matroska file: its Tags would hold {entries.ToString ("N0", System.Globalization.CultureInfo.InvariantCulture)} Tags and SimpleTags before the ones kept as read, and a read models {MatroskaTag.MaxEntries.ToString ("N0", System.Globalization.CultureInfo.InvariantCulture)}, so the edit would not read back"
+			: null;
 		return tags;
 	}
 

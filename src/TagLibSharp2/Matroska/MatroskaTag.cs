@@ -744,6 +744,7 @@ public sealed class MatroskaTag : Tag
 	public override void Clear ()
 	{
 		_blocks.Clear ();
+		_keptTags.Clear ();
 		_pictures.Clear ();
 		_picturesChanged = true;
 		SetSegmentTitleEdit (null);
@@ -879,14 +880,14 @@ public sealed class MatroskaTag : Tag
 	/// Writes the current tags as one <c>Tags</c> element.
 	/// </summary>
 	/// <returns>The EBML element, or empty when there are no tags.</returns>
-	public override BinaryData Render () => RenderWithout (null, null);
+	public override BinaryData Render () => RenderWithout (null, null, out _);
 
 	/// <summary>
 	/// The <c>Tags</c> element a save writes over bytes whose tags read as <paramref name="inData"/> (#244). A Tag
 	/// left empty is kept only where those bytes hold the same empty Tag, so a save writes what a fresh read of them
 	/// would: a Tag an earlier save filled and a clear emptied goes, as on a fresh object.
 	/// </summary>
-	internal BinaryData RenderOver (MatroskaTag inData, HashSet<ulong>? removedAttachments)
+	internal BinaryData RenderOver (MatroskaTag inData, ISet<ulong>? removedAttachments, out int entries)
 	{
 		// The empty Tags of the bytes, as a multiset ordered by content: a file sets how many there are and what they
 		// hold, so each is rendered once and found in O(log n) comparisons, with no hash an input could make collide.
@@ -908,7 +909,7 @@ public sealed class MatroskaTag : Tag
 			else
 				empty[key] = count - 1;
 			return true;
-		});
+		}, out entries);
 	}
 
 	/// <summary>
@@ -916,10 +917,15 @@ public sealed class MatroskaTag : Tag
 	/// A <c>TagAttachmentUID</c> MUST match an attachment in the Segment (RFC 9559 section 5.1.8.1.1.6).
 	/// A tag left with no target at all is dropped, so it does not become a file-level tag.
 	/// </summary>
-	BinaryData RenderWithout (HashSet<ulong>? removedAttachments, Func<BinaryData, bool>? keepsEmpty)
+	/// <remarks>
+	/// <paramref name="entries"/> is the count of Tags and SimpleTags written before the kept ones: a read of them models
+	/// that many, up to <see cref="MaxEntries"/>.
+	/// </remarks>
+	BinaryData RenderWithout (ISet<ulong>? removedAttachments, Func<BinaryData, bool>? keepsEmpty, out int entries)
 	{
 		using var tags = new BinaryDataBuilder ();
 		var written = 0;
+		entries = 0;
 		foreach (var block in _blocks) {
 			t_levelSteps++;
 			// A Tag contains at least one SimpleTag (RFC 9559 section 5.1.8.1.2). One that a clear emptied is
@@ -938,10 +944,54 @@ public sealed class MatroskaTag : Tag
 				tags.Add (kept.Value);
 			} else
 				tags.Add (rendered ?? block.Render ());
+			entries += 1 + CountSimpleTags (block.Tags);
+			written++;
+		}
+
+		// The Tags past the entry budget, as they were read (MaxEntries).
+		foreach (var kept in _keptTags) {
+			tags.Add (kept);
 			written++;
 		}
 
 		return written == 0 ? BinaryData.Empty : EbmlWriter.Master (MatroskaIds.Tags, tags.ToBinaryData ().Span);
+	}
+
+	/// <summary>
+	/// The Tags and SimpleTags a read models, as Chapters bounds its entries (<see cref="MatroskaChapters.MaxEntries"/>):
+	/// a file sets how many there are. The Tag elements past it are kept as their bytes and written back after the
+	/// modelled ones, unread and unedited.
+	/// </summary>
+	internal const int MaxEntries = MatroskaChapters.MaxEntries;
+
+	readonly List<byte[]> _keptTags = new ();
+	int _entries;
+
+	// Adds a Tag built in code (tests).
+	internal void AddBlock (TagBlock block) => _blocks.Add (block);
+
+	/// <summary>
+	/// Adds a Tag a read parsed, or keeps its <paramref name="raw"/> bytes when it would pass <see cref="MaxEntries"/>
+	/// (with every Tag after it, so the order is the file's).
+	/// </summary>
+	internal void AddReadBlock (TagBlock block, byte[] raw)
+	{
+		var entries = 1 + CountSimpleTags (block.Tags);
+		if (_keptTags.Count > 0 || _entries + entries > MaxEntries) {
+			_keptTags.Add (raw);
+			return;
+		}
+
+		_entries += entries;
+		_blocks.Add (block);
+	}
+
+	static int CountSimpleTags (List<SimpleTag> tags)
+	{
+		var count = tags.Count;
+		foreach (var tag in tags)
+			count += CountSimpleTags (tag.Children);
+		return count;
 	}
 
 	static bool IsDropped (TagBlock block) => block.Tags.Count == 0 && !block.WasEmpty;
@@ -978,12 +1028,13 @@ public sealed class MatroskaTag : Tag
 	{
 		_blocks.Clear ();
 		_blocks.AddRange (written._blocks);
+		_keptTags.Clear ();
+		_keptTags.AddRange (written._keptTags);
+		_entries = written._entries;
 		SetSegmentTitle (segmentTitle);
 		SegmentTitleChanged = false;
 		_picturesChanged = false;
 	}
-
-	internal void AddBlock (TagBlock block) => _blocks.Add (block);
 
 	internal ulong ItemLevel {
 		get {
@@ -2502,7 +2553,7 @@ internal sealed class TagBlock
 	/// <summary>Gets the nonzero <c>TagAttachmentUID</c> values in the targets.</summary>
 	public List<ulong> AttachmentUids { get; } = [];
 
-	public bool TargetsAttachment (HashSet<ulong> uids)
+	public bool TargetsAttachment (ISet<ulong> uids)
 	{
 		foreach (var uid in AttachmentUids) {
 			if (uids.Contains (uid))
@@ -2516,7 +2567,7 @@ internal sealed class TagBlock
 	/// Renders the tag with the <c>TagAttachmentUID</c> elements in <paramref name="uids"/> removed.
 	/// </summary>
 	/// <returns>The element, or null when no target UID is left.</returns>
-	public BinaryData? RenderWithout (HashSet<ulong> uids)
+	public BinaryData? RenderWithout (ISet<ulong> uids)
 	{
 		var children = new List<byte[]> ();
 		var targetsLeft = 0;

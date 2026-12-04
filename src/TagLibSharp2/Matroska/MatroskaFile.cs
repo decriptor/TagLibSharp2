@@ -1142,7 +1142,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 				var block = ReadTag (body.Slice (element.DataOffset, (int)element.DataLength));
 				if (!block.IsFileLevel)
 					block.KeepOriginal (raw);
-				tag.AddBlock (block);
+				tag.AddReadBlock (block, raw);
 			}
 			if (element.UnknownSize)
 				break;

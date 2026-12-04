@@ -276,16 +276,19 @@ internal static class MatroskaAttachments
 		bool webm,
 		out byte[] element,
 		out bool changed,
-		out HashSet<ulong> removed,
+		out ISet<ulong> removed,
 		out string error)
 	{
 		element = [];
 		changed = false;
-		removed = new HashSet<ulong> ();
+		// Ordered sets of the UIDs and names a file holds: no hash a file could make collide (#247).
+		removed = new SortedSet<ulong> (CountedUidOrder.Instance);
 		if (!TryCollect (data, ranges, out var existing, out var hadCrc, out error))
 			return false;
 
 		var matched = new bool[existing.Count];
+		// A file sets how many attachments there are, so a picture finds its own in constant time (#244).
+		var index = new PictureIndex (data, existing);
 		var added = new List<(IPicture Picture, string MediaType)> ();
 		for (var p = 0; p < pictures.Count; p++) {
 			var picture = pictures[p];
@@ -293,12 +296,12 @@ internal static class MatroskaAttachments
 			// A picture read from this file matches its own attachment with the media type as stored.
 			// The reader surfaces any image/ type, so only a picture that will be written is validated.
 			var stored = picture.MimeType ?? string.Empty;
-			var index = FindMatch (data, existing, matched, picture, stored);
-			var mediaType = index >= 0 ? stored : MediaTypeOf (picture);
-			if (index < 0 && mediaType is not null && !string.Equals (mediaType, stored, StringComparison.OrdinalIgnoreCase))
-				index = FindMatch (data, existing, matched, picture, mediaType);
-			if (index >= 0) {
-				matched[index] = true;
+			var at = index.Find (data, existing, matched, picture, stored);
+			var mediaType = at >= 0 ? stored : MediaTypeOf (picture);
+			if (at < 0 && mediaType is not null && !string.Equals (mediaType, stored, StringComparison.OrdinalIgnoreCase))
+				at = index.Find (data, existing, matched, picture, mediaType);
+			if (at >= 0) {
+				matched[at] = true;
 				continue;
 			}
 
@@ -315,8 +318,9 @@ internal static class MatroskaAttachments
 			added.Add ((picture, mediaType));
 		}
 
-		var usedUids = new HashSet<ulong> ();
-		var usedNames = new HashSet<string> (StringComparer.Ordinal);
+		var usedUids = new SortedSet<ulong> (CountedUidOrder.Instance);
+		var usedNames = new SortedSet<string> (StringComparer.Ordinal);
+		var nextNumbers = new SortedDictionary<string, int> (StringComparer.Ordinal);
 		var keptFront = false;
 		long capacity = 16;
 		for (var i = 0; i < existing.Count; i++) {
@@ -359,7 +363,7 @@ internal static class MatroskaAttachments
 		// A kept normal cover is already that cover, so a new one goes after the kept attachments.
 		foreach (var (picture, mediaType) in added) {
 			if (picture.PictureType == PictureType.FrontCover && !keptFront) {
-				AddAttachedFile (body, picture, mediaType, usedNames, usedUids);
+				AddAttachedFile (body, picture, mediaType, usedNames, nextNumbers, usedUids);
 				attachedFiles++;
 			}
 		}
@@ -375,7 +379,7 @@ internal static class MatroskaAttachments
 
 		foreach (var (picture, mediaType) in added) {
 			if (picture.PictureType != PictureType.FrontCover || keptFront) {
-				AddAttachedFile (body, picture, mediaType, usedNames, usedUids);
+				AddAttachedFile (body, picture, mediaType, usedNames, nextNumbers, usedUids);
 				attachedFiles++;
 			}
 		}
@@ -400,38 +404,174 @@ internal static class MatroskaAttachments
 		return dot == FrontStem.Length && string.CompareOrdinal (name, 0, FrontStem, 0, FrontStem.Length) == 0;
 	}
 
-	static int FindMatch (ReadOnlySpan<byte> data, List<Entry> existing, bool[] matched, IPicture picture, string mediaType)
+	[ThreadStatic]
+	static long t_steps;
+
+	// UIDs in order, each comparison counted in Steps.
+	sealed class CountedUidOrder : IComparer<ulong>
 	{
-		var bytes = picture.PictureData.Span;
-		for (var i = 0; i < existing.Count; i++) {
-			var entry = existing[i];
-			if (matched[i] || !entry.IsPicture)
-				continue;
-			var info = entry.Info;
-			if (!string.Equals (info.MediaType, mediaType, StringComparison.OrdinalIgnoreCase))
-				continue;
-			if (info.PictureType != picture.PictureType)
-				continue;
-			var description = picture.Description ?? string.Empty;
-			// An attachment without FileDescription reads its name as the description.
-			if (description != info.PictureDescription && !(description.Length == 0 && info.Description is null))
-				continue;
-			if (!data.Slice (entry.Offset + entry.BodyOffset + info.DataOffset, info.DataLength).SequenceEqual (bytes))
-				continue;
-			return i;
+		public static readonly CountedUidOrder Instance = new ();
+
+		public int Compare (ulong x, ulong y)
+		{
+			t_steps++;
+			return x.CompareTo (y);
+		}
+	}
+
+	// A name tried for a new attachment, counted.
+	static bool Probe (SortedSet<string> usedNames, string name)
+	{
+		t_steps++;
+		return usedNames.Contains (name);
+	}
+
+	/// <summary>
+	/// The comparisons a save makes to match pictures to attachments and to keep the UIDs it holds, and the names it
+	/// tries for new pictures, counted per thread, so tests bound this count instead of a wall-clock time.
+	/// </summary>
+	internal static long Steps {
+		get => t_steps;
+		set => t_steps = value;
+	}
+
+	/// <summary>
+	/// The picture attachments a file holds, ordered by what a picture must share to be one of them: media type (in any
+	/// case), picture type, description, then the data, shorter first and then by its bytes. <see cref="Find"/> takes the
+	/// first one, in file order, not yet matched, whose data is the picture's: a binary search finds its run of equal
+	/// keys, walked from where the last match in it left off. Finding every picture takes O(n log n) comparisons, whatever
+	/// the content: no hash a file could make collide (#247).
+	/// </summary>
+	sealed class PictureIndex
+	{
+		readonly struct Key (int entry, string mediaType, PictureType type, string description, int offset, int length)
+		{
+			public int Entry { get; } = entry;
+
+			public string MediaType { get; } = mediaType;
+
+			public PictureType Type { get; } = type;
+
+			public string Description { get; } = description;
+
+			public int Offset { get; } = offset;
+
+			public int Length { get; } = length;
 		}
 
-		return -1;
+		readonly Key[] _keys;
+
+		// For each run of equal keys, by its first position, the position its walk has reached.
+		readonly int[] _next;
+
+		public PictureIndex (ReadOnlySpan<byte> data, List<Entry> existing)
+		{
+			var keys = new List<Key> ();
+			for (var i = 0; i < existing.Count; i++) {
+				var entry = existing[i];
+				if (!entry.IsPicture)
+					continue;
+				var info = entry.Info;
+				var mediaType = (info.MediaType ?? string.Empty).ToUpperInvariant ();
+				var at = entry.Offset + entry.BodyOffset + info.DataOffset;
+				keys.Add (new Key (i, mediaType, info.PictureType, info.PictureDescription, at, info.DataLength));
+				// An attachment without FileDescription reads its name as the description, and matches none too.
+				if (info.Description is null && info.PictureDescription.Length != 0)
+					keys.Add (new Key (i, mediaType, info.PictureType, string.Empty, at, info.DataLength));
+			}
+
+			_keys = [.. keys];
+			Sort (data, _keys);
+			_next = new int[_keys.Length];
+			for (var i = 0; i < _next.Length; i++)
+				_next[i] = i;
+		}
+
+		static int Compare (ReadOnlySpan<byte> data, string mediaType, PictureType type, string description, ReadOnlySpan<byte> bytes, in Key key)
+		{
+			t_steps++;
+			var order = string.CompareOrdinal (mediaType, key.MediaType);
+			if (order == 0)
+				order = type.CompareTo (key.Type);
+			if (order == 0)
+				order = string.CompareOrdinal (description, key.Description);
+			return order != 0 ? order : ByteOrder.Compare (bytes, data.Slice (key.Offset, key.Length));
+		}
+
+		// Keys in order, equal keys by file order: a merge sort, stable and O(n log n) comparisons on any input.
+		static void Sort (ReadOnlySpan<byte> data, Key[] keys)
+		{
+			var from = keys;
+			var to = new Key[keys.Length];
+			for (var width = 1; width < keys.Length; width *= 2) {
+				for (var low = 0; low < keys.Length; low += 2 * width) {
+					var mid = Math.Min (low + width, keys.Length);
+					var high = Math.Min (low + 2 * width, keys.Length);
+					int left = low, right = mid, at = low;
+					while (left < mid && right < high) {
+						var b = from[right];
+						var order = Compare (data, b.MediaType, b.Type, b.Description, data.Slice (b.Offset, b.Length), from[left]);
+						// On equal keys the left one goes first: the sort is stable, so equal keys keep file order.
+						to[at++] = order < 0 ? from[right++] : from[left++];
+					}
+
+					while (left < mid)
+						to[at++] = from[left++];
+					while (right < high)
+						to[at++] = from[right++];
+				}
+
+				(from, to) = (to, from);
+			}
+
+			if (!ReferenceEquals (from, keys))
+				from.CopyTo (keys, 0);
+		}
+
+		public int Find (ReadOnlySpan<byte> data, List<Entry> existing, bool[] matched, IPicture picture, string mediaType)
+		{
+			var bytes = picture.PictureData.Span;
+			var upper = mediaType.ToUpperInvariant ();
+			var description = picture.Description ?? string.Empty;
+
+			// The first key not before the picture's.
+			int low = 0, high = _keys.Length;
+			while (low < high) {
+				var mid = low + (high - low) / 2;
+				if (Compare (data, upper, picture.PictureType, description, bytes, _keys[mid]) > 0)
+					low = mid + 1;
+				else
+					high = mid;
+			}
+
+			if (low == _keys.Length || Compare (data, upper, picture.PictureType, description, bytes, _keys[low]) != 0)
+				return -1;
+
+			// Every key in the run is this picture; the ones already matched are passed for good.
+			var start = _next[low];
+			while (start < _keys.Length && matched[_keys[start].Entry] && Compare (data, upper, picture.PictureType, description, bytes, _keys[start]) == 0)
+				start++;
+			_next[low] = start;
+			return start < _keys.Length && Compare (data, upper, picture.PictureType, description, bytes, _keys[start]) == 0 ? _keys[start].Entry : -1;
+		}
 	}
 
 	/// <summary>Writes one <c>AttachedFile</c>; the picture bytes are copied once.</summary>
-	static void AddAttachedFile (BinaryDataBuilder output, IPicture picture, string mediaType, HashSet<string> usedNames, HashSet<ulong> usedUids)
+	static void AddAttachedFile (BinaryDataBuilder output, IPicture picture, string mediaType, SortedSet<string> usedNames, SortedDictionary<string, int> nextNumbers, SortedSet<ulong> usedUids)
 	{
 		var stem = StemOf (picture.PictureType);
 		var extension = ExtensionOf (mediaType);
 		var name = stem + "." + extension;
-		for (var n = 2; usedNames.Contains (name); n++)
-			name = stem + "_" + n + "." + extension;
+		// Each name's next number is kept, so no number is tried twice and many pictures of one type are not named in
+		// quadratic time.
+		if (usedNames.Contains (name)) {
+			var n = nextNumbers.TryGetValue (name, out var held) ? held : 2;
+			var first = name;
+			while (Probe (usedNames, name = stem + "_" + n + "." + extension))
+				n++;
+
+			nextNumbers[first] = n + 1;
+		}
 		usedNames.Add (name);
 
 		var uid = NewUid (usedUids);
@@ -461,7 +601,7 @@ internal static class MatroskaAttachments
 	/// FileUID already in the file. Track, chapter and edition UIDs are separate spaces. The top bit is set: 63 random
 	/// bits, and the same width every time.
 	/// </summary>
-	static ulong NewUid (HashSet<ulong> used)
+	static ulong NewUid (SortedSet<ulong> used)
 	{
 		var bytes = new byte[8];
 		using var random = RandomNumberGenerator.Create ();
