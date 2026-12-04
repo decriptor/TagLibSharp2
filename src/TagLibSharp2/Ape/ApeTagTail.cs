@@ -78,7 +78,7 @@ internal static class ApeTagTail
 
 	/// <summary>
 	/// Copies the APEv2 tag that runs from <paramref name="start"/> to <paramref name="end"/> with each picture
-	/// item's value left out. The items are walked with the rules of <see cref="ApeTag.Parse"/>
+	/// item's value left out. The items are walked with the rules of <see cref="ApeTag.Parse(ReadOnlySpan{byte})"/>
 	/// (<see cref="ApeTagItem.TryMeasure"/>, <see cref="ApeTag.MoreItems"/>, <see cref="ApeTag.CountMismatchError"/>),
 	/// and a picture item (<see cref="ApeTag.IsPictureItem(string, ApeItemType)"/>) keeps its key and flags with an empty value, so the
 	/// copy holds the same items in the same order and parses to the same tag. <see cref="ApeTag.RemovePictureItems"/>

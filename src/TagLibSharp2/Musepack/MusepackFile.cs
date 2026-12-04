@@ -188,18 +188,18 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
-	static MusepackFileReadResult Parse (ReadOnlySpan<byte> data)
+	static MusepackFileReadResult Parse (ReadOnlySpan<byte> data, int tagFloor = 0)
 	{
 		if (data.Length < MinHeaderSize)
 			return MusepackFileReadResult.Failure ("Invalid Musepack file: data too short for magic");
 
 		// Check for SV7 magic "MP+"
 		if (data[..3].SequenceEqual (SV7Magic))
-			return ParseSV7 (data);
+			return ParseSV7 (data, tagFloor);
 
 		// Check for SV8 magic "MPCK"
 		if (data.Length >= 4 && data[..4].SequenceEqual (SV8Magic))
-			return ParseSV8 (data);
+			return ParseSV8 (data, tagFloor);
 
 		return MusepackFileReadResult.Failure ("Invalid Musepack file: missing magic (expected 'MP+' or 'MPCK')");
 	}
@@ -207,7 +207,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Parse SV7 format (MP+ magic).
 	/// </summary>
-	private static MusepackFileReadResult ParseSV7 (ReadOnlySpan<byte> data)
+	private static MusepackFileReadResult ParseSV7 (ReadOnlySpan<byte> data, int tagFloor)
 	{
 		// SV7 Header structure:
 		// [0-2] Magic "MP+"
@@ -249,7 +249,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		file.CalculateProperties ();
 
 		// Parse APEv2 tag at end of file
-		file.ParseApeTag (data);
+		file.ParseApeTag (data, tagFloor);
 
 		return MusepackFileReadResult.Success (file);
 	}
@@ -257,7 +257,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Parse SV8 format (MPCK magic).
 	/// </summary>
-	private static MusepackFileReadResult ParseSV8 (ReadOnlySpan<byte> data)
+	private static MusepackFileReadResult ParseSV8 (ReadOnlySpan<byte> data, int tagFloor)
 	{
 		// SV8 is packet-based format
 		// Magic "MPCK" followed by packets
@@ -315,7 +315,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		file.CalculateProperties ();
 
 		// Parse APEv2 tag at end of file
-		file.ParseApeTag (data);
+		file.ParseApeTag (data, tagFloor);
 
 		return MusepackFileReadResult.Success (file);
 	}
@@ -364,7 +364,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 			return Mark (Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 		}
 
-		return Mark (Finish (Recorded (Parse (Join (header, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	static MusepackFileReadResult Mark (MusepackFileReadResult parsed, MediaReadOptions options)
@@ -577,9 +577,10 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		);
 	}
 
-	private void ParseApeTag (ReadOnlySpan<byte> data)
+	// A stream read passes the length of the header bytes in front of the tail it read (ApeTag.Parse floor, #242).
+	private void ParseApeTag (ReadOnlySpan<byte> data, int tagFloor)
 	{
-		var result = ApeTag.Parse (data);
+		var result = ApeTag.Parse (data, tagFloor);
 		if (result.IsSuccess) {
 			ApeTag = result.Tag;
 			_readApeTag = result.Tag;

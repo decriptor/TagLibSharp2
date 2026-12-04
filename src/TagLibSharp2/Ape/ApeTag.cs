@@ -1107,7 +1107,15 @@ public sealed class ApeTag : Tag
 	/// LYRICSBEGIN must sit within 64 KB. The footer is the 32 bytes before LYRICSBEGIN,
 	/// or at EOF-160 when ID3v1 follows and no Lyrics3 block is present.
 	/// </summary>
-	public static ApeTagParseResult Parse (ReadOnlySpan<byte> data)
+	public static ApeTagParseResult Parse (ReadOnlySpan<byte> data) => Parse (data, floor: 0);
+
+	/// <summary>
+	/// <see cref="Parse(ReadOnlySpan{byte})"/> for a tag that cannot start before <paramref name="floor"/>. A path or
+	/// stream read parses the header bytes it keeps joined to the tag it read from the end of the file, and passes
+	/// their length: a tag in those bytes is not the file's (#242). Whether the tag has a header is decided where the
+	/// tail is read, and the tail's footer says so (ApeTagTail).
+	/// </summary>
+	internal static ApeTagParseResult Parse (ReadOnlySpan<byte> data, int floor)
 	{
 		var location = ApeTagLocation.Locate (data);
 		if (!location.Found) {
@@ -1130,6 +1138,9 @@ public sealed class ApeTag : Tag
 		if (itemsStart < 0 || itemsSize < 0) {
 			return ApeTagParseResult.Failure ("Invalid APE tag layout");
 		}
+
+		if (itemsStart < floor)
+			return ApeTagParseResult.Failure ($"APE tag starts at {itemsStart}, before the tail at {floor}");
 
 		if (ItemBudgetError (footer.ItemCount, itemsSize) is { } budget)
 			return ApeTagParseResult.Failure (budget);
