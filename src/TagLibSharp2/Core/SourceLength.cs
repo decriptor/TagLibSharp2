@@ -61,6 +61,12 @@ internal sealed class SourceLength
 	public async Task<FileWriteResult> Saved (Task<FileWriteResult> save) =>
 		Saved (await save.ConfigureAwait (false));
 
+	/// <summary>
+	/// The length of the file the read saw, or of the file the object last saved over its source (<see cref="Rewrote"/>);
+	/// null before a read recorded one.
+	/// </summary>
+	public long? First => _lengths.Count > 0 ? _lengths[0] : null;
+
 	/// <summary>Whether <paramref name="length"/> is the length of a file the object describes.</summary>
 	public bool Describes (long length) => _lengths.Contains (length);
 

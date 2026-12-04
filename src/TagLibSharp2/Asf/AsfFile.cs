@@ -48,10 +48,16 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <remarks>
 	/// <see cref="Properties"/> takes its duration from this object, so <see cref="AsfFileProperties.IsBroadcast"/>
-	/// tells why a file still being written reads a duration of 0. A save copies the object unchanged, so after a save
-	/// over the source this is still the saved file's.
+	/// tells why a file still being written reads a duration of 0. A header with more than one (the specification allows
+	/// one) gives the last. A save copies the object and writes the length it wrote as its File Size when the length
+	/// changed (#253). After a successful save over the source this is the object that save wrote, as a fresh read of
+	/// the file shows it; after a save to another path it is still the source's, as the object still describes the source.
 	/// </remarks>
-	public AsfFileProperties? FileProperties { get; }
+	public AsfFileProperties? FileProperties { get; private set; }
+
+	// The length of the file the object describes: -1 until a save over the source, when it is the length that save
+	// wrote (#253); until then it is the length the read saw. A save elsewhere leaves the source described.
+	long _describedLength = -1;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -520,8 +526,16 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	/// The original file data to preserve audio content from.
 	/// </remarks>
 	/// <returns>The rendered file bytes, or empty when the header's objects do not fill it whole (#200).</returns>
-	public byte[] Render (ReadOnlySpan<byte> originalData)
+	public byte[] Render (ReadOnlySpan<byte> originalData) => Render (originalData, out _);
+
+	byte[] Render (ReadOnlySpan<byte> originalData, out ulong? fileSize) => Render (originalData, out fileSize, out _);
+
+	// headerLength is the length of the rebuilt header at the front of the bytes returned: 0 when the header did not parse.
+	byte[] Render (ReadOnlySpan<byte> originalData, out ulong? fileSize, out int headerLength)
 	{
+		fileSize = null;
+		headerLength = 0;
+
 		// Parse original header to find structure
 		var headerInfo = ParseHeaderStructure (originalData);
 		if (!headerInfo.IsValid)
@@ -529,7 +543,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (headerInfo.IsRefused)
 			return [];
 
-		var newHeader = RenderRebuiltHeader (headerInfo);
+		var newHeader = RenderRebuiltHeader (headerInfo, originalData.Length, out fileSize);
+		headerLength = newHeader.Length;
 
 		// Combine header with data object and remainder
 		using var ms = new MemoryStream ();
@@ -539,8 +554,9 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		return ms.ToArray ();
 	}
 
-	// Same child objects Render writes. The bytes after HeaderEndOffset stay in the source file.
-	byte[] RenderRebuiltHeader (HeaderParseInfo headerInfo)
+	// Same child objects Render writes. The bytes after HeaderEndOffset stay in the source file, which is
+	// sourceLength bytes long. fileSize is the File Size written, or null when the header has no File Properties Object.
+	byte[] RenderRebuiltHeader (HeaderParseInfo headerInfo, long sourceLength, out ulong? fileSize)
 	{
 		var childObjects = new List<byte[]> ();
 
@@ -574,7 +590,52 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (extendedDesc.Descriptors.Count > 0)
 			childObjects.Add (RenderExtendedContentDescriptionObject (extendedDesc));
 
-		return RenderHeaderObject ([.. childObjects]);
+		var header = RenderHeaderObject ([.. childObjects]);
+		var writtenLength = sourceLength - headerInfo.HeaderEndOffset + header.Length;
+		fileSize = FileProperties is { } properties
+			? AsfFileProperties.SavedFileSize (properties.FileSize, properties.Flags,
+				_describedLength >= 0 ? _describedLength : Source.First ?? sourceLength, writtenLength)
+			: null;
+		if (fileSize is { } size)
+			PatchFileSize (header, size);
+		return header;
+	}
+
+	// Writes fileSize into the File Properties Object the read takes (#253): the last of the rebuilt header that holds a
+	// whole one. The value comes from the object, not from the source bytes, so a save writes the same File Size whichever
+	// file the payload is copied from (the one read, or one saved since). The specification allows one File Properties
+	// Object; any other one a header holds stays as stored, so a save with no edit is byte for byte (review 2). The rest
+	// of the header holds no length or offset that moves: the Header Object's size and count are written fresh, and
+	// nothing records where the Data Object starts.
+	static void PatchFileSize (byte[] header, ulong fileSize)
+	{
+		var offset = 30;
+		var last = -1;
+		while (MoreObjects (offset, header.Length)) {
+			var size = (int)BinaryPrimitives.ReadUInt64LittleEndian (header.AsSpan (offset + 16));
+			if (AsfGuid.Parse (header.AsSpan (offset)).Value == AsfGuids.FilePropertiesObject && size >= 24 + AsfFileProperties.MinContentSize)
+				last = offset;
+
+			offset += size;
+		}
+
+		if (last >= 0)
+			BinaryPrimitives.WriteUInt64LittleEndian (header.AsSpan (last + 24 + AsfFileProperties.FileSizeOffset, 8), fileSize);
+	}
+
+	// After a successful save over the source the object describes the file it wrote: its length, and the File Properties
+	// that save wrote. A save elsewhere leaves the source described, as a fresh read of it given the same edits describes
+	// it (contract suite round 3, R3); a failed save changes neither. Either way the payload of a later span save may come
+	// from any file the object saved (SourceLength).
+	FileWriteResult Wrote (FileWriteResult result, ulong? fileSize, long writtenLength, ReadOnlyMemory<byte> header, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess && SavedOverSource.Holds (SourcePath, _sourceFileSystem ?? fileSystem, writtenLength, new WrittenBytes (0, header))) {
+			_describedLength = writtenLength;
+			if (fileSize is { } size && FileProperties is { } properties)
+				FileProperties = properties.WithFileSize (size);
+		}
+
+		return Source.Saved (result);
 	}
 
 	static byte[] RenderHeaderObject (byte[][] childObjects)
@@ -738,10 +799,10 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			return mismatch;
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData);
+		var rendered = Render (originalData, out var fileSize, out var headerLength);
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure (HeaderNotWhole);
-		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
+		return Wrote (AtomicFileWriter.Write (path, rendered, fs), fileSize, rendered.Length, rendered.AsMemory (0, headerLength), fs);
 	}
 
 	/// <summary>
@@ -764,7 +825,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
 
-		return Source.Saved (SaveFromSource (path, fs));
+		return SaveFromSource (path, fs);
 	}
 
 	// Same bytes as Render: rebuilt header, then every byte after the declared header size.
@@ -785,6 +846,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			var opened = source!;
 			var fileLength = opened.Length;
 			byte[]? headerBytes = null;
+			ulong? fileSize = null;
 			long copyStart = 0;
 			var copyWhole = true;
 			if (fileLength >= 30) {
@@ -800,7 +862,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 					if (info.IsRefused)
 						return FileWriteResult.Failure (HeaderNotWhole);
 					if (info.IsValid) {
-						headerBytes = RenderRebuiltHeader (info);
+						headerBytes = RenderRebuiltHeader (info, fileLength, out fileSize);
 						copyStart = info.HeaderEndOffset;
 						copyWhole = false;
 					}
@@ -821,7 +883,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 					StreamCopy.Copy (opened.Stream, output, tail, copyBuffer);
 			});
 			source = null;
-			return written;
+			return Wrote (written, fileSize, (headerBytes?.Length ?? 0) + tail, headerBytes ?? ReadOnlyMemory<byte>.Empty, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -884,10 +946,10 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			return mismatch;
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData.Span);
+		var rendered = Render (originalData.Span, out var fileSize, out var headerLength);
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure (HeaderNotWhole);
-		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
+		return Wrote (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), fileSize, rendered.Length, rendered.AsMemory (0, headerLength), fs);
 	}
 
 	/// <summary>
@@ -916,7 +978,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead."));
 
-		return Task.FromResult (Source.Saved (SaveFromSource (path, fs, cancellationToken)));
+		return Task.FromResult (SaveFromSource (path, fs, cancellationToken));
 	}
 
 	/// <summary>

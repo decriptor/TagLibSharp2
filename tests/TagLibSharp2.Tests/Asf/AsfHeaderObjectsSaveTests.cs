@@ -74,7 +74,10 @@ public sealed class AsfHeaderObjectsSaveTests
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		var written = files.ReadAllBytes (target);
-		foreach (var kept in new[] { FileProperties, StreamProperties, Unknown })
+		// The File Properties Object comes across with its File Size the length written (#253).
+		var fileProperties = (byte[])FileProperties.Clone ();
+		BinaryPrimitives.WriteUInt64LittleEndian (fileProperties.AsSpan (24 + 16), (ulong)written.Length);
+		foreach (var kept in new[] { fileProperties, StreamProperties, Unknown })
 			Assert.IsGreaterThanOrEqualTo (0, written.AsSpan ().IndexOf (kept), $"{shape} {save}: a header object was not carried across");
 		var back = (IMediaFile)MediaFile.ReadFromData (written, "/back.wma").File!;
 		Assert.AreEqual ("New", back.Tag?.Title);

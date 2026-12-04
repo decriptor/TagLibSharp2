@@ -129,6 +129,29 @@ public sealed class AsfFileProperties
 		MaxBitrate = maxBitrate;
 	}
 
+	/// <summary>The offset of File Size in the object's content, after the File ID.</summary>
+	internal const int FileSizeOffset = 16;
+
+	/// <summary>The offset of Flags in the object's content.</summary>
+	internal const int FlagsOffset = 64;
+
+	/// <summary>This object with <paramref name="fileSize"/> as its File Size, as a save that rewrote the field leaves it.</summary>
+	internal AsfFileProperties WithFileSize (ulong fileSize) =>
+		new (FileId, fileSize, CreationDateFiletime, DataPacketsCount, PlayDurationNs, SendDurationNs, PrerollMs, Flags,
+			MinPacketSize, MaxPacketSize, MaxBitrate);
+
+	/// <summary>
+	/// The File Size a save writes, given the one the object holds (<paramref name="stored"/>) and its
+	/// <paramref name="flags"/>, when the file the object describes is <paramref name="describedLength"/> bytes and the
+	/// save writes <paramref name="writtenLength"/> (#253). File Size is "the size, in bytes, of the entire file" (ASF
+	/// Specification 01.20.03, File Properties Object), so a save that changes the length writes the length it writes. A
+	/// save that keeps the length keeps the object's value, so a save with no edit leaves the field as it was, even where
+	/// another tagger left it wrong. Null while the Broadcast Flag is set: the specification calls the field invalid
+	/// then, and the save leaves the bytes as they are.
+	/// </summary>
+	internal static ulong? SavedFileSize (ulong stored, uint flags, long describedLength, long writtenLength) =>
+		(flags & 0x01) != 0 ? null : writtenLength == describedLength ? stored : (ulong)writtenLength;
+
 	/// <summary>
 	/// Parses a File Properties Object from binary data.
 	/// </summary>
