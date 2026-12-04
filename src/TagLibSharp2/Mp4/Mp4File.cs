@@ -78,7 +78,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 	// The tag as read. A different tag assigned to Tag replaces the mapped fields on save, in
 	// every meta, and the items the tag does not map stay; null removes all metadata, as Clear.
-	readonly Mp4Tag? _readTag;
+	Mp4Tag? _readTag;
 
 	/// <summary>
 	/// Gets the audio properties (duration, bitrate, sample rate, etc.).
@@ -101,7 +101,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	public string FileType { get; private set; } = string.Empty;
 
 	// Where the tag was read from. A save writes it back there.
-	Mp4MetaPlacement MetaPlacement { get; init; }
+	Mp4MetaPlacement MetaPlacement { get; set; }
 
 	/// <summary>
 	/// Gets the audio duration from audio properties.
@@ -2981,7 +2981,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure (error ?? "Failed to render MP4 file");
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.Write (path, rendered.Span, fileSystem);
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), fileSystem, rendered);
 	}
 
 	/// <summary>
@@ -3007,7 +3007,64 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure (error ?? "Failed to render MP4 file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken);
+		return AdoptAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), fileSystem, rendered);
+	}
+
+	// A save of the whole file in memory: its moov is found where the render put it.
+	FileWriteResult Adopt (FileWriteResult result, IFileSystem? fileSystem, BinaryData written)
+	{
+		if (!result.IsSuccess || FindTopLevel (written.Span, "moov") is not { } moov)
+			return result;
+		return Adopt (result, fileSystem, written.Length, moov.Offset, written.Memory.Slice ((int)moov.Offset, (int)moov.Length));
+	}
+
+	async Task<FileWriteResult> AdoptAsync (Task<FileWriteResult> save, IFileSystem? fileSystem, BinaryData written) =>
+		Adopt (await save.ConfigureAwait (false), fileSystem, written);
+
+	/// <summary>
+	/// After a save over the source the object goes on as a fresh read of the saved file does (#252): its tag takes the
+	/// state of the tag read back from the moov the save wrote, and the tag's placement with it, so a later save writes
+	/// what that read's save writes. Whether the save went over the source is decided as the other formats decide it
+	/// (#179, <see cref="SavedOverSource"/>): the file at <see cref="SourcePath"/> holds the bytes written, however the
+	/// path was spelled and through whichever file system. A save elsewhere leaves the source as it was, and the object
+	/// still describes it. The tag the object holds keeps its identity, whether the file read it, the caller assigned it
+	/// or a view created it, so a reference to it stays live and a later edit through it is written (review 2 B1): it
+	/// takes the state of the tag read back, or of a new tag when the save wrote no ilst, as a fresh read's view
+	/// creates one.
+	/// </summary>
+	FileWriteResult Adopt (FileWriteResult result, IFileSystem? fileSystem, long length, long moovOffset, ReadOnlyMemory<byte> moov)
+	{
+		if (!result.IsSuccess || !SavedOverSource.Holds (SourcePath, fileSystem, length, new WrittenBytes (moovOffset, moov)))
+			return result;
+
+		var parsed = Mp4Box.Parse (moov.Span);
+		if (!parsed.IsSuccess || parsed.Box is null)
+			return result;
+
+		var (readBack, placement) = ExtractMetadata (parsed.Box);
+		MetaPlacement = placement;
+		_creation = null;
+		if (Tag is not null)
+			Tag.AdoptStateOf (readBack ?? new Mp4Tag ());
+		else
+			Tag = readBack;
+		_readTag = Tag;
+		return result;
+	}
+
+	// The offset and length of the first top-level box of type type in a whole file, or null.
+	static (long Offset, long Length)? FindTopLevel (ReadOnlySpan<byte> file, string type)
+	{
+		long offset = 0;
+		while (offset + Mp4Box.HeaderSize <= file.Length) {
+			if (!TryMeasure (file[(int)offset..], out var found, out var size, out _) || size <= 0 || size > file.Length - offset)
+				return null;
+			if (found == type)
+				return (offset, size);
+			offset += size;
+		}
+
+		return null;
 	}
 
 	/// <summary>
@@ -3190,26 +3247,35 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
+			long length = 0;
+			long moovAt = 0;
 			var written = PathSave.Replace (destinationPath, opened, output => {
 				for (var i = 0; i < boxes.Count; i++) {
 					if (i == droppedIndex)
 						continue;
 					if (i == moovIndex) {
+						moovAt = length;
 						StreamCopy.Write (output, moovBytes, copyBuffer);
+						length += moovBytes.Length;
 						if (chapterBytes.Length > 0)
 							StreamCopy.Write (output, chapterBytes, copyBuffer);
+						length += chapterBytes.Length;
 					} else if (patched[i] is { } block) {
 						StreamCopy.Write (output, block, copyBuffer);
+						length += block.Length;
 					} else {
 						CopyFileRange (stream, output, boxes[i].Start, boxes[i].Length, copyBuffer);
+						length += boxes[i].Length;
 					}
 				}
 
-				if (tailStart >= 0)
+				if (tailStart >= 0) {
 					CopyFileRange (stream, output, tailStart, fileLength - tailStart, copyBuffer);
+					length += fileLength - tailStart;
+				}
 			});
 			source = null;
-			return written;
+			return Adopt (written, fileSystem, length, moovAt, moovBytes);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)

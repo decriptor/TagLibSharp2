@@ -49,47 +49,62 @@ public enum Mp4ContentRating
 /// </remarks>
 public sealed class Mp4Tag : Tag
 {
-	readonly Dictionary<string, List<Mp4DataAtom>> _atoms = new ();
-	readonly List<Mp4Picture> _pictures = new ();
+	// The tag's state. None of it is readonly: after a save over the source the file takes the state a fresh read of the
+	// saved file has (AdoptStateOf), so a later save writes what that read's save writes (#252).
 
-	// mean and name stay separate so a colon in either field is not a delimiter.
-	// The list keeps render order; the index finds a field without scanning, so a file
-	// with many freeform atoms reads in linear time.
-	readonly LinkedList<FreeformField> _freeform = new ();
-	readonly Dictionary<(string Mean, string Name), LinkedListNode<FreeformField>> _freeformByKey = new ();
+	// Every ilst item the tag writes takes a place from one counter, in the order it was read, so a save writes the
+	// items in that order: a set field stays in its item's place, a new one goes after the others (#252). The standard
+	// atoms, the freeform fields, the cover art and the kept atoms share it.
+	Places _places = new ();
+	OrderedMap<List<Mp4DataAtom>> _atoms;
+	List<Mp4Picture> _pictures = new ();
+	long _picturesPlace = -1;
+
+	// Keyed by FreeformId, so a colon in the mean or the name is not a delimiter. The map finds a field without
+	// scanning, so a file with many freeform atoms reads in linear time.
+	OrderedMap<FreeformField> _freeform;
 
 	// ilst children that are not rebuilt from parsed fields, such as "orch".
 	// Indexed by 4-byte type so one edit does not scan every child.
-	readonly List<PreservedBox?> _preservedAtoms = new ();
-	readonly Dictionary<uint, List<int>> _preservedByType = new ();
+	List<PreservedBox?> _preservedAtoms = new ();
+	Dictionary<uint, List<int>> _preservedByType = new ();
 
 	// Preserved freeform boxes that carry a mean and a name, so a set drops its twin directly.
-	readonly Dictionary<(string Mean, string Name), List<int>> _preservedFreeformByKey = new ();
+	Dictionary<(string Mean, string Name), List<int>> _preservedFreeformByKey = new ();
 
 	// Set when the ilst belongs to a QuickTime meta whose handler is "mdta". Items are then typed
 	// by key index, so a field remembers the key it was read from and a new field gets a key.
 	Mp4QuickTimeKeys? _keys;
 	bool _cleared;
-	readonly Dictionary<string, uint> _keyIndexByField = new (StringComparer.Ordinal);
+	Dictionary<string, uint> _keyIndexByField = new (StringComparer.Ordinal);
 
 	// Items a field was read from when they are kept byte for byte: every item of an "mdta" meta
 	// that names a field (keyed, iTunes-typed, or with a value the reader rejects), and the items
 	// of a second meta (moov/meta beside udta/meta). While a field's value comes from them, an
 	// unedited save writes them back as they were; setting the field drops all of them.
-	readonly Dictionary<string, List<(bool Movie, int Index)>> _sources = new (StringComparer.Ordinal);
-	readonly HashSet<string> _valueFromSources = new (StringComparer.Ordinal);
-	readonly Dictionary<string, Mp4SourceRank> _valueRank = new (StringComparer.Ordinal);
-	readonly Dictionary<string, int> _slotByField = new (StringComparer.Ordinal);
+	Dictionary<string, List<(bool Movie, int Index)>> _sources = new (StringComparer.Ordinal);
+	HashSet<string> _valueFromSources = new (StringComparer.Ordinal);
+	Dictionary<string, Mp4SourceRank> _valueRank = new (StringComparer.Ordinal);
+	Dictionary<string, int> _slotByField = new (StringComparer.Ordinal);
 
 	// Items of a second meta (moov/meta beside udta/meta), in file order. Null marks one a set
 	// dropped. A field whose value came from it is written back there when set: QTFF gives
 	// metadata precedence over user data that declares the same information.
-	readonly List<BinaryData?> _movieItems = new ();
-	readonly HashSet<string> _movieFields = new (StringComparer.Ordinal);
-	readonly Dictionary<string, int> _movieSlotByField = new (StringComparer.Ordinal);
-	readonly Dictionary<string, uint> _movieKeyIndexByField = new (StringComparer.Ordinal);
+	List<BinaryData?> _movieItems = new ();
+	HashSet<string> _movieFields = new (StringComparer.Ordinal);
+	Dictionary<string, int> _movieSlotByField = new (StringComparer.Ordinal);
+	Dictionary<string, uint> _movieKeyIndexByField = new (StringComparer.Ordinal);
 	Mp4QuickTimeKeys? _movieKeys;
 	bool _hasMovieMeta;
+
+	/// <summary>
+	/// Creates an empty tag.
+	/// </summary>
+	public Mp4Tag ()
+	{
+		_atoms = new OrderedMap<List<Mp4DataAtom>> (StringComparer.Ordinal, 0, _places);
+		_freeform = new OrderedMap<FreeformField> (StringComparer.Ordinal, 0, _places);
+	}
 
 	/// <inheritdoc/>
 	public override TagTypes TagType => TagTypes.Apple;
@@ -759,9 +774,15 @@ public sealed class Mp4Tag : Tag
 						_pictures.Add (new Mp4Picture (pic.MimeType, pic.PictureType, pic.Description, pic.PictureData));
 				}
 			}
+
+			PicturesChanged ();
 		}
 	}
 #pragma warning restore CA1819
+
+	// The cover art keeps its place while the tag has pictures; pictures set on a tag with none go last.
+	void PicturesChanged () =>
+		_picturesPlace = _pictures.Count == 0 ? -1 : _picturesPlace >= 0 ? _picturesPlace : _places.Next ();
 
 	string? GetGnreName ()
 	{
@@ -913,27 +934,52 @@ public sealed class Mp4Tag : Tag
 
 	internal void SetFreeformAtoms (string mean, string name, List<Mp4DataAtom> dataAtoms)
 	{
-		var key = (mean, name);
-		if (_freeformByKey.TryGetValue (key, out var existing)) {
-			_freeform.Remove (existing);
-			_freeformByKey.Remove (key);
-		}
-
 		DropPreservedFreeform (mean, name);
 		DropFreeformTwins (mean, name);
+		var id = FreeformId (mean, name);
 		if (dataAtoms is null || dataAtoms.Count == 0)
-			return;
-
-		_freeformByKey.Add (key, _freeform.AddLast (new FreeformField (mean, name, dataAtoms)));
+			_freeform.Remove (id);
+		else
+			_freeform.Set (id, new FreeformField (mean, name, dataAtoms));
 	}
 
 	FreeformField? FindFreeform (string mean, string name) =>
-		_freeformByKey.TryGetValue ((mean, name), out var node) ? node.Value : null;
+		_freeform.TryGetValue (FreeformId (mean, name), out var field) ? field : null;
 
 	void RemoveAtom (string atomId)
 	{
 		_atoms.Remove (atomId);
 		DropPreserved (atomId);
+	}
+
+	/// <summary>
+	/// Takes the state of <paramref name="other"/>, a tag read from the file a save just wrote over the source, so this
+	/// object goes on as a fresh read of that file does (#252): the same items in the same places, the same keys and key
+	/// indexes, the same sources and slots, and the same metas. Every field of the tag is state, and every one is taken.
+	/// </summary>
+	internal void AdoptStateOf (Mp4Tag other)
+	{
+		_places = other._places;
+		_atoms = other._atoms;
+		_pictures = other._pictures;
+		_picturesPlace = other._picturesPlace;
+		_freeform = other._freeform;
+		_preservedAtoms = other._preservedAtoms;
+		_preservedByType = other._preservedByType;
+		_preservedFreeformByKey = other._preservedFreeformByKey;
+		_keys = other._keys;
+		_cleared = other._cleared;
+		_keyIndexByField = other._keyIndexByField;
+		_sources = other._sources;
+		_valueFromSources = other._valueFromSources;
+		_valueRank = other._valueRank;
+		_slotByField = other._slotByField;
+		_movieItems = other._movieItems;
+		_movieFields = other._movieFields;
+		_movieSlotByField = other._movieSlotByField;
+		_movieKeyIndexByField = other._movieKeyIndexByField;
+		_movieKeys = other._movieKeys;
+		_hasMovieMeta = other._hasMovieMeta;
 	}
 
 	/// <inheritdoc/>
@@ -1019,8 +1065,8 @@ public sealed class Mp4Tag : Tag
 		_cleared = true;
 		_atoms.Clear ();
 		_pictures.Clear ();
+		_picturesPlace = -1;
 		_freeform.Clear ();
-		_freeformByKey.Clear ();
 		_preservedAtoms.Clear ();
 		_preservedByType.Clear ();
 		_preservedFreeformByKey.Clear ();
@@ -1050,8 +1096,8 @@ public sealed class Mp4Tag : Tag
 
 		_atoms.Clear ();
 		_pictures.Clear ();
+		_picturesPlace = -1;
 		_freeform.Clear ();
-		_freeformByKey.Clear ();
 		for (var i = 0; i < _preservedAtoms.Count; i++) {
 			if (_preservedAtoms[i] is { } kept && IsMappedType (kept.Box.Span))
 				_preservedAtoms[i] = null;
@@ -1126,20 +1172,31 @@ public sealed class Mp4Tag : Tag
 		if (_keys is not null)
 			return RenderKeyed (_keys);
 
-		using var builder = new BinaryDataBuilder ();
-
-		// A field whose value still comes from kept items is not written here. A field set after it
-		// was read from a second meta is written both there and here, so every reader shows it.
+		// Every item in its place (#252). A field whose value still comes from kept items is not written here. A field
+		// set after it was read from a second meta is written both there and here, so every reader shows it.
+		var items = new List<(long Place, BinaryData Box)> ();
 		foreach (var field in ValuedFields ()) {
 			if (!_valueFromSources.Contains (field.Id))
-				builder.Add (field.Itunes ());
+				items.Add ((field.Place, field.Itunes ()));
 		}
 
 		foreach (var preserved in _preservedAtoms) {
 			if (preserved is not null)
-				builder.Add (preserved.Box);
+				items.Add ((preserved.Place, preserved.Box));
 		}
 
+		// A kept item that holds a field's earlier value shares that field's place; the field is not written then.
+		var order = new int[items.Count];
+		for (var i = 0; i < order.Length; i++)
+			order[i] = i;
+		Array.Sort (order, (x, y) => {
+			var byPlace = items[x].Place.CompareTo (items[y].Place);
+			return byPlace != 0 ? byPlace : x.CompareTo (y);
+		});
+
+		using var builder = new BinaryDataBuilder ();
+		foreach (var i in order)
+			builder.Add (items[i].Box);
 		return builder.ToBinaryData ();
 	}
 
@@ -1201,7 +1258,7 @@ public sealed class Mp4Tag : Tag
 		if (!AddSource (atomId, box, keyIndex, movie) || value is null || value.Count == 0 || !TakesValue (atomId, _atoms.ContainsKey (atomId), rank))
 			return;
 
-		_atoms[atomId] = value;
+		_atoms.Set (atomId, value);
 		TookValue (atomId, rank, movie);
 	}
 
@@ -1211,12 +1268,7 @@ public sealed class Mp4Tag : Tag
 		if (!AddSource (id, box, keyIndex, movie) || value is null || value.Count == 0 || !TakesValue (id, FindFreeform (mean, name) is not null, rank))
 			return;
 
-		if (_freeformByKey.TryGetValue ((mean, name), out var existing)) {
-			_freeform.Remove (existing);
-			_freeformByKey.Remove ((mean, name));
-		}
-
-		_freeformByKey.Add ((mean, name), _freeform.AddLast (new FreeformField (mean, name, value)));
+		_freeform.Set (id, new FreeformField (mean, name, value));
 		TookValue (id, rank, movie);
 	}
 
@@ -1228,6 +1280,7 @@ public sealed class Mp4Tag : Tag
 
 		_pictures.Clear ();
 		_pictures.AddRange (value);
+		PicturesChanged ();
 		TookValue (id, rank, movie);
 	}
 
@@ -1292,21 +1345,20 @@ public sealed class Mp4Tag : Tag
 
 	void KeepCurrentValue (string fieldId)
 	{
-		foreach (var field in ValuedFields ()) {
-			if (field.Id != fieldId)
-				continue;
-
-			var index = PreserveIlstAtom (field.Itunes (), field.Field.Mean, field.Field.Name);
-			if (!_slotByField.ContainsKey (fieldId))
-				_slotByField[fieldId] = index;
-			if (!_sources.TryGetValue (fieldId, out var list)) {
-				list = new List<(bool, int)> ();
-				_sources[fieldId] = list;
-			}
-
-			list.Add ((false, index));
+		// Found by its id: a read where a second meta overrides n fields stays linear in n (#252).
+		if (FindValuedField (fieldId) is not { } field)
 			return;
+
+		// The kept value stays where the field was.
+		var index = PreserveIlstAtom (field.Itunes (), field.Field.Mean, field.Field.Name, field.Place);
+		if (!_slotByField.ContainsKey (fieldId))
+			_slotByField[fieldId] = index;
+		if (!_sources.TryGetValue (fieldId, out var list)) {
+			list = new List<(bool, int)> ();
+			_sources[fieldId] = list;
 		}
+
+		list.Add ((false, index));
 	}
 
 	// A set or a removal replaces every item the field was read from.
@@ -1333,27 +1385,47 @@ public sealed class Mp4Tag : Tag
 	internal BinaryData RenderMovieIlst () =>
 		RenderOrdered (_movieItems, _movieKeys, _movieSlotByField, _movieKeyIndexByField, movie: true);
 
-	// Every field that has a value, with its iTunes form and its keyed form.
-	IEnumerable<(string Id, Mp4KeyedField Field, List<Mp4DataAtom> Atoms, Func<BinaryData> Itunes)> ValuedFields ()
+	// Every field that has a value, with its place, its iTunes form and its keyed form, in place order (#252).
+	List<ValuedField> ValuedFields ()
 	{
-		foreach (var kvp in _atoms) {
-			var (atomId, atoms) = (kvp.Key, kvp.Value);
-			yield return (atomId, Mp4KeyedField.Atom (atomId), atoms, () => Rendered (b => RenderStandardAtom (b, atomId, atoms)));
-		}
-
-		foreach (var field in _freeform) {
-			var f = field;
-			yield return (FreeformId (f.Mean, f.Name), Mp4KeyedField.Freeform (f.Mean, f.Name), f.Atoms,
-				() => Rendered (b => RenderFreeformAtom (b, f.Mean, f.Name, f.Atoms)));
-		}
-
-		if (_pictures.Count > 0) {
-			var covers = new List<Mp4DataAtom> (_pictures.Count);
-			foreach (var picture in _pictures)
-				covers.Add (new Mp4DataAtom (picture.RenderTypeIndicator, picture.PictureData, picture.RenderLocale));
-			yield return (Mp4AtomMapping.CoverArt, Mp4KeyedField.Artwork (), covers, () => Rendered (RenderPictures));
-		}
+		var fields = new List<ValuedField> (_atoms.Count + _freeform.Count + 1);
+		foreach (var (atomId, atoms, place) in _atoms.Placed ())
+			fields.Add (AtomField (atomId, atoms, place));
+		foreach (var (id, f, place) in _freeform.Placed ())
+			fields.Add (FreeformValuedField (id, f, place));
+		if (PicturesField () is { } pictures)
+			fields.Add (pictures);
+		fields.Sort (static (a, b) => a.Place.CompareTo (b.Place));
+		return fields;
 	}
+
+	// The field with the id fieldId, or null when it has no value: a lookup, not a walk.
+	ValuedField? FindValuedField (string fieldId)
+	{
+		if (fieldId == Mp4AtomMapping.CoverArt)
+			return PicturesField ();
+		if (_freeform.TryGetValue (fieldId, out var f, out var place))
+			return FreeformValuedField (fieldId, f, place);
+		return _atoms.TryGetValue (fieldId, out var atoms, out place) ? AtomField (fieldId, atoms, place) : null;
+	}
+
+	static ValuedField AtomField (string atomId, List<Mp4DataAtom> atoms, long place) =>
+		new (atomId, Mp4KeyedField.Atom (atomId), atoms, place, () => Rendered (b => RenderStandardAtom (b, atomId, atoms)));
+
+	static ValuedField FreeformValuedField (string id, FreeformField f, long place) =>
+		new (id, Mp4KeyedField.Freeform (f.Mean, f.Name), f.Atoms, place, () => Rendered (b => RenderFreeformAtom (b, f.Mean, f.Name, f.Atoms)));
+
+	ValuedField? PicturesField ()
+	{
+		if (_pictures.Count == 0)
+			return null;
+		var covers = new List<Mp4DataAtom> (_pictures.Count);
+		foreach (var picture in _pictures)
+			covers.Add (new Mp4DataAtom (picture.RenderTypeIndicator, picture.PictureData, picture.RenderLocale));
+		return new ValuedField (Mp4AtomMapping.CoverArt, Mp4KeyedField.Artwork (), covers, _picturesPlace, () => Rendered (RenderPictures));
+	}
+
+	readonly record struct ValuedField (string Id, Mp4KeyedField Field, List<Mp4DataAtom> Atoms, long Place, Func<BinaryData> Itunes);
 
 	static BinaryData Rendered (Action<BinaryDataBuilder> render)
 	{
@@ -1577,17 +1649,17 @@ public sealed class Mp4Tag : Tag
 		}
 
 		DropPreserved (atomId);
-		_atoms[atomId] = dataAtoms;
+		_atoms.Set (atomId, dataAtoms);
 	}
 
-	internal int PreserveIlstAtom (BinaryData box, string? mean = null, string? name = null)
+	internal int PreserveIlstAtom (BinaryData box, string? mean = null, string? name = null, long? place = null)
 	{
 		if (box.IsEmpty)
 			return -1;
 
 		var typeKey = TypeKey (box.Span);
 		var index = _preservedAtoms.Count;
-		_preservedAtoms.Add (new PreservedBox (box));
+		_preservedAtoms.Add (new PreservedBox (box, place ?? _places.Next ()));
 		if (!_preservedByType.TryGetValue (typeKey, out var indexes)) {
 			indexes = new List<int> ();
 			_preservedByType.Add (typeKey, indexes);
@@ -1674,13 +1746,17 @@ public sealed class Mp4Tag : Tag
 		public List<Mp4DataAtom> Atoms { get; }
 	}
 
+	// A kept ilst item and its place among the items a save writes (#252).
 	sealed class PreservedBox
 	{
-		public PreservedBox (BinaryData box)
+		public PreservedBox (BinaryData box, long place)
 		{
 			Box = box;
+			Place = place;
 		}
 
 		public BinaryData Box { get; }
+
+		public long Place { get; }
 	}
 }
