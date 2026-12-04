@@ -89,7 +89,24 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets or sets the APEv2 tag after the stream. Set to null to remove it on save.
 	/// </summary>
-	public ApeTag? ApeTag { get; set; }
+	public ApeTag? ApeTag {
+		get => _apeTag;
+		set {
+			_apeTag = value;
+			_apeGone = false;
+		}
+	}
+
+	ApeTag? _apeTag;
+
+	// The APE tag the view shows: an emptied tag a save over the source did not write is held for a caller who holds it
+	// (review 2 B1) and written again once it holds a value, but the file holds no APE tag, so the view goes on as a fresh
+	// read of that file does, its first write creating an ID3v2 tag.
+	ApeTag? ViewApe => _apeGone && _apeTag is { StoresNothing: true } ? null : _apeTag;
+
+	// Whether the source holds no APE tag for the tag held: set by a save over the source that wrote none, cleared by one
+	// that wrote it, and by an assignment. A save elsewhere does not change it (contract suite round 3, R1).
+	bool _apeGone;
 
 	/// <summary>
 	/// Gets or sets the ID3v1 tag in the last 128 bytes. Set to null to remove it on save.
@@ -134,7 +151,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// tag. The first write on a tagless file creates an ID3v2 tag, and a write that leaves that tag
 	/// empty removes it again, so a save writes no empty tag.
 	/// </remarks>
-	public Tag? Tag => _disposed ? null : CombinedTag.Over (() => [Id3v2Tag, ApeTag, Id3v1Tag],
+	public Tag? Tag => _disposed ? null : CombinedTag.Over (() => [Id3v2Tag, ViewApe, Id3v1Tag],
 		_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
 
 	/// <inheritdoc />
@@ -448,12 +465,14 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 
 		// Lyrics3 belongs in front of ID3v1 and goes when that tag goes.
 		var keepsLyrics = Id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
-		var apeHeader = ApeTag is not null && ApeTag.HeaderForSave (ApeTag, _readApeTag, _readApeHeader, defaultHeader: true);
+		// An APE tag that holds nothing is not written (#258).
+		var ape = ApeTag is { StoresNothing: false } ? ApeTag : null;
+		var apeHeader = ape is not null && ApeTag.HeaderForSave (ape, _readApeTag, _readApeHeader, defaultHeader: true);
 		return new Written (
 			Id3v2Tag?.Render () ?? BinaryData.Empty,
 			audioStart,
 			audioEnd - audioStart,
-			ApeTag?.RenderWithOptions (apeHeader) ?? BinaryData.Empty,
+			ape?.RenderWithOptions (apeHeader) ?? BinaryData.Empty,
 			apeHeader,
 			keepsLyrics ? tail.LyricsStart : 0,
 			keepsLyrics ? tail.Id3v1Start - tail.LyricsStart : 0,
@@ -475,7 +494,11 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 
 		_audioStart = written.Id3v2.Length;
 		Id3v2Size = written.Id3v2.Length;
-		_readApeTag = ApeTag;
+		// No empty APE tag was written (#258), so the file holds none: the tag the object holds, kept for a caller who
+		// holds it (review 2 B1), is then not a tag the file read, and a value set next is written with the layout of a
+		// tag this file did not read, as a fresh read's view writes it. A save elsewhere does not get here (round 3, R1).
+		_apeGone = _apeTag is { StoresNothing: true };
+		_readApeTag = _apeGone ? null : _apeTag;
 		_readApeHeader = written.ApeHeader;
 		Source.Rewrote (length);
 		return result;
