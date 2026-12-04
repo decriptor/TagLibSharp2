@@ -12,7 +12,11 @@ namespace TagLibSharp2.Tests.Riff;
 /// <summary>
 /// AVI INFO text and the CSET chunk (MPIDS 1.0, "CSET (Character Set) Chunk": no CSET, or code page 0,
 /// means ISO 8859/1). Invariant: a value the caller did not change keeps its exact bytes, and so its
-/// meaning under the file's CSET; a save that cannot keep that refuses.
+/// meaning under the file's CSET. When a change does not fit a code page this library does not decode (932, 1251), the
+/// CSET is dropped and every unchanged field keeps its bytes: the library reads such a list by the no-CSET rule already.
+/// When a change does not fit a code page it decodes (1252, 0, 28591), the list becomes UTF-8 and an unchanged value is
+/// written as the UTF-8 of the text the reader returned. Every value reads back as it read, and any value the reader
+/// can return can be saved (#220).
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -28,12 +32,15 @@ public class AviInfoTextTests
 
 	/// <summary>
 	/// {CSET none, 0, 28591, 932, 1252, 65001} x {unchanged ASCII, UTF-8, legacy} x {changed ASCII, non-ASCII}.
-	/// Each cell either keeps the unchanged field's bytes and text, or refuses the save. With no CSET a legacy value
-	/// next to a non-ASCII change keeps its bytes and the change is written by the read rule, with no CSET.
+	/// Each cell saves, and the unchanged field keeps its bytes, or, when the list becomes UTF-8 and its text is not
+	/// ASCII or UTF-8, is written as the UTF-8 of the text it read (exact or a guess, #220); it reads back the same
+	/// either way. With no CSET a legacy value next to a non-ASCII change keeps its bytes and the change is written by
+	/// the read rule, with no CSET; under CSET 932, which this library does not decode, the CSET is dropped and the
+	/// same holds.
 	/// </summary>
 	[TestMethod]
 	[DynamicData (nameof (Matrix))]
-	public void Save_UnchangedField_KeepsItsBytesOrTheSaveRefuses (int codePage, string unchangedKind, string changedKind)
+	public void Save_UnchangedField_KeepsItsBytesOrItsText (int codePage, string unchangedKind, string changedKind)
 	{
 		var unchanged = UnchangedBytes (codePage, unchangedKind);
 		var builder = new AviTestBuilder { CharacterSet = codePage < 0 ? null : (ushort?)codePage };
@@ -50,22 +57,20 @@ public class AviInfoTextTests
 
 		var nativeUtf8 = codePage == 65001;
 		var kind = Kind (codePage, unchanged);
-		var byReadRule = changedKind == "nonascii" && codePage < 0 && kind == "guess";
+		var dropsCset = changedKind == "nonascii" && codePage == 932;
+		var byReadRule = changedKind == "nonascii" && ((codePage < 0 && kind == "guess") || dropsCset);
 		var becameUtf8 = changedKind == "nonascii" && !nativeUtf8 && !byReadRule;
-		var expectRefusal = becameUtf8 && kind == "guess";
 		var reencoded = becameUtf8 && kind == "exact";
+		var guessed = becameUtf8 && kind == "guess";
 		var cell = $"CSET {codePage}, unchanged {unchangedKind}, changed {changedKind}";
-		if (expectRefusal) {
-			Assert.IsFalse (result.IsSuccess, cell);
-			StringAssert.Contains (result.Error, "IART", cell);
-			Assert.IsFalse (fs.FileExists ("/out.avi"), cell);
-			return;
-		}
 
 		Assert.IsTrue (result.IsSuccess, $"{cell}: {result.Error}");
 		var saved = fs.ReadAllBytes ("/out.avi");
 		var again = AviFile.Read (saved).File!.InfoTag;
-		if (reencoded) {
+		if (guessed) {
+			// The text the reader returned, as UTF-8: a guess is not checked against .NET's decoder, only kept.
+			CollectionAssert.AreEqual (Encoding.UTF8.GetBytes (artist + "\0"), AviTestBuilder.InfoField (saved, "IART"), cell);
+		} else if (reencoded) {
 			// The round trip: the original decoded with its declared code page by .NET's own decoder
 			// equals the UTF-8 the save wrote, and the value read back.
 			var declared = Oracle (codePage).GetString (unchanged, 0, Array.IndexOf (unchanged, (byte)0));
@@ -82,7 +87,7 @@ public class AviInfoTextTests
 		if (becameUtf8) {
 			Assert.AreEqual ((ushort)65001, CodePage (saved), cell);
 			Assert.AreEqual (1, names.Count (n => n == "CSET"), cell);
-		} else if (codePage < 0) {
+		} else if (codePage < 0 || dropsCset) {
 			CollectionAssert.DoesNotContain (names, "CSET", cell);
 		} else {
 			Assert.AreEqual ((ushort)codePage, CodePage (saved), cell);
@@ -95,11 +100,11 @@ public class AviInfoTextTests
 	/// <summary>
 	/// The same matrix with the change made through the custom-field API: SetCustomField adds a field the
 	/// file did not hold, or RemoveCustomField drops one it did. Each cell keeps the unchanged field's bytes, or
-	/// re-encodes it as UTF-8 when the list must become UTF-8, or refuses, exactly as a mapped field change does.
+	/// re-encodes it as UTF-8 of the text it read when the list must become UTF-8, exactly as a mapped field change does.
 	/// </summary>
 	[TestMethod]
 	[DynamicData (nameof (Matrix))]
-	public void Save_CustomFieldChange_KeepsUnchangedBytesOrTheSaveRefuses (int codePage, string unchangedKind, string changedKind)
+	public void Save_CustomFieldChange_KeepsUnchangedBytesOrTheirText (int codePage, string unchangedKind, string changedKind)
 	{
 		var unchanged = UnchangedBytes (codePage, unchangedKind);
 		var builder = new AviTestBuilder { CharacterSet = codePage < 0 ? null : (ushort?)codePage };
@@ -117,19 +122,17 @@ public class AviInfoTextTests
 		var result = file.SaveToFile ("/out.avi", original, fs);
 
 		var kind = Kind (codePage, unchanged);
-		var byReadRule = changedKind == "nonascii" && codePage < 0 && kind == "guess";
+		var dropsCset = changedKind == "nonascii" && codePage == 932;
+		var byReadRule = changedKind == "nonascii" && ((codePage < 0 && kind == "guess") || dropsCset);
 		var becameUtf8 = changedKind == "nonascii" && codePage != 65001 && !byReadRule;
 		var cell = $"CSET {codePage}, unchanged {unchangedKind}, custom field {changedKind}";
-		if (becameUtf8 && kind == "guess") {
-			Assert.IsFalse (result.IsSuccess, cell);
-			StringAssert.Contains (result.Error, "IART", cell);
-			return;
-		}
 
 		Assert.IsTrue (result.IsSuccess, $"{cell}: {result.Error}");
 		var saved = fs.ReadAllBytes ("/out.avi");
 		var again = AviFile.Read (saved).File!.InfoTag;
-		if (becameUtf8 && kind == "exact") {
+		if (becameUtf8 && kind == "guess") {
+			CollectionAssert.AreEqual (Encoding.UTF8.GetBytes (artist + "\0"), AviTestBuilder.InfoField (saved, "IART"), cell);
+		} else if (becameUtf8 && kind == "exact") {
 			var declared = Oracle (codePage).GetString (unchanged, 0, Array.IndexOf (unchanged, (byte)0));
 			CollectionAssert.AreEqual (Encoding.UTF8.GetBytes (declared + "\0"), AviTestBuilder.InfoField (saved, "IART"), cell);
 		} else {
@@ -143,7 +146,7 @@ public class AviInfoTextTests
 		Assert.IsNull (AviTestBuilder.InfoField (saved, "IOLD"), cell);
 		if (becameUtf8)
 			Assert.AreEqual ((ushort)65001, CodePage (saved), cell);
-		else if (codePage >= 0)
+		else if (codePage >= 0 && !dropsCset)
 			Assert.AreEqual ((ushort)codePage, CodePage (saved), $"{cell}: the declared code page is kept");
 		else
 			CollectionAssert.DoesNotContain (AviSaveTests.Names (saved), "CSET", cell);
@@ -190,7 +193,8 @@ public class AviInfoTextTests
 
 	/// <summary>
 	/// How surely the unchanged value is known: ASCII and UTF-8 keep their bytes in a UTF-8 list; text in a
-	/// declared code page decoded exactly is rewritten as UTF-8; text whose code page is a guess refuses.
+	/// declared code page decoded exactly is rewritten as the same text in UTF-8; text whose code page is a guess is
+	/// rewritten as the UTF-8 of the text the reader returned.
 	/// </summary>
 	static string Kind (int codePage, byte[] bytes)
 	{
@@ -273,41 +277,94 @@ public class AviInfoTextTests
 		Assert.AreEqual (ChangedNonAscii, again.Title);
 	}
 
+	/// <summary>
+	/// A guessed value next to a change the declared code page cannot hold (#220). Under a code page this library does
+	/// not decode (932, 1251, or an undefined one), the CSET is dropped and the guessed value keeps its bytes: the
+	/// library reads such a list by the no-CSET rule already, so it reads back as it read, and the change is written by
+	/// that rule. Under a byte the declared code page leaves undefined (0x81 in Windows-1252, 0x80-0x9F under CSET 0's
+	/// ISO 8859/1), the list becomes UTF-8 under a CSET of 65001 and the guessed value is written as the UTF-8 of the
+	/// text the reader returned. Each save entry point does the same.
+	/// </summary>
 	[TestMethod]
-	[DataRow (1252, new byte[] { 0x41, 0x81, 0x42, 0x00 }, "holds byte 0x81, which code page 1252 leaves undefined")]
-	[DataRow (0, new byte[] { 0x41, 0x96, 0x42, 0x00 }, "holds byte 0x96, which the CSET's code page 0")]
-	public void Save_UndefinedByteInTheDeclaredCodePage_Refuses (int codePage, byte[] legacy, string reason)
+	[DynamicData (nameof (GuessedNextToAChange))]
+	public void Save_GuessedValueNextToAChangeItsCodePageCannotHold_ReadsBackAsItRead (int codePage, byte[] legacy, string entry)
 	{
-		// 0x81 is unassigned in Windows-1252, and columns 8 and 9 are undefined in CSET 0's ISO 8859/1.
 		var builder = new AviTestBuilder { CharacterSet = (ushort)codePage };
+		builder.Info.Add (("INAM", "Old"));
 		builder.InfoBytes.Add (("IART", legacy));
 		var original = builder.Build ();
-		var file = AviFile.Read (original).File!;
-		file.InfoTag.Title = ChangedNonAscii;
 
-		var saved = file.SaveToFile ("/x.avi", original, new MockFileSystem ());
+		var saved = Save (original, entry, tag => tag.Title = ChangedNonAscii, out var artist);
 
-		Assert.IsFalse (saved.IsSuccess);
-		StringAssert.Contains (saved.Error, "IART");
-		StringAssert.Contains (saved.Error, reason);
-		StringAssert.Contains (saved.Error, codePage == 1252 ? "'A\\u0081B'" : "'A\\u0096B'", "Control characters are shown escaped.");
+		var cell = $"CSET {codePage}, {entry}";
+		var undecoded = codePage is not (1252 or 0);
+		if (undecoded) {
+			CollectionAssert.AreEqual (legacy, AviTestBuilder.InfoField (saved, "IART"), $"{cell}: the bytes are kept");
+			CollectionAssert.DoesNotContain (AviSaveTests.Names (saved), "CSET", $"{cell}: the CSET is dropped");
+		} else {
+			CollectionAssert.AreEqual (Encoding.UTF8.GetBytes (artist + "\0"), AviTestBuilder.InfoField (saved, "IART"), cell);
+			Assert.AreEqual ((ushort)65001, CodePage (saved), cell);
+		}
+
+		var again = AviFile.Read (saved).File!.InfoTag;
+		Assert.AreEqual (artist, again.Artist, cell);
+		Assert.AreEqual (ChangedNonAscii, again.Title, cell);
 	}
 
+	public static IEnumerable<object[]> GuessedNextToAChange =>
+		from cell in new (int CodePage, byte[] Legacy)[] {
+			(1252, [0x41, 0x81, 0x42, 0x00]),
+			(0, [0x41, 0x96, 0x42, 0x00]),
+			(932, ShiftJisSong),
+			(1251, Windows1251Alice),
+			(1251, [.. Encoding.UTF8.GetBytes ("Björk"), 0]),
+			(4242, Windows1252Halo),
+		}
+		from entry in SaveEntries
+		select new object[] { cell.CodePage, cell.Legacy, entry };
+
+	static readonly string[] SaveEntries = ["render", "span", "path", "async-path"];
+
+	/// <summary>
+	/// The issue's case: a value read from a guessed field copied into another field, under a CSET this library does
+	/// not decode. The save writes both as the text read.
+	/// </summary>
 	[TestMethod]
-	[DataRow (932, "is in code page 932, which this library does not decode")]
-	[DataRow (1251, "is in code page 1251, which this library does not decode")]
-	public void Save_RefusalNamesItsReason (int codePage, string reason)
+	[DataRow ("render")]
+	[DataRow ("span")]
+	[DataRow ("path")]
+	[DataRow ("async-path")]
+	public void Save_GuessedTextCopiedToAnotherField_ReadsBackTheSame (string entry)
 	{
-		var builder = new AviTestBuilder { CharacterSet = codePage < 0 ? null : (ushort?)codePage };
-		builder.InfoBytes.Add (("IART", Windows1251Alice));
+		var builder = new AviTestBuilder { CharacterSet = 932 };
+		builder.Info.Add (("INAM", "Old"));
+		builder.InfoBytes.Add (("IART", ShiftJisSong));
 		var original = builder.Build ();
-		var file = AviFile.Read (original).File!;
-		file.InfoTag.Title = ChangedNonAscii;
 
-		var saved = file.SaveToFile ("/x.avi", original, new MockFileSystem ());
+		var saved = Save (original, entry, tag => tag.Title = tag.Artist, out var artist);
 
-		Assert.IsFalse (saved.IsSuccess);
-		StringAssert.Contains (saved.Error, reason);
+		var again = AviFile.Read (saved).File!.InfoTag;
+		Assert.AreEqual (artist, again.Title, entry);
+		Assert.AreEqual (artist, again.Artist, entry);
+		CollectionAssert.AreEqual (ShiftJisSong, AviTestBuilder.InfoField (saved, "IART"), $"{entry}: the untouched field keeps its Shift-JIS bytes");
+	}
+
+	/// <summary>Reads <paramref name="original"/>, edits its INFO tag, and saves it through <paramref name="entry"/>.</summary>
+	static byte[] Save (byte[] original, string entry, Action<RiffInfoTag> edit, out string? artist)
+	{
+		var files = new MockFileSystem ();
+		files.AddFile ("/in.avi", original);
+		var file = entry is "path" or "async-path" ? AviFile.ReadFromFile ("/in.avi", files).File! : AviFile.Read (original).File!;
+		artist = file.InfoTag.Artist;
+		edit (file.InfoTag);
+		var result = entry switch {
+			"render" => FileWriteResult.Success (0),
+			"span" => file.SaveToFile ("/out.avi", original, files),
+			"path" => file.SaveToFile ("/out.avi", files),
+			_ => file.SaveToFileAsync ("/out.avi", files).GetAwaiter ().GetResult (),
+		};
+		Assert.IsTrue (result.IsSuccess, $"{entry}: {result.Error}");
+		return entry == "render" ? file.Render (original).ToArray () : files.ReadAllBytes ("/out.avi");
 	}
 
 	[TestMethod]

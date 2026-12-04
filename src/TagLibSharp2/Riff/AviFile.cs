@@ -91,14 +91,18 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	/// <para>
 	/// On save, a value that was not changed keeps its exact bytes, and the file keeps its CSET (or its
 	/// absence). Changed values are written in the file's code page when they all fit it; with no CSET,
-	/// or one this library does not encode, only ASCII fits. Otherwise the list becomes UTF-8 with a CSET
-	/// of code page 65001 in front of it: unchanged UTF-8 and ASCII values keep their bytes, and unchanged
-	/// text in a declared code page this library decodes exactly (1252, 28591, 0) is written as UTF-8 of
-	/// the same text; the new CSET keeps the old one's country, language and dialect codes. The save is
-	/// refused, with an error naming the field and the reason, rather than changing an unchanged value's
-	/// text when its code page is a guess (no CSET and not UTF-8), is not decoded here (932 or 1251, say),
-	/// or the value holds a byte its declared code page leaves undefined (0x81, 0x8D, 0x8F, 0x90 or 0x9D
-	/// in 1252; 0x80-0x9F under code page 0). mediainfo ignores CSET.
+	/// or one this library does not encode, only ASCII fits. When one does not fit (#220):
+	/// with no CSET and an unchanged value that is not UTF-8, or with a CSET of a code page this library does not decode
+	/// (932 or 1251, say), every unchanged value keeps its bytes and the changes are written by the read rule
+	/// (Windows-1252 when that reads back as the value, else UTF-8), and such a CSET is dropped: this library already
+	/// reads that list by the no-CSET rule, so every value reads back as it read, and a reader that decodes the code page
+	/// itself still has the original bytes. Otherwise (no CSET and only ASCII or UTF-8, or a code page this library
+	/// decodes: 1252, 28591, 0) the list becomes UTF-8 with a CSET of code page 65001 in front of it:
+	/// unchanged UTF-8 and ASCII values keep their bytes, and every other unchanged value is written as the UTF-8 of the
+	/// text this reader returned for it (the same text when decoded exactly; the text read when a byte the code page
+	/// leaves undefined, 0x81, 0x8D, 0x8F, 0x90 or 0x9D in 1252 or 0x80-0x9F under code page 0, made it a guess). The
+	/// new CSET keeps the old one's country, language and dialect codes. A changed value is never refused. mediainfo
+	/// ignores CSET.
 	/// </para>
 	/// </remarks>
 	public RiffInfoTag InfoTag { get; }
