@@ -36,6 +36,10 @@ public sealed class UserUrlFrame
 	/// <summary>
 	/// Gets or sets the URL.
 	/// </summary>
+	/// <remarks>
+	/// Characters outside ISO-8859-1 are written percent-encoded as UTF-8, and a read of the file returns that encoded
+	/// form; this property keeps what was set until the file is read again.
+	/// </remarks>
 	public string Url { get; set; }
 
 	/// <summary>
@@ -103,7 +107,7 @@ public sealed class UserUrlFrame
 	BinaryData Render (TextEncodingType encoding)
 	{
 		var descriptionBytes = EncodeDescription (Description, encoding);
-		var urlBytes = Polyfills.Latin1.GetBytes (Url);
+		var urlBytes = Id3Text.EncodeUrl (Url);
 		var terminatorSize = GetTerminatorSize (encoding);
 
 		var totalSize = 1 + descriptionBytes.Length + terminatorSize + urlBytes.Length;

@@ -13,6 +13,10 @@ namespace TagLibSharp2.Id3.Id3v2.Frames;
 /// </summary>
 /// <remarks>
 /// URL frames contain a single URL encoded in Latin-1 (ISO-8859-1).
+/// A URL is stored as ISO-8859-1 (https://id3.org/id3v2.4.0-frames §4.3). Characters U+0000 to U+00FF are written as
+/// those bytes; every other character is written as its UTF-8 bytes, percent-encoded (RFC 3987 §3.1), so
+/// <c>http://example.com/日</c> is written <c>http://example.com/%E6%97%A5</c>, and a read of the file returns that
+/// encoded form. A character from U+0080 to U+00FF stays one ISO-8859-1 byte and is not percent-encoded.
 /// Standard frame IDs:
 /// <list type="bullet">
 /// <item>WCOM: Commercial information</item>
@@ -41,6 +45,10 @@ public sealed class UrlFrame
 	/// <summary>
 	/// Gets or sets the URL.
 	/// </summary>
+	/// <remarks>
+	/// Characters outside ISO-8859-1 are written percent-encoded as UTF-8, and a read of the file returns that encoded
+	/// form; this property keeps what was set until the file is read again.
+	/// </remarks>
 	public string Url { get; set; }
 
 	/// <summary>
@@ -91,11 +99,8 @@ public sealed class UrlFrame
 	/// <summary>
 	/// Renders the frame content to binary data.
 	/// </summary>
-	/// <returns>The frame content (URL in Latin-1).</returns>
-	public BinaryData RenderContent ()
-	{
-		return BinaryData.FromStringLatin1 (Url);
-	}
+	/// <returns>The frame content (URL in Latin-1, other characters percent-encoded as UTF-8).</returns>
+	public BinaryData RenderContent () => new (Id3Text.EncodeUrl (Url));
 }
 
 /// <summary>
