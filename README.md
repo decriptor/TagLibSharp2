@@ -322,9 +322,15 @@ This is a clean-room rewrite of media tagging functionality, designed from speci
   - [x] Duration from every ADTS frame header, profile, sample rate, channels
   - [x] ID3v2, APEv2, and ID3v1 tags; saves keep the frame bytes
 
-### Future
-- [ ] Speex format (Ogg container support exists)
-- [ ] TrueAudio format
+### Roadmap
+
+Planned work is tracked in [GitHub issues](https://github.com/decriptor/TagLibSharp2/issues), grouped by milestone, and on the [TagLibSharp2 project board](https://github.com/users/decriptor/projects/7).
+
+### Not planned
+
+- DVD-Audio and Blu-ray audio: these are disc formats, not audio files.
+- XMP metadata in audio files. Still images update the XMP copies of the fields they edit.
+- Decrypting Audible audio.
 
 ## Documentation
 
