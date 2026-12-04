@@ -63,10 +63,10 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// even when the tag's body did not parse. Render places the tail against it, as the read did.
 	long _audioStart;
 
-	// The APEv2 tag that was read, when it had only a footer. Spec-valid, so a save keeps that layout
-	// for that tag. Every other tag, including one assigned in its place, is written with a header and
-	// a footer, as ffmpeg writes it; some readers (mediainfo) find the tag only through the header.
-	ApeTag? _footerOnlyApeTag;
+	// The APEv2 tag this file's read produced. A save writes it back with the header it had. Any other tag, a new
+	// one or one assigned in its place (parsed elsewhere or taken from another file), gets a header and a footer,
+	// as ffmpeg writes it; some readers (mediainfo) find the tag only through the header.
+	ApeTag? _readApeTag;
 
 	AacFile ()
 	{
@@ -250,8 +250,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	void TakeTags (AacTail tail)
 	{
 		ApeTag = tail.ApeTag;
-		if (tail.ApeTag is not null && !tail.ApeHasHeader)
-			_footerOnlyApeTag = tail.ApeTag;
+		_readApeTag = tail.ApeTag;
 		Id3v1Tag = tail.Id3v1Tag;
 	}
 
@@ -409,7 +408,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		var audioEnd = Math.Max (tail.AudioEnd, audioStart);
 
 		var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
-		var ape = ApeTag?.RenderWithOptions (includeHeader: !ReferenceEquals (ApeTag, _footerOnlyApeTag)) ?? BinaryData.Empty;
+		var ape = ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: true);
 		var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
 
 		// Lyrics3 belongs in front of ID3v1 and goes when that tag goes.
@@ -572,7 +571,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				readTags: false);
 			var audioEnd = Math.Max (tail.AudioEnd, audioStart);
 			var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
-			var ape = ApeTag?.RenderWithOptions (includeHeader: !ReferenceEquals (ApeTag, _footerOnlyApeTag)) ?? BinaryData.Empty;
+			var ape = ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: true);
 			var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
 			long lyricsStart = 0;
 			long lyricsLength = 0;
@@ -648,7 +647,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 
 		Id3v2Tag = null;
 		ApeTag = null;
-		_footerOnlyApeTag = null;
+		_readApeTag = null;
 		Id3v1Tag = null;
 		SourcePath = null;
 		_sourceFileSystem = null;

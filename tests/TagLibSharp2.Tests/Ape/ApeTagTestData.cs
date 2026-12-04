@@ -39,7 +39,8 @@ internal static class ApeTagTestData
 		opened.Tag!.Title = "New Title";
 		var rendered = opened.Render (data);
 
-		Assert.AreEqual (1, CountSequence (rendered, "APETAGEX"u8));
+		// One tag, which keeps the header it was read with: a header and a footer (#217).
+		Assert.AreEqual (2, CountSequence (rendered, "APETAGEX"u8));
 		Assert.IsTrue (rendered.AsSpan (rendered.Length - 128 - ApeTagFooter.Size, 8).SequenceEqual ("APETAGEX"u8));
 		Assert.IsTrue (rendered.AsSpan (rendered.Length - 128, 3).SequenceEqual ("TAG"u8));
 		Assert.IsTrue (rendered.AsSpan (rendered.Length - 125, 6).SequenceEqual ("KeepMe"u8));

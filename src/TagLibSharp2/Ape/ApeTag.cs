@@ -83,6 +83,10 @@ public sealed class ApeTag : Tag
 {
 	private readonly Dictionary<string, ApeTagItem> _items;
 
+	// Whether the tag was read with a header; null for a tag created here. The header is optional at the end of a
+	// file (APEv2: "must have at least a footer"), so a save writes the tag back the way it was read.
+	private readonly bool? _readWithHeader;
+
 	/// <summary>
 	/// Standard APE key names (Title-case per spec).
 	/// </summary>
@@ -157,11 +161,12 @@ public sealed class ApeTag : Tag
 	}
 
 	/// <summary>
-	/// Creates an APE tag with the specified items.
+	/// Creates an APE tag with the specified items, read with or without a header.
 	/// </summary>
-	private ApeTag (Dictionary<string, ApeTagItem> items)
+	private ApeTag (Dictionary<string, ApeTagItem> items, bool readWithHeader)
 	{
 		_items = items;
+		_readWithHeader = readWithHeader;
 	}
 
 	/// <inheritdoc/>
@@ -1154,7 +1159,8 @@ public sealed class ApeTag : Tag
 		if (CountMismatchError (footer.ItemCount, itemsParsed, offset, itemsData.Length) is { } mismatch)
 			return ApeTagParseResult.Failure (mismatch);
 
-		return ApeTagParseResult.Success (new ApeTag (items));
+		var readWithHeader = ApeTagLocation.HeaderSpan (data, footer, location.TagEnd) > 0;
+		return ApeTagParseResult.Success (new ApeTag (items, readWithHeader));
 	}
 
 	// The item-region rules of Parse, shared with the skip walk (ApeTagTail) so both stop at the same item.
@@ -1190,9 +1196,23 @@ public sealed class ApeTag : Tag
 	public override void Clear () => _items.Clear ();
 
 	/// <summary>
-	/// Renders the tag to binary data (without header).
+	/// Renders the tag to binary data: with a header when it was read with one, otherwise footer-only.
 	/// </summary>
-	public override BinaryData Render () => RenderWithOptions (includeHeader: false);
+	public override BinaryData Render () => RenderWithOptions (_readWithHeader ?? false);
+
+	/// <summary>
+	/// The bytes a save writes for <paramref name="tag"/>, or none when it is null, in a file whose read produced
+	/// <paramref name="readTag"/>. That tag keeps the layout it was read with, so a save with no edit reproduces it.
+	/// Any other tag, one created here or one parsed from other bytes and assigned, gets
+	/// <paramref name="defaultHeader"/>: the carrier's layout for a tag it did not read.
+	/// </summary>
+	internal static BinaryData RenderForSave (ApeTag? tag, ApeTag? readTag, bool defaultHeader)
+	{
+		if (tag is null)
+			return BinaryData.Empty;
+		var header = ReferenceEquals (tag, readTag) ? tag._readWithHeader ?? defaultHeader : defaultHeader;
+		return tag.RenderWithOptions (header);
+	}
 
 	/// <summary>
 	/// Renders the tag to binary data with optional header.

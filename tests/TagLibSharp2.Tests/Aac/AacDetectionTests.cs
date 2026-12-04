@@ -453,13 +453,6 @@ public class AacDetectionTests
 	static byte[] Lyrics3V1 () => Concat ("LYRICSBEGIN"u8.ToArray (), "la la la"u8.ToArray (), "LYRICSEND"u8.ToArray ());
 
 	// Lyrics3 v2 (https://id3.org/Lyrics3v2): LYRICSBEGIN and fields, a 6-digit size of that body, LYRICS200.
-	static byte[] Lyrics3V2 ()
-	{
-		var body = Concat ("LYRICSBEGIN"u8.ToArray (), "IND00003110"u8.ToArray (), "LYR00008la la la"u8.ToArray ());
-		var size = System.Text.Encoding.ASCII.GetBytes (body.Length.ToString ("D6", System.Globalization.CultureInfo.InvariantCulture));
-		return Concat (body, size, "LYRICS200"u8.ToArray ());
-	}
-
 	[TestMethod]
 	public void SpanDetectionSpanReadAndStreamRead_AlwaysAgree ()
 	{

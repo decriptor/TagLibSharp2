@@ -75,6 +75,16 @@ internal static class ApeTagTail
 		if (itemsStart < start || itemsEnd < itemsStart || ApeTag.ItemBudgetError (footer.ItemCount, itemsEnd - itemsStart) is not null)
 			return false;
 
+		// The 32 bytes in front of the items are a header only when they start with "APETAGEX", the rule of
+		// ApeTagLocation.HeaderSpan. Other bytes are copied as they are, so the copy parses as the full read does.
+		byte[]? preamble = null;
+		if (header) {
+			stream.Position = start;
+			preamble = StreamBytes.ReadAtMost (stream, ApeTagFooter.Size);
+			if (preamble.Length != ApeTagFooter.Size)
+				return false;
+		}
+
 		using var items = new MemoryStream ();
 		stream.Position = itemsStart;
 		var parsed = 0;
@@ -113,8 +123,9 @@ internal static class ApeTagTail
 		var tagSize = (uint)(body.Length + ApeTagFooter.Size);
 		var footerFlags = footer.Flags & ~0x20000000u;
 		using var rebuilt = new MemoryStream ();
-		if (header) {
-			var preamble = RenderPreamble (footer.Version, tagSize, footer.ItemCount, footerFlags | 0x20000000);
+		if (preamble is not null) {
+			if (preamble.AsSpan (0, ApeTagFooter.Magic.Length).SequenceEqual (ApeTagFooter.Magic))
+				preamble = RenderPreamble (footer.Version, tagSize, footer.ItemCount, footerFlags | 0x20000000);
 			rebuilt.Write (preamble, 0, preamble.Length);
 		}
 
