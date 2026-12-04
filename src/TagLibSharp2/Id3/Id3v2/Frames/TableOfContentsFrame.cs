@@ -157,44 +157,8 @@ public sealed class TableOfContentsFrame
 			offset += childNullIndex + 1;
 		}
 
-		// Parse embedded sub-frames if present
-		while (offset + 10 <= data.Length) // Frame header is 10 bytes
-		{
-			// Read frame ID
-			var frameIdBytes = data.Slice (offset, 4);
-			if (frameIdBytes[0] == 0)
-				break; // End of frames
-
-			// Check if valid frame ID (A-Z, 0-9)
-			var isValidFrame = true;
-			for (var i = 0; i < 4; i++) {
-				var c = frameIdBytes[i];
-				if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) {
-					isValidFrame = false;
-					break;
-				}
-			}
-
-			if (!isValidFrame)
-				break;
-
-			var subFrameId = System.Text.Encoding.ASCII.GetString (frameIdBytes);
-			var frameSize = GetFrameSize (data.Slice (offset + 4, 4), version);
-
-			if (frameSize <= 0 || offset + 10 + frameSize > data.Length)
-				break;
-
-			var subFrameData = data.Slice (offset + 10, frameSize);
-			offset += 10 + frameSize;
-
-			// Handle known sub-frames
-			if (subFrameId == "TIT2") {
-				var titleResult = TextFrame.Read (subFrameId, subFrameData, version);
-				if (titleResult.IsSuccess)
-					frame.Title = titleResult.Frame!.Text;
-			}
-			// Other sub-frames could be parsed here (TIT3, WXXX, APIC, etc.)
-		}
+		// Embedded sub-frames, with the tag's frame header and flags. Only the title is read.
+		frame.Title = Id3v2Tag.ReadEmbeddedTitle (data.Slice (offset), version);
 
 		return TableOfContentsFrameReadResult.Success (frame, data.Length);
 	}
@@ -252,48 +216,17 @@ public sealed class TableOfContentsFrame
 			builder.Add ((byte)0x00);
 		}
 
-		// Embedded TIT2 frame
+		// Embedded TIT2 frame, with the tag's frame header
 		if (titleFrameData.HasValue) {
-			var tfd = titleFrameData.Value;
-			// Frame header: ID (4) + Size (4) + Flags (2)
-			builder.Add (System.Text.Encoding.ASCII.GetBytes ("TIT2"));
-			AddSyncSafeUInt32 (builder, (uint)tfd.Length);
-			builder.Add ((byte)0x00);
-			builder.Add ((byte)0x00);
-			builder.Add (tfd);
+			Id3v2Tag.AddFrameHeader (builder, "TIT2", titleFrameData.Value.Length, version);
+			builder.Add (titleFrameData.Value);
 		}
 
 		return builder.ToBinaryData ();
 	}
 
-	static int GetFrameSize (ReadOnlySpan<byte> data, Id3v2Version version)
-	{
-		if (version == Id3v2Version.V24) {
-			// Syncsafe integer
-			return ((data[0] & 0x7F) << 21) |
-				   ((data[1] & 0x7F) << 14) |
-				   ((data[2] & 0x7F) << 7) |
-				   (data[3] & 0x7F);
-		}
-		// Big-endian for v2.3
-		return (int)ReadUInt32BE (data);
-	}
 
-	static uint ReadUInt32BE (ReadOnlySpan<byte> data)
-	{
-		return ((uint)data[0] << 24) |
-			   ((uint)data[1] << 16) |
-			   ((uint)data[2] << 8) |
-			   (uint)data[3];
-	}
 
-	static void AddSyncSafeUInt32 (BinaryDataBuilder builder, uint value)
-	{
-		builder.Add ((byte)((value >> 21) & 0x7F));
-		builder.Add ((byte)((value >> 14) & 0x7F));
-		builder.Add ((byte)((value >> 7) & 0x7F));
-		builder.Add ((byte)(value & 0x7F));
-	}
 }
 
 /// <summary>
