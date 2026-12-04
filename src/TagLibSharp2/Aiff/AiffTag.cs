@@ -532,7 +532,7 @@ sealed class AiffTag : Tag
 		return removed;
 	}
 
-	Id3v2Tag? Id3 => _file.Id3v2Tag;
+	Id3v2Tag? Id3 => _file.ViewId3;
 
 	/// <inheritdoc/>
 	/// <remarks>

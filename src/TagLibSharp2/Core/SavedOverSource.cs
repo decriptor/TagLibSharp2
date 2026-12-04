@@ -54,6 +54,81 @@ internal static class SavedOverSource
 	}
 
 	/// <summary>
+	/// Whether the file at <paramref name="sourcePath"/> now holds exactly what the save wrote to <paramref name="path"/>:
+	/// as long, byte for byte. That is true after a save over the source under any spelling of its path, and false after
+	/// a save elsewhere, which leaves the source as it was, unless the source already held those bytes, when a fresh read
+	/// of either file is the same. A carrier asks it before it drops a tag a save emptied and did not write: after a save
+	/// elsewhere the object still describes its source, which holds that tag (contract suite round 3). A source or a
+	/// written file that cannot be read answers false. Both files are read in chunks, and only when the save could have
+	/// gone to an alias of the source: a save to the same full path on the same file system wrote over the source, and
+	/// answers true without a read (review 3). Another process that rewrites the source between the save and the compare
+	/// gets whatever answer its bytes give; a wrong false only keeps the object's earlier bookkeeping, as a save elsewhere
+	/// does.
+	/// </summary>
+	public static bool HoldsFile (string? sourcePath, IFileSystem? sourceFileSystem, string path, IFileSystem? fileSystem)
+	{
+		if (sourcePath is null)
+			return false;
+		if (SamePath (sourcePath, sourceFileSystem, path, fileSystem))
+			return true;
+
+		byte[]? left = null;
+		byte[]? right = null;
+		try {
+			using var source = (sourceFileSystem ?? DefaultFileSystem.Instance).OpenRead (sourcePath);
+			using var written = (fileSystem ?? DefaultFileSystem.Instance).OpenRead (path);
+			if (source.Length != written.Length)
+				return false;
+
+			left = StreamCopy.Rent ();
+			right = StreamCopy.Rent ();
+			var remaining = source.Length;
+			while (remaining > 0) {
+				var count = (int)Math.Min (left.Length, remaining);
+				if (!ReadAll (source, left, count) || !ReadAll (written, right, count)
+					|| !left.AsSpan (0, count).SequenceEqual (right.AsSpan (0, count)))
+					return false;
+				remaining -= count;
+			}
+
+			return true;
+		} catch (Exception ex) when (IsReadBackFailure (ex)) {
+			return false;
+		} finally {
+			if (left is not null)
+				StreamCopy.Return (left);
+			if (right is not null)
+				StreamCopy.Return (right);
+		}
+	}
+
+	// The same full path, compared ordinally, on the same file system instance. A path that differs only by case, a link
+	// or another spelling the full path does not settle falls through to the compare.
+	static bool SamePath (string sourcePath, IFileSystem? sourceFileSystem, string path, IFileSystem? fileSystem)
+	{
+		if (!ReferenceEquals (sourceFileSystem ?? DefaultFileSystem.Instance, fileSystem ?? DefaultFileSystem.Instance))
+			return false;
+		try {
+			return string.Equals (Path.GetFullPath (sourcePath), Path.GetFullPath (path), StringComparison.Ordinal);
+		} catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) {
+			return false;
+		}
+	}
+
+	static bool ReadAll (Stream stream, byte[] buffer, int count)
+	{
+		var done = 0;
+		while (done < count) {
+			var read = stream.Read (buffer, done, count - done);
+			if (read <= 0)
+				return false;
+			done += read;
+		}
+
+		return true;
+	}
+
+	/// <summary>
 	/// The failures a read-back after a save can meet. The save has committed by then, so none of them turns its
 	/// success into a failure; the object keeps the offsets it had.
 	/// </summary>

@@ -104,8 +104,20 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public Id3v2Tag? Id3v2Tag {
 		get => _id3;
-		set => _id3 = value;
+		set {
+			_id3 = value;
+			_id3Gone = false;
+		}
 	}
+
+	// The ID3 tag the view shows: an emptied tag a save over the source did not write is held for a caller who holds it
+	// (review 2 B1) and written again once it holds a value, but the file holds no ID3 chunk, so the view goes on as a
+	// fresh read of that file does, its first write creating a tag.
+	internal Id3v2Tag? ViewId3 => _id3Gone && _id3 is { IsEmpty: true } ? null : _id3;
+
+	// Whether the source holds no ID3 chunk for the tag held: set by a save over the source that wrote none, cleared by
+	// one that wrote it, and by an assignment. A save elsewhere leaves it as it was (contract suite round 3).
+	bool _id3Gone;
 
 	/// <summary>
 	/// Gets the combined metadata view.
@@ -724,12 +736,38 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 
 	internal Id3v2Tag EnsureId3 ()
 	{
-		Id3Creation.BeforeWrite (() => [Id3v2Tag]);
+		Id3Creation.BeforeWrite (() => [ViewId3]);
 		return Id3v2Tag!;
 	}
 
 	/// <summary>The ID3 tag the view creates on a first write, and drops while it stays empty.</summary>
-	internal TagCreation Id3Creation => _id3Creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag);
+	internal TagCreation Id3Creation => _id3Creation ??= new TagCreation (() => TakeGoneId3 () ?? new Id3v2Tag (), StoreCreatedId3);
+
+	// The ID3 tag a view write creates on a file that holds none: the hidden tag the object kept, when there is one, so a
+	// caller who holds it still holds the file's tag (review 3 B1). A save over the source already made it a new tag
+	// (ResetToNew), so it is what a fresh read's view creates.
+	Id3v2Tag? TakeGoneId3 ()
+	{
+		if (!_id3Gone || _id3 is not { IsEmpty: true } kept)
+			return null;
+		kept.ResetToNew ();
+		return kept;
+	}
+
+	// A view write that leaves the tag it created empty removes it (TagCreation); the hidden tag the object kept is hidden
+	// again instead, as the file still holds no ID3 chunk.
+	void StoreCreatedId3 (Tag? tag)
+	{
+		if (tag is null && _id3 is { IsEmpty: true } && _id3Reused) {
+			_id3Gone = true;
+			return;
+		}
+
+		_id3Reused = tag is not null && ReferenceEquals (tag, _id3) && _id3Gone;
+		Id3v2Tag = (Id3v2Tag?)tag;
+	}
+
+	bool _id3Reused;
 
 	TagCreation? _id3Creation;
 
@@ -983,13 +1021,33 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			if (SaveRefusal () is { } refused)
 				return refused;
 			if (_skipped.Count == 0)
-				return SaveLoaded (path, fileSystem);
+				return SettleEmptyId3 (SaveLoaded (path, fileSystem), path, fileSystem);
 
-			return SaveFromSource (path, fileSystem, default);
+			return SettleEmptyId3 (SaveFromSource (path, fileSystem, default), path, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
 	}
+
+	// A save writes no empty ID3 chunk. After a successful one over the source the file holds none, and the view goes on
+	// as a fresh read's (ViewId3); the tag itself stays attached. After a save elsewhere the object still describes its
+	// source, which holds the chunk (#235, review 1; contract suite round 3).
+	FileWriteResult SettleEmptyId3 (FileWriteResult result, string path, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess && (_id3 is { IsEmpty: true } || _id3Gone)
+			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem, path, fileSystem ?? _sourceFileSystem)) {
+			_id3Gone = _id3 is { IsEmpty: true };
+			// The tag kept is now the one a view creates on that file, so its next value is written as a fresh read's
+			// would be (review 3 B1).
+			if (_id3Gone)
+				_id3!.ResetToNew ();
+		}
+
+		return result;
+	}
+
+	async Task<FileWriteResult> SettleEmptyId3 (Task<FileWriteResult> save, string path, IFileSystem? fileSystem) =>
+		SettleEmptyId3 (await save.ConfigureAwait (false), path, fileSystem);
 
 	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem)
 	{
@@ -1092,10 +1150,10 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			if (SaveRefusal () is { } refused)
 				return Task.FromResult (refused);
 			if (_skipped.Count == 0)
-				return SaveLoadedAsync (path, fileSystem, cancellationToken);
+				return SettleEmptyId3 (SaveLoadedAsync (path, fileSystem, cancellationToken), path, fileSystem);
 
 			// "Was not loaded" and a short source are decided before the token, matching the sync save.
-			return Task.FromResult (SaveFromSource (path, fileSystem, cancellationToken));
+			return Task.FromResult (SettleEmptyId3 (SaveFromSource (path, fileSystem, cancellationToken), path, fileSystem));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -1318,6 +1376,33 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 
 			scratch[0] = 0;
 			output.Write (scratch, 0, 1);
+		}
+	}
+
+	/// <summary>
+	/// Saves the AIFF file back to its source path.
+	/// </summary>
+	/// <remarks>
+	/// This convenience method saves the file back to the path it was read from, through the file system it was read
+	/// with unless <paramref name="fileSystem"/> is given, as <see cref="SaveToFile(string, IFileSystem)"/> does.
+	/// Requires that the file was read using <see cref="ReadFromFile"/> or
+	/// <see cref="ReadFromFileAsync"/>.
+	/// </remarks>
+	/// <param name="fileSystem">Optional file system abstraction.</param>
+	/// <returns>The write result.</returns>
+	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
+	{
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+
+			var fs = fileSystem ?? _sourceFileSystem;
+			return SaveToFile (SourcePath!, fs);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
 		}
 	}
 

@@ -80,7 +80,15 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// Every LIST INFO is merged into this tag. The first list wins, and save writes exactly one INFO list.
 	/// Save writes that merged list at the end, not in its original position.
 	/// </remarks>
-	public RiffInfoTag? InfoTag { get; set; }
+	public RiffInfoTag? InfoTag {
+		get => _infoTag;
+		set {
+			_infoTag = value;
+			_infoGone = false;
+		}
+	}
+
+	RiffInfoTag? _infoTag;
 
 	/// <summary>
 	/// Gets or sets the ID3v2 tag.
@@ -93,7 +101,15 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// stays null. Assigning an <see cref="Id3v2Tag"/>, including <c>new Id3v2Tag()</c>,
 	/// replaces that unparsed chunk.
 	/// </remarks>
-	public Id3v2Tag? Id3v2Tag { get; set; }
+	public Id3v2Tag? Id3v2Tag {
+		get => _id3v2Tag;
+		set {
+			_id3v2Tag = value;
+			_id3Gone = false;
+		}
+	}
+
+	Id3v2Tag? _id3v2Tag;
 
 	/// <summary>
 	/// Gets or sets the BWF bext tag (Broadcast Wave Extension).
@@ -140,21 +156,98 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// The ID3v2 tag when the file has one, else the RIFF INFO tag. A file with neither has a view whose first write
-	/// creates an ID3v2 tag (the <c>id3 </c> chunk), which holds several values per field where INFO holds one and
-	/// declares its text encoding where INFO has none; ffprobe, ExifTool and MediaInfo read it. A write that leaves that tag empty removes it
-	/// again. Reading the view creates nothing, so <see cref="InfoTag"/> and <see cref="Id3v2Tag"/> stay null.
+	/// <para>
+	/// A file with both an ID3v2 tag and a RIFF INFO list has a view over both, ID3v2 first: a get returns the ID3v2
+	/// value, else the INFO one, and a set or <see cref="Tag.Clear"/> writes both, so ffprobe, ExifTool and MediaInfo,
+	/// which read both, show no stale copy (INFO holds one value per field and only its own fields; a field it cannot
+	/// hold is written to ID3v2 alone). A file with only one of them has that tag.
+	/// </para>
+	/// <para>
+	/// A file with neither has a view whose first write creates an ID3v2 tag (the <c>id3 </c> chunk), which holds
+	/// several values per field where INFO holds one and declares its text encoding where INFO has none; ffprobe,
+	/// ExifTool and MediaInfo read it. A write that leaves that tag empty removes it again. Reading the view creates
+	/// nothing, so <see cref="InfoTag"/> and <see cref="Id3v2Tag"/> stay null. A save writes no empty tag. After a
+	/// successful save over its source this view goes on without a tag the save emptied, as a fresh read of the saved
+	/// file holds none; <see cref="InfoTag"/> and <see cref="Id3v2Tag"/> keep it, so a value set later through them is
+	/// written. The kept ID3v2 tag becomes a new ID3v2.4 tag, as a view creates one, and a view write that needs an
+	/// ID3v2 tag uses it. A save to another path changes neither.
+	/// </para>
+	/// <para>Null after <see cref="Dispose"/>.</para>
 	/// </remarks>
-	Tag? IMediaFile.Tag {
+	public Tag? Tag {
 		get {
 			if (_disposed)
 				return null;
-			if (Id3v2Tag is null && InfoTag is not null)
-				return InfoTag;
-			return CombinedTag.SingleOrView (Id3v2Tag, () => Id3v2Tag,
-				_creation ??= new TagCreation (() => new Id3v2Tag (), tag => Id3v2Tag = (Id3v2Tag?)tag));
+			var id3 = ViewId3;
+			var info = ViewInfo;
+			if (id3 is not null && info is not null)
+				return new CombinedTag (id3, info);
+			if (id3 is null && info is not null)
+				return info;
+			return CombinedTag.SingleOrView (id3, () => ViewId3,
+				_creation ??= new TagCreation (() => TakeGoneId3 () ?? new Id3v2Tag (), StoreCreatedId3));
 		}
 	}
+
+	// The tags a view shows: an emptied tag a save over the source did not write is held for a caller who holds it
+	// (review 2 B1) and written again once it holds a value, but the file holds no such tag, so the view goes on as a
+	// fresh read of that file does: without it, its first write creating an ID3v2 tag (review 1 N7).
+	Id3v2Tag? ViewId3 => _id3Gone && _id3v2Tag is { IsEmpty: true } ? null : _id3v2Tag;
+
+	RiffInfoTag? ViewInfo => _infoGone && _infoTag is { IsEmpty: true } ? null : _infoTag;
+
+	// Whether the source holds no tag of the instance held: set by a save over the source that wrote none, as the tag was
+	// empty; cleared by one that wrote it, and by an assignment. A save elsewhere leaves the source, and these, as they
+	// were (contract suite round 3, R2).
+	bool _id3Gone;
+	bool _infoGone;
+
+	// The ID3v2 tag a view write creates on a file that holds none: the hidden tag the object kept, when there is one, so
+	// a caller who holds it still holds the file's tag (review 3 B1). A save over the source already made it a new tag
+	// (ResetToNew), so it is what a fresh read's view creates.
+	Id3v2Tag? TakeGoneId3 ()
+	{
+		if (!_id3Gone || _id3v2Tag is not { IsEmpty: true } kept)
+			return null;
+		kept.ResetToNew ();
+		return kept;
+	}
+
+	// A view write that leaves the tag it created empty removes it (TagCreation); the hidden tag the object kept is hidden
+	// again instead, as the file still holds none.
+	void StoreCreatedId3 (Tag? tag)
+	{
+		if (tag is null && _id3v2Tag is { IsEmpty: true } && _id3Reused) {
+			_id3Gone = true;
+			return;
+		}
+
+		_id3Reused = tag is not null && ReferenceEquals (tag, _id3v2Tag) && _id3Gone;
+		Id3v2Tag = (Id3v2Tag?)tag;
+	}
+
+	bool _id3Reused;
+
+	FileWriteResult SettleEmptyTags (FileWriteResult result, string path, IFileSystem? fileSystem)
+	{
+		if (!result.IsSuccess
+			|| (_id3v2Tag is not { IsEmpty: true } && _infoTag is not { IsEmpty: true } && !_id3Gone && !_infoGone)
+			|| !SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem, path, fileSystem ?? _sourceFileSystem))
+			return result;
+
+		_id3Gone = _id3v2Tag is { IsEmpty: true };
+		_infoGone = _infoTag is { IsEmpty: true };
+		// The empty tag replaced any id3 chunk the read could not parse; the file written holds none. The tag kept is now
+		// the one a view creates on that file, so its next value is written as a fresh read's would be (review 3 B1).
+		if (_id3Gone) {
+			_keepUnparsedId3 = false;
+			_id3v2Tag!.ResetToNew ();
+		}
+		return result;
+	}
+
+	async Task<FileWriteResult> SettleEmptyTags (Task<FileWriteResult> save, string path, IFileSystem? fileSystem) =>
+		SettleEmptyTags (await save.ConfigureAwait (false), path, fileSystem);
 
 	TagCreation? _creation;
 
@@ -706,9 +799,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				return failure;
 
 			if (_skippedChunks.Count == 0)
-				return SaveLoaded (path, fileSystem);
+				return SettleEmptyTags (SaveLoaded (path, fileSystem), path, fileSystem);
 
-			return SaveFromSource (path, fileSystem, default);
+			return SettleEmptyTags (SaveFromSource (path, fileSystem, default), path, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -736,10 +829,10 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (failure);
 
 			if (_skippedChunks.Count == 0)
-				return SaveLoadedAsync (path, fileSystem, cancellationToken);
+				return SettleEmptyTags (SaveLoadedAsync (path, fileSystem, cancellationToken), path, fileSystem);
 
 			// Length and "was not loaded" are decided before the token, matching the sync save.
-			return Task.FromResult (SaveFromSource (path, fileSystem, cancellationToken));
+			return Task.FromResult (SettleEmptyTags (SaveFromSource (path, fileSystem, cancellationToken), path, fileSystem));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -1110,6 +1203,33 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		public int SkippedIndex { get; }
 
 		public long Size { get; }
+	}
+
+	/// <summary>
+	/// Saves the WAV file back to its source path.
+	/// </summary>
+	/// <remarks>
+	/// This convenience method saves the file back to the path it was read from, through the file system it was read
+	/// with unless <paramref name="fileSystem"/> is given, as <see cref="SaveToFile(string, IFileSystem)"/> does.
+	/// Requires that the file was read using <see cref="ReadFromFile"/> or
+	/// <see cref="ReadFromFileAsync"/>.
+	/// </remarks>
+	/// <param name="fileSystem">Optional file system abstraction.</param>
+	/// <returns>The write result.</returns>
+	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
+	{
+		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
+		try {
+			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
+				return denied;
+			if (string.IsNullOrEmpty (SourcePath))
+				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+
+			var fs = fileSystem ?? _sourceFileSystem;
+			return SaveToFile (SourcePath!, fs);
+		} catch (Id3v2TagTooLargeException tooLarge) {
+			return FileWriteResult.Failure (tooLarge.Message);
+		}
 	}
 
 	/// <summary>
