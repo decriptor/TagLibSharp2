@@ -41,6 +41,10 @@ public abstract class Picture : IPicture
 	/// <summary>
 	/// Detects the MIME type from image data by examining magic bytes.
 	/// </summary>
+	/// <remarks>
+	/// RIFF data is WebP only when its form type is <c>WEBP</c>; WAV, AVI or any other RIFF form falls through to the
+	/// extension of <paramref name="filePath"/>.
+	/// </remarks>
 	/// <param name="data">The image data.</param>
 	/// <param name="filePath">Optional file path to use extension as fallback.</param>
 	/// <returns>The detected MIME type, or "application/octet-stream" if unknown.</returns>
@@ -61,8 +65,11 @@ public abstract class Picture : IPicture
 		if (data.Length >= 2 && data[0] == 0x42 && data[1] == 0x4D)
 			return "image/bmp";
 
-		if (data.Length >= 4 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46)
-			return "image/webp"; // RIFF header (WebP)
+		// "RIFF", the file size, then the form type "WEBP" (RFC 9649 §2.4). A RIFF of another form, such as WAVE or AVI,
+		// is not a WebP image.
+		if (data.Length >= 12 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46 &&
+			data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50)
+			return "image/webp";
 
 		// Fall back to file extension if provided
 		if (!string.IsNullOrEmpty (filePath)) {

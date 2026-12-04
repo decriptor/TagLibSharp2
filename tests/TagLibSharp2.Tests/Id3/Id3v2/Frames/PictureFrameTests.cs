@@ -398,7 +398,7 @@ public class PictureFrameTests
 	[TestMethod]
 	public void DetectMimeType_WebP_ReturnsCorrectType ()
 	{
-		var webpData = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x00, 0x00 };
+		var webpData = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50 };
 		Assert.AreEqual ("image/webp", PictureFrame.DetectMimeType (webpData));
 	}
 
