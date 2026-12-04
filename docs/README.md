@@ -15,6 +15,7 @@ Developer and contributor resources for the TagLibSharp2 library.
 | [IMPLEMENTATION-GUIDE.md](IMPLEMENTATION-GUIDE.md) | How to take a change from issue to pull request |
 | [NEW-FORMAT-CHECKLIST.md](NEW-FORMAT-CHECKLIST.md) | Everything a new format needs |
 | [TEST-SUITE-FOLLOWUPS.md](TEST-SUITE-FOLLOWUPS.md) | Test-suite and cross-check follow-ups deferred from `test/suite-improvements` |
+| [design/mp4-box-reference.md](design/mp4-box-reference.md) | MP4 box and metadata reference, a design note written for v0.4.0 |
 
 ## Quick Links
 
