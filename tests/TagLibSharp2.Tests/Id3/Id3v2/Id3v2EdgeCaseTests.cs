@@ -184,10 +184,7 @@ public class Id3v2EdgeCaseTests
 		// Encode frame size as syncsafe (like v2.4) but in a v2.3 tag
 		var size = (uint)frameContent.Length;
 		var sizeBytes = new byte[4];
-		sizeBytes[0] = (byte)((size >> 21) & 0x7F);
-		sizeBytes[1] = (byte)((size >> 14) & 0x7F);
-		sizeBytes[2] = (byte)((size >> 7) & 0x7F);
-		sizeBytes[3] = (byte)(size & 0x7F);
+		Kit.Syncsafe.Write (sizeBytes, size);
 
 		return CreateV23TagWithRawFrameSize (frameId, frameContent, sizeBytes[0], sizeBytes[1], sizeBytes[2], sizeBytes[3]);
 	}
@@ -204,10 +201,7 @@ public class Id3v2EdgeCaseTests
 
 		// Tag size (syncsafe) - frame header (10) + frame content
 		var tagSize = (uint)(10 + frameContent.Length);
-		builder.Add ((byte)((tagSize >> 21) & 0x7F));
-		builder.Add ((byte)((tagSize >> 14) & 0x7F));
-		builder.Add ((byte)((tagSize >> 7) & 0x7F));
-		builder.Add ((byte)(tagSize & 0x7F));
+		builder.Add (Kit.Syncsafe.Encode (tagSize));
 
 		// Frame header
 		builder.Add (System.Text.Encoding.ASCII.GetBytes (frameId));

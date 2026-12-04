@@ -234,7 +234,7 @@ internal static class SkipPicturesFixtures
 					? MediaFile.Read (new MemoryStream (bytes, writable: false), options, name)
 					: MediaFile.Read (new MemoryStream (bytes, writable: false), name);
 			case "noseek":
-				return skip ? MediaFile.Read (new OneShot (bytes), options, name) : MediaFile.Read (new OneShot (bytes), name);
+				return skip ? MediaFile.Read (new Kit.NonSeekableStream (bytes), options, name) : MediaFile.Read (new Kit.NonSeekableStream (bytes), name);
 			case "data":
 				return skip ? MediaFile.ReadFromData (bytes, options, name) : MediaFile.ReadFromData (bytes, name);
 			case "async-path": {
@@ -781,27 +781,4 @@ internal static class SkipPicturesFixtures
 	delegate BinaryData RenderData (ReadOnlySpan<byte> originalData);
 
 	delegate byte[] RenderBytes (ReadOnlySpan<byte> originalData);
-
-	/// <summary>A stream that reads once and cannot seek.</summary>
-	public sealed class OneShot (byte[] data) : Stream
-	{
-		int _at;
-
-		public override bool CanRead => true;
-		public override bool CanSeek => false;
-		public override bool CanWrite => false;
-		public override long Length => throw new NotSupportedException ();
-		public override long Position { get => throw new NotSupportedException (); set => throw new NotSupportedException (); }
-		public override void Flush () { }
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			var n = Math.Min (count, data.Length - _at);
-			data.AsSpan (_at, n).CopyTo (buffer.AsSpan (offset));
-			_at += n;
-			return n;
-		}
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-		public override void SetLength (long value) => throw new NotSupportedException ();
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-	}
 }

@@ -848,10 +848,7 @@ public class Id3v2TagTests
 
 		// Tag size (syncsafe): extended header + frame
 		var tagSize = (uint)(extHeader.Length + frame.Length);
-		header[6] = (byte)((tagSize >> 21) & 0x7F);
-		header[7] = (byte)((tagSize >> 14) & 0x7F);
-		header[8] = (byte)((tagSize >> 7) & 0x7F);
-		header[9] = (byte)(tagSize & 0x7F);
+		Kit.Syncsafe.Write (header.AsSpan (6), tagSize);
 
 		var data = new byte[header.Length + extHeader.Length + frame.Length];
 		Array.Copy (header, data, header.Length);
@@ -894,10 +891,7 @@ public class Id3v2TagTests
 
 		// Tag size (syncsafe): extended header + frame
 		var tagSize = (uint)(extHeader.Length + frame.Length);
-		header[6] = (byte)((tagSize >> 21) & 0x7F);
-		header[7] = (byte)((tagSize >> 14) & 0x7F);
-		header[8] = (byte)((tagSize >> 7) & 0x7F);
-		header[9] = (byte)(tagSize & 0x7F);
+		Kit.Syncsafe.Write (header.AsSpan (6), tagSize);
 
 		var data = new byte[header.Length + extHeader.Length + frame.Length];
 		Array.Copy (header, data, header.Length);

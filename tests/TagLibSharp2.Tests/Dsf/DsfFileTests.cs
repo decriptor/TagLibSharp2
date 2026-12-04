@@ -1441,10 +1441,7 @@ public class DsfFileTests
 		// Calculate and write syncsafe size
 		var tagSize = (int)(builder.Length - 10);
 		var syncsafe = new byte[4];
-		syncsafe[0] = (byte)((tagSize >> 21) & 0x7F);
-		syncsafe[1] = (byte)((tagSize >> 14) & 0x7F);
-		syncsafe[2] = (byte)((tagSize >> 7) & 0x7F);
-		syncsafe[3] = (byte)(tagSize & 0x7F);
+		Kit.Syncsafe.Write (syncsafe, tagSize);
 
 		builder.Position = sizePos;
 		builder.Write (syncsafe, 0, 4);
@@ -1461,10 +1458,7 @@ public class DsfFileTests
 		// Frame size - syncsafe for 2.4
 		var size = content.Length + 1; // +1 for encoding byte
 		var syncsafe = new byte[4];
-		syncsafe[0] = (byte)((size >> 21) & 0x7F);
-		syncsafe[1] = (byte)((size >> 14) & 0x7F);
-		syncsafe[2] = (byte)((size >> 7) & 0x7F);
-		syncsafe[3] = (byte)(size & 0x7F);
+		Kit.Syncsafe.Write (syncsafe, size);
 		stream.Write (syncsafe, 0, 4);
 
 		// Flags (2 bytes)

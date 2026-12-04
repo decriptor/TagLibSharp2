@@ -230,6 +230,5 @@ public sealed class MpegPsTrailerTests
 		return Concat (item, footer);
 	}
 
-	static byte[] Syncsafe (int value) =>
-		[(byte)((value >> 21) & 0x7F), (byte)((value >> 14) & 0x7F), (byte)((value >> 7) & 0x7F), (byte)(value & 0x7F)];
+	static byte[] Syncsafe (int value) => Kit.Syncsafe.Encode (value);
 }

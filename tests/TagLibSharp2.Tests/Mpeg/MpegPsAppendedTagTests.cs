@@ -177,7 +177,7 @@ public sealed class MpegPsAppendedTagTests
 		var fakeAt = tagHeader.Length + frameHeader.Length + owner.Length;
 		var length = tagHeader.Length + bodySize + stream.Length + 10;
 		var size = length - fakeAt - 20;
-		byte[] syncsafe = [(byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F)];
+		var syncsafe = Kit.Syncsafe.Encode (size);
 		syncsafe.CopyTo (fake, 6);
 		var footer = (byte[])fake.Clone ();
 		footer[0] = (byte)'3';
@@ -217,10 +217,7 @@ public sealed class MpegPsAppendedTagTests
 		var front = Id3v2 ("Front");
 		var footer = Appended ("x").AsSpan (^10).ToArray ();
 		var size = front.Length + 4;
-		footer[6] = (byte)((size >> 21) & 0x7F);
-		footer[7] = (byte)((size >> 14) & 0x7F);
-		footer[8] = (byte)((size >> 7) & 0x7F);
-		footer[9] = (byte)(size & 0x7F);
+		Kit.Syncsafe.Write (footer.AsSpan (6), size);
 		var data = Concat (front, ProgramStream (), footer);
 
 		var file = MpegPsFile.Read (data).File!;

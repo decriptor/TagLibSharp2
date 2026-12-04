@@ -595,7 +595,7 @@ public sealed class MpegPsFileTests
 	{
 		var data = Concat (Id3v2 ("Pipe"), ProgramStream ());
 
-		var opened = MediaFile.Read (new NonSeekable (data), "clip.mpg");
+		var opened = MediaFile.Read (new NonSeekableStream (data), "clip.mpg");
 
 		Assert.IsTrue (opened.IsSuccess, opened.Error);
 		Assert.AreEqual (MediaFormat.MpegPs, opened.Format);
@@ -780,32 +780,5 @@ public sealed class MpegPsFileTests
 
 		public override void SetLength (long value) => throw new NotSupportedException ();
 		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-	}
-
-	sealed class NonSeekable (byte[] data) : Stream
-	{
-		readonly MemoryStream _inner = new (data);
-
-		public override bool CanRead => true;
-		public override bool CanSeek => false;
-		public override bool CanWrite => false;
-		public override long Length => throw new NotSupportedException ();
-		public override long Position {
-			get => throw new NotSupportedException ();
-			set => throw new NotSupportedException ();
-		}
-
-		public override void Flush () { }
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-		public override void SetLength (long value) => throw new NotSupportedException ();
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-
-		protected override void Dispose (bool disposing)
-		{
-			if (disposing)
-				_inner.Dispose ();
-			base.Dispose (disposing);
-		}
 	}
 }

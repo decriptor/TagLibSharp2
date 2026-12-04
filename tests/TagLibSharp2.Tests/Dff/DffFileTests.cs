@@ -2295,10 +2295,7 @@ public class DffFileTests
 
 		ms.Position = tagSizePosition;
 		var syncsafe = new byte[4];
-		syncsafe[0] = (byte)((id3TagSize >> 21) & 0x7F);
-		syncsafe[1] = (byte)((id3TagSize >> 14) & 0x7F);
-		syncsafe[2] = (byte)((id3TagSize >> 7) & 0x7F);
-		syncsafe[3] = (byte)(id3TagSize & 0x7F);
+		Kit.Syncsafe.Write (syncsafe, id3TagSize);
 		ms.Write (syncsafe);
 		ms.Position = id3End;
 
@@ -2348,10 +2345,7 @@ public class DffFileTests
 		// Frame size - syncsafe for 2.4
 		var size = content.Length + 1; // +1 for encoding byte
 		var syncsafe = new byte[4];
-		syncsafe[0] = (byte)((size >> 21) & 0x7F);
-		syncsafe[1] = (byte)((size >> 14) & 0x7F);
-		syncsafe[2] = (byte)((size >> 7) & 0x7F);
-		syncsafe[3] = (byte)(size & 0x7F);
+		Kit.Syncsafe.Write (syncsafe, size);
 		stream.Write (syncsafe, 0, 4);
 
 		// Flags (2 bytes)

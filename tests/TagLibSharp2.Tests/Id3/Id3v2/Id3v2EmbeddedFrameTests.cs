@@ -81,7 +81,7 @@ public class Id3v2EmbeddedFrameTests
 		var at = written.AsSpan ().IndexOf ("TIT2"u8);
 		var size = written.AsSpan (at + 4, 4).ToArray ();
 		byte[] expected = version == Id3v2Version.V24
-			? [(byte)((bodySize >> 21) & 0x7F), (byte)((bodySize >> 14) & 0x7F), (byte)((bodySize >> 7) & 0x7F), (byte)(bodySize & 0x7F)]
+			? Syncsafe.Encode (bodySize)
 			: [(byte)(bodySize >> 24), (byte)(bodySize >> 16), (byte)(bodySize >> 8), (byte)bodySize];
 		CollectionAssert.AreEqual (expected, size, "embedded TIT2 size");
 		Assert.AreEqual (title, Title (reread, holder));
@@ -100,7 +100,7 @@ public class Id3v2EmbeddedFrameTests
 	static byte[] SubFrameHeader (string id, int size, byte version, byte format) =>
 		[.. System.Text.Encoding.ASCII.GetBytes (id),
 		.. version == 4
-			? new[] { (byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F) }
+			? Syncsafe.Encode (size)
 			: new[] { (byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size },
 		0, format];
 

@@ -4,6 +4,7 @@
 using System.IO.Compression;
 
 using TagLibSharp2.Id3.Id3v2;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -25,7 +26,7 @@ public class Id3v2FrameFlagOrderTests
 	static readonly byte[] TitleBody = [0, .. System.Text.Encoding.ASCII.GetBytes (Title)];
 
 	static byte[] Size (int size, bool syncSafe) => syncSafe
-		? [(byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F)]
+		? Syncsafe.Encode (size)
 		: [(byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size];
 
 	static byte[] Deflate (byte[] data)

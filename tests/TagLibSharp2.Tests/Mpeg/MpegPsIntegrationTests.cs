@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Mpeg;
 
@@ -116,7 +117,7 @@ public class MpegPsIntegrationTests : FileFormatTestBase
 		}
 
 		if (end - file.Id3v2Size >= 10 && data[end - 10] == '3' && data[end - 9] == 'D' && data[end - 8] == 'I') {
-			var size = (data[end - 4] << 21) | (data[end - 3] << 14) | (data[end - 2] << 7) | data[end - 1];
+			var size = Syncsafe.Read (data.AsSpan (end - 4, 4));
 			end -= size + 20;
 		}
 

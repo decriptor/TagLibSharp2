@@ -5,6 +5,8 @@ using TagLibSharp2.Audible;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
 
+using TagLibSharp2.Tests.Kit;
+
 namespace TagLibSharp2.Tests.Audible;
 
 [TestClass]
@@ -430,20 +432,5 @@ public class AudibleFileTests
 		await Assert.ThrowsExactlyAsync<ObjectDisposedException> (() => file.SaveToFileAsync ("/x.aa", new MockFileSystem ()));
 		await Assert.ThrowsExactlyAsync<ObjectDisposedException> (() => file.SaveToFileAsync (new MockFileSystem ()));
 		await Assert.ThrowsExactlyAsync<ObjectDisposedException> (() => file.SaveToFileAsync ("/x.aa", data, new MockFileSystem ()));
-	}
-
-	sealed class NonSeekableStream (byte[] data) : Stream
-	{
-		readonly MemoryStream _inner = new (data);
-		public override bool CanRead => true;
-		public override bool CanSeek => false;
-		public override bool CanWrite => false;
-		public override long Length => throw new NotSupportedException ();
-		public override long Position { get => throw new NotSupportedException (); set => throw new NotSupportedException (); }
-		public override void Flush () { }
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-		public override void SetLength (long value) => throw new NotSupportedException ();
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
 	}
 }

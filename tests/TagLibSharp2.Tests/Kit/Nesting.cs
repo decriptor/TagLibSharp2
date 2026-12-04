@@ -171,10 +171,7 @@ public static class Nesting
 	public static void WriteSyncsafe (Span<byte> destination, int value)
 	{
 		ArgumentOutOfRangeException.ThrowIfGreaterThan (value, 0x0FFF_FFFF);
-		destination[0] = (byte)((value >> 21) & 0x7F);
-		destination[1] = (byte)((value >> 14) & 0x7F);
-		destination[2] = (byte)((value >> 7) & 0x7F);
-		destination[3] = (byte)(value & 0x7F);
+		Syncsafe.Write (destination, value);
 	}
 
 	/// <summary>Joins byte arrays.</summary>

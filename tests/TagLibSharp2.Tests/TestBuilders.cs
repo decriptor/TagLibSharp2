@@ -57,10 +57,7 @@ public static class TestBuilders
 			data[5] = 0; // flags
 
 			// Syncsafe size
-			data[6] = (byte)((size >> 21) & 0x7F);
-			data[7] = (byte)((size >> 14) & 0x7F);
-			data[8] = (byte)((size >> 7) & 0x7F);
-			data[9] = (byte)(size & 0x7F);
+			Kit.Syncsafe.Write (data.AsSpan (6), size);
 
 			return data;
 		}
@@ -99,10 +96,7 @@ public static class TestBuilders
 
 			// Size (syncsafe for v2.4, big-endian for v2.3)
 			if (version == TestConstants.Id3v2.Version4) {
-				frame[4] = (byte)((frameSize >> 21) & 0x7F);
-				frame[5] = (byte)((frameSize >> 14) & 0x7F);
-				frame[6] = (byte)((frameSize >> 7) & 0x7F);
-				frame[7] = (byte)(frameSize & 0x7F);
+				Kit.Syncsafe.Write (frame.AsSpan (4), frameSize);
 			} else {
 				frame[4] = (byte)((frameSize >> 24) & 0xFF);
 				frame[5] = (byte)((frameSize >> 16) & 0xFF);

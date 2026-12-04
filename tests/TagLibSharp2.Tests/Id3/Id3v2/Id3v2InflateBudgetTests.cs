@@ -381,7 +381,7 @@ public class Id3v2InflateBudgetTests
 	{
 		byte[] Big (int size) => [0, .. "eng"u8, 0, .. Enumerable.Repeat ((byte)'c', size)];
 		byte[] Pack (byte[] content) => version == 4
-			? [(byte)((content.Length >> 21) & 0x7F), (byte)((content.Length >> 14) & 0x7F), (byte)((content.Length >> 7) & 0x7F), (byte)(content.Length & 0x7F), .. Deflate (content)]
+			? [.. Syncsafe.Encode (content.Length), .. Deflate (content)]
 			: Compressed (content);
 		byte flags = version == 4 ? (byte)0x09 : (byte)0x80;
 		byte[] F (string id, byte[] content)
@@ -586,13 +586,13 @@ public class Id3v2InflateBudgetTests
 		var frames = new List<byte> ();
 		for (var i = 0; i < count; i++) {
 			byte[] content = [0, .. System.Text.Encoding.ASCII.GetBytes ("d" + i), 0, .. Enumerable.Repeat ((byte)'a', size)];
-			byte[] body = [(byte)((content.Length >> 21) & 0x7F), (byte)((content.Length >> 14) & 0x7F), (byte)((content.Length >> 7) & 0x7F), (byte)(content.Length & 0x7F), .. Deflate (content)];
+			byte[] body = [.. Syncsafe.Encode (content.Length), .. Deflate (content)];
 			var frame = TestBuilders.Id3v2.CreateFrame ("TXXX", body, 4);
 			frame[9] = 0x09;
 			frames.AddRange (frame);
 		}
 		var length = frames.Count;
-		byte[] size4 = [(byte)((length >> 21) & 0x7F), (byte)((length >> 14) & 0x7F), (byte)((length >> 7) & 0x7F), (byte)(length & 0x7F)];
+		var size4 = Syncsafe.Encode (length);
 		byte flags = footer ? (byte)0x10 : (byte)0;
 		byte[] header = [.. "ID3"u8, 4, 0, flags, .. size4];
 		return footer ? [.. header, .. frames, .. "3DI"u8, 4, 0, flags, .. size4] : [.. header, .. frames];

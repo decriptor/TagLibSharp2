@@ -223,10 +223,7 @@ public class Id3v2TagUnsyncAndV22Tests
 		frame.AsSpan (0, 10).CopyTo (sized);
 		unsyncPayload.CopyTo (sized.AsSpan (10));
 		var len = unsyncPayload.Length;
-		sized[4] = (byte)((len >> 21) & 0x7F);
-		sized[5] = (byte)((len >> 14) & 0x7F);
-		sized[6] = (byte)((len >> 7) & 0x7F);
-		sized[7] = (byte)(len & 0x7F);
+		Kit.Syncsafe.Write (sized.AsSpan (4), len);
 		sized[9] = 0x02;
 
 		var header = TestBuilders.Id3v2.CreateHeaderWithFlags (

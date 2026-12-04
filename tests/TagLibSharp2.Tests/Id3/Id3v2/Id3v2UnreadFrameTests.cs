@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -19,7 +20,7 @@ public class Id3v2UnreadFrameTests
 	static byte[] Frame (string id, byte[] body, int version, byte status = 0, byte format = 0)
 	{
 		var size = version == 4
-			? new[] { (byte)((body.Length >> 21) & 0x7F), (byte)((body.Length >> 14) & 0x7F), (byte)((body.Length >> 7) & 0x7F), (byte)(body.Length & 0x7F) }
+			? Kit.Syncsafe.Encode (body.Length)
 			: new[] { (byte)(body.Length >> 24), (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length };
 		return [.. System.Text.Encoding.ASCII.GetBytes (id), .. size, status, format, .. body];
 	}
@@ -30,7 +31,7 @@ public class Id3v2UnreadFrameTests
 	static byte[] Tag (int version, params byte[][] frames)
 	{
 		var body = frames.SelectMany (f => f).ToArray ();
-		return [(byte)'I', (byte)'D', (byte)'3', (byte)version, 0, 0, (byte)((body.Length >> 21) & 0x7F), (byte)((body.Length >> 14) & 0x7F), (byte)((body.Length >> 7) & 0x7F), (byte)(body.Length & 0x7F), .. body];
+		return [(byte)'I', (byte)'D', (byte)'3', (byte)version, 0, 0, .. Kit.Syncsafe.Encode (body.Length), .. body];
 	}
 
 	static byte[] Title (int version) => Frame ("TIT2", [0, (byte)'T'], version);
@@ -50,12 +51,12 @@ public class Id3v2UnreadFrameTests
 	static Dictionary<string, byte[]> Frames (ReadOnlySpan<byte> tag)
 	{
 		var version = tag[3];
-		var size = (tag[6] << 21) | (tag[7] << 14) | (tag[8] << 7) | tag[9];
+		var size = Syncsafe.Read (tag.Slice (6, 4));
 		var frames = new Dictionary<string, byte[]> ();
 		var at = 10;
 		while (at + 10 <= 10 + size && tag[at] != 0) {
 			var length = version == 4
-				? (tag[at + 4] << 21) | (tag[at + 5] << 14) | (tag[at + 6] << 7) | tag[at + 7]
+				? Syncsafe.Read (tag.Slice (at + 4, 4))
 				: (tag[at + 4] << 24) | (tag[at + 5] << 16) | (tag[at + 6] << 8) | tag[at + 7];
 			frames[System.Text.Encoding.ASCII.GetString (tag.Slice (at, 4))] = tag.Slice (at, 10 + length).ToArray ();
 			at += 10 + length;
@@ -126,12 +127,12 @@ public class Id3v2UnreadFrameTests
 	static List<string> Ids (ReadOnlySpan<byte> tag)
 	{
 		var version = tag[3];
-		var size = (tag[6] << 21) | (tag[7] << 14) | (tag[8] << 7) | tag[9];
+		var size = Syncsafe.Read (tag.Slice (6, 4));
 		var ids = new List<string> ();
 		var at = 10;
 		while (at + 10 <= 10 + size && tag[at] != 0) {
 			var length = version == 4
-				? (tag[at + 4] << 21) | (tag[at + 5] << 14) | (tag[at + 6] << 7) | tag[at + 7]
+				? Syncsafe.Read (tag.Slice (at + 4, 4))
 				: (tag[at + 4] << 24) | (tag[at + 5] << 16) | (tag[at + 6] << 8) | tag[at + 7];
 			ids.Add (System.Text.Encoding.ASCII.GetString (tag.Slice (at, 4)));
 			at += 10 + length;

@@ -29,7 +29,7 @@ public class AacDetectionTests
 		var span = MediaFile.DetectFormat (data, name);
 		var bytes = MediaFile.ReadFromData (data, name);
 		var stream = MediaFile.Read (new MemoryStream (data), name);
-		var forwardOnly = MediaFile.Read (new ForwardOnlyStream (data), name);
+		var forwardOnly = MediaFile.Read (new Kit.NonSeekableStream (data), name);
 		var asyncStream = await MediaFile.ReadAsync (new MemoryStream (data), name);
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/" + name, data);
@@ -569,10 +569,7 @@ public class AacDetectionTests
 		var tag = new byte[10 + bodySize];
 		"ID3"u8.CopyTo (tag);
 		tag[3] = 4;
-		tag[6] = (byte)((bodySize >> 21) & 0x7F);
-		tag[7] = (byte)((bodySize >> 14) & 0x7F);
-		tag[8] = (byte)((bodySize >> 7) & 0x7F);
-		tag[9] = (byte)(bodySize & 0x7F);
+		Kit.Syncsafe.Write (tag.AsSpan (6), bodySize);
 		content.CopyTo (tag, 10 + at);
 		return tag;
 	}
@@ -845,33 +842,5 @@ public class AacDetectionTests
 		Assert.AreEqual ("Front", result.Tag!.Title);
 		var file = result.GetFileAs<AacFile> ()!;
 		Assert.AreEqual (20, file.Properties!.FrameCount);
-	}
-
-	/// <summary>A stream that cannot seek.</summary>
-	sealed class ForwardOnlyStream (byte[] data) : Stream
-	{
-		readonly MemoryStream _inner = new (data);
-
-		public override bool CanRead => true;
-		public override bool CanSeek => false;
-		public override bool CanWrite => false;
-		public override long Length => throw new NotSupportedException ();
-		public override long Position {
-			get => throw new NotSupportedException ();
-			set => throw new NotSupportedException ();
-		}
-
-		public override void Flush () { }
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-		public override void SetLength (long value) => throw new NotSupportedException ();
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-
-		protected override void Dispose (bool disposing)
-		{
-			if (disposing)
-				_inner.Dispose ();
-			base.Dispose (disposing);
-		}
 	}
 }

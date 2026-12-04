@@ -381,10 +381,7 @@ public class Id3v2HeaderTests
 		data[5] = flags;
 
 		// Encode size as syncsafe integer
-		data[6] = (byte)((size >> 21) & 0x7F);
-		data[7] = (byte)((size >> 14) & 0x7F);
-		data[8] = (byte)((size >> 7) & 0x7F);
-		data[9] = (byte)(size & 0x7F);
+		Kit.Syncsafe.Write (data.AsSpan (6), size);
 
 		return data;
 	}
@@ -400,10 +397,7 @@ public class Id3v2HeaderTests
 		data[5] = flags;
 
 		// Encode size as syncsafe integer
-		data[6] = (byte)((size >> 21) & 0x7F);
-		data[7] = (byte)((size >> 14) & 0x7F);
-		data[8] = (byte)((size >> 7) & 0x7F);
-		data[9] = (byte)(size & 0x7F);
+		Kit.Syncsafe.Write (data.AsSpan (6), size);
 
 		return data;
 	}

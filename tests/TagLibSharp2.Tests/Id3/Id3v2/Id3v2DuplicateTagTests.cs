@@ -128,10 +128,7 @@ public class Id3v2DuplicateTagTests
 		builder.Add ((byte)0); // Flags
 
 		// Tag size (syncsafe)
-		builder.Add ((byte)((framesSize >> 21) & 0x7F));
-		builder.Add ((byte)((framesSize >> 14) & 0x7F));
-		builder.Add ((byte)((framesSize >> 7) & 0x7F));
-		builder.Add ((byte)(framesSize & 0x7F));
+		builder.Add (Kit.Syncsafe.Encode (framesSize));
 
 		// Frames
 		builder.Add (titleFrame);

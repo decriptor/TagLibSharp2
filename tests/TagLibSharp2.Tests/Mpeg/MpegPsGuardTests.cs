@@ -270,7 +270,7 @@ public sealed class MpegPsGuardTests
 		var withMarker = ProgramStream (new Options { PaddingBytes = 64, PaddingPack = -3, PaddingMarker = marker, EndCode = false });
 		var at = IndexOf (withMarker, marker);
 		var size = withMarker.Length + 10 - at - 20;
-		byte[] bytes = [(byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F)];
+		var bytes = Kit.Syncsafe.Encode (size);
 		Assert.IsTrue (bytes[2] >= 1);
 		bytes[2]--;
 		bytes[3] += 0x80;

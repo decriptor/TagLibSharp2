@@ -6,6 +6,7 @@ using System.IO.Compression;
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -142,7 +143,7 @@ public class Id3v2SaveSizeGuardTests
 	{
 		var frame = Frame ("TIT2", [0, 0, 0x17, 0x38, .. Deflate ([0, .. System.Text.Encoding.ASCII.GetBytes (new string ('a', 2999))])], 4, 0x09);
 		var size = frame.Length;
-		byte[] size4 = [(byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F)];
+		var size4 = Syncsafe.Encode (size);
 		return [.. "ID3"u8, 4, 0, 0x10, .. size4, .. frame, .. "3DI"u8, 4, 0, 0x10, .. size4];
 	}
 

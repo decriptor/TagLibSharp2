@@ -52,7 +52,7 @@ public sealed class SkipPicturesBuiltInTests
 	{
 		var (_, bytes) = SkipPicturesFixtures.All[fixture];
 		var options = new MediaReadOptions { SkipPictures = true };
-		var stream = new SkipPicturesFixtures.OneShot (bytes);
+		var stream = new Kit.NonSeekableStream (bytes);
 		IMediaFile? file = fixture switch {
 			"wav" => TagLibSharp2.Riff.WavFile.Read (stream, null, null, options).File,
 			"dsf" => TagLibSharp2.Dsf.DsfFile.Read (stream, null, null, options).File,

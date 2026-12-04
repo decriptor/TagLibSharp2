@@ -433,10 +433,7 @@ public class Id3v2FrameFlagsTests
 		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
 		var size = content.Length;
 		if (version == TestConstants.Id3v2.Version4) {
-			frame[4] = (byte)((size >> 21) & 0x7F);
-			frame[5] = (byte)((size >> 14) & 0x7F);
-			frame[6] = (byte)((size >> 7) & 0x7F);
-			frame[7] = (byte)(size & 0x7F);
+			Syncsafe.Write (frame.AsSpan (4), size);
 		} else {
 			frame[4] = (byte)((size >> 24) & 0xFF);
 			frame[5] = (byte)((size >> 16) & 0xFF);
@@ -469,10 +466,7 @@ public class Id3v2FrameFlagsTests
 		// Data length indicator: 4-byte syncsafe integer representing original content size
 		var dataLengthIndicator = new byte[4];
 		var contentSize = frameContent.Length;
-		dataLengthIndicator[0] = (byte)((contentSize >> 21) & 0x7F);
-		dataLengthIndicator[1] = (byte)((contentSize >> 14) & 0x7F);
-		dataLengthIndicator[2] = (byte)((contentSize >> 7) & 0x7F);
-		dataLengthIndicator[3] = (byte)(contentSize & 0x7F);
+		Syncsafe.Write (dataLengthIndicator, contentSize);
 
 		// Frame = header + data length indicator + content
 		var totalContentSize = dataLengthIndicator.Length + frameContent.Length;
@@ -482,10 +476,7 @@ public class Id3v2FrameFlagsTests
 		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
 
 		// Size (syncsafe for v2.4)
-		frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-		frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-		frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-		frame[7] = (byte)(totalContentSize & 0x7F);
+		Syncsafe.Write (frame.AsSpan (4), totalContentSize);
 
 		// Flags: data length indicator flag (bit 0 of byte 9)
 		frame[8] = 0x00;
@@ -514,10 +505,7 @@ public class Id3v2FrameFlagsTests
 		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
 
 		// Size (syncsafe for v2.4)
-		frame[4] = (byte)((unsyncContent.Length >> 21) & 0x7F);
-		frame[5] = (byte)((unsyncContent.Length >> 14) & 0x7F);
-		frame[6] = (byte)((unsyncContent.Length >> 7) & 0x7F);
-		frame[7] = (byte)(unsyncContent.Length & 0x7F);
+		Syncsafe.Write (frame.AsSpan (4), unsyncContent.Length);
 
 		// Flags: unsynchronization flag (bit 1 of byte 9)
 		frame[8] = 0x00;
@@ -544,19 +532,13 @@ public class Id3v2FrameFlagsTests
 			// Data length indicator (4-byte syncsafe) + compressed data
 			var dataLengthIndicator = new byte[4];
 			var originalSize = frameContent.Length;
-			dataLengthIndicator[0] = (byte)((originalSize >> 21) & 0x7F);
-			dataLengthIndicator[1] = (byte)((originalSize >> 14) & 0x7F);
-			dataLengthIndicator[2] = (byte)((originalSize >> 7) & 0x7F);
-			dataLengthIndicator[3] = (byte)(originalSize & 0x7F);
+			Syncsafe.Write (dataLengthIndicator, originalSize);
 
 			var totalContentSize = dataLengthIndicator.Length + compressedData.Length;
 			frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
 
 			Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-			frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-			frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-			frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-			frame[7] = (byte)(totalContentSize & 0x7F);
+			Syncsafe.Write (frame.AsSpan (4), totalContentSize);
 
 			// Flags: compression (bit 3) + data length indicator (bit 0)
 			frame[8] = 0x00;
@@ -607,10 +589,7 @@ public class Id3v2FrameFlagsTests
 		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
 
 		if (version == TestConstants.Id3v2.Version4) {
-			frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-			frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-			frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-			frame[7] = (byte)(totalContentSize & 0x7F);
+			Syncsafe.Write (frame.AsSpan (4), totalContentSize);
 
 			// Flags: grouping identity (bit 6 of byte 9 for v2.4)
 			frame[8] = 0x00;
@@ -654,10 +633,7 @@ public class Id3v2FrameFlagsTests
 
 		if (hasDataLengthIndicator) {
 			var contentSize = frameContent.Length;
-			extraData.Add ((byte)((contentSize >> 21) & 0x7F));
-			extraData.Add ((byte)((contentSize >> 14) & 0x7F));
-			extraData.Add ((byte)((contentSize >> 7) & 0x7F));
-			extraData.Add ((byte)(contentSize & 0x7F));
+			extraData.AddRange (Syncsafe.Encode (contentSize));
 		}
 
 		var totalContentSize = extraData.Count + frameContent.Length;
@@ -666,10 +642,7 @@ public class Id3v2FrameFlagsTests
 		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
 
 		// Size (syncsafe for v2.4)
-		frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-		frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-		frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-		frame[7] = (byte)(totalContentSize & 0x7F);
+		Syncsafe.Write (frame.AsSpan (4), totalContentSize);
 
 		// Build flags byte
 		byte flags = 0;
@@ -717,18 +690,12 @@ public class Id3v2FrameFlagsTests
 		byte[] frame;
 		if (version == TestConstants.Id3v2.Version4) {
 			var dataLengthIndicator = new byte[4];
-			dataLengthIndicator[0] = (byte)((declaredSize >> 21) & 0x7F);
-			dataLengthIndicator[1] = (byte)((declaredSize >> 14) & 0x7F);
-			dataLengthIndicator[2] = (byte)((declaredSize >> 7) & 0x7F);
-			dataLengthIndicator[3] = (byte)(declaredSize & 0x7F);
+			Syncsafe.Write (dataLengthIndicator, declaredSize);
 
 			var totalContentSize = dataLengthIndicator.Length + compressedData.Length;
 			frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
 			Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-			frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-			frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-			frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-			frame[7] = (byte)(totalContentSize & 0x7F);
+			Syncsafe.Write (frame.AsSpan (4), totalContentSize);
 			frame[8] = 0x00;
 			frame[9] = 0x09;
 			Array.Copy (dataLengthIndicator, 0, frame, TestConstants.Id3v2.FrameHeaderSize, dataLengthIndicator.Length);
