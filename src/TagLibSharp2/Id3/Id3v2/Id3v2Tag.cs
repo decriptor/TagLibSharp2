@@ -2080,23 +2080,10 @@ public sealed partial class Id3v2Tag : Tag
 
 	BinaryData RenderFrameHeader (string frameId, int contentSize, byte status = 0, byte format = 0)
 	{
-		// Always render in v2.3/v2.4 format (10-byte headers)
+		// Always render in v2.3/v2.4 format (10-byte headers). Flags: status, then format (zero for every frame this
+		// library renders itself).
 		using var builder = new BinaryDataBuilder (FrameHeaderSizeV23);
-
-		// Frame ID (4 bytes)
-		var idBytes = System.Text.Encoding.ASCII.GetBytes (frameId);
-		builder.Add (idBytes.AsSpan ().Slice (0, 4));
-
-		// Size (syncsafe for v2.4, big-endian for v2.3)
-		if (Version == 4)
-			builder.AddSyncSafeUInt32 ((uint)contentSize);
-		else
-			builder.AddUInt32BE ((uint)contentSize);
-
-		// Flags: status, then format (zero for every frame this library renders itself)
-		builder.Add (status);
-		builder.Add (format);
-
+		AddFrameHeader (builder, frameId, contentSize, (Id3v2Version)WrittenVersion, status, format);
 		return builder.ToBinaryData ();
 	}
 

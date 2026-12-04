@@ -1,6 +1,9 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using TagLibSharp2.Core;
+using TagLibSharp2.Id3.Id3v2.Frames;
+
 namespace TagLibSharp2.Id3.Id3v2;
 
 /// <summary>
@@ -110,5 +113,53 @@ public sealed partial class Id3v2Tag
 		if (size < 0 || size > remaining - headerSize)
 			return FrameStep.Stop;
 		return new FrameStep (id.Length == 3 ? FrameStepKind.Unmapped : FrameStepKind.Frame, id, size);
+	}
+
+	/// <summary>
+	/// The title among the frames a CHAP or CTOC embeds, which use "the same frame header format as the tag" (ID3v2
+	/// Chapter Frame Addendum §3.1, §3.2): each header is read by <see cref="NextFrame"/> and each frame's format flags
+	/// by <see cref="ProcessFrameFlags"/>, as a top-level frame of <paramref name="version"/> is. The last TIT2 that
+	/// reads wins; null when none does.
+	/// </summary>
+	internal static string? ReadEmbeddedTitle (ReadOnlySpan<byte> subFrames, Id3v2Version version)
+	{
+		var major = (byte)version;
+		var headerSize = FrameHeaderLength (major);
+		string? title = null;
+		while (true) {
+			var step = NextFrame (subFrames, subFrames.Length, major);
+			if (step.Kind == FrameStepKind.Stop)
+				break;
+
+			if (step.Kind == FrameStepKind.Frame && step.Id == "TIT2") {
+				var format = major == 2 ? (byte)0 : subFrames[9];
+				var content = ProcessFrameFlags (subFrames.Slice (headerSize, step.Size), format, major);
+				var read = TextFrame.Read (step.Id, content, version);
+				if (read.IsSuccess)
+					title = read.Frame!.Text;
+			}
+
+			subFrames = subFrames.Slice (headerSize + step.Size);
+		}
+
+		return title;
+	}
+
+	/// <summary>
+	/// Adds a 10-byte frame header for a tag written as <paramref name="version"/>: a syncsafe size in ID3v2.4
+	/// (https://id3.org/id3v2.4.0-structure §4) and a big-endian one otherwise (https://id3.org/id3v2.3.0 §3.3). The
+	/// frames a CHAP or CTOC embeds take the same header as the tag's own frames.
+	/// </summary>
+	internal static void AddFrameHeader (BinaryDataBuilder builder, string frameId, int contentSize, Id3v2Version version,
+		byte status = 0, byte format = 0)
+	{
+		var idBytes = System.Text.Encoding.ASCII.GetBytes (frameId);
+		builder.Add (idBytes.AsSpan ().Slice (0, 4));
+		if (version == Id3v2Version.V24)
+			builder.AddSyncSafeUInt32 ((uint)contentSize);
+		else
+			builder.AddUInt32BE ((uint)contentSize);
+		builder.Add (status);
+		builder.Add (format);
 	}
 }
