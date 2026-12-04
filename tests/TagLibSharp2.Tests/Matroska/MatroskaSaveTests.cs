@@ -438,6 +438,89 @@ public partial class MatroskaFileTests
 		Assert.IsFalse (EveryCrcMatches (FileWith (Master (0x7373, inner))));
 	}
 
+	/// <summary>
+	/// A leaf whose value starts like a CRC-32 element (0xBF, size 4) is a value, not a child (#218). A save writes
+	/// random 8-byte UIDs, and one of them can start that way.
+	/// </summary>
+	[TestMethod]
+	public void CrcCheck_LeafValueThatLooksLikeACrcElement_IsNotAChild ()
+	{
+		byte[] looksLikeCrc = [0xBF, 0x84, 0, 0, 0, 0, 0x12, 0x34];
+		var attachments = Master (0x1941A469, Master (0x61A7, Concat (
+			Element (0x466E, "a.bin"u8),
+			Element (0x4660, "application/octet-stream"u8),
+			Element (0x465C, new byte[] { 1 }),
+			Element (0x46AE, looksLikeCrc))));
+		var chapters = Master (0x1043A770, Master (0x45B9, Concat (
+			Element (0x45BC, looksLikeCrc),
+			Master (0xB6, Concat (Element (0x73C4, looksLikeCrc), Element (0x91, new byte[] { 0 }))))));
+		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, looksLikeCrc)));
+
+		Assert.IsTrue (EveryCrcMatches (FileWith (attachments, chapters, cluster)));
+	}
+
+	/// <summary>
+	/// The check descends into every master element: a CRC-32 with a wrong checksum as the first child of any of them
+	/// fails it. One row per master, listed here apart from MasterIds, so leaving one out of that set turns its row red.
+	/// The first 42 rows are RFC 9559 section 5.1, then Appendix A, then the two from the Matroska schema.
+	/// </summary>
+	[TestMethod]
+	[DataRow (0x114D9B74u, "SeekHead")]
+	[DataRow (0x4DBBu, "Seek")]
+	[DataRow (0x1549A966u, "Info")]
+	[DataRow (0x6924u, "ChapterTranslate")]
+	[DataRow (0x1F43B675u, "Cluster")]
+	[DataRow (0xA0u, "BlockGroup")]
+	[DataRow (0x75A1u, "BlockAdditions")]
+	[DataRow (0xA6u, "BlockMore")]
+	[DataRow (0x1654AE6Bu, "Tracks")]
+	[DataRow (0xAEu, "TrackEntry")]
+	[DataRow (0x41E4u, "BlockAdditionMapping")]
+	[DataRow (0x6624u, "TrackTranslate")]
+	[DataRow (0xE0u, "Video")]
+	[DataRow (0x55B0u, "Colour")]
+	[DataRow (0x55D0u, "MasteringMetadata")]
+	[DataRow (0x7670u, "Projection")]
+	[DataRow (0xE1u, "Audio")]
+	[DataRow (0xE2u, "TrackOperation")]
+	[DataRow (0xE3u, "TrackCombinePlanes")]
+	[DataRow (0xE4u, "TrackPlane")]
+	[DataRow (0xE9u, "TrackJoinBlocks")]
+	[DataRow (0x6D80u, "ContentEncodings")]
+	[DataRow (0x6240u, "ContentEncoding")]
+	[DataRow (0x5034u, "ContentCompression")]
+	[DataRow (0x5035u, "ContentEncryption")]
+	[DataRow (0x47E7u, "ContentEncAESSettings")]
+	[DataRow (0x1C53BB6Bu, "Cues")]
+	[DataRow (0xBBu, "CuePoint")]
+	[DataRow (0xB7u, "CueTrackPositions")]
+	[DataRow (0xDBu, "CueReference")]
+	[DataRow (0x1941A469u, "Attachments")]
+	[DataRow (0x61A7u, "AttachedFile")]
+	[DataRow (0x1043A770u, "Chapters")]
+	[DataRow (0x45B9u, "EditionEntry")]
+	[DataRow (0xB6u, "ChapterAtom")]
+	[DataRow (0x80u, "ChapterDisplay")]
+	[DataRow (0x6944u, "ChapProcess")]
+	[DataRow (0x6911u, "ChapProcessCommand")]
+	[DataRow (0x1254C367u, "Tags")]
+	[DataRow (0x7373u, "Tag")]
+	[DataRow (0x63C0u, "Targets")]
+	[DataRow (0x67C8u, "SimpleTag")]
+	[DataRow (0x5854u, "SilentTracks")]
+	[DataRow (0x8Eu, "Slices")]
+	[DataRow (0xE8u, "TimeSlice")]
+	[DataRow (0xC8u, "ReferenceFrame")]
+	[DataRow (0x4520u, "EditionDisplay")]
+	[DataRow (0x8Fu, "ChapterTrack")]
+	public void CrcCheck_RejectsABrokenChecksumInEveryMaster (uint id, string name)
+	{
+		var inner = WithCrc (id, Element (0xEC, new byte[] { 0 }));
+		inner[^1] ^= 0xFF;
+
+		Assert.IsFalse (EveryCrcMatches (FileWith (inner)), name);
+	}
+
 	[TestMethod]
 	public void Save_SettingTitle_KeepsSortAndOtherLanguages ()
 	{
@@ -1429,12 +1512,41 @@ public partial class MatroskaFileTests
 		return CrcTreeMatches (body);
 	}
 
+	/// <summary>
+	/// The master elements of a Segment body. Only these hold child elements; every other payload is a value, such as
+	/// an 8-byte UID that can start with the CRC-32 ID (#218). Most are RFC 9559 section 5.1. Four are RFC 9559
+	/// Appendix A, "Historic Deprecated Elements" (SilentTracks, Slices, TimeSlice, ReferenceFrame): new files must not
+	/// use them, but older muxers wrote them, so a file can carry one. EditionDisplay and ChapterTrack are not in
+	/// RFC 9559; they are masters of the Matroska schema (matroska.org) that MatroskaChapters keeps on a save.
+	/// The Segment's own CRC-32, if any, is not checked: these tests are about the CRCs inside its children.
+	/// </summary>
+	static readonly HashSet<ulong> MasterIds = [
+		0x114D9B74, 0x4DBB, // SeekHead, Seek
+		0x1549A966, 0x6924, // Info, ChapterTranslate
+		0x1F43B675, 0xA0, 0x75A1, 0xA6, // Cluster, BlockGroup, BlockAdditions, BlockMore
+		0x1654AE6B, 0xAE, 0x41E4, 0x6624, // Tracks, TrackEntry, BlockAdditionMapping, TrackTranslate
+		0xE0, 0x55B0, 0x55D0, 0x7670, 0xE1, // Video, Colour, MasteringMetadata, Projection, Audio
+		0xE2, 0xE3, 0xE4, 0xE9, // TrackOperation, TrackCombinePlanes, TrackPlane, TrackJoinBlocks
+		0x6D80, 0x6240, 0x5034, 0x5035, 0x47E7, // ContentEncodings, ContentEncoding, ContentCompression, ContentEncryption, ContentEncAESSettings
+		0x1C53BB6B, 0xBB, 0xB7, 0xDB, // Cues, CuePoint, CueTrackPositions, CueReference
+		0x1941A469, 0x61A7, // Attachments, AttachedFile
+		0x1043A770, 0x45B9, 0xB6, 0x80, 0x6944, 0x6911, // Chapters, EditionEntry, ChapterAtom, ChapterDisplay, ChapProcess, ChapProcessCommand
+		0x1254C367, 0x7373, 0x63C0, 0x67C8, // Tags, Tag, Targets, SimpleTag
+		0x5854, 0x8E, 0xE8, 0xC8, // Appendix A: SilentTracks, Slices, TimeSlice, ReferenceFrame
+		0x4520, 0x8F, // Matroska schema, not RFC 9559: EditionDisplay, ChapterTrack
+	];
+
 	static bool CrcTreeMatches (ReadOnlySpan<byte> body)
 	{
 		var offset = 0;
 		while (offset < body.Length) {
 			if (!EbmlReader.TryRead (body, offset, body.Length, out var element) || element.UnknownSize)
 				return true;
+			if (!MasterIds.Contains (element.Id)) {
+				offset = element.End;
+				continue;
+			}
+
 			var payload = body.Slice (element.DataOffset, (int)element.DataLength);
 			if (payload.Length > 0 && EbmlReader.TryRead (payload, 0, payload.Length, out var first) && first.Id == MatroskaIds.Crc32) {
 				if (!CrcMatches (payload))
