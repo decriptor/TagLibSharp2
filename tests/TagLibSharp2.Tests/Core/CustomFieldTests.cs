@@ -473,8 +473,10 @@ public class CustomFieldTests
 
 		tag.SetCustomField ("My Field", "日本");
 
-		Assert.AreEqual (TextEncodingType.Utf16WithBom, tag.UserTextFrames[0].Encoding);
-		var again = Id3v2Tag.Read (tag.Render ().Span).Tag!;
+		var rendered = tag.Render ().ToArray ();
+		var txxx = TagLibSharp2.Tests.Id3.Id3v2.Id3v2WrittenEncodingTests.WrittenFrames (rendered).Single (f => f.Id == "TXXX").Body;
+		Assert.AreEqual ((byte)TextEncodingType.Utf16WithBom, txxx[0]);
+		var again = Id3v2Tag.Read (rendered).Tag!;
 		Assert.AreEqual (3, again.Version);
 		AssertValues (again.GetCustomField ("My Field"), "日本");
 	}

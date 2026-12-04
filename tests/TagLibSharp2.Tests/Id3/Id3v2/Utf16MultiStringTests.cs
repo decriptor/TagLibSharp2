@@ -85,18 +85,42 @@ public class Utf16MultiStringTests
 		Assert.AreEqual ("first\0second", frame.Text);
 	}
 
+	// Text that ISO-8859-1 cannot hold is UTF-16 in a v2.3 tag (#255), with a BOM before every string.
 	[TestMethod]
 	public void Id3v23_SetCustomField_WritesABomBeforeEachValue ()
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V23);
+		string[] values = ["first\u65E5", "second\u65E5"];
 
-		tag.SetCustomField ("F", "first", "second");
+		tag.SetCustomField ("F", values);
 
-		var content = tag.UserTextFrames[0].RenderContent ().ToArray ();
-		byte[] expected = [0x01, .. Le, .. Utf16 ("F", false), 0, 0, .. Le, .. Utf16 ("first", false), 0, 0, .. Le, .. Utf16 ("second", false)];
+		var rendered = tag.Render ().ToArray ();
+		var content = Id3v2WrittenEncodingTests.WrittenFrames (rendered).Single (f => f.Id == "TXXX").Body;
+		byte[] expected = [0x01, .. Le, .. Utf16 ("F", false), 0, 0, .. Le, .. Utf16 (values[0], false), 0, 0, .. Le, .. Utf16 (values[1], false)];
 		CollectionAssert.AreEqual (expected, content);
-		var again = Id3v2Tag.Read (tag.Render ().Span).Tag!;
-		CollectionAssert.AreEqual (FirstSecond, again.GetCustomField ("F").ToArray ());
+		var again = Id3v2Tag.Read (rendered).Tag!;
+		CollectionAssert.AreEqual (values, again.GetCustomField ("F").ToArray ());
+	}
+
+	// A text frame or TXXX value that a v2.3 tag writes in UTF-16 though it holds another encoding gets the same
+	// layout: a BOM before every string (ID3v2.3 §3.3).
+	[TestMethod]
+	[DataRow ("TPE1")]
+	[DataRow ("TXXX")]
+	public void Id3v23_MultiValueWrittenInUtf16_WritesABomBeforeEachValue (string frameId)
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V23);
+		string[] values = ["first\u65E5", "second\u65E5"];
+		if (frameId == "TPE1")
+			tag.Performers = values;
+		else
+			tag.AddUserTextFrame (new UserTextFrame ("F", string.Join ("\0", values)));
+
+		var content = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ()).Single (f => f.Id == frameId).Body;
+
+		byte[] valueBytes = [.. Le, .. Utf16 (values[0], false), 0, 0, .. Le, .. Utf16 (values[1], false)];
+		byte[] expected = frameId == "TPE1" ? [0x01, .. valueBytes] : [0x01, .. Le, .. Utf16 ("F", false), 0, 0, .. valueBytes];
+		CollectionAssert.AreEqual (expected, content);
 	}
 
 	[TestMethod]

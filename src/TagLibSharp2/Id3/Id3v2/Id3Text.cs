@@ -54,6 +54,27 @@ internal static class Id3Text
 	/// <remarks>The one UTF-16 decoder, <see cref="Frames.Utf16Text"/>, does the work.</remarks>
 	internal static string DecodeUtf16BomText (ReadOnlySpan<byte> data) => Frames.Utf16Text.Decode (data);
 
+	/// <summary>
+	/// The encoding a frame asking for <paramref name="encoding"/> is written with in a tag of <paramref name="version"/>.
+	/// ID3v2.4 defines all four encodings (https://id3.org/id3v2.4.0-structure §4). ID3v2.3 defines only $00 ISO-8859-1
+	/// and $01 UTF-16 with a BOM (https://id3.org/id3v2.3.0 §3.3), so there a frame asking for UTF-16BE or UTF-8 is written
+	/// in ISO-8859-1 when every one of its <paramref name="texts"/> fits, and in UTF-16 with a BOM otherwise.
+	/// </summary>
+	internal static TextEncodingType WrittenEncoding (TextEncodingType encoding, Id3v2Version version, params string[] texts)
+	{
+		if (version >= Id3v2Version.V24 || encoding is TextEncodingType.Latin1 or TextEncodingType.Utf16WithBom)
+			return encoding;
+
+		foreach (var text in texts) {
+			foreach (var c in text) {
+				if (c > '\u00FF')
+					return TextEncodingType.Utf16WithBom;
+			}
+		}
+
+		return TextEncodingType.Latin1;
+	}
+
 	static int IndexOfUtf16Nul (ReadOnlySpan<byte> data)
 	{
 		for (var i = 0; i + 1 < data.Length; i += 2) {

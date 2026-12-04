@@ -8,6 +8,11 @@ namespace TagLibSharp2.Id3.Id3v2;
 /// <summary>
 /// Text encoding types used in ID3v2 frames.
 /// </summary>
+/// <remarks>
+/// A frame keeps the encoding it was given, and a tag writes it in one its version defines: an ID3v2.3 tag, and a
+/// v2.2 tag, which is written as v2.3, writes a frame that asks for <see cref="Utf16BE"/> or <see cref="Utf8"/> in
+/// <see cref="Latin1"/> when its text fits and in <see cref="Utf16WithBom"/> otherwise (https://id3.org/id3v2.3.0 §3.3).
+/// </remarks>
 [SuppressMessage ("Design", "CA1028:Enum storage should be Int32", Justification = "Matches ID3v2 spec single-byte encoding field")]
 public enum TextEncodingType : byte
 {

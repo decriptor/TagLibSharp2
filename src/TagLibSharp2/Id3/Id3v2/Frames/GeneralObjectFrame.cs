@@ -121,12 +121,21 @@ public sealed class GeneralObjectFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (Encoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) =>
+		Render (Id3Text.WrittenEncoding (Encoding, version, FileName, Description));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
 		var mimeTypeBytes = Polyfills.Latin1.GetBytes (MimeType);
-		var fileNameBytes = EncodeString (FileName, Encoding);
-		var descriptionBytes = EncodeString (Description, Encoding);
-		var terminatorSize = GetTerminatorSize (Encoding);
+		var fileNameBytes = EncodeString (FileName, encoding);
+		var descriptionBytes = EncodeString (Description, encoding);
+		var terminatorSize = GetTerminatorSize (encoding);
 
 		var totalSize = 1 + mimeTypeBytes.Length + 1 +
 						fileNameBytes.Length + terminatorSize +
@@ -136,7 +145,7 @@ public sealed class GeneralObjectFrame
 		using var builder = new BinaryDataBuilder (totalSize);
 
 		// Encoding
-		builder.Add ((byte)Encoding);
+		builder.Add ((byte)encoding);
 
 		// MIME type (null-terminated)
 		builder.Add (mimeTypeBytes);

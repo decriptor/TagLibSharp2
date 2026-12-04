@@ -117,16 +117,26 @@ public sealed class UserTextFrame
 	/// Renders the frame content to binary data.
 	/// </summary>
 	/// <returns>The frame content including encoding byte, description, null terminator, and value.</returns>
-	public BinaryData RenderContent ()
+	public BinaryData RenderContent () => Render (Encoding);
+
+	/// <summary>
+	/// Renders the frame content for a tag of <paramref name="version"/>, in an encoding that version defines
+	/// (<see cref="Id3Text.WrittenEncoding"/>).
+	/// </summary>
+	internal BinaryData RenderContent (Id3v2Version version) =>
+		Render (Id3Text.WrittenEncoding (Encoding, version, Description, Value));
+
+	BinaryData Render (TextEncodingType encoding)
 	{
-		var descriptionBytes = EncodeText (Description, Encoding);
-		var terminatorBytes = GetTerminatorBytes (Encoding);
-		var valueBytes = Encoding == TextEncodingType.Utf16WithBom
-			? Utf16Text.Encode (Value, Utf16Layout)
-			: EncodeText (Value, Encoding);
+		var descriptionBytes = EncodeText (Description, encoding);
+		var terminatorBytes = GetTerminatorBytes (encoding);
+		// As in TextFrame: a value newly written in UTF-16 gets a BOM before every string (ID3v2.3 §3.3).
+		var valueBytes = encoding == TextEncodingType.Utf16WithBom
+			? Utf16Text.Encode (Value, encoding == Encoding ? Utf16Layout : Utf16Layout.BomOnEvery)
+			: EncodeText (Value, encoding);
 
 		using var builder = new BinaryDataBuilder (1 + descriptionBytes.Length + terminatorBytes.Length + valueBytes.Length);
-		builder.Add ((byte)Encoding);
+		builder.Add ((byte)encoding);
 		builder.Add (descriptionBytes);
 		builder.Add (terminatorBytes);
 		builder.Add (valueBytes);
