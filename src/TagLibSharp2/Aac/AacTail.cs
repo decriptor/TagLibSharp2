@@ -241,7 +241,7 @@ internal readonly struct AacTail
 	}
 
 	/// <summary>
-	/// The item checks of <see cref="ApeTag.Parse"/>, without copying a value: the 11-byte-per-item budget, each
+	/// The item checks of <see cref="ApeTag.Parse(ReadOnlySpan{byte})"/>, without copying a value: the 11-byte-per-item budget, each
 	/// item by <see cref="ApeTagItem.TryMeasure"/> (the rules <see cref="ApeTagItem.Parse"/> uses), and the count rule.
 	/// Each item costs one read of at most <see cref="ApeTagItem.MeasureWindow"/> bytes into <paramref name="scratch"/>.
 	/// </summary>

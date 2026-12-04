@@ -210,7 +210,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
-	static WavPackFileReadResult Parse (ReadOnlySpan<byte> data)
+	static WavPackFileReadResult Parse (ReadOnlySpan<byte> data, int tagFloor = 0)
 	{
 		if (data.Length < MagicSize)
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: data too short for magic");
@@ -250,7 +250,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		file.CalculateProperties ();
 
 		// Parse APEv2 tag at end of file
-		file.ParseApeTag (data);
+		file.ParseApeTag (data, tagFloor);
 
 		return WavPackFileReadResult.Success (file);
 	}
@@ -322,7 +322,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (tagAt < block.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (Recorded (Parse (Join (block, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	static WavPackFileReadResult Mark (WavPackFileReadResult result, MediaReadOptions options)
@@ -452,7 +452,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (tagAt < window.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (Recorded (Parse (Join (window, tag)), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
 	}
 
 	// Copies fmt and the wvpk header bytes that are present (at most 32). A declared
@@ -648,9 +648,10 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		);
 	}
 
-	private void ParseApeTag (ReadOnlySpan<byte> data)
+	// A stream read passes the length of the header bytes in front of the tail it read (ApeTag.Parse floor, #242).
+	private void ParseApeTag (ReadOnlySpan<byte> data, int tagFloor)
 	{
-		var result = ApeTag.Parse (data);
+		var result = ApeTag.Parse (data, tagFloor);
 		if (result.IsSuccess) {
 			ApeTag = result.Tag;
 			_readApeTag = result.Tag;

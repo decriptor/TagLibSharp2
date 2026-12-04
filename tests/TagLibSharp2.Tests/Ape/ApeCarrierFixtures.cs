@@ -31,6 +31,40 @@ public static class ApeCarrierFixtures
 		from entry in Entries
 		select new object[] { ext, skip, entry };
 
+	/// <summary>{full, SkipPictures} × {path, async path, stream}, for the RIFF-wrapped WavPack read.</summary>
+	public static IEnumerable<object[]> RiffCases =>
+		from skip in Skips
+		from entry in Entries
+		select new object[] { skip, entry };
+
+	/// <summary>
+	/// RIFF/WAVE holding WavPack: fmt, a "junk" chunk holding <paramref name="junk"/>, and a data chunk with a minimal
+	/// block and <paramref name="audio"/> bytes after it. A stream read keeps everything up to the data chunk header and
+	/// the 32-byte block header (the window); the rest stays on disk.
+	/// </summary>
+	public static byte[] RiffWavPack (byte[] junk, int audio)
+	{
+		var fmt = new byte[16];
+		BinaryPrimitives.WriteUInt16LittleEndian (fmt, 1);
+		BinaryPrimitives.WriteUInt16LittleEndian (fmt.AsSpan (2), 2);
+		BinaryPrimitives.WriteUInt32LittleEndian (fmt.AsSpan (4), 44100);
+		BinaryPrimitives.WriteUInt32LittleEndian (fmt.AsSpan (8), 44100 * 4);
+		BinaryPrimitives.WriteUInt16LittleEndian (fmt.AsSpan (12), 4);
+		BinaryPrimitives.WriteUInt16LittleEndian (fmt.AsSpan (14), 16);
+		var body = Concat (TestBuilders.WavPack.CreateMinimal (), new byte[audio]);
+		var file = Concat ("RIFF"u8.ToArray (), new byte[4], "WAVE"u8.ToArray (), Chunk ("fmt ", fmt), Chunk ("junk", junk), Chunk ("data", body));
+		BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (4), (uint)(file.Length - 8));
+		return file;
+	}
+
+	static byte[] Chunk (string id, byte[] payload)
+	{
+		var header = new byte[8];
+		System.Text.Encoding.ASCII.GetBytes (id).CopyTo (header, 0);
+		BinaryPrimitives.WriteUInt32LittleEndian (header.AsSpan (4), (uint)payload.Length);
+		return Concat (header, payload, new byte[payload.Length % 2]);
+	}
+
 	/// <summary>
 	/// The header bytes of a minimal file, with <paramref name="bytes"/> written <paramref name="fromEnd"/> bytes before
 	/// the end of what a stream read keeps:
