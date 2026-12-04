@@ -1111,14 +1111,14 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		if (!parsed.IsSuccess || parsed.Footer is null)
 			return id3Start ?? -1;
 
-		var apeStart = ApeStart (source, footerEnd, parsed.Footer, chunk);
+		var apeStart = ApeStart (source, footerEnd, parsed.Footer, localChunkStart);
 		if (apeStart < localChunkStart)
 			apeStart = footerOffset;
 
 		return apeStart;
 	}
 
-	static long ApeStart (Stream source, long footerEnd, ApeTagFooter footer, byte[] chunk)
+	static long ApeStart (Stream source, long footerEnd, ApeTagFooter footer, long floor)
 	{
 		var tagSize = (long)footer.TagSize;
 		if (tagSize < ApeTagFooter.Size)
@@ -1128,16 +1128,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		if (start < 0)
 			return -1;
 
-		if (footer.HasHeader) {
-			var headerStart = start - ApeTagFooter.Size;
-			if (headerStart >= 0) {
-				ReadExact (source, headerStart, chunk, 8);
-				if (chunk.AsSpan (0, 8).SequenceEqual (ApeTagFooter.Magic))
-					start = headerStart;
-			}
-		}
-
-		return start;
+		return start - ApeTagLocation.HeaderSpan (source, footer, footerEnd, floor);
 	}
 
 	static void ReadExact (Stream source, long offset, byte[] buffer, int count)
@@ -1295,7 +1286,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		if (!parsed.IsSuccess || parsed.Footer is null)
 			return id3Start ?? -1;
 
-		var apeStart = ApeContentStart (data, footerEnd, parsed.Footer);
+		var apeStart = ApeContentStart (data, footerEnd, parsed.Footer, localChunkStart);
 		// TagSize does not fit in front of the footer. Keep the 32-byte footer only.
 		if (apeStart < localChunkStart)
 			apeStart = footerOffset;
@@ -1304,7 +1295,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	}
 
 	// Negative when TagSize cannot hold the footer or would start before byte 0.
-	private static int ApeContentStart (byte[] data, int footerEnd, ApeTagFooter footer)
+	private static int ApeContentStart (byte[] data, int footerEnd, ApeTagFooter footer, int floor)
 	{
 		var tagSize = (long)footer.TagSize;
 		if (tagSize < ApeTagFooter.Size)
@@ -1314,20 +1305,9 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		if (start < 0)
 			return -1;
 
-		// Header bit plus "APETAGEX" immediately before the items. TagSize does not include it.
-		if (footer.HasHeader) {
-			var headerStart = start - ApeTagFooter.Size;
-			if (headerStart >= 0 && HasApeMagic (data, (int)headerStart))
-				start = headerStart;
-		}
-
-		return (int)start;
+		// TagSize does not include a header; ApeTagFooter.HeaderIn decides whether there is one, after the form header.
+		return (int)start - ApeTagLocation.HeaderSpan (data, footer, footerEnd, floor);
 	}
-
-	private static bool HasApeMagic (byte[] data, int offset) =>
-		offset >= 0
-		&& offset <= data.Length - 8
-		&& data.AsSpan (offset, 8).SequenceEqual (ApeTagFooter.Magic);
 
 	private static bool IsId3v1 (byte[] data, int offset)
 	{

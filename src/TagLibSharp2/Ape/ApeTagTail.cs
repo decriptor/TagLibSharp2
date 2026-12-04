@@ -44,8 +44,7 @@ internal static class ApeTagTail
 		if (!parsed.IsSuccess || parsed.Footer is not { } footer || footer.IsHeader)
 			return false;
 
-		var header = (footer.Flags & 0x80000000) != 0 ? ApeTagFooter.Size : 0;
-		var total = (long)footer.TagSize + header;
+		var total = (long)footer.TagSize + ApeTagLocation.HeaderSpan (stream, footer, end);
 		if (total < ApeTagFooter.Size || total > end || total > int.MaxValue)
 			return false;
 
@@ -55,8 +54,27 @@ internal static class ApeTagTail
 
 		stream.Position = offset;
 		tag = StreamBytes.ReadAtMost (stream, (int)total);
-		return tag.Length == total;
+		if (tag.Length != total)
+			return false;
+		if (total == footer.TagSize)
+			ClearHeaderFlag (tag);
+		return true;
 	}
+
+	/// <summary>
+	/// The copy says what the file holds. A carrier parses it behind other bytes (its own header bytes, joined), so a
+	/// footer that still claimed a header the file does not hold would have the parse look for one in those bytes.
+	/// With bit 31 cleared, the parse finds a header exactly when the copy starts with the one the file holds.
+	/// </summary>
+	static void ClearHeaderFlag (byte[] tag)
+	{
+		var flags = tag.AsSpan (tag.Length - ApeTagFooter.Size + 20, 4);
+		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (flags, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian (flags) & ~HeaderFlag);
+	}
+
+	// Bit 31, "Tag contains a header", and bit 29, "This is the header".
+	const uint HeaderFlag = 0x80000000;
+	const uint IsHeaderFlag = 0x20000000;
 
 	/// <summary>
 	/// Copies the APEv2 tag that runs from <paramref name="start"/> to <paramref name="end"/> with each picture
@@ -65,6 +83,8 @@ internal static class ApeTagTail
 	/// and a picture item (<see cref="ApeTag.IsPictureItem(string, ApeItemType)"/>) keeps its key and flags with an empty value, so the
 	/// copy holds the same items in the same order and parses to the same tag. <see cref="ApeTag.RemovePictureItems"/>
 	/// then drops the emptied items. False when the full parse of this tag fails: the caller hands it the original.
+	/// <paramref name="start"/> takes in a header only when <see cref="ApeTagLocation.HeaderSpan(Stream, ApeTagFooter, long, long)"/>
+	/// found one, so a header is rebuilt exactly when the tag has one.
 	/// </summary>
 	internal static bool TryWithoutCovers (Stream stream, long start, long end, ApeTagFooter footer, out byte[] tag)
 	{
@@ -74,16 +94,6 @@ internal static class ApeTagTail
 		var header = itemsStart - start >= ApeTagFooter.Size;
 		if (itemsStart < start || itemsEnd < itemsStart || ApeTag.ItemBudgetError (footer.ItemCount, itemsEnd - itemsStart) is not null)
 			return false;
-
-		// The 32 bytes in front of the items are a header only when they start with "APETAGEX", the rule of
-		// ApeTagLocation.HeaderSpan. Other bytes are copied as they are, so the copy parses as the full read does.
-		byte[]? preamble = null;
-		if (header) {
-			stream.Position = start;
-			preamble = StreamBytes.ReadAtMost (stream, ApeTagFooter.Size);
-			if (preamble.Length != ApeTagFooter.Size)
-				return false;
-		}
 
 		using var items = new MemoryStream ();
 		stream.Position = itemsStart;
@@ -121,11 +131,11 @@ internal static class ApeTagTail
 
 		var body = WithBudget (items, footer.ItemCount, lastPlaceholder);
 		var tagSize = (uint)(body.Length + ApeTagFooter.Size);
-		var footerFlags = footer.Flags & ~0x20000000u;
+		// Bit 31 says whether this copy has a header, for the same reason as ClearHeaderFlag.
+		var footerFlags = (footer.Flags & ~(IsHeaderFlag | HeaderFlag)) | (header ? HeaderFlag : 0);
 		using var rebuilt = new MemoryStream ();
-		if (preamble is not null) {
-			if (preamble.AsSpan (0, ApeTagFooter.Magic.Length).SequenceEqual (ApeTagFooter.Magic))
-				preamble = RenderPreamble (footer.Version, tagSize, footer.ItemCount, footerFlags | 0x20000000);
+		if (header) {
+			var preamble = RenderPreamble (footer.Version, tagSize, footer.ItemCount, footerFlags | IsHeaderFlag);
 			rebuilt.Write (preamble, 0, preamble.Length);
 		}
 
