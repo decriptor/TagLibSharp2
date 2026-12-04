@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
+using TagLibSharp2.Tests.Core;
 
 namespace TagLibSharp2.Tests.Kit.Contracts;
 
@@ -69,6 +70,27 @@ public sealed class Edit
 		}
 
 		return edits;
+	}
+
+	/// <summary>
+	/// An edit that sets one <see cref="Tag"/> member to one of the values a caller gives it: the member's sample
+	/// (<see cref="TagMemberSamples.Sample"/>), its cleared value, an empty string, or a long one. Chosen by
+	/// <paramref name="random"/>, so a seed repeats it.
+	/// </summary>
+	public static Edit RandomMember (Random random)
+	{
+		var members = TagMemberSamples.Settable;
+		var member = members[random.Next (members.Count)];
+		var choice = random.Next (4);
+		object? value = choice switch {
+			0 => TagMemberSamples.Sample (member),
+			1 => TagMemberSamples.Cleared (member),
+			_ when member.PropertyType != typeof (string) => TagMemberSamples.Sample (member),
+			2 => "",
+			_ => new string ('m', 1 + random.Next (2000)),
+		};
+		var label = value is string text && text.Length > 12 ? $"string[{text.Length}]" : TagMemberSamples.Describe (value);
+		return new ($"set:{member.Name}={label}", file => WithTag (file, tag => member.SetValue (tag, value)));
 	}
 
 	/// <summary>The edit of <paramref name="fileType"/> named <paramref name="name"/>.</summary>

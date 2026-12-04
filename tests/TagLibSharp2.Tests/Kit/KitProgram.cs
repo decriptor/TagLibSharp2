@@ -14,6 +14,9 @@ namespace TagLibSharp2.Tests.Kit;
 /// <list type="bullet">
 /// <item><c>kit-depth &lt;case&gt; &lt;depth&gt;</c>: runs <see cref="DepthProbe"/> on a 1 MiB stack.</item>
 /// <item><c>kit-selftest ok|overflow|stack|throw|allocate|hang</c>: proves the runner reports each way a child ends.</item>
+/// <item><c>kit-seq &lt;seeds&gt; &lt;steps&gt; &lt;file|dir&gt;...</c>: runs <see cref="Contracts.SaveSequence"/> on real
+/// files, printing each sequence that fails with its seed and steps, and the issue when a known failure explains it;
+/// exits 1 when one failed that no known failure explains.</item>
 /// </list>
 /// </remarks>
 public static class KitProgram
@@ -58,13 +61,40 @@ public static class KitProgram
 			return TagLibSharp2.Tests.Core.SkipPicturesHostileTests.ReadDffWithHugeChunk (args[1], hugeSize);
 		if (args.Length == 2 && args[0] == "kit-selftest")
 			return OnSmallStack (() => SelfTest (args[1]));
+		if (args.Length >= 4 && args[0] == "kit-seq"
+			&& int.TryParse (args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var seeds)
+			&& int.TryParse (args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var steps))
+			return Sequences (seeds, steps, args[3..]);
 		if (args.Length == 2 && args[0] == "kit-exif-cross"
 			&& int.TryParse (args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var tables))
 			return Image.ExifPlainTests.CrossInChild (tables);
 
-		Console.Error.WriteLine ("usage: TagLibSharp2.Tests kit-depth <case> <depth> | kit-dff-chunk <id> <hex size> | kit-selftest ok|overflow|stack|throw|allocate|hang | kit-exif-cross <s>");
+		Console.Error.WriteLine ("usage: TagLibSharp2.Tests kit-depth <case> <depth> | kit-dff-chunk <id> <hex size> | kit-selftest ok|overflow|stack|throw|allocate|hang | kit-exif-cross <s> | kit-seq <seeds> <steps> <file|dir>...");
 		Console.Error.WriteLine ($"cases: {string.Join (", ", DepthCases.All.Select (c => c.Name))}");
 		return UsageExitCode;
+	}
+
+	static int Sequences (int seeds, int steps, string[] roots)
+	{
+		var files = Contracts.FormatRegistry.FilesUnder (roots);
+		var failed = 0;
+		var known = 0;
+		foreach (var fixture in files) {
+			for (var seed = 1; seed <= seeds; seed++) {
+				var (outcome, message) = Contracts.SaveSequenceTests.Judge (Contracts.SaveSequence.Run (fixture, seed, steps), Contracts.SaveSequenceTests.Known);
+				if (outcome == UnitTestOutcome.Passed)
+					continue;
+				if (outcome == UnitTestOutcome.Inconclusive)
+					known++;
+				else
+					failed++;
+				Console.WriteLine (message);
+				break;
+			}
+		}
+
+		Console.WriteLine ($"files={files.Count} seeds={seeds} steps={steps} failed={failed} known={known}");
+		return failed == 0 ? 0 : 1;
 	}
 
 	static int OnSmallStack (Func<int> body)
