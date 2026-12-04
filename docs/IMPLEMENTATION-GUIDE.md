@@ -62,11 +62,12 @@ Every table must cover:
 
 - **Entry points.** Span, stream and path. Sync and async. `ReadFromFile`/`ReadFromFileAsync`. The windowed
   stream reader, which is a separate code path from the span reader. `MediaFile` detection, the extension
-  fallback in `DetectFormat`, and `SupportedExtensions` where a format has one. A detection change must not
+  fallback in `DetectFormat`, and the `OpenDetected` and `ReadFromData` dispatch. A detection change must not
   take another format's files. Run the whole suite and the grid over the corpus to check this.
 - **Sibling formats.** Every format that stores the same structure or field. ID3v2 lives in MP3, WAV, AIFF,
-  DSF, DFF and MPEG-PS. APEv2 lives in MP3, Monkey's Audio, WavPack and Musepack. Vorbis comments live in
-  FLAC, Ogg Vorbis, Opus and Ogg FLAC. EBML and ISO boxes nest the same way everywhere.
+  DSF, DFF, MPEG-PS, raw AAC and AVI. APEv2 lives in raw AAC, Monkey's Audio, WavPack and Musepack (MP3 does
+  not read it, and MPEG-PS keeps one unread). Vorbis comments live in FLAC, Ogg Vorbis, Opus and Ogg
+  FLAC. EBML and ISO boxes nest the same way everywhere.
 - **Every write path, each with its expected outcome** (rule 7 below):
   - A setter or `""` changes only that mapped field. Null clears that field.
   - `Clear()` and assigning null (`file.Id3v2Tag = null`, `file.Tag = null`) remove all tag metadata,

@@ -188,10 +188,12 @@ static async Task DemoSafeFileOps ()
 
 	// Pattern 2: Atomic saves
 	Console.WriteLine ("\n  2. Atomic file saves:");
-	Console.WriteLine (@"     // Read original, modify, save atomically
-     var originalData = await File.ReadAllBytesAsync(path);
+	Console.WriteLine (@"     // Modify, then save back to the file it was read from.
+     // The audio is copied in 64 KB pieces into a temp file that replaces the original.
      mp3.Title = ""New Title"";
-     await mp3.SaveToFileAsync(path, originalData);");
+     var saved = await mp3.SaveToFileAsync();
+     if (!saved.IsSuccess)
+         Console.WriteLine(saved.Error);");
 
 	// Pattern 3: Use IFileSystem for testing
 	Console.WriteLine ("\n  3. Testable file operations:");
@@ -206,7 +208,7 @@ static async Task DemoSafeFileOps ()
 	// Pattern 4: Cancellation support
 	Console.WriteLine ("\n  4. Cancellation support:");
 	Console.WriteLine (@"     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-     var result = await Mp3File.ReadFromFileAsync(path, ct: cts.Token);");
+     var result = await Mp3File.ReadFromFileAsync(path, cancellationToken: cts.Token);");
 
 	await Task.CompletedTask.ConfigureAwait (false);
 }

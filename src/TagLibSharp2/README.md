@@ -32,6 +32,8 @@ A modern .NET library for reading and writing metadata in media files.
 | Musepack | ✅ | ✅ | ✅ |
 | ASF/WMA | ✅ | ✅ | ✅ |
 | Matroska/WebM | ✅ | ✅ | ✅ |
+| MPEG program stream / video elementary stream | ✅ | ✅ | ✅ |
+| AVI (including OpenDML) | ✅ | ✅ | ✅ |
 | Audible .aa | ✅ | ✅¹ | ✅ |
 | Audible .aax (as MP4) | ✅ | ✅ | ✅ |
 | APE Tags (standalone) | ✅ | ✅ | — |
@@ -53,10 +55,10 @@ if (result.IsSuccess)
     Console.WriteLine($"{mp3.Title} by {mp3.Artist}");
     Console.WriteLine($"Duration: {mp3.Duration}");
 
-    // Modify tags
+    // Modify tags and save back to song.mp3
     mp3.Title = "New Title";
     mp3.Artist = "New Artist";
-    mp3.SaveToFile("song.mp3", File.ReadAllBytes("song.mp3"));
+    mp3.SaveToFile();
 }
 
 // Read FLAC tags
@@ -75,7 +77,7 @@ var asyncResult = await Mp3File.ReadFromFileAsync("song.mp3");
 
 - **Basic**: Title, Artist, Album, Year, Genre, Track, Comment
 - **Extended**: AlbumArtist, Composer, DiscNumber, BPM, Conductor, Copyright
-- **ID3**: ID3v1 and ID3v1.1 read and write. ID3v2.2 is read (3-character IDs mapped to their ID3v2.3 names) and saved as ID3v2.3. ID3v2.3 and ID3v2.4 read and write; a new tag is v2.4. Text lists split on NUL only, so `AC/DC` is one performer
+- **ID3**: ID3v1 and ID3v1.1 read and write. ID3v2.2 is read (3-character IDs mapped to their ID3v2.3 names) and saved as ID3v2.3. ID3v2.3 and ID3v2.4 read and write; a new tag is v2.4. Text lists are read split on NUL only, so `AC/DC` is one performer; ID3v2.3 writes `TPE1`, `TCOM`, `TEXT`, `TOLY` and `TOPE` lists joined with `/`, as ID3v2.3 §4.2 defines, and `TPE2` the same way
 - **Pictures**: Album art with multiple picture types (front, back, and the rest). An MP4 `covr` role, including Other, is kept by a private convention in the top byte of the data atom's locale; other tools still show the image as a cover
 - **ReplayGain**: Track and album gain/peak values
 - **MusicBrainz**: Track ID, Release ID, Artist ID, and more
@@ -86,6 +88,8 @@ var asyncResult = await Mp3File.ReadFromFileAsync("song.mp3");
 TagLibSharp2 uses result types instead of exceptions:
 
 ```csharp
+using TagLibSharp2.Mpeg;
+
 var result = Mp3File.ReadFromFile("song.mp3");
 if (result.IsSuccess)
 {
@@ -100,8 +104,10 @@ else
 ## Documentation
 
 - [GitHub Repository](https://github.com/decriptor/TagLibSharp2)
+- [Quick Start Guide](https://github.com/decriptor/TagLibSharp2/blob/main/docs/QuickStart.md)
+- [Cookbook](https://github.com/decriptor/TagLibSharp2/blob/main/docs/Cookbook.md)
 - [Migration Guide](https://github.com/decriptor/TagLibSharp2/blob/main/docs/MIGRATION-FROM-TAGLIB.md)
-- [API Documentation](https://github.com/decriptor/TagLibSharp2/blob/main/docs/CORE-TYPES.md)
+- [Core Types](https://github.com/decriptor/TagLibSharp2/blob/main/docs/CORE-TYPES.md)
 - [Examples](https://github.com/decriptor/TagLibSharp2/tree/main/examples)
 
 ## License
