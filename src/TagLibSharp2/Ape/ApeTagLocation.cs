@@ -443,19 +443,14 @@ internal readonly struct ApeTagLocation
 		return true;
 	}
 
+	// The first byte a path save reads for the tag that ends at tagEnd. It takes in the 32 bytes a header would use when
+	// bit 31 claims one, so that Locate can apply ApeTagFooter.HeaderIn to them; it sizes a read and decides nothing.
 	static long TagBytesStart (ApeTagFooter footer, long tagEnd)
 	{
 		if (footer.TagSize < (uint)ApeTagFooter.Size || footer.TagSize > (ulong)tagEnd)
 			return tagEnd - ApeTagFooter.Size;
 
-		var start = tagEnd - (long)footer.TagSize;
-		if (footer.HasHeader) {
-			var headerStart = start - ApeTagFooter.Size;
-			if (headerStart >= 0)
-				start = headerStart;
-		}
-
-		return start;
+		return footer.CanHaveHeader (tagEnd, 0) ? footer.HeaderStart (tagEnd) : tagEnd - (long)footer.TagSize;
 	}
 
 	private static bool HasTrailingId3v1 (ReadOnlySpan<byte> data) =>
@@ -739,20 +734,27 @@ internal readonly struct ApeTagLocation
 	}
 
 	/// <summary>
-	/// The 32 bytes of a header when the footer sets bit 31 and the bytes before the items are "APETAGEX", else 0.
+	/// The 32 bytes of a header when the tag that ends at <paramref name="tagEnd"/> in <paramref name="data"/> has one
+	/// by <see cref="ApeTagFooter.HeaderIn"/>, else 0. A header cannot start before <paramref name="floor"/>.
 	/// </summary>
-	internal static int HeaderSpan (ReadOnlySpan<byte> data, ApeTagFooter footer, int tagEnd)
+	internal static int HeaderSpan (ReadOnlySpan<byte> data, ApeTagFooter footer, long tagEnd, long floor = 0)
 	{
-		if (!footer.HasHeader)
+		var at = footer.HeaderStart (tagEnd);
+		return footer.CanHaveHeader (tagEnd, floor) && at < data.Length && footer.HeaderIn (data[(int)at..]) ? ApeTagFooter.Size : 0;
+	}
+
+	/// <summary>
+	/// <see cref="HeaderSpan(ReadOnlySpan{byte}, ApeTagFooter, long, long)"/> for a tag that ends at <paramref name="tagEnd"/> in a
+	/// seekable stream. The header's first bytes are read only when bit 31 claims one.
+	/// </summary>
+	internal static int HeaderSpan (Stream stream, ApeTagFooter footer, long tagEnd, long floor = 0)
+	{
+		var at = footer.HeaderStart (tagEnd);
+		if (!footer.CanHaveHeader (tagEnd, floor) || at >= stream.Length)
 			return 0;
 
-		var headerStart = (long)tagEnd - footer.TagSize - ApeTagFooter.Size;
-		if (headerStart < 0 || headerStart + ApeTagFooter.Magic.Length > data.Length)
-			return 0;
-
-		return data.Slice ((int)headerStart, ApeTagFooter.Magic.Length).SequenceEqual (ApeTagFooter.Magic)
-			? ApeTagFooter.Size
-			: 0;
+		stream.Position = at;
+		return footer.HeaderIn (StreamBytes.ReadAtMost (stream, ApeTagFooter.Magic.Length)) ? ApeTagFooter.Size : 0;
 	}
 
 	private static ApeTagLocation Missing (int length, string error) =>

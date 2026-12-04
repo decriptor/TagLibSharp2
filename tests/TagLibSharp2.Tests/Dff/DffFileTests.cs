@@ -9,6 +9,7 @@ using TagLibSharp2.Dff;
 using TagLibSharp2.Dsf;
 using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
+using TagLibSharp2.Tests.Core;
 
 namespace TagLibSharp2.Tests.Dff;
 
@@ -1038,6 +1039,85 @@ public class DffFileTests
 		Assert.AreEqual ("New Title", again.File!.Id3v2Tag?.Title);
 
 		AssertTrailerAfterId3 (rendered, soundChunkId, payload, trailer);
+	}
+
+	/// <summary>
+	/// An APE tag after the form is copied whole, header included, and nothing in front of it is: a header counts only
+	/// when bit 31 claims one and "APETAGEX" is in front of the items (<see cref="ApeTagFooter.HeaderIn"/>, #240). The
+	/// rows cover a tag with a header and a footer that claims a header the file does not hold, on the span save and on
+	/// the path save, which finds the trailer through the stream.
+	/// </summary>
+	[TestMethod]
+	[DataRow ("DSD ", false, false)]
+	[DataRow ("DST ", false, false)]
+	[DataRow ("DSD ", true, false)]
+	[DataRow ("DST ", true, false)]
+	[DataRow ("DSD ", false, true)]
+	[DataRow ("DST ", false, true)]
+	[DataRow ("DSD ", true, true)]
+	[DataRow ("DST ", true, true)]
+	public void Save_ApeTagWithOrWithoutTheHeaderItClaims_KeepsTheSoundChunk (string soundChunkId, bool path, bool realHeader)
+	{
+		var payload = new byte[40];
+		payload.AsSpan ().Fill (0x5A);
+		var trailer = new ApeTag { Title = "ApeTitle" }.RenderWithOptions (includeHeader: realHeader).ToArray ();
+		var flags = trailer.AsSpan (trailer.Length - ApeTagFooter.Size + 20);
+		BinaryPrimitives.WriteUInt32LittleEndian (flags, BinaryPrimitives.ReadUInt32LittleEndian (flags) | 0x80000000);
+
+		var fileBytes = Concat (CreateSoundFile (soundChunkId, payload), trailer);
+		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+
+		BinaryData rendered;
+		if (path) {
+			var fs = new MockFileSystem ();
+			fs.AddFile ("/in.dff", fileBytes);
+			var opened = (DffFile)MediaFile.Read ("/in.dff", fs).File!;
+			opened.EnsureId3v2Tag ().Title = "New Title";
+			var saved = opened.SaveToFile ("/out.dff", fs);
+			Assert.IsTrue (saved.IsSuccess, saved.Error);
+			rendered = new BinaryData (fs.ReadAllBytes ("/out.dff"));
+		} else {
+			var read = DffFile.Read (fileBytes);
+			Assert.IsTrue (read.IsSuccess, read.Error);
+			read.File!.EnsureId3v2Tag ().Title = "New Title";
+			rendered = read.File.Render ();
+		}
+
+		AssertTrailerAfterId3 (rendered, soundChunkId, payload, trailer);
+	}
+
+	/// <summary>
+	/// A claimed header cannot start inside the 16-byte form header: the FRM8 size field at offset 4 reads "APETAGEX",
+	/// and the APE footer's size and bit 31 put a header there. The tag has no header, so the trailer is the items and
+	/// the footer, and the span save and the path save, which find the trailer by separate searches, write the same bytes.
+	/// </summary>
+	[TestMethod]
+	[DataRow ("DSD ")]
+	[DataRow ("DST ")]
+	public void Save_ClaimedHeaderInsideTheFormHeader_SpanAndPathSavesAgree (string soundChunkId)
+	{
+		var sound = CreateSoundFile (soundChunkId, new byte[40]);
+		ApeTagFooter.Magic.CopyTo (sound.AsSpan (4));
+		// The tag ends with the file; its header would start at offset 4: footerEnd - TagSize - 32 = 4.
+		var tagSize = (uint)(sound.Length + ApeTagFooter.Size - 4 - ApeTagFooter.Size);
+		var fileBytes = Concat (sound, ApeTagFooter.Create (tagSize, 0, hasHeader: true).Render ().ToArray ());
+
+		var read = DffFile.Read (fileBytes);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		read.File!.EnsureId3v2Tag ().Title = "New Title";
+		var spanSaved = read.File.Render ().ToArray ();
+
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/in.dff", fileBytes);
+		var opened = (DffFile)MediaFile.Read ("/in.dff", fs).File!;
+		opened.EnsureId3v2Tag ().Title = "New Title";
+		var saved = opened.SaveToFile ("/out.dff", fs);
+		Assert.IsTrue (saved.IsSuccess, saved.Error);
+
+		// Without a header the tag starts at offset 36, and everything from there is copied after the form as the trailer.
+		var trailer = fileBytes[(fileBytes.Length - (int)tagSize)..];
+		CollectionAssert.AreEqual (trailer, spanSaved[^trailer.Length..], "the trailer");
+		CollectionAssert.AreEqual (spanSaved, fs.ReadAllBytes ("/out.dff"));
 	}
 
 	[TestMethod]

@@ -216,8 +216,8 @@ internal readonly struct AacTail
 			return false;
 
 		var total = (long)parsed.TagSize;
-		if (parsed.HasHeader && total <= tagEnd - ApeTagFooter.Size
-			&& source.Read (tagEnd - total - ApeTagFooter.Size, 8).SequenceEqual (ApeTagFooter.Magic))
+		// A header starts after the leading ID3v2 tag, as the APE tag does; bytes inside that tag are not one.
+		if (parsed.CanHaveHeader (tagEnd, audioStart) && parsed.HeaderIn (source.Read (parsed.HeaderStart (tagEnd), ApeTagFooter.Magic.Length)))
 			total += ApeTagFooter.Size;
 
 		if (total < ApeTagFooter.Size || total > tagEnd - audioStart || total > int.MaxValue)

@@ -578,19 +578,16 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	}
 
 	/// <summary>
-	/// The length of an APEv2 tag whose footer is <paramref name="footer"/>, the 32 bytes before
-	/// the end of that tag, or 0. The tag size counts the footer; a header adds 32 bytes when the
-	/// footer's bit 31 says there is one. The caller bounds the length by the prepended tag: an
-	/// APEv2 tag may not start before the stream does.
+	/// The APEv2 footer in <paramref name="footer"/>, the 32 bytes before the end of that tag, or null. Its tag is
+	/// <see cref="ApeTagFooter.TagSize"/> bytes, and 32 more when <see cref="ApeTagFooter.HeaderIn"/> finds a header;
+	/// the caller bounds the length by the prepended tag: an APEv2 tag may not start before the stream does.
 	/// </summary>
-	static long ApeLength (ReadOnlySpan<byte> footer)
+	static ApeTagFooter? ApeFooter (ReadOnlySpan<byte> footer)
 	{
 		if (footer.Length != ApeTagFooter.Size)
-			return 0;
+			return null;
 		var parsed = ApeTagFooter.Parse (footer);
-		if (!parsed.IsSuccess || parsed.Footer is not { } ape || ape.IsHeader)
-			return 0;
-		return (long)ape.TagSize + ((ape.Flags & 0x80000000) != 0 ? ApeTagFooter.Size : 0);
+		return parsed.IsSuccess && parsed.Footer is { IsHeader: false } ape && ape.TagSize > 0 ? ape : null;
 	}
 
 	/// <summary>
@@ -1136,7 +1133,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// ID3v1, or before an APEv2 tag ("before tags from other tagging systems").
 	/// </summary>
 	/// <remarks>
-	/// The reads are small (10, 32 and 128 bytes) and come one at a time, so the span, stream and
+	/// The reads are small (8, 10, 32 and 128 bytes) and come one at a time, so the span, stream and
 	/// async readers share this one sequence: <see cref="Next"/> names a range and
 	/// <see cref="Supply"/> takes its bytes.
 	/// </remarks>
@@ -1151,6 +1148,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		Step _afterCandidate;
 		long _boundary = -1;
 		bool _peeled;
+
+		// An APEv2 footer whose bit 31 claims a header: its tag ends at _apeEnd, and the bytes where the header would
+		// start are read next (Step.ApeHeader) before the search that found it (_apeSearch) goes on.
+		ApeTagFooter? _apeFooter;
+		long _apeEnd;
+		Step _apeSearch;
 
 		public TrailerLocator (long length, long floor)
 		{
@@ -1171,6 +1174,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			Id3v1,
 			Id3v1Ape,
 			StreamApe,
+			ApeHeader,
 			Done
 		}
 
@@ -1211,6 +1215,10 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 					return Before (FooterStart, ApeTagFooter.Size, out offset, out count);
 				case Step.StreamApe:
 					return Before (_boundary, ApeTagFooter.Size, out offset, out count);
+				case Step.ApeHeader:
+					offset = _apeFooter!.HeaderStart (_apeEnd);
+					count = ApeTagFooter.Magic.Length;
+					return true;
 				default:
 					if (_peeled)
 						return false;
@@ -1248,12 +1256,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 					break;
 				case Step.EofApe:
 					// An APEv2 tag ends the file: there is no ID3v1, and an appended tag may sit before it.
-					_step = Step.Id3v1;
-					if (ApeLength (bytes) is var eofApe and > 0 && eofApe <= _length - _floor) {
-						_boundary = _length - eofApe;
-						Probe (_boundary, Step.Done);
-					}
-
+					Ape (bytes, _length, Step.EofApe);
 					break;
 				case Step.Id3v1:
 					// ID3v1 is the last 128 bytes after the stream; 128 bytes that start inside the
@@ -1268,18 +1271,56 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 					break;
 				case Step.Id3v1Ape:
-					_step = Step.Done;
-					if (ApeLength (bytes) is var ape and > 0 && ape <= FooterStart - _floor) {
-						_boundary = FooterStart - ape;
+					Ape (bytes, FooterStart, Step.Id3v1Ape);
+					break;
+				case Step.StreamApe:
+					Ape (bytes, _boundary, Step.StreamApe);
+					break;
+				case Step.ApeHeader:
+					ApeFound ((long)_apeFooter!.TagSize + (_apeFooter.HeaderIn (bytes) ? ApeTagFooter.Size : 0), _apeSearch);
+					break;
+			}
+		}
+
+		// The footer read before end for a search. A header the footer claims is read before the tag's length is known.
+		// It starts after the prepended tag, as the APE tag does; bytes inside that tag are not one.
+		void Ape (ReadOnlySpan<byte> bytes, long end, Step search)
+		{
+			var footer = ApeFooter (bytes);
+			if (footer is not null && footer.CanHaveHeader (end, _floor)) {
+				_apeFooter = footer;
+				_apeEnd = end;
+				_apeSearch = search;
+				_step = Step.ApeHeader;
+				return;
+			}
+
+			ApeFound (footer?.TagSize ?? 0, search);
+		}
+
+		// The search that read an APEv2 footer goes on with its tag's length, or 0 when there was no footer.
+		void ApeFound (long length, Step search)
+		{
+			switch (search) {
+				case Step.EofApe:
+					_step = Step.Id3v1;
+					if (length > 0 && length <= _length - _floor) {
+						_boundary = _length - length;
 						Probe (_boundary, Step.Done);
 					}
 
 					break;
-				case Step.StreamApe:
+				case Step.Id3v1Ape:
 					_step = Step.Done;
-					StreamEnd = ApeLength (bytes) is var before and > 0 && before <= _boundary - _floor
-						? _boundary - before
-						: _boundary;
+					if (length > 0 && length <= FooterStart - _floor) {
+						_boundary = FooterStart - length;
+						Probe (_boundary, Step.Done);
+					}
+
+					break;
+				default:
+					_step = Step.Done;
+					StreamEnd = length > 0 && length <= _boundary - _floor ? _boundary - length : _boundary;
 					break;
 			}
 		}

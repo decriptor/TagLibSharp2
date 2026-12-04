@@ -116,6 +116,27 @@ public sealed class ApeTagFooter
 	public bool HasHeader => (Flags & 0x80000000) != 0;
 
 	/// <summary>
+	/// Whether the tag this footer ends has a header. Bit 31 must be set and <paramref name="preamble"/>, the bytes at
+	/// <see cref="HeaderStart"/>, must start with "APETAGEX": a header the footer claims but the file does not hold is
+	/// not part of the tag. This is the one rule every reader and writer applies (#240).
+	/// </summary>
+	internal bool HeaderIn (ReadOnlySpan<byte> preamble) =>
+		HasHeader && preamble.Length >= Magic.Length && preamble[..Magic.Length].SequenceEqual (Magic);
+
+	/// <summary>
+	/// Where the header of the tag that ends at <paramref name="tagEnd"/> starts: 32 bytes in front of its items,
+	/// as the tag size counts the items and the footer and not the header. Negative when it would start before byte 0.
+	/// </summary>
+	internal long HeaderStart (long tagEnd) => tagEnd - TagSize - Size;
+
+	/// <summary>
+	/// Whether the tag that ends at <paramref name="tagEnd"/> can have a header: bit 31 claims one, and it would start at
+	/// or after <paramref name="floor"/>, the first byte the tag may use (0, or the end of a tag or header in front of
+	/// the audio). Only then are the bytes at <see cref="HeaderStart"/> read for <see cref="HeaderIn"/>.
+	/// </summary>
+	internal bool CanHaveHeader (long tagEnd, long floor) => HasHeader && HeaderStart (tagEnd) >= floor;
+
+	/// <summary>
 	/// True if the tag contains a footer (bit 30 NOT set).
 	/// </summary>
 	public bool HasFooter => (Flags & 0x40000000) == 0;
