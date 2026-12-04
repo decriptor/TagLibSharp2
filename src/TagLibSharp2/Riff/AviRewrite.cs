@@ -94,18 +94,21 @@ internal static class AviRewrite
 
 		var list = BinaryData.Empty;
 		byte[]? characterSet = null;
+		var dropCharacterSet = false;
 		if (infoChanged && !info.IsEmpty) {
-			if (!info.TryRenderAvi (out list, out var declareUtf8, out var refused)) {
-				error = refused!;
-				return false;
-			}
+			list = info.RenderAvi (out var cset);
 
 			// The CSET goes right before the list; exiftool honours only a CSET it meets first.
-			characterSet = declareUtf8 ? AviChunks.Utf8CharacterSetChunk (original) : AviChunks.FirstCharacterSetChunk (original);
+			characterSet = cset switch {
+				InfoCsetWrite.Utf8 => AviChunks.Utf8CharacterSetChunk (original),
+				InfoCsetWrite.Drop => null,
+				_ => AviChunks.FirstCharacterSetChunk (original),
+			};
+			dropCharacterSet = cset == InfoCsetWrite.Drop;
 		}
 
 		var blob = Blob (list, characterSet, id3, id3Changed, id3Present ? AviChunks.Name (id3Chunk.Id) : "ID32");
-		var plan = Plan (original, movi, hasHeaders ? hdrl.Offset : -1, new Changes (infoChanged, characterSet is not null, id3Changed), blob.Length);
+		var plan = Plan (original, movi, hasHeaders ? hdrl.Offset : -1, new Changes (infoChanged, characterSet is not null || dropCharacterSet, id3Changed), blob.Length);
 		if (blob.Length == 0 || plan.Target is not null) {
 			output = owned ?? original.ToArray ();
 			if (plan.Target is { } target) {
@@ -216,7 +219,8 @@ internal static class AviRewrite
 
 	/// <summary>
 	/// What the save rewrites. A CSET is rewritten only when a new list is written with one in front:
-	/// the file's own CSET again, or a 65001 CSET for a list that became UTF-8. A cleared list leaves it.
+	/// the file's own CSET again, or a 65001 CSET for a list that became UTF-8. It is removed when the list drops a CSET
+	/// of a code page this library does not decode (#220). A cleared list leaves it.
 	/// </summary>
 	readonly struct Changes (bool info, bool characterSet, bool id3)
 	{
@@ -690,19 +694,20 @@ internal static class AviRewrite
 
 		var list = BinaryData.Empty;
 		byte[]? characterSet = null;
+		var dropCharacterSet = false;
 		if (infoChanged && !info.IsEmpty) {
-			if (!info.TryRenderAvi (out list, out var declareUtf8, out var refused)) {
-				error = refused!;
-				return false;
-			}
+			list = info.RenderAvi (out var cset);
 
-			characterSet = declareUtf8
-				? Utf8CharacterSet (FirstChunk (source, ref walk, static item => item.IsCharacterSet, length, chunk))
-				: ReadWholeChunk (source, ref walk, static item => item.IsCharacterSet, chunk);
+			characterSet = cset switch {
+				InfoCsetWrite.Utf8 => Utf8CharacterSet (FirstChunk (source, ref walk, static item => item.IsCharacterSet, length, chunk)),
+				InfoCsetWrite.Drop => null,
+				_ => ReadWholeChunk (source, ref walk, static item => item.IsCharacterSet, chunk),
+			};
+			dropCharacterSet = cset == InfoCsetWrite.Drop;
 		}
 
 		var blob = Blob (list, characterSet, id3, id3Changed, id3Present ? AviChunks.Name (id3Chunk.Id) : "ID32");
-		var save = Plan (ref walk, movi.Value.Offset, hdrl is { } headers ? headers.Offset : -1, new Changes (infoChanged, characterSet is not null, id3Changed), blob.Length);
+		var save = Plan (ref walk, movi.Value.Offset, hdrl is { } headers ? headers.Offset : -1, new Changes (infoChanged, characterSet is not null || dropCharacterSet, id3Changed), blob.Length);
 		if (blob.Length == 0 || save.Target is not null) {
 			plan = new StreamPlan {
 				InPlace = true,

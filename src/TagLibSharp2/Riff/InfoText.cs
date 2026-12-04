@@ -30,6 +30,22 @@ internal enum InfoCharacterSet
 	Other
 }
 
+/// <summary>What an AVI save does with the file's CSET chunk when it writes a new INFO list.</summary>
+internal enum InfoCsetWrite
+{
+	/// <summary>The file's CSET goes in front of the list again (or there is none).</summary>
+	Keep,
+
+	/// <summary>A CSET of code page 65001 goes in front of the list, which became UTF-8.</summary>
+	Utf8,
+
+	/// <summary>
+	/// The file's CSET goes: it names a code page this library does not decode, and the list keeps every unchanged
+	/// value's bytes and writes the changes by the no-CSET read rule (#220).
+	/// </summary>
+	Drop
+}
+
 /// <summary>How surely a stored INFO value's text is known.</summary>
 internal enum InfoTextKind
 {
@@ -240,51 +256,5 @@ internal static class InfoText
 			return c;
 		var index = Array.IndexOf (Windows1252High, c);
 		return index < 0 || IsUnassigned1252 ((byte)(0x80 + index)) ? -1 : 0x80 + index;
-	}
-
-	/// <summary>
-	/// Why an unchanged value of kind <see cref="InfoTextKind.Guess"/> cannot be rewritten as UTF-8,
-	/// for the refusal message. <paramref name="codePage"/> is the CSET's wCodePage, or -1 for none.
-	/// </summary>
-	public static string GuessReason (ReadOnlySpan<byte> field, InfoCharacterSet characterSet, int codePage)
-	{
-		var end = field.IndexOf ((byte)0);
-		if (end >= 0)
-			field = field.Slice (0, end);
-		switch (characterSet) {
-			case InfoCharacterSet.Latin1Default:
-				foreach (var b in field) {
-					if (IsC1 (b))
-						return $"holds byte 0x{b:X2}, which the CSET's code page 0 (ISO 8859/1 without columns 8 and 9) leaves undefined";
-				}
-
-				break;
-			case InfoCharacterSet.Windows1252:
-				foreach (var b in field) {
-					if (IsUnassigned1252 (b))
-						return $"holds byte 0x{b:X2}, which code page 1252 leaves undefined";
-				}
-
-				break;
-			case InfoCharacterSet.Other:
-				return $"is in code page {codePage}, which this library does not decode";
-		}
-
-		// A list with no CSET is never refused (RiffInfoTag.TryRenderAvi writes it by the read rule).
-		return $"is not valid in the declared code page {codePage}";
-	}
-
-	/// <summary>The value with control characters (C0, DEL, C1) written as \uXXXX, for a message.</summary>
-	public static string Escape (string value)
-	{
-		var builder = new System.Text.StringBuilder (value.Length);
-		foreach (var c in value) {
-			if (c < '\u0020' || c is >= '\u007F' and <= '\u009F')
-				builder.Append ("\\u").Append (((int)c).ToString ("X4", System.Globalization.CultureInfo.InvariantCulture));
-			else
-				builder.Append (c);
-		}
-
-		return builder.ToString ();
 	}
 }

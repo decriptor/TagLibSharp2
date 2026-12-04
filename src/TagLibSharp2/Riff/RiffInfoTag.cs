@@ -63,16 +63,18 @@ public class RiffInfoTag : Tag
 	/// <remarks>
 	/// <para>Values are decoded as <see cref="InfoText"/> describes.</para>
 	/// <para>
-	/// Invariant on save: a value the caller did not change keeps its meaning under the file's CSET.
-	/// Changed values are encoded in the file's declared code page when they all fit it (with no CSET,
+	/// Invariant on save: every value reads back as this reader returned it, and any value it can return can be
+	/// saved (#220). Changed values are encoded in the file's declared code page when they all fit it (with no CSET,
 	/// or one this library does not encode, only ASCII fits); unchanged values then keep their exact
-	/// bytes and the CSET is kept as it is. When a changed value does not fit, the list becomes UTF-8
-	/// under a CSET of code page 65001: ASCII and UTF-8 values keep their bytes, and a value decoded
-	/// exactly in its declared code page (<see cref="InfoTextKind.Exact"/>) is written as UTF-8 of the
-	/// same text. A value whose code page is a guess (<see cref="InfoTextKind.Guess"/>) cannot be
-	/// rewritten. With no CSET, where each field is read on its own (UTF-8, else Windows-1252), the list then
-	/// keeps every unchanged value's bytes and writes the changed values by that rule, with no CSET, as WAV INFO
-	/// does; under a CSET <see cref="TryRenderAvi"/> refuses instead.
+	/// bytes and the CSET is kept as it is. When a changed value does not fit:
+	/// with no CSET and an unchanged value that is not UTF-8, or a CSET of a code page this library does not decode
+	/// (932, 1251, ...), where each field is read on its own (UTF-8, else Windows-1252), the list keeps every unchanged
+	/// value's bytes and writes the changed values by that rule, as WAV INFO does, and such a CSET is dropped; otherwise
+	/// (no CSET and only ASCII or UTF-8, or a code page this library decodes: 1252, 28591, 0) the list becomes UTF-8
+	/// under a CSET of code page 65001: ASCII and UTF-8 values keep their bytes, and every other
+	/// value is written as the UTF-8 of the text this reader returned for it, the same text when it was decoded exactly
+	/// (<see cref="InfoTextKind.Exact"/>), the text read when a byte the code page leaves undefined made it a guess
+	/// (<see cref="InfoTextKind.Guess"/>).
 	/// </para>
 	/// </remarks>
 	internal RiffInfoTag (InfoCharacterSet characterSet, int codePage = -1)
@@ -458,66 +460,53 @@ public class RiffInfoTag : Tag
 
 	/// <summary>
 	/// Renders the list in AVI text mode, keeping the invariant on <see cref="RiffInfoTag(InfoCharacterSet, int)"/>.
-	/// <paramref name="declareUtf8"/> is true when the list became UTF-8 and needs a CSET of code page
-	/// 65001 in place of the file's own CSET. Returns false, with <paramref name="error"/>, when a changed
-	/// value does not fit the file's declared code page and an unchanged value's code page is a guess.
+	/// <paramref name="cset"/> says what the save does with the file's CSET chunk.
 	/// </summary>
-	internal bool TryRenderAvi (out BinaryData list, out bool declareUtf8, out string? error)
+	internal BinaryData RenderAvi (out InfoCsetWrite cset)
 	{
-		list = BinaryData.Empty;
-		declareUtf8 = false;
-		error = null;
+		cset = InfoCsetWrite.Keep;
 		if (!_avi)
 			throw new InvalidOperationException ("Not an AVI text mode tag.");
 
-		var target = _characterSet;
+		var needsUtf8 = false;
+		var hasGuess = false;
 		foreach (var kvp in _fields) {
-			if (!IsUnchanged (kvp.Key, kvp.Value, out _) && !InfoText.CanEncode (kvp.Value, _characterSet)) {
-				// Only a file not already in UTF-8 gets here: UTF-8 encodes every value.
-				target = InfoCharacterSet.Utf8;
-				declareUtf8 = true;
-				break;
-			}
+			if (!IsUnchanged (kvp.Key, kvp.Value, out var stored))
+				needsUtf8 |= !InfoText.CanEncode (kvp.Value, _characterSet);
+			else
+				hasGuess |= stored.Kind == InfoTextKind.Guess;
 		}
 
-		if (declareUtf8) {
-			foreach (var kvp in _fields) {
-				if (IsUnchanged (kvp.Key, kvp.Value, out var stored) && stored.Kind == InfoTextKind.Guess) {
-					// With no CSET each field is read on its own (UTF-8, else Windows-1252). The legacy bytes stay, and
-					// the changed values are written by that rule, with no CSET to misdeclare the legacy ones: every
-					// value this reader returns is stored and reads back the same.
-					if (_characterSet == InfoCharacterSet.None) {
-						declareUtf8 = false;
-						list = RenderFields (InfoCharacterSet.None, keepStored: true);
-						return true;
-					}
+		// Only a file not already in UTF-8 needs it: UTF-8 encodes every value.
+		if (!needsUtf8)
+			return RenderFields (_characterSet, keepStored: true);
 
-					var reason = InfoText.GuessReason (stored.Bytes, _characterSet, _codePage);
-					error = $"Cannot save the INFO list: a changed value needs UTF-8, and {kvp.Key} ('{InfoText.Escape (kvp.Value)}') "
-						+ $"{reason}, so it cannot be rewritten as UTF-8 without guessing its text. Set or remove that field too.";
-					return false;
-				}
-			}
+		// With no CSET each field is read on its own (UTF-8, else Windows-1252). The legacy bytes stay, and the changed
+		// values are written by that rule, with no CSET to misdeclare the legacy ones: every value this reader returns is
+		// stored and reads back the same.
+		if (_characterSet == InfoCharacterSet.None && hasGuess)
+			return RenderFields (InfoCharacterSet.None, keepStored: true);
+
+		// A code page this library does not decode (932, 1251, ...) is read by that same rule already, so dropping its
+		// CSET changes nothing this library reads, and every unchanged value keeps its bytes (#220): a reader that
+		// decodes the code page itself still has the original bytes, where a rewrite would leave the UTF-8 of their
+		// misreading.
+		if (_characterSet == InfoCharacterSet.Other) {
+			cset = InfoCsetWrite.Drop;
+			return RenderFields (InfoCharacterSet.None, keepStored: true);
 		}
 
-		list = RenderFields (target, keepStored: true);
-		return true;
+		cset = InfoCsetWrite.Utf8;
+		return RenderFields (InfoCharacterSet.Utf8, keepStored: true);
 	}
 
 	/// <inheritdoc />
-	/// <remarks>
-	/// In AVI text mode this is the list <see cref="TryRenderAvi"/> writes. When that save would be
-	/// refused, unchanged values keep their bytes and changed values are UTF-8; no CSET describes that list.
-	/// </remarks>
+	/// <remarks>In AVI text mode this is the list <see cref="RenderAvi"/> writes.</remarks>
 	public override BinaryData Render ()
 	{
 		if (_fields.Count == 0)
 			return BinaryData.Empty;
-		if (!_avi)
-			return RenderFields (InfoCharacterSet.None, keepStored: true);
-		if (TryRenderAvi (out var list, out _, out _))
-			return list;
-		return RenderFields (InfoCharacterSet.Utf8, keepStored: true);
+		return _avi ? RenderAvi (out _) : RenderFields (InfoCharacterSet.None, keepStored: true);
 	}
 
 	BinaryData RenderFields (InfoCharacterSet target, bool keepStored)
@@ -531,10 +520,10 @@ public class RiffInfoTag : Tag
 			if (string.IsNullOrEmpty (kvp.Key) || kvp.Key.Length != 4)
 				continue;
 
-			// An unchanged value keeps its bytes, except an exactly decoded legacy value in a list that
-			// became UTF-8: that one is written as UTF-8 of the same text.
+			// An unchanged value keeps its bytes, except a legacy value (decoded exactly, or a guess) in a list that
+			// became UTF-8: that one is written as the UTF-8 of the text read (#220).
 			var bytes = keepStored && IsUnchanged (kvp.Key, kvp.Value, out var stored)
-					&& !(stored.Kind == InfoTextKind.Exact && target == InfoCharacterSet.Utf8)
+					&& !(stored.Kind is InfoTextKind.Exact or InfoTextKind.Guess && target == InfoCharacterSet.Utf8 && _characterSet != InfoCharacterSet.Utf8)
 				? stored.Bytes
 				: _avi && target != InfoCharacterSet.None ? InfoText.Encode (kvp.Value, target) : InfoText.EncodeByReadRule (kvp.Value);
 			encodedFields.Add ((kvp.Key, bytes));
