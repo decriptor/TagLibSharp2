@@ -50,6 +50,30 @@ public sealed class MatroskaTag : Tag
 		set {
 			if (IsWriteBackAt (value, TitlesRead (), TrackLevel, "TITLE"))
 				return;
+			// ffmpeg's untargeted TITLE is the title, beside a segment title too, so it takes the new one in place: no
+			// reader is left showing the old one (exiftool shows the first TITLE, ffprobe and MediaInfo the last, and
+			// all three the TITLE tag when a save leaves out an Info/Title that does not fit; #221). When the title read
+			// is then the new one, an explicit album TITLE could still be the last TITLE a reader meets, so the title
+			// also goes at 30, in a new Tag after it, with its languages and sort, as an album edit keeps it; a narrower
+			// TITLE that shadows the untargeted one is written below as before.
+			if (!string.IsNullOrEmpty (value) && UntargetedTitles ().Length > 0) {
+				var copy = UntargetedTitleCopyAtTrack ();
+				ReplaceUntargetedTitle (value!);
+				SetSegmentTitleEdit (value);
+				if (FirstOf (TitlesRead ()) == value) {
+					if (ExplicitAlbumTitles ().Length > 0)
+						CopyUntargetedTitleToTrack ();
+					return;
+				}
+
+				// The TITLEs at 30 are the copy an earlier edit made: they take the untargeted TITLEs again, every
+				// language, so a second edit writes what one edit to this title writes.
+				if (copy is not null) {
+					ReplaceTitleCopy (copy);
+					return;
+				}
+			}
+
 			SetValue (TrackLevel, "TITLE", value, [], ["TITLE_SORT"], shadows: false);
 			if (string.IsNullOrEmpty (value))
 				ClearUntargeted ("TITLE", "TITLE_SORT");
@@ -77,6 +101,33 @@ public sealed class MatroskaTag : Tag
 	}
 
 	string[] UntargetedTitles () => TextsOf (ValuesWhere (IsUntargeted, "TITLE"));
+
+	/// <summary>
+	/// Puts <paramref name="value"/> in the untargeted TITLE that Title reads (the first default-language one), keeping
+	/// its language and nested tags, and removes the other untargeted TITLEs in that language, which would show the old
+	/// title. A TITLE in another language stays: it is that language's title.
+	/// </summary>
+	void ReplaceUntargetedTitle (string value)
+	{
+		if (SortParentWhere (IsUntargeted, "TITLE") is not { } read)
+			return;
+		var language = LanguageOf (read);
+		foreach (var block in _blocks) {
+			if (IsUntargeted (block))
+				block.Tags.RemoveAll (tag => tag.Name == "TITLE" && !ReferenceEquals (tag, read) && LanguageOf (tag) == language);
+		}
+
+		ReplaceTag (read, CopyTag (read, value));
+	}
+
+	// A SimpleTag's language: its BCP 47 tag when it has one, else its TagLanguage, whose default is "und" (RFC 9559
+	// §5.1.8.1.2.2, §5.1.8.1.2.3).
+	static string LanguageOf (SimpleTag tag) => tag.LanguageBcp47 ?? tag.Language ?? "und";
+
+	// Whether Title reads ffmpeg's untargeted TITLE: no track TITLE, no segment title, and no narrower TITLE.
+	bool ReadsUntargetedTitle () =>
+		!HasFileLevelName (TrackLevel, "TITLE") && string.IsNullOrEmpty (_segmentTitle)
+		&& MostSpecificFileTitleBelowCollection () == AlbumLevel && UntargetedTitles ().Length > 0;
 
 	static string? FirstOf (string[] values) => values.Length > 0 ? values[0] : null;
 
@@ -122,7 +173,8 @@ public sealed class MatroskaTag : Tag
 	/// (https://www.matroska.org/technical/tagging.html), and ffmpeg's <c>-metadata album=</c> writes a
 	/// simple tag named <c>ALBUM</c> in a Tag with an empty Targets, whose <c>TargetTypeValue</c> is 50 by
 	/// default (RFC 9559 section 5.1.8.1.1.1). The getter reads the explicit target-50 <c>TITLE</c> first,
-	/// then <c>ALBUM</c>, then a <c>TITLE</c> in a Tag with no <c>TargetTypeValue</c>.
+	/// then <c>ALBUM</c>, and nothing else: a <c>TITLE</c> in a Tag with no <c>TargetTypeValue</c> is the title, as
+	/// ffprobe, exiftool and MediaInfo show it, though that Tag's <c>TargetTypeValue</c> is 50 by default (#221).
 	/// </para>
 	/// <para>
 	/// Setting the album never changes <see cref="Title"/>, and never makes ffprobe or MediaInfo show the album
@@ -134,7 +186,7 @@ public sealed class MatroskaTag : Tag
 	/// <c>TITLE</c> exists ("A tag defined for a given TargetTypeValue also applies to all Targets with
 	/// numerically smaller TargetTypeValues"), so before it changes or goes, the title shown is kept at target
 	/// 30, and the Tags with a narrower <c>TITLE</c> are moved after the album's. A clear removes every album
-	/// source, ffmpeg's untargeted <c>TITLE</c> included, after keeping the title the same way.
+	/// source, after keeping the title the same way; ffmpeg's untargeted <c>TITLE</c> is no album source, and stays.
 	/// </para>
 	/// </remarks>
 	public override string? Album {
@@ -146,8 +198,12 @@ public sealed class MatroskaTag : Tag
 			if (IsWriteBackAt (value, AlbumValues (), AlbumLevel, "TITLE"))
 				return;
 			if (string.IsNullOrEmpty (value)) {
-				KeepTrackTitle ();
-				SetValue (AlbumLevel, "TITLE", null, [], ["ALBUM_SORT"], shadows: false);
+				// Only an explicit target-50 TITLE is an album TITLE; ffmpeg's untargeted one is the title (#221).
+				if (hasExplicit) {
+					KeepTrackTitle ();
+					SetValue (AlbumLevel, "TITLE", null, [], ["ALBUM_SORT"], shadows: false);
+				}
+
 				WriteFlatAlbum (null);
 				return;
 			}
@@ -452,12 +508,39 @@ public sealed class MatroskaTag : Tag
 
 	/// <inheritdoc/>
 	public override string? TitleSort {
-		get => ReadSort ("TITLE", "TITLE_SORT", TrackLevel);
+		get => UntargetedTitleSort () ?? ReadSort ("TITLE", "TITLE_SORT", TrackLevel);
 		set {
+			if (UntargetedTitleSort () is { } nested && IsValueRead (value, nested))
+				return;
 			if (IsSortWriteBack (value, "TITLE", "TITLE_SORT", TrackLevel))
+				return;
+			if (ReplaceUntargetedTitleSort (NullIfEmpty (value)))
 				return;
 			SetSort ("TITLE", "TITLE_SORT", value, TrackLevel);
 		}
+	}
+
+	// The sort nested in ffmpeg's untargeted TITLE, when Title reads that TITLE: the title's sort (#221).
+	string? UntargetedTitleSort ()
+	{
+		if (!ReadsUntargetedTitle () || SortParentWhere (IsUntargeted, "TITLE") is not { } tag)
+			return null;
+		foreach (var child in tag.Children) {
+			if (child.Name == "SORT_WITH" && !string.IsNullOrEmpty (child.Text))
+				return child.Text;
+		}
+
+		return null;
+	}
+
+	bool ReplaceUntargetedTitleSort (string? value)
+	{
+		if (!ReadsUntargetedTitle () || SortParentWhere (IsUntargeted, "TITLE") is not { } tag || !tag.Children.Exists (child => child.Name == "SORT_WITH"))
+			return false;
+		tag.Children.RemoveAll (child => child.Name == "SORT_WITH");
+		if (value is not null)
+			tag.Children.Add (new SimpleTag ("SORT_WITH", value));
+		return true;
 	}
 
 	/// <inheritdoc/>
@@ -1182,6 +1265,58 @@ public sealed class MatroskaTag : Tag
 			CopyTags (artists, AlbumLevel);
 	}
 
+	// ffmpeg's untargeted TITLE, every language with its nested tags, copied to a Tag at 30 (#221).
+	void CopyUntargetedTitleToTrack () => CopyTags (TagsWhere (IsUntargeted, "TITLE"), TrackLevel);
+
+	/// <summary>
+	/// The TITLEs at 30 when they are a copy of the untargeted TITLEs (<see cref="CopyUntargetedTitleToTrack"/>): the
+	/// same tags in the same order, each with its language and nested tags. Otherwise null: a TITLE at 30 of the
+	/// file's own is written as before.
+	/// </summary>
+	List<SimpleTag>? UntargetedTitleCopyAtTrack ()
+	{
+		var track = TagsNamedAt (TrackLevel, "TITLE");
+		var untargeted = TagsWhere (IsUntargeted, "TITLE");
+		if (track.Count == 0 || track.Count != untargeted.Count)
+			return null;
+		for (var i = 0; i < track.Count; i++) {
+			if (!track[i].Render ().Span.SequenceEqual (CopyTag (untargeted[i], untargeted[i].Text).Render ().Span))
+				return null;
+		}
+
+		return track;
+	}
+
+	// The copy at 30 takes the untargeted TITLEs as they are now, where the first copied TITLE was.
+	// A file sets how many TITLEs there are, so this is linear in them: one pass removes the copy, and the new one goes in
+	// as a range.
+	void ReplaceTitleCopy (List<SimpleTag> copy)
+	{
+		var block = BlockContaining (copy[0]);
+		var at = block.Tags.IndexOf (copy[0]);
+		var gone = new HashSet<SimpleTag> (copy);
+		foreach (var held in _blocks)
+			held.Tags.RemoveAll (gone.Contains);
+		block.Tags.InsertRange (at, TagsWhere (IsUntargeted, "TITLE").ConvertAll (tag => CopyTag (tag, tag.Text)));
+	}
+
+	List<SimpleTag> TagsWhere (Func<TagBlock, bool> match, string name)
+	{
+		var found = new List<SimpleTag> ();
+		foreach (var block in _blocks) {
+			t_levelSteps++;
+			if (!match (block))
+				continue;
+			foreach (var tag in block.Tags) {
+				t_levelSteps++;
+				if (tag.Name == name)
+					found.Add (tag);
+			}
+		}
+
+		return found;
+	}
+
 	List<SimpleTag> TagsNamedAt (ulong level, string name)
 	{
 		var found = new List<SimpleTag> ();
@@ -1190,6 +1325,7 @@ public sealed class MatroskaTag : Tag
 			if (!block.IsFileLevel || block.Level != level)
 				continue;
 			foreach (var tag in block.Tags) {
+				t_levelSteps++;
 				if (tag.Name == name)
 					found.Add (tag);
 			}
@@ -1286,18 +1422,24 @@ public sealed class MatroskaTag : Tag
 	/// The SimpleTag whose <c>SORT_WITH</c> the sort getters read: the first non-empty
 	/// <paramref name="name"/> at <paramref name="level"/>, preferring a default-language one.
 	/// </summary>
-	SimpleTag? SortParentAt (ulong level, string name)
+	SimpleTag? SortParentAt (ulong level, string name) =>
+		// The album TITLE is in an explicit target-50 Tag: ffmpeg's untargeted TITLE is the title, and the sort nested
+		// in it is the title's (#221).
+		SortParentWhere (block =>
+			block.IsFileLevel && block.Level == level && !(level == AlbumLevel && name == "TITLE" && !block.HasTargetTypeValue), name);
+
+	SimpleTag? SortParentWhere (Func<TagBlock, bool> holds, string name)
 	{
 		var preferDefault = false;
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level != level)
+			if (!holds (block))
 				continue;
 			if (block.HasDefault (name))
 				preferDefault = true;
 		}
 
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level != level)
+			if (!holds (block))
 				continue;
 			foreach (var tag in block.Tags) {
 				if (tag.Name == name && (!preferDefault || tag.IsDefault) && !string.IsNullOrEmpty (tag.Text))
@@ -1715,14 +1857,12 @@ public sealed class MatroskaTag : Tag
 
 	string[] FileLevelValues (string name) => TextsOf (ValuesWhere (block => block.IsFileLevel, name));
 
-	// Spec album first, then ffmpeg's ALBUM name, then a TITLE that shares the untargeted tag.
+	// The spec's album (an explicit target-50 TITLE), then ffmpeg's ALBUM. A TITLE in a Tag with an empty Targets is
+	// the title, as every reader shows it, though its TargetTypeValue defaults to 50 (#221).
 	string[] AlbumValues ()
 	{
 		var specified = ExplicitAlbumTitles ();
-		if (specified.Length > 0)
-			return specified;
-		var flat = FileLevelValues ("ALBUM");
-		return flat.Length > 0 ? flat : AllAt (AlbumLevel, "TITLE");
+		return specified.Length > 0 ? specified : FileLevelValues ("ALBUM");
 	}
 
 	// Replace every ALBUM simple tag ffmpeg wrote, or add one at target 50. Do not add TITLE beside it.
@@ -1762,6 +1902,13 @@ public sealed class MatroskaTag : Tag
 	{
 		if (!HasFileLevelName (AlbumLevel, "TITLE") || HasFileLevelNameBelow (AlbumLevel, "TITLE"))
 			return;
+		// A title read from ffmpeg's untargeted TITLE is copied with its languages and nested sort, so the title and
+		// its sort read as before (#221).
+		if (ReadsUntargetedTitle ()) {
+			CopyUntargetedTitleToTrack ();
+			return;
+		}
+
 		var shown = FirstOf (TitlesRead ());
 		if (!string.IsNullOrEmpty (shown))
 			SetValue (TrackLevel, "TITLE", shown, [], ["TITLE_SORT"], shadows: false);
