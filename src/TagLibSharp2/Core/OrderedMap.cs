@@ -12,18 +12,22 @@ namespace TagLibSharp2.Core;
 /// of that save writes, and a save with no edit writes the values as they were.
 /// </summary>
 /// <remarks>
-/// A lookup, a replacement and a removal take constant time; <see cref="InOrder"/> sorts by place, so any number of
-/// edits and one render take O(n log n) in the values a file holds. The places come from a counter, not from the keys,
-/// so no choice of keys makes the work grow faster.
+/// A lookup, a replacement and a removal take a dictionary operation; <see cref="InOrder"/> sorts by place, so any
+/// number of edits and one render take O(n log n) in the values a file holds. The order comes from a counter, not from
+/// the keys, so no choice of keys changes it. The dictionary underneath hashes the keys as any string dictionary does.
 /// </remarks>
 /// <param name="comparer">How keys compare.</param>
 /// <param name="capacity">The number of values to allocate room for.</param>
-internal sealed class OrderedMap<TValue> (IEqualityComparer<string> comparer, int capacity = 0)
+/// <param name="places">
+/// Where new places come from. Maps that share one write their values in one order between them (an MP4 ilst's
+/// atoms and freeform fields, #252); a map given none has its own.
+/// </param>
+internal sealed class OrderedMap<TValue> (IEqualityComparer<string> comparer, int capacity = 0, Places? places = null)
 {
 	readonly Dictionary<string, (TValue Value, long Place)> _entries = new (capacity, comparer);
 
-	// The place of the next new value. Places only grow, so a new value always goes after every value there is.
-	long _next;
+	// Places only grow, so a new value always goes after every value there is.
+	readonly Places _places = places ?? new Places ();
 
 	public int Count => _entries.Count;
 
@@ -40,9 +44,22 @@ internal sealed class OrderedMap<TValue> (IEqualityComparer<string> comparer, in
 		return false;
 	}
 
+	/// <summary>The value under <paramref name="key"/> and its place, when there is one.</summary>
+	public bool TryGetValue (string key, [MaybeNullWhen (false)] out TValue value, out long place)
+	{
+		if (_entries.TryGetValue (key, out var entry)) {
+			(value, place) = entry;
+			return true;
+		}
+
+		value = default;
+		place = -1;
+		return false;
+	}
+
 	/// <summary>Stores <paramref name="value"/> under <paramref name="key"/>: in the place of the value it replaces, else last.</summary>
 	public void Set (string key, TValue value) =>
-		_entries[key] = (value, _entries.TryGetValue (key, out var entry) ? entry.Place : _next++);
+		_entries[key] = (value, _entries.TryGetValue (key, out var entry) ? entry.Place : _places.Next ());
 
 	/// <summary>
 	/// Removes <paramref name="alias"/> and stores <paramref name="value"/> under <paramref name="key"/>: in the place of
@@ -80,15 +97,30 @@ internal sealed class OrderedMap<TValue> (IEqualityComparer<string> comparer, in
 	/// <summary>Every value with the key it is stored under, in the order a save writes them.</summary>
 	public List<(string Key, TValue Value)> InOrder ()
 	{
+		var entries = Placed ();
+		var ordered = new List<(string, TValue)> (entries.Count);
+		foreach (var (key, value, _) in entries)
+			ordered.Add ((key, value));
+		return ordered;
+	}
+
+	/// <summary>Every value with its key and its place, in place order, to merge with another map's values.</summary>
+	public List<(string Key, TValue Value, long Place)> Placed ()
+	{
 		var entries = new List<(string Key, TValue Value, long Place)> (_entries.Count);
 		foreach (var pair in _entries)
 			entries.Add ((pair.Key, pair.Value.Value, pair.Value.Place));
 
 		// Places are unique, so the sort needs no tie-break and is the same however the dictionary enumerates.
 		entries.Sort (static (a, b) => a.Place.CompareTo (b.Place));
-		var ordered = new List<(string, TValue)> (entries.Count);
-		foreach (var (key, value, _) in entries)
-			ordered.Add ((key, value));
-		return ordered;
+		return entries;
 	}
+}
+
+/// <summary>The places <see cref="OrderedMap{TValue}"/> gives new values; shared, they order several maps as one.</summary>
+internal sealed class Places
+{
+	long _next;
+
+	public long Next () => _next++;
 }
