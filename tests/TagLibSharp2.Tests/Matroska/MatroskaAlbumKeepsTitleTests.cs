@@ -68,18 +68,20 @@ public partial class MatroskaFileTests
 		[("segment title", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 		[("segment title", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 
-		// The untargeted TITLE is ffmpeg's title. The album is read from it until an ALBUM exists; a clear moves the title to 30.
+		// The untargeted TITLE is the title alone, as ffprobe, exiftool and MediaInfo show it (#221): it is no album, a
+		// clear of the album leaves it where it is, and a new title replaces it in place.
 		[("untargeted TITLE", "set album")] = (OldTitle, NewAlbum, [OldTitle], [NewAlbum]),
 		[("untargeted TITLE", "clear album")] = (OldTitle, null, [OldTitle], []),
-		[("untargeted TITLE", "write back album")] = (OldTitle, OldTitle, [OldTitle], []),
-		[("untargeted TITLE", "set album, then title")] = (NewTitle, NewAlbum, [OldTitle, NewTitle], [NewAlbum]),
-		[("untargeted TITLE", "set title, then album")] = (NewTitle, NewAlbum, [OldTitle, NewTitle], [NewAlbum]),
+		[("untargeted TITLE", "write back album")] = (OldTitle, null, [OldTitle], []),
+		[("untargeted TITLE", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
+		[("untargeted TITLE", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 
 		[("segment title, untargeted TITLE", "set album")] = (OldTitle, NewAlbum, [OldAlbum], [NewAlbum]),
-		[("segment title, untargeted TITLE", "clear album")] = (OldTitle, null, [OldTitle], []),
-		[("segment title, untargeted TITLE", "write back album")] = (OldTitle, OldAlbum, [OldAlbum], []),
-		[("segment title, untargeted TITLE", "set album, then title")] = (NewTitle, NewAlbum, [OldAlbum, NewTitle], [NewAlbum]),
-		[("segment title, untargeted TITLE", "set title, then album")] = (NewTitle, NewAlbum, [OldAlbum, NewTitle], [NewAlbum]),
+		[("segment title, untargeted TITLE", "clear album")] = (OldTitle, null, [OldAlbum], []),
+		[("segment title, untargeted TITLE", "write back album")] = (OldTitle, null, [OldAlbum], []),
+		// The untargeted TITLE is a title beside the segment title: a new title replaces it in place too (review 8, N1).
+		[("segment title, untargeted TITLE", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
+		[("segment title, untargeted TITLE", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 
 		[("untargeted ALBUM", "set album")] = (null, NewAlbum, [], [NewAlbum]),
 		[("untargeted ALBUM", "clear album")] = (null, null, [], []),
@@ -136,23 +138,24 @@ public partial class MatroskaFileTests
 		[("segment title, no Tags", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 		[("segment title, no Tags", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 
-		// With an explicit album TITLE beside it, ffmpeg's untargeted TITLE is the title, whichever Tag comes first.
+		// With an explicit album TITLE beside it, ffmpeg's untargeted TITLE is the title, whichever Tag comes first, and a
+		// new title replaces it there as well as at 30, so no reader shows the old one (#221).
 		[("untargeted TITLE, target 50 TITLE", "set album")] = (OldTitle, NewAlbum, [OldTitle, NewAlbum, OldTitle], []),
 		[("untargeted TITLE, target 50 TITLE", "clear album")] = (OldTitle, null, [OldTitle], []),
 		[("untargeted TITLE, target 50 TITLE", "write back album")] = (OldTitle, OldAlbum, [OldTitle, OldAlbum], []),
-		[("untargeted TITLE, target 50 TITLE", "set album, then title")] = (NewTitle, NewAlbum, [OldTitle, NewAlbum, NewTitle], []),
-		[("untargeted TITLE, target 50 TITLE", "set title, then album")] = (NewTitle, NewAlbum, [OldTitle, NewAlbum, NewTitle], []),
+		[("untargeted TITLE, target 50 TITLE", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle, NewAlbum, NewTitle], []),
+		[("untargeted TITLE, target 50 TITLE", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle, NewAlbum, NewTitle], []),
 
 		[("target 50 TITLE, untargeted TITLE", "set album")] = (OldTitle, NewAlbum, [NewAlbum, OldTitle, OldTitle], []),
 		[("target 50 TITLE, untargeted TITLE", "clear album")] = (OldTitle, null, [OldTitle], []),
 		[("target 50 TITLE, untargeted TITLE", "write back album")] = (OldTitle, OldAlbum, [OldAlbum, OldTitle], []),
-		[("target 50 TITLE, untargeted TITLE", "set album, then title")] = (NewTitle, NewAlbum, [NewAlbum, OldTitle, NewTitle], []),
-		[("target 50 TITLE, untargeted TITLE", "set title, then album")] = (NewTitle, NewAlbum, [NewAlbum, OldTitle, NewTitle], []),
+		[("target 50 TITLE, untargeted TITLE", "set album, then title")] = (NewTitle, NewAlbum, [NewAlbum, NewTitle, NewTitle], []),
+		[("target 50 TITLE, untargeted TITLE", "set title, then album")] = (NewTitle, NewAlbum, [NewAlbum, NewTitle, NewTitle], []),
 
 		[("none", "set album, then clear it")] = (null, null, [], []),
 		[("segment title", "set album, then clear it")] = (OldTitle, null, [], []),
 		[("untargeted TITLE", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),
-		[("segment title, untargeted TITLE", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),
+		[("segment title, untargeted TITLE", "set album, then clear it")] = (OldTitle, null, [OldAlbum], []),
 		[("untargeted ALBUM", "set album, then clear it")] = (null, null, [], []),
 		[("segment title, untargeted ALBUM", "set album, then clear it")] = (OldTitle, null, [], []),
 		[("target 50 TITLE", "set album, then clear it")] = (OldAlbum, null, [OldAlbum], []),
@@ -192,8 +195,8 @@ public partial class MatroskaFileTests
 		[("untargeted TITLE, target 50 TITLE in two languages", "set album")] = (OldTitle, NewAlbum, [OldTitle, "AlbumFr", NewAlbum, OldTitle], []),
 		[("untargeted TITLE, target 50 TITLE in two languages", "clear album")] = (OldTitle, null, [OldTitle], []),
 		[("untargeted TITLE, target 50 TITLE in two languages", "write back album")] = (OldTitle, OldAlbum, [OldTitle, "AlbumFr", OldAlbum], []),
-		[("untargeted TITLE, target 50 TITLE in two languages", "set album, then title")] = (NewTitle, NewAlbum, [OldTitle, "AlbumFr", NewAlbum, NewTitle], []),
-		[("untargeted TITLE, target 50 TITLE in two languages", "set title, then album")] = (NewTitle, NewAlbum, [OldTitle, "AlbumFr", NewAlbum, NewTitle], []),
+		[("untargeted TITLE, target 50 TITLE in two languages", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle, "AlbumFr", NewAlbum, NewTitle], []),
+		[("untargeted TITLE, target 50 TITLE in two languages", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle, "AlbumFr", NewAlbum, NewTitle], []),
 		[("untargeted TITLE, target 50 TITLE in two languages", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),
 	};
 
