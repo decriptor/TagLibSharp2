@@ -190,7 +190,17 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	public string? SourcePath => _sourcePath;
 
 	/// <inheritdoc />
-	public Tag? Tag => VorbisComment;
+	/// <remarks>
+	/// The Vorbis comment. A file without one (it was removed) has a view whose first write creates one, and a write
+	/// that leaves that comment empty removes it again, as on a FLAC file. Reading the view creates nothing. Null after
+	/// Dispose.
+	/// </remarks>
+	public Tag? Tag => _disposed ? null : CombinedTag.SingleOrView (VorbisComment, () => VorbisComment,
+		_creation ??= new TagCreation (NewComment, tag => VorbisComment = (VorbisComment?)tag));
+
+	TagCreation? _creation;
+
+	static VorbisComment NewComment () => new ();
 
 	/// <inheritdoc />
 	IMediaProperties? IMediaFile.AudioProperties => Properties;
@@ -484,7 +494,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public VorbisComment EnsureVorbisComment ()
 	{
-		VorbisComment ??= new VorbisComment ();
+		VorbisComment ??= NewComment ();
 		return VorbisComment;
 	}
 
@@ -505,6 +515,9 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	/// </returns>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
+		// A comment the tag view created and that holds nothing is not written (TagCreation).
+		_creation?.Settle ([VorbisComment]);
+
 		// Do not splice metadata in front of a continuation we failed to reassemble.
 		var headerInfo = ExtractHeaderInfo (originalData);
 		if (!headerInfo.IsSuccess)
