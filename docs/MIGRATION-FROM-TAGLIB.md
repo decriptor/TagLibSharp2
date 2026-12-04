@@ -493,10 +493,10 @@ async Task<string?> GetTitleAsync(string path, CancellationToken ct = default)
 
 ## What's Not Yet Supported
 
-TagLibSharp2 is under active development. These TagLib# features are planned but not yet implemented:
+These TagLib# features are not implemented yet. Planned work is tracked in [GitHub issues](https://github.com/decriptor/TagLibSharp2/issues) and on the [project board](https://github.com/users/decriptor/projects/7).
 
-- **Formats**: Speex, TrueAudio, Tracker formats (MOD/S3M/IT/XM)
-- **Features**: Matroska/WebM non-picture attachments are not written (tag values, chapters, and picture attachments are; WebM has no attachments), MPEG-4 video files, AVI DivX (`IDVX`) and MovieID (`LIST MID `) tags (they are kept unchanged on save)
+- **Formats**: Speex, TrueAudio, tracker formats (MOD/S3M/IT/XM), APEv2 tags in MP3 files
+- **Features**: Matroska/WebM non-picture attachments are not written (tag values, chapters, and picture attachments are; WebM has no attachments). AVI DivX (`IDVX`) and MovieID (`LIST MID `) tags are not read; they are kept unchanged on save. Exif, IPTC and most XMP values in images are not read
 
 ## Format-Specific Examples
 
