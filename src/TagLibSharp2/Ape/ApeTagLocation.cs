@@ -377,12 +377,14 @@ internal readonly struct ApeTagLocation
 			return tailStart;
 
 		if (TryReadLyrics3 (tail, out var lyricsOffset, out _)) {
-			if (lyricsOffset >= ApeTagFooter.Size) {
-				var footerRel = lyricsOffset - ApeTagFooter.Size;
-				var lyricsFooter = ApeTagFooter.Parse (tail.Slice (footerRel, ApeTagFooter.Size));
-				if (IsFooter (lyricsFooter))
-					return TagBytesStart (lyricsFooter.Footer!, tailStart + lyricsOffset);
-			}
+			// The APE footer is the 32 bytes before LYRICSBEGIN. Read them first when the tail holds only part of them.
+			if (lyricsOffset < ApeTagFooter.Size)
+				return tailStart + lyricsOffset - ApeTagFooter.Size;
+
+			var footerRel = lyricsOffset - ApeTagFooter.Size;
+			var lyricsFooter = ApeTagFooter.Parse (tail.Slice (footerRel, ApeTagFooter.Size));
+			if (IsFooter (lyricsFooter))
+				return TagBytesStart (lyricsFooter.Footer!, tailStart + lyricsOffset);
 
 			return tailStart;
 		}
