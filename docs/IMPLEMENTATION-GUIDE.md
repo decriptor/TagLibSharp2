@@ -162,8 +162,29 @@ how it was broken before.
    *Past example:* a save refused an unknown-size Tracks with the message for a duplicate Tracks, so the
    caller looked for the wrong cause.
 
-Two further rules come up in nearly every review:
+Four further rules come up in nearly every review:
 
+- **Every format and every fix joins the contract suite.** The format contracts in
+  `tests/TagLibSharp2.Tests/Kit/Contracts/` hold each property once and run it on every format: a no-edit
+  save writes the same bytes on every entry point; a save after a save writes what a fresh read writes; every
+  value set reads back through this library, through every tag a format writes; each tag holds the members its
+  line in `MemberCapabilityContract` says; `Clear()` leaves nothing to read back; a failed save leaves the files
+  and the object as they were; and a read or save is not quadratic in a count the file controls. A new format
+  adds its fixtures to `FormatRegistry`, one for each tag variant it reads and writes, and does nothing else:
+  the entry points and stored tags are found on its type. A fix adds the fixture, or the `Edit`, that reaches
+  the bug, so the contract would have caught it, and removes the `[KnownFailure]` entry its issue had. When a
+  contract finds a bug outside your change, file it and mark the rows `[KnownFailure (issue, ...) { Expect = ... }]`,
+  where `Expect` is what the failure says, so the entry cannot hide a second bug in the same rows; never narrow the
+  contract to make it pass. Every save of a built fixture must succeed.
+  *Past example:* a picture set on an ID3v2.3 tag did not read back through this library (#255) for a year,
+  because no test wrote every value through every tag version and read it back. The read-back contract finds
+  it in every carrier at once.
+- **Harnesses live in the repository.** A check run more than once, such as a random sequence, a parity or
+  chain comparison, or a fuzz loop, goes in the Kit or `tools/` with a fixed seed, and runs in PR CI or the
+  nightly workflow. A harness left in a scratch directory is lost with it.
+  *Past example:* the random same-object-versus-fresh-read harness that found #238, #251, #252, #257 and #259
+  ran only from reviewers' scratch directories; a 4,500-file fuzz set was lost the same way. It is now
+  `SaveSequence`.
 - **Every guard you add turns a test red when you revert it.** Revert each guard by itself and run its
   tests. `tools/mutation.sh` (`dotnet stryker` on the changed files) does this mechanically.
 - **The PR body is true at the head.** Test counts, commands, pinning-test names and claims such as "every
@@ -171,8 +192,12 @@ Two further rules come up in nearly every review:
 
 ## (d) Run the kit
 
-Run all six of these before you open the PR, and again before you push any fix. Paste the short results
+Run all seven of these before you open the PR, and again before you push any fix. Paste the short results
 into the PR body. Commands are in [Kit reference](#kit-reference).
+
+0. **Contracts.** `dotnet test --filter TestCategory=Contract`, then again with `TAGLIBSHARP2_TEST_CORPUS` set.
+   A failure names the fixture, the entry point and the edits. `kit-seq` runs the random save sequences on
+   any files you have (see [Kit reference](#kit-reference)).
 
 1. **Before/after grid.** Run `tools/compare/grid.cs` over the corpus at the base and at the head, then diff
    the outputs. Every changed line must be one the PR intends. A line that should change but does not means
@@ -255,7 +280,24 @@ A fix is new code, so steps (b) to (e) apply to it in full.
 | `Hostile.EveryTruncation (valid, read)` | Runs every prefix through `read`, then reports how many threw and the first lengths. |
 | `Hostile.ByteFlips (valid, read)` | Changes each byte to 0x00 and 0xFF and XORs it with 0x01 and 0x80, reporting the offset and value of each throw. `values:` sets the replacement values. |
 | `Nesting.EbmlChain`, `IsoBoxChain`, `RiffListChain`, `Id3v2ChapterChain`, `Id3v2TocChain` | Builds a 100,000-level structure in one pass, using the widest size field each format allows. |
+| `FormatRegistry` | The contracts' inputs: a fixture built in code for every `MediaFormat` and tag variant (`mp3.v23`, `wav.info`, `flac.bare`), and every corpus file. `FormatRegistry.Copy (name)` gives other tests the same bytes. |
+| `ReadEntry`, `SaveEntry` | Every read (path, async path, stream, async stream, non-seekable stream, data, and the format's own path and async path) and every save (over the source, to its path, to another path, from the bytes), found on a format's type by signature. Four of the reads have a SkipPictures variant: path, async path, stream and data. The non-seekable stream, the async stream and the format's own reads have none. Every save has a sync and an async entry except the save to another path, which is sync only. |
+| `TagVariant`, `Edit` | Every tag a file can be written through (the view, each stored tag, a new one, ID3v2 at v2.3 and v2.4), and every edit a caller makes, including a stored tag removed or replaced. `Edit.RandomMember` draws a member and value from a seed. |
+| `SaveAgreementContract`, `SaveAfterSaveContract`, `ReadBackContract` (with `Clear_LeavesNothingToReadBack`), `MemberCapabilityContract`, `FailedSaveContract`, `ScalingContract` | The contracts, each data-driven over the registry. `FormatRegistryTests` pins which save entries each format has. |
+| `[ContractTestMethod]` + `[KnownFailure (issue, patterns) { Expect = ... }]` | A row that fails for a filed issue, as `Expect` says, is inconclusive and names it; a row that fails otherwise stays failed; once it passes it fails, so the fix removes the entry. Patterns take `*` and `\|`. Every built row an entry matches must fail: where patterns would also match passing rows, the entry names its rows in a list in `KnownFailureRows` (`Listed = ...`). A corpus row may pass. Kit tests check that every entry names an issue and an `Expect`, matches a built row, and lists only rows its method runs. |
+| `SaveSequence` / `SaveSequenceTests` | The random-sequence harness: one object edited and saved again and again on random entries, each save compared with a fresh read. A seed repeats a sequence. `TAGLIBSHARP2_SEQUENCE_SEEDS` sets the seeds per corpus file. |
+| `FaultInjectingFileSystem` | Fails the nth file operation (open, read, write, move, delete, stream read or write) with an `IOException`, and counts them. |
+| `RandomIdentifiers.MaskNew` | Masks identifiers a save draws at random (a Matroska `FileUID`) that no input held, so two saves of one edit compare. |
+| `NonSeekableStream` | A stream that reads once and cannot seek. |
+| `Docs/DocSamples` | Compiles every C# block in `README.md` and `docs/*.md`; a `<!-- doc-test: run\|fragment\|fails\|skip reason -->` comment before a block sets how it is tested. |
 | `DepthCases` / `NestingDepthTests` | Every structure a file can nest, read and edited and saved in a child process on a 1 MiB stack with a 1 GiB heap. A stack overflow fails one test and does not abort the run. A case passes when nothing crashes or throws, and a save that succeeds reads back with the edit. A bounded refusal (a failure result) also passes. |
+
+Run the random save sequences on real files, printing each failing sequence with its seed and steps:
+
+```bash
+dotnet build -c Release tests/TagLibSharp2.Tests
+dotnet exec tests/TagLibSharp2.Tests/bin/Release/net10.0/TagLibSharp2.Tests.dll kit-seq 20 16 ~/samples
+```
 
 Add a nesting structure in three steps:
 
@@ -288,5 +330,7 @@ dotnet run tools/fuzz/fuzz.cs -- --cuts 400 --flips 400 path/to/samples
 tools/mutation.sh origin/main
 ```
 
-Mutation testing is local only. A full run of the library is too slow for CI, and the diff-mode run takes
-tens of minutes even for a one-file diff (see [tools/README.md](../tools/README.md#mutation-testing)).
+A full mutation run of the library is too slow for CI, and the diff-mode run takes tens of minutes even for a
+one-file diff (see [tools/README.md](../tools/README.md#mutation-testing)). The nightly workflow
+(`.github/workflows/nightly.yml`) mutates a few areas against their own tests and the Kit, with a score threshold,
+and runs the suite, the sequences and the fuzz over the corpus.

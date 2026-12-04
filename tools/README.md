@@ -1,7 +1,8 @@
 # Tools
 
-Local tools for the checks in [docs/IMPLEMENTATION-GUIDE.md](../docs/IMPLEMENTATION-GUIDE.md). None of them
-runs in CI, and none of them belongs in the package.
+Local tools for the checks in [docs/IMPLEMENTATION-GUIDE.md](../docs/IMPLEMENTATION-GUIDE.md). None of them runs
+in PR CI, and none of them belongs in the package. The nightly workflow (`.github/workflows/nightly.yml`) runs the
+fuzz over the corpus, the external cross-check and Stryker on a few areas.
 
 | tool | what it does |
 |------|--------------|
@@ -9,6 +10,7 @@ runs in CI, and none of them belongs in the package.
 | [`compare/readers.sh`](compare/readers.sh) | Shows what ffprobe, exiftool, mutagen and mediainfo read for common fields, side by side |
 | [`fuzz/fuzz.cs`](fuzz/fuzz.cs) | Truncation and byte-flip fuzz over real files: span read, stream read and a no-op save |
 | [`exif/golden.sh`](exif/golden.sh) | Regenerates the exiftool golden files the Exif reader model is checked against; [`exif/README.md`](exif/README.md) lists the measured rules |
+| [`crosscheck/`](crosscheck) | Saves edited files with the library and reads them back with ffprobe, exiftool, mediainfo, ffmpeg and flac, failing on a disagreement that `allowlist.tsv` does not explain |
 | [`mutation.sh`](mutation.sh) | Stryker.NET mutation testing of the library files a branch changes |
 | [`GenerateApiMatrix`](GenerateApiMatrix.cs) | Writes the API matrix from a built assembly |
 
@@ -150,6 +152,68 @@ sample.wav	bytes=186992	cases=1313	throws=24	slow=0
 total	files=49	cases=47059	throws=24	slow=0
 ```
 
+## crosscheck/
+
+```bash
+dotnet build -c Release tests/TagLibSharp2.Tests
+dotnet run tools/crosscheck/edits.cs -- --out /tmp/cc [--lib <worktree|csproj>] \
+	--fixtures tests/TagLibSharp2.Tests/bin/Release/net10.0/TagLibSharp2.Tests.dll [<file|dir>...]
+python3 -I tools/crosscheck/check.py /tmp/cc [--allowlist FILE] [--jobs N]
+```
+
+The nightly workflow's `crosscheck` job installs ffmpeg, exiftool, mediainfo and flac from apt, prints their versions,
+and runs both steps over the built fixtures and the corpus. It is a nightly job only. Locally the same tools work from
+Homebrew.
+
+`edits.cs` applies six edits to each input, each to a fresh read, and saves through the file's own type under `--out`:
+`title`, `artist`, `album`, `track`, `unicode` (a title with accents, a dash and Japanese) and `clear`. The inputs are
+the files and directories given, or `TAGLIBSHARP2_TEST_CORPUS`, and, with `--fixtures`, the files the Kit builds in
+code (`FormatRegistry.Built` of a built test assembly, read by reflection, so the tool shares no code with the tests).
+It writes `manifest.json`, which names each saved output and the field values the edit set. A save that is refused or
+throws is listed there and `check.py` fails on it (`<input>|<edit>|save|refused|-` or `|threw|-`) unless the allowlist
+declares it, with a reason, as a refusal by design; an input that cannot be read or has no tag is only counted.
+
+`check.py` reads the manifest with the readers as black boxes and standard-library Python only, running 4 jobs by default:
+
+| check | what fails |
+|-------|------------|
+| field | ffprobe, exiftool or mediainfo does not read the value the edit set, or reads a value after `clear`. A tool agrees when any copy it reports matches, so a stale ID3v1 copy after a clear fails and a second copy beside a right one does not |
+| unread | a tool that reads the input cannot read the saved file |
+| warning | `exiftool -validate -warning` reports a warning or error that the input did not already have |
+| audio | `ffmpeg -map 0:a -f hash` of the output differs from the input's |
+| flac | `flac -t` passes on a FLAC input and fails on its output |
+
+A check that fails on the unedited input is not the save's doing and is left out, which is why only warnings the input
+lacked count. A tool that reports none of the four fields of an input or of any edit of it is "blind" to that input
+and its fields are not judged for it. Each blind pair is itself a finding, `<input>|-|<tool>|blind|-`, and fails unless
+the allowlist declares it with a reason (a stub fixture, or a tool that reads nothing of the format), so a tool seeing
+nothing of what the library wrote is never decided silently. When every reader is blind to an input,
+`<input>|-|reader|none` fails the same way.
+
+`allowlist.tsv` holds one `fnmatch` pattern per line over the finding key `<input>|<edit>|<tool>|<kind>|<field or
+message>`, a tab and a reason. A library issue is cited by number; a reader's own mapping or a stub fixture is
+explained. A reason is required, and `check.py` prints `# allowlist entry matched nothing` for an entry that no finding used, so a
+stale one shows (corpus entries show it in a run over the built fixtures alone).
+
+Run over the 56 built fixtures (ffmpeg 9.1, exiftool 13.55, mediainfo 26.10, flac 1.5.0): 336 edits, 299 saved (37 not
+saved: 36 where the fixture has no tag to edit, and `mp3.v1` `unicode`, which the save refuses because Latin-1 cannot
+hold the title), 167 audio hashes compared and all equal, `flac -t` run on 18 outputs and all passed. 82 findings, all
+in the allowlist, none of them a library defect: 43 disagreements, 38 blind (input, tool) pairs and the one refusal. The
+disagreements include one that is a library issue (the WAV INFO text below, #300):
+
+- `wav.info`, `unicode`: the library writes UTF-8 INFO text with no `CSET` chunk. exiftool and mediainfo decode it as
+  Windows-1252 and show mojibake; `exiftool -charset riff=utf8` shows the title correctly, and the AVI save, which does
+  write `CSET` 65001, shows the same mojibake in mediainfo only. Filed as #300.
+- Reader mapping differences: RIFF INFO album is `IPRD` (ffprobe `product`, exiftool `Product`, mediainfo
+  `Original source form/Name`), mediainfo reports `IART` as `Director`, and mediainfo lists a Matroska `ALBUM` tag under
+  its own name.
+- Still images: `ImageTag.Album` and `Track` are no-ops, and the JPEG save stores a title only (#167).
+- Built fixtures that are stubs: the Musepack SV8 file, the header-only WavPack block and the RIFF wrapper stored as `.wv`.
+
+No allowlist entry cites #269 or #280 to #288. Those issues are about the second save, MP4 multi-value fields, Ogg FLAC
+pictures, bitrates, ID3v2.3 multi-value frames, field order and MP4 `disk`/`tmpo`. The six edits above set one value
+of one kind each, so none of them reaches those paths. Add an edit to `edits.cs` for a path that needs one.
+
 ## Depth tests (in the test project)
 
 `NestingDepthTests` runs every `DepthCase` 100,000 levels deep in a child process. The child is
@@ -189,20 +253,55 @@ tools/mutation.sh origin/main~3   # any revision
 changed files from `git diff` against the merge base and passes them to Stryker as `--mutate` patterns.
 Reports go to `tests/TagLibSharp2.Tests/StrykerOutput/`, which git ignores.
 
-The script works around two limits of Stryker 5.1:
+The script works around two limits of Stryker 5.2.0, the version `.config/dotnet-tools.json` pins:
 
 - Stryker's own `--since:<branch>` finds no changes in a git worktree, and it accepts only plain branch
   names.
 - Its VSTest runner cannot start the test host under the .NET 11 SDK. When the default SDK is 11, the script
   selects an installed 10.0 SDK through a temporary `global.json`, and removes the file afterwards.
 
-Mutation testing is local only. Stryker creates about 23,000 mutants for the whole library, and the setup
-before any mutant runs (build, the first test run and coverage capture) already takes 3 to 12 minutes. See
-the timings below.
+Stryker creates about 48,000 mutants for the whole library (47,796 at `005d065a`), and the setup before any mutant
+runs (build, the first test run and coverage capture) already takes 3 to 12 minutes. See the timings below. The
+coverage capture runs every test in one test host: with the whole suite (27,000 tests at `e49fa1a6`) it had not
+finished after 30 minutes, and with an area's tests, Core's and the Kit's it had not finished after 15. Pass
+`--test-case-filter` to run an area against its own tests and the Kit, which holds the format contracts, as the
+nightly workflow does:
+
+```bash
+cd tests/TagLibSharp2.Tests
+dotnet stryker --mutate "**/Xiph/VorbisComment.cs" \
+	--test-case-filter "FullyQualifiedName~TagLibSharp2.Tests.Xiph|FullyQualifiedName~TagLibSharp2.Tests.Kit"
+```
+
+The nightly areas, each run with its own tests and the Kit on the same Mac (Stryker 5.2.0, SDK 10.0.403), before
+the format contracts joined the Kit (`005d065a`) and after. Each area's `break-at` in `nightly.yml` sits a few points
+below its score after:
+
+| area | file | before | after | break-at |
+|------|------|--------|-------|----------|
+| `id3v2-picture` | `Id3/Id3v2/Frames/PictureFrame.cs` | 75.89% (8 min) | 75.89% (14 min) | 73 |
+| `vorbis-comment` | `Xiph/VorbisComment.cs` | 73.75% (3 min) | 81.56% (12 min) | 79 |
+| `wav` | `Riff/WavFile.cs` | 52.27% (4 min) | 50.89% (3 min 11 s of Stryker; 3 min 42 s with setup) | 47 |
+| `ape-tag` | `Ape/ApeTag.cs` | 73.90% (2 min) | 74.18% (12 min) | 72 |
+
+The tests after are a superset of the tests before, so an area's score after is at least its score before. The `wav`
+row is the exception: with the whole Kit, Stryker's coverage capture had not finished in 15 minutes, so its tests
+are narrowed to the Wav tests and the contract rows named `wav*`, 1,264 tests:
+
+```bash
+dotnet stryker --mutate "**/Riff/WavFile.cs" \
+	--test-case-filter "FullyQualifiedName~TagLibSharp2.Tests.Riff.Wav|(FullyQualifiedName~TagLibSharp2.Tests.Kit.Contracts&Name~wav)"
+```
+
+`Name~` matches a theory row's display name (`FailedSave_... ("wav","path","path")`), which `FullyQualifiedName~` does
+not, and so also any row whose name contains `wav`. That run took 359 mutants: 249 killed, 9 timeouts and 101 survived, score 50.89%, and finished in 3 minutes 42
+seconds with the lock wait included. Its score is a little below the 52.27% measured with the whole Riff folder and
+the old Kit, because fewer tests run against `WavFile.cs`.
 
 Measured on an Apple-silicon Mac shared with other heavy jobs. The run was main's last MPEG-PS fix
 (`tools/mutation.sh origin/main~2`, which changes one file, `MpegPsScanner.cs`), with SDK 10.0.403 and
-Stryker 5.1.0:
+Stryker 5.1.0, the version pinned when it was made (the pin is 5.2.0 now; the table is that past run, not
+a measurement of 5.2.0):
 
 | step | result |
 |------|--------|
@@ -211,9 +310,9 @@ Stryker 5.1.0:
 | result | 406 killed, 153 survived, 19 timeouts, 12 not covered: score 72.03% |
 | wall time | 22.4 minutes in total, of which Stryker reports 9 minutes 38 seconds after its setup. The build, the first run of the 4,831 tests Stryker found at that commit (`ebd6138`) and coverage capture took between 3 and 12 minutes, depending on machine load. |
 
-Testing all 23,000 mutants would take hours, and even a one-file diff takes tens of minutes, so mutation
-testing is not part of CI. Run it before you open a PR and before each fix round, then read the
-survivors in `StrykerOutput/<run>/reports/mutation-report.html`.
+Testing all of them would take hours, and even a one-file diff takes tens of minutes, so mutation
+testing is not part of PR CI; the nightly workflow runs a few areas with a score threshold. Run it before you
+open a PR and before each fix round, then read the survivors in `StrykerOutput/<run>/reports/mutation-report.html`.
 
 Stryker's per-test coverage sees only code that runs in the test host. The depth tests run their cases in
 a child process, so a mutant that only a depth test would kill is reported as not covered or as
