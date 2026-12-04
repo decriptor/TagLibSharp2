@@ -414,7 +414,9 @@ public sealed partial class Id3v2Tag : Tag
 	/// Sets or adds a URL frame.
 	/// </summary>
 	/// <param name="frameId">The frame ID (e.g., "WOAR", "WPUB").</param>
-	/// <param name="url">The URL, or null to remove the frame.</param>
+	/// <param name="url">The URL, or null to remove the frame. Characters outside ISO-8859-1 are written
+	/// percent-encoded as UTF-8 (RFC 3987 §3.1); characters U+0080 to U+00FF stay ISO-8859-1 bytes. A read of the file
+	/// returns the encoded form.</param>
 #pragma warning disable CA1054 // URI parameter - ID3v2 URLs may be malformed
 	public void SetUrl (string frameId, string? url)
 #pragma warning restore CA1054
@@ -453,7 +455,9 @@ public sealed partial class Id3v2Tag : Tag
 	/// Sets or adds a user-defined URL.
 	/// </summary>
 	/// <param name="description">The URL description.</param>
-	/// <param name="url">The URL, or null to remove the frame.</param>
+	/// <param name="url">The URL, or null to remove the frame. Characters outside ISO-8859-1 are written
+	/// percent-encoded as UTF-8 (RFC 3987 §3.1); characters U+0080 to U+00FF stay ISO-8859-1 bytes. A read of the file
+	/// returns the encoded form.</param>
 #pragma warning disable CA1054 // URI parameter - ID3v2 URLs may be malformed
 	public void SetUserUrl (string description, string? url)
 #pragma warning restore CA1054

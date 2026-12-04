@@ -71,6 +71,39 @@ internal static class Id3Text
 		return FitLatin1 (texts) ? TextEncodingType.Latin1 : TextEncodingType.Utf16WithBom;
 	}
 
+	/// <summary>
+	/// The bytes of a URL frame's URL, which ID3v2 stores as ISO-8859-1 (https://id3.org/id3v2.4.0-frames §4.3): each
+	/// character ISO-8859-1 holds as that byte, and each other character as its UTF-8 bytes percent-encoded, as an IRI
+	/// maps to a URI (RFC 3987 §3.1), never as '?' (#266). A URL that fits is written as given.
+	/// </summary>
+	internal static byte[] EncodeUrl (string url)
+	{
+		if (FitLatin1 ([url]))
+			return Core.Polyfills.Latin1.GetBytes (url);
+
+		var bytes = new List<byte> (url.Length + 16);
+		for (var i = 0; i < url.Length; i++) {
+			var c = url[i];
+			if (c <= '\u00FF') {
+				bytes.Add ((byte)c);
+				continue;
+			}
+
+			// A surrogate pair is one character; a lone surrogate is encoded as U+FFFD, as UTF-8 cannot hold it.
+			var length = char.IsHighSurrogate (c) && i + 1 < url.Length && char.IsLowSurrogate (url[i + 1]) ? 2 : 1;
+			foreach (var b in Encoding.UTF8.GetBytes (url.Substring (i, length))) {
+				bytes.Add ((byte)'%');
+				bytes.Add ((byte)HexDigits[b >> 4]);
+				bytes.Add ((byte)HexDigits[b & 0x0F]);
+			}
+			i += length - 1;
+		}
+
+		return [.. bytes];
+	}
+
+	const string HexDigits = "0123456789ABCDEF";
+
 	/// <summary>True when ISO-8859-1 holds every character of every one of <paramref name="texts"/>.</summary>
 	static bool FitLatin1 (string[] texts)
 	{
