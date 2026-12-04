@@ -511,6 +511,7 @@ namespace TagLibSharp2.Asf
     {
         public string? Album { get; set; }
         public string? Artist { get; set; }
+        public TagLibSharp2.Asf.AsfFileProperties? FileProperties { get; }
         public TagLibSharp2.Core.MediaFormat Format { get; }
         public bool PicturesLoaded { get; }
         public TagLibSharp2.Core.AudioProperties Properties { get; }
