@@ -20,3 +20,9 @@ internal sealed record UnreadFrame (string Id, byte Status, byte Format, byte[] 
 	public bool FitsVersion (int writtenVersion) =>
 		Version == writtenVersion || (Version == 2 && writtenVersion == 3 && Id is not ("LINK" or "APIC"));
 }
+
+/// <summary>
+/// The frames a CHAP or CTOC embedded when it was read, each as stored, and the title its TIT2 read as
+/// (<see cref="Id3v2Tag.ReadEmbeddedFrames"/>).
+/// </summary>
+internal sealed record EmbeddedFrames (string? Title, IReadOnlyList<UnreadFrame> Frames);

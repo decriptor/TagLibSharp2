@@ -2884,7 +2884,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// grouping identity (1 byte), then data length indicator (4 bytes).
 	/// </para>
 	/// </remarks>
-	static ReadOnlySpan<byte> ProcessFrameFlags (ReadOnlySpan<byte> content, byte formatFlags, int majorVersion)
+	static ReadOnlySpan<byte> ProcessFrameFlags (ReadOnlySpan<byte> content, byte formatFlags, int majorVersion, int inflateAtMost = int.MaxValue)
 	{
 		if (content.Length == 0 || formatFlags == 0)
 			return content;
@@ -2952,7 +2952,7 @@ public sealed partial class Id3v2Tag : Tag
 			if (decompressedSize <= 0)
 				return ReadOnlySpan<byte>.Empty;
 
-			var decompressed = DecompressZlib (data, decompressedSize);
+			var decompressed = DecompressZlib (data, decompressedSize, inflateAtMost);
 			if (decompressed is null)
 				return ReadOnlySpan<byte>.Empty;
 
@@ -3150,7 +3150,10 @@ public sealed partial class Id3v2Tag : Tag
 	/// <summary>
 	/// Decompresses zlib-compressed data.
 	/// </summary>
-	static byte[]? DecompressZlib (ReadOnlySpan<byte> data, int expectedSize)
+	/// <param name="data">The zlib data.</param>
+	/// <param name="expectedSize">The decompressed size the frame declares; the bounds are checked against it.</param>
+	/// <param name="atMost">Inflate only this many bytes from the start, for a caller that needs only those.</param>
+	static byte[]? DecompressZlib (ReadOnlySpan<byte> data, int expectedSize, int atMost = int.MaxValue)
 	{
 		const int MaxDecompressedBytes = 16 * 1024 * 1024;
 		// A repeated byte passes 1000:1 (about 1001:1 at 800 KB) and stays under 16 MiB.
@@ -3174,7 +3177,8 @@ public sealed partial class Id3v2Tag : Tag
 			using var deflate = new System.IO.Compression.DeflateStream (input, System.IO.Compression.CompressionMode.Decompress);
 
 			// expectedSize is already within the cap. A full read returns this buffer.
-			var buffer = new byte[expectedSize];
+			var prefix = atMost < expectedSize;
+			var buffer = new byte[prefix ? atMost : expectedSize];
 			var total = 0;
 			while (total < buffer.Length) {
 				var read = deflate.Read (buffer, total, buffer.Length - total);
@@ -3185,6 +3189,19 @@ public sealed partial class Id3v2Tag : Tag
 
 			if (total == 0)
 				return null;
+
+			// A prefix read accepts what a full read accepts: the rest is inflated through a small buffer and counted,
+			// so a stream that inflates past the declared size is refused here too, with no more allocated.
+			if (prefix && total == buffer.Length) {
+				var counted = total;
+				var scratch = new byte[Math.Min (4096, expectedSize)];
+				while (counted < expectedSize) {
+					var read = deflate.Read (scratch, 0, Math.Min (scratch.Length, expectedSize - counted));
+					if (read == 0)
+						break;
+					counted += read;
+				}
+			}
 
 			var extra = new byte[1];
 			if (deflate.Read (extra, 0, 1) > 0)
