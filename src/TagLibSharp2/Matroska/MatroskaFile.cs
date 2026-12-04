@@ -247,7 +247,6 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 		if (durationTicks is double ticks && scale > 0)
 			duration = Durations.OrNull (Durations.FromSeconds (ticks * scale / 1_000_000_000d));
 
-		tag.MarkRead ();
 		return MatroskaFileReadResult.Success (new MatroskaFile (tag, chapters ?? MatroskaChapters.Empty (isWebM), duration, layout));
 	}
 
@@ -575,7 +574,7 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure (error);
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.Write (path, rewritten, fileSystem);
+		return AdoptWritten (AtomicFileWriter.Write (path, rewritten, fileSystem), rewritten, fileSystem);
 	}
 
 	/// <summary>Saves tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -615,7 +614,18 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure (error));
 
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.WriteAsync (path, rewritten, fileSystem, cancellationToken);
+		return AdoptWrittenAsync (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem, cancellationToken), rewritten, fileSystem);
+	}
+
+	async Task<FileWriteResult> AdoptWrittenAsync (Task<FileWriteResult> save, byte[] rewritten, IFileSystem? fileSystem) =>
+		AdoptWritten (await save.ConfigureAwait (false), rewritten, fileSystem);
+
+	// A span save that rewrote the source: the object takes what it wrote (MatroskaRewrite.Adopt).
+	FileWriteResult AdoptWritten (FileWriteResult result, byte[] rewritten, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess && SavedOverSource.Holds (SourcePath, fileSystem, rewritten.Length, new WrittenBytes (0, rewritten)))
+			MatroskaRewrite.Adopt (rewritten, Tag, Chapters);
+		return result;
 	}
 
 	/// <summary>Saves tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -668,6 +678,9 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			var rewrite = plan!;
 			var written = PathSave.Replace (path, opened, output => MatroskaRewrite.WritePlan (opened.Stream, output, rewrite, copy));
 			source = null;
+			// A path save that rewrote the source: the object takes what it wrote, checked by the metadata it wrote.
+			if (written.IsSuccess && SavedOverSource.Holds (SourcePath, fileSystem, rewrite.WrittenLength, rewrite.WrittenMetadata ()))
+				MatroskaRewrite.Adopt (rewrite, Tag, Chapters);
 			return written;
 		} finally {
 			source?.Dispose ();
@@ -1069,6 +1082,53 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 		public string? VideoCodec;
 		public bool HasVideo;
 		public int VideoRank;
+	}
+
+	/// <summary>
+	/// The tags a read takes from the <c>Tags</c> elements at <paramref name="ranges"/> of <paramref name="data"/>, each
+	/// range one whole element (#244).
+	/// </summary>
+	internal static MatroskaTag TagsIn (ReadOnlySpan<byte> data, IReadOnlyList<(int Offset, int Length)> ranges)
+	{
+		var tag = new MatroskaTag ();
+		foreach (var (start, length) in ranges) {
+			if (EbmlReader.TryRead (data, start, start + length, out var element))
+				ReadTags (data, Range (data, element, start + length), tag);
+		}
+
+		return tag;
+	}
+
+	/// <summary>
+	/// The <c>Chapters</c> element a read renders from the first of the <c>Chapters</c> elements at
+	/// <paramref name="ranges"/> of <paramref name="data"/>, as a read takes the first (#244).
+	/// </summary>
+	internal static byte[] RenderChaptersIn (ReadOnlySpan<byte> data, IReadOnlyList<(int Offset, int Length)> ranges, bool isWebM) =>
+		ChaptersIn (data, ranges, isWebM)?.Render ().ToArray () ?? [];
+
+	/// <summary>The chapters a read takes from the first <c>Chapters</c> element at <paramref name="ranges"/>, or null.</summary>
+	internal static MatroskaChapters? ChaptersIn (ReadOnlySpan<byte> data, IReadOnlyList<(int Offset, int Length)> ranges, bool isWebM)
+	{
+		foreach (var (start, length) in ranges) {
+			if (EbmlReader.TryRead (data, start, start + length, out var element))
+				return MatroskaChapters.Read (Range (data, element, start + length), isWebM);
+		}
+
+		return null;
+	}
+
+	/// <summary>The segment title a read takes from the <c>Info</c> elements at <paramref name="ranges"/>, or null.</summary>
+	internal static string? SegmentTitleIn (ReadOnlySpan<byte> data, IReadOnlyList<(int Offset, int Length)> ranges)
+	{
+		var tag = new MatroskaTag ();
+		ulong scale = DefaultTimestampScale;
+		double? ticks = null;
+		foreach (var (start, length) in ranges) {
+			if (EbmlReader.TryRead (data, start, start + length, out var element))
+				ReadInfo (data, Range (data, element, start + length), ref scale, ref ticks, tag);
+		}
+
+		return tag.SegmentTitle;
 	}
 
 	static void ReadTags (ReadOnlySpan<byte> data, ReadOnlySpan<byte> body, MatroskaTag tag)

@@ -37,7 +37,7 @@ static partial class MatroskaRewrite
 			}
 		}
 
-		var editChapters = chapters.IsModified;
+		var editChapters = chapters.IsModified || !ChaptersAsIn (doc.Data, doc.Layout, chapters);
 		if (editChapters && !chapters.TryValidate (out error))
 			return false;
 
@@ -53,8 +53,8 @@ static partial class MatroskaRewrite
 		if (editChapters && !TryStageStream (ref doc, MatroskaIds.Chapters, chapters.Render ().ToArray (), chapters.HasOrderedEdition, out error))
 			return false;
 
-		var tags = (attachmentsChanged ? tag.RenderWithout (removed) : tag.Render ()).ToArray ();
-		if (!tag.IsAsRead (tags) && !TryStageStream (ref doc, MatroskaIds.Tags, tags, false, out error))
+		var tags = TagsToWrite (doc.Data, doc.Layout, tag, attachmentsChanged ? removed : null, out var tagsAsIn);
+		if (!tagsAsIn && !TryStageStream (ref doc, MatroskaIds.Tags, tags, false, out error))
 			return false;
 		if (tag.SegmentTitleChanged && RenderInfo (doc.Data, doc.Layout, tag.SegmentTitle) is byte[] info
 			&& !TryStageStream (ref doc, MatroskaIds.Info, info, false, out error))
@@ -1042,6 +1042,33 @@ static partial class MatroskaRewrite
 		internal Document Document { get; }
 
 		internal byte[]? Size { get; }
+
+		// Where the Segment's children start in the file written: after the head and the size field (WritePlan).
+		long Prefix => Document.Head.Length + (Document.Changed ? Size!.Length : Document.SizeField.Length);
+
+		/// <summary>The length of the file <see cref="WritePlan"/> writes.</summary>
+		internal long WrittenLength => Document.Changed
+			? Prefix + Document.Layout.Starts[Document.Layout.Pieces.Count] + Document.TailLength
+			: Document.FileLength;
+
+		/// <summary>
+		/// Every element of the Segment the save wrote but the Clusters, whose payloads it copied from the source, each at
+		/// its offset in the file written: what a read-back must find, with the length, for the object to take what it
+		/// wrote (#244). An edit is settled only by evidence of its own bytes, so a save elsewhere that matches the source
+		/// in length and in some elements (a picture of the same size, say) settles nothing. The head before them is the
+		/// source's EBML header and a Segment size the length fixes.
+		/// </summary>
+		internal WrittenBytes[] WrittenMetadata ()
+		{
+			var parts = new List<WrittenBytes> ();
+			var pieces = Document.Layout.Pieces;
+			for (var i = 0; i < pieces.Count; i++) {
+				if (pieces[i].Id != MatroskaIds.Cluster)
+					parts.Add (new WrittenBytes (Prefix + Document.Layout.Starts[i], Document.Data.AsMemory (pieces[i].Offset, pieces[i].Length)));
+			}
+
+			return [.. parts];
+		}
 	}
 
 	internal sealed class Document

@@ -458,7 +458,8 @@ internal static class MatroskaAttachments
 
 	/// <summary>
 	/// FileUID: "not 0", "as random as possible" (RFC 9559 section 5.1.6.1.5), and unlike every
-	/// FileUID already in the file. Track, chapter and edition UIDs are separate spaces.
+	/// FileUID already in the file. Track, chapter and edition UIDs are separate spaces. The top bit is set: 63 random
+	/// bits, and the same width every time.
 	/// </summary>
 	static ulong NewUid (HashSet<ulong> used)
 	{
@@ -469,7 +470,9 @@ internal static class MatroskaAttachments
 			ulong uid = 0;
 			for (var i = 0; i < bytes.Length; i++)
 				uid = (uid << 8) | bytes[i];
-			if (uid != 0 && used.Add (uid))
+			// Always 8 bytes wide, so the size of what a save writes does not depend on the draw (#244).
+			uid |= 1UL << 63;
+			if (used.Add (uid))
 				return uid;
 		}
 	}

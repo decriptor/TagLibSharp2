@@ -109,7 +109,8 @@ public partial class MatroskaFileTests
 		long allocated)
 	{
 		Assert.IsTrue (save.IsSuccess, save.Error);
-		Assert.AreEqual (1, fs.SourceLengthGets, "source length reads");
+		// The open, then the read-back that asks whether the save rewrote the source (#244), as AAC's and AIFF's do.
+		Assert.AreEqual (2, fs.SourceLengthGets, "source length reads");
 		Assert.IsTrue (
 			allocated < original.Length / 2,
 			$"save allocated {allocated} bytes for a {original.Length} byte file");

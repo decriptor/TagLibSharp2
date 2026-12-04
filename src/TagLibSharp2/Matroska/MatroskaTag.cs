@@ -750,13 +750,6 @@ public sealed class MatroskaTag : Tag
 	}
 
 	bool _picturesChanged;
-	byte[] _baseline = [];
-
-	/// <summary>Records the tags as read, so a save can leave an unedited <c>Tags</c> element as it was.</summary>
-	internal void MarkRead () => _baseline = Render ().ToArray ();
-
-	/// <summary>Returns true when <paramref name="rendered"/> is the <c>Tags</c> element as read.</summary>
-	internal bool IsAsRead (ReadOnlySpan<byte> rendered) => rendered.SequenceEqual (_baseline);
 
 	/// <summary>Gets a value indicating whether <see cref="Pictures"/> was set or cleared since reading.</summary>
 	internal bool PicturesChanged => _picturesChanged;
@@ -886,29 +879,65 @@ public sealed class MatroskaTag : Tag
 	/// Writes the current tags as one <c>Tags</c> element.
 	/// </summary>
 	/// <returns>The EBML element, or empty when there are no tags.</returns>
-	public override BinaryData Render () => RenderWithout (null);
+	public override BinaryData Render () => RenderWithout (null, null);
+
+	/// <summary>
+	/// The <c>Tags</c> element a save writes over bytes whose tags read as <paramref name="inData"/> (#244). A Tag
+	/// left empty is kept only where those bytes hold the same empty Tag, so a save writes what a fresh read of them
+	/// would: a Tag an earlier save filled and a clear emptied goes, as on a fresh object.
+	/// </summary>
+	internal BinaryData RenderOver (MatroskaTag inData, HashSet<ulong>? removedAttachments)
+	{
+		// The empty Tags of the bytes, as a multiset ordered by content: a file sets how many there are and what they
+		// hold, so each is rendered once and found in O(log n) comparisons, with no hash an input could make collide.
+		var empty = new SortedDictionary<byte[], int> (CountedByteOrder.Instance);
+		foreach (var block in inData._blocks) {
+			t_levelSteps++;
+			if (block.Tags.Count != 0)
+				continue;
+			var rendered = block.Render ().ToArray ();
+			empty[rendered] = empty.TryGetValue (rendered, out var count) ? count + 1 : 1;
+		}
+
+		return RenderWithout (removedAttachments, rendered => {
+			var key = rendered.ToArray ();
+			if (!empty.TryGetValue (key, out var count))
+				return false;
+			if (count == 1)
+				empty.Remove (key);
+			else
+				empty[key] = count - 1;
+			return true;
+		});
+	}
 
 	/// <summary>
 	/// Writes the tags without the attachments in <paramref name="removedAttachments"/>.
 	/// A <c>TagAttachmentUID</c> MUST match an attachment in the Segment (RFC 9559 section 5.1.8.1.1.6).
 	/// A tag left with no target at all is dropped, so it does not become a file-level tag.
 	/// </summary>
-	internal BinaryData RenderWithout (HashSet<ulong>? removedAttachments)
+	BinaryData RenderWithout (HashSet<ulong>? removedAttachments, Func<BinaryData, bool>? keepsEmpty)
 	{
 		using var tags = new BinaryDataBuilder ();
 		var written = 0;
 		foreach (var block in _blocks) {
+			t_levelSteps++;
 			// A Tag contains at least one SimpleTag (RFC 9559 section 5.1.8.1.2). One that a clear emptied is
-			// dropped. One that was already empty when read is kept, so a save leaves it as it was.
-			if (IsDropped (block))
-				continue;
+			// dropped. One that was already empty when read is kept, so a save leaves it as it was; over given bytes,
+			// one that is empty there is kept. Each Tag is rendered once.
+			BinaryData? rendered = null;
+			if (block.Tags.Count == 0) {
+				if (keepsEmpty is null ? !block.WasEmpty : !keepsEmpty ((rendered = block.Render ()).Value))
+					continue;
+			}
+
 			if (removedAttachments is { Count: > 0 } && block.TargetsAttachment (removedAttachments)) {
 				var kept = block.RenderWithout (removedAttachments);
 				if (kept is null)
 					continue;
 				tags.Add (kept.Value);
 			} else
-				tags.Add (block.Render ());
+				tags.Add (rendered ?? block.Render ());
 			written++;
 		}
 
@@ -939,6 +968,19 @@ public sealed class MatroskaTag : Tag
 			return;
 		_segmentTitle = string.IsNullOrEmpty (title) ? null : title;
 		SegmentTitleChanged = true;
+	}
+
+	/// <summary>
+	/// Takes <paramref name="written"/>, a read of the Tags a save over the source wrote, and the segment title it wrote,
+	/// as a read of that file holds them (MatroskaRewrite.Adopt): a Tag a clear emptied is gone, and nothing is pending.
+	/// </summary>
+	internal void Adopt (MatroskaTag written, string? segmentTitle)
+	{
+		_blocks.Clear ();
+		_blocks.AddRange (written._blocks);
+		SetSegmentTitle (segmentTitle);
+		SegmentTitleChanged = false;
+		_picturesChanged = false;
 	}
 
 	internal void AddBlock (TagBlock block) => _blocks.Add (block);
@@ -2623,4 +2665,26 @@ sealed class MatroskaPicture : IPicture
 	public string Description { get; }
 
 	public BinaryData PictureData { get; }
+}
+
+/// <summary>
+/// Byte arrays in order: shorter first, then by their bytes. An ordered structure keyed by content takes O(log n)
+/// comparisons whatever the content, where a hash of it is a choice a file can make collide.
+/// </summary>
+internal static class ByteOrder
+{
+	public static int Compare (ReadOnlySpan<byte> x, ReadOnlySpan<byte> y) =>
+		x.Length != y.Length ? x.Length.CompareTo (y.Length) : x.SequenceCompareTo (y);
+}
+
+/// <summary><see cref="ByteOrder"/>, each comparison counted in <see cref="MatroskaTag.LevelSteps"/>.</summary>
+internal sealed class CountedByteOrder : IComparer<byte[]>
+{
+	public static readonly CountedByteOrder Instance = new ();
+
+	public int Compare (byte[]? x, byte[]? y)
+	{
+		MatroskaTag.LevelSteps++;
+		return ByteOrder.Compare (x, y);
+	}
 }
