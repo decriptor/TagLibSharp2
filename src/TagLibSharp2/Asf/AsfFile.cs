@@ -43,6 +43,17 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	public AudioProperties Properties { get; }
 
 	/// <summary>
+	/// Gets the File Properties Object the header holds, or null when it has none (ASF Specification 01.20.03, File
+	/// Properties Object).
+	/// </summary>
+	/// <remarks>
+	/// <see cref="Properties"/> takes its duration from this object, so <see cref="AsfFileProperties.IsBroadcast"/>
+	/// tells why a file still being written reads a duration of 0. A save copies the object unchanged, so after a save
+	/// over the source this is still the saved file's.
+	/// </remarks>
+	public AsfFileProperties? FileProperties { get; }
+
+	/// <summary>
 	/// Gets the source file path if the file was read from disk.
 	/// </summary>
 	public string? SourcePath { get; private set; }
@@ -67,10 +78,11 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	/// <inheritdoc />
 	public MediaFormat Format => MediaFormat.Asf;
 
-	AsfFile (AsfTag tag, AudioProperties audioProperties)
+	AsfFile (AsfTag tag, AudioProperties audioProperties, AsfFileProperties? fileProperties)
 	{
 		Tag = tag;
 		Properties = audioProperties;
+		FileProperties = fileProperties;
 	}
 
 	// ═══════════════════════════════════════════════════════════════
@@ -194,7 +206,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		// Create audio properties
 		var audioProps = CreateAudioProperties (fileProps, streamProps);
 
-		var file = new AsfFile (tag, audioProps);
+		var file = new AsfFile (tag, audioProps, fileProps);
 		file._originalData = data.ToArray ();
 		return AsfFileReadResult.Success (file);
 	}
