@@ -2884,8 +2884,9 @@ public sealed partial class Id3v2Tag : Tag
 	/// <item><description>bit 0 (0x01): data length indicator</description></item>
 	/// </list>
 	/// <para>
-	/// When multiple flags are set, the order of extra data is:
-	/// grouping identity (1 byte), then data length indicator (4 bytes).
+	/// When multiple flags are set, the extra data follows the flags' order: in ID3v2.3 the decompressed size (4 bytes),
+	/// then the group identity (1 byte) (https://id3.org/id3v2.3.0 §3.3.1); in ID3v2.4 the group identity (1 byte), then
+	/// the data length indicator (4 bytes) (https://id3.org/id3v2.4.0-structure §4.1.2).
 	/// </para>
 	/// </remarks>
 	static ReadOnlySpan<byte> ProcessFrameFlags (ReadOnlySpan<byte> content, byte formatFlags, int majorVersion, int inflateAtMost = int.MaxValue)
@@ -2917,8 +2918,10 @@ public sealed partial class Id3v2Tag : Tag
 		if (hasEncryption)
 			return ReadOnlySpan<byte>.Empty;
 
-		// Skip grouping identity byte if present (1 byte)
-		if (hasGrouping) {
+		// The extra bytes follow the flags' order (#272). v2.3 §3.3.1: the decompressed size (compression), then the
+		// group byte. v2.4 §4.1.2: the group byte, then the data length indicator.
+		var groupFirst = majorVersion == 4;
+		if (hasGrouping && groupFirst) {
 			if (content.Length <= offset)
 				return content;
 			offset += 1;
@@ -2940,6 +2943,13 @@ public sealed partial class Id3v2Tag : Tag
 			decompressedSize = (content[offset] << 24) | (content[offset + 1] << 16) |
 							   (content[offset + 2] << 8) | content[offset + 3];
 			offset += 4;
+		}
+
+		if (hasGrouping && !groupFirst) {
+			// A compressed frame with nothing to inflate is not text.
+			if (content.Length <= offset)
+				return hasCompression ? ReadOnlySpan<byte>.Empty : content;
+			offset += 1;
 		}
 
 		var data = content.Slice (offset);
