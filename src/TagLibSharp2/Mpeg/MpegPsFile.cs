@@ -786,9 +786,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <exception cref="InvalidOperationException">The ID3v1 tag holds text Latin-1 cannot hold that no other tag of the file holds.</exception>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
-		_creation?.Settle (TagSources ());
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
+		_creation?.Settle (TagSources ());
 		return Assemble (originalData, out _);
 	}
 
@@ -1023,7 +1023,6 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle (TagSources ());
 			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -1031,6 +1030,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 			if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 				return mismatch;
+			_creation?.Settle (TagSources ());
 			var rendered = Assemble (originalData, out var written);
 			if (rendered.IsEmpty)
 				return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
@@ -1053,7 +1053,6 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle (TagSources ());
 			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -1076,7 +1075,6 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle (TagSources ());
 			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -1108,7 +1106,6 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle (TagSources ());
 			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -1116,6 +1113,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 			if (Source.Refuse ("MPEG-PS", originalData.Length) is { } mismatch)
 				return Task.FromResult (mismatch);
+			_creation?.Settle (TagSources ());
 			var rendered = Assemble (originalData.Span, out var written);
 			if (rendered.IsEmpty)
 				return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
@@ -1145,7 +1143,6 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle (TagSources ());
 			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -1186,6 +1183,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			if (probeCount < 0 || MpegPsScanner.StreamStart (ReadRange (stream, Id3v2Size, probeCount, copyBuffer)) < 0)
 				return FileWriteResult.Failure (NotTheReadStream);
 
+			_creation?.Settle (TagSources ());
 			var prepended = ReadRange (stream, 0, Id3v2Size, copyBuffer);
 			var appendedOriginal = ReadRange (stream, _appendedStart, (int)appendedCount, copyBuffer);
 			var id3Original = Id3v1Tag is not null && ReferenceEquals (Id3v1Tag, _readId3v1)
@@ -1255,7 +1253,6 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle (TagSources ());
 			if (PictureSkip.Refuse (this, Id3v2Tag, Id3PaddingSize) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)

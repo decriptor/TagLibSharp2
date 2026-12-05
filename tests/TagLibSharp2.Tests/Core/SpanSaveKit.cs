@@ -168,7 +168,7 @@ internal static class SpanSaveKit
 	}
 
 	/// <summary><c>SaveToFile (path, span)</c> when <paramref name="sync"/>, else <c>SaveToFileAsync (path, memory)</c>.</summary>
-	public static Task<FileWriteResult> SaveSpan (object file, string path, byte[] span, bool sync, MockFileSystem files) => file switch {
+	public static Task<FileWriteResult> SaveSpan (object file, string path, byte[] span, bool sync, IFileSystem files) => file switch {
 		FlacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
 		OggVorbisFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
 		OggOpusFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),

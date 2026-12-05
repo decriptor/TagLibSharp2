@@ -616,7 +616,9 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return BinaryData.Empty;
 
 		// Build new OpusTags packet (no framing bit!)
-		var commentData = EnsureVorbisComment ().Render ();
+		// A file with no comment is written with an empty one, which the stream needs; the object stays as it is, so a
+		// save that fails changes nothing (#281).
+		var commentData = (VorbisComment ?? NewComment ()).Render ();
 		var tagsPacket = new byte[8 + commentData.Length];
 		tagsPacket[0] = (byte)'O';
 		tagsPacket[1] = (byte)'p';

@@ -155,8 +155,6 @@ public sealed class SaveAfterSaveContract
 	/// </summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (RefusalRows))]
-	[KnownFailure (281, "dff.bare|dsf.bare", "new:Id3v2Tag.v3|new:Id3v2Tag.v4", "inplace-async|path-async|path-other|span|span-async", "async-stream|skip-async-path|skip-data|skip-path|skip-stream|stream",
-		Listed = "Refusal.281", Expect = "and changed the object", Why = "a refused save ends the view's pending tag creation, so the view becomes the stored ID3v2 tag")]
 	public void RefusedSave_NamesItsRefusal_AndChangesNothing (string fixtureName, string editName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
