@@ -165,11 +165,35 @@ public sealed class Mp4Tag : Tag
 			return GetGnreName ();
 		}
 		set {
+			if (IsWriteBack (value, Genre))
+				return;
 			SetText (Mp4AtomMapping.Genre, value);
 			// A leftover gnre would still be returned after ©gen is cleared.
 			RemoveAtom (Mp4AtomMapping.GenreId3);
 		}
 	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Each data atom of <c>©gen</c> is one genre, and each genre set is written as one (#283). With no <c>©gen</c>,
+	/// the numeric <c>gnre</c> genre is read; a list set replaces it.
+	/// </remarks>
+#pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
+	public override string[] Genres {
+		get {
+			var texts = GetTexts (Mp4AtomMapping.Genre);
+			if (texts.Length > 0)
+				return texts;
+			return GetGnreName () is { } name ? [name] : [];
+		}
+		set {
+			if (IsListWriteBack (value, Genres))
+				return;
+			SetTexts (Mp4AtomMapping.Genre, value);
+			RemoveAtom (Mp4AtomMapping.GenreId3);
+		}
+	}
+#pragma warning restore CA1819
 
 	/// <inheritdoc/>
 	public override uint? Track {
@@ -383,6 +407,69 @@ public sealed class Mp4Tag : Tag
 	public override string? ComposerSort {
 		get => GetText (Mp4AtomMapping.ComposerSort);
 		set => SetText (Mp4AtomMapping.ComposerSort, value);
+	}
+
+#pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>©ART</c> is one performer, and each performer set is written as one (#283).</remarks>
+	public override string[] Performers {
+		get => GetTexts (Mp4AtomMapping.Artist);
+		set => SetList (Mp4AtomMapping.Artist, value, Performers);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>aART</c> is one album artist, and each album artist set is written as one (#283).</remarks>
+	public override string[] AlbumArtists {
+		get => GetTexts (Mp4AtomMapping.AlbumArtist);
+		set => SetList (Mp4AtomMapping.AlbumArtist, value, AlbumArtists);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Each data atom of <c>©wrt</c> is one composer, and each composer set is written as one (#283). With no
+	/// <c>©wrt</c>, QuickTime's <c>©com</c> is read; a list set replaces it, as <see cref="Composer"/> does.
+	/// </remarks>
+	public override string[] Composers {
+		get {
+			var texts = GetTexts (Mp4AtomMapping.Composer);
+			return texts.Length > 0 ? texts : GetTexts (Mp4AtomMapping.ComposerAlias);
+		}
+		set {
+			if (IsListWriteBack (value, Composers))
+				return;
+			SetTexts (Mp4AtomMapping.Composer, value);
+			RemoveAtom (Mp4AtomMapping.ComposerAlias);
+		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>soar</c> is one sort name (#283); null when there is none.</remarks>
+	public override string[]? PerformersSort {
+		get => NullIfNone (GetTexts (Mp4AtomMapping.ArtistSort));
+		set => SetList (Mp4AtomMapping.ArtistSort, value, PerformersSort ?? []);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>soaa</c> is one sort name (#283); null when there is none.</remarks>
+	public override string[]? AlbumArtistsSort {
+		get => NullIfNone (GetTexts (Mp4AtomMapping.AlbumArtistSort));
+		set => SetList (Mp4AtomMapping.AlbumArtistSort, value, AlbumArtistsSort ?? []);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>soco</c> is one sort name (#283); null when there is none.</remarks>
+	public override string[]? ComposersSort {
+		get => NullIfNone (GetTexts (Mp4AtomMapping.ComposerSort));
+		set => SetList (Mp4AtomMapping.ComposerSort, value, ComposersSort ?? []);
+	}
+#pragma warning restore CA1819
+
+	static string[]? NullIfNone (string[] values) => values.Length > 0 ? values : null;
+
+	void SetList (string atomId, string[]? values, string[] current)
+	{
+		if (!IsListWriteBack (values, current))
+			SetTexts (atomId, values);
 	}
 
 	/// <inheritdoc/>
@@ -802,27 +889,22 @@ public sealed class Mp4Tag : Tag
 		if (!_atoms.TryGetValue (atomId, out var dataAtoms) || dataAtoms.Count == 0)
 			return null;
 
-		// If there's only one value, return it directly
 		if (dataAtoms.Count == 1)
 			return dataAtoms[0].ToUtf8String ();
 
-		// Multiple values: join with separator (common for multiple artists, genres, etc.)
-		var values = new List<string> (dataAtoms.Count);
-		for (var i = 0; i < dataAtoms.Count; i++) {
-			var text = dataAtoms[i].ToUtf8String ();
-			if (!string.IsNullOrEmpty (text))
-				values.Add (text!);
-		}
-		return values.Count > 0 ? string.Join ("; ", values) : null;
+		// Each data atom is one value (#283), so a field that holds one value reads the first, as the other tag types do.
+		var texts = GetTexts (atomId);
+		return texts.Length > 0 ? texts[0] : null;
 	}
 
 	/// <summary>
-	/// Gets all text values for an atom (for multi-value fields).
+	/// The values of an item: one per data atom, as ffprobe, ExifTool, MediaInfo and mutagen read an item that holds
+	/// several (#283). An empty data atom is no value.
 	/// </summary>
-	IReadOnlyList<string> GetTexts (string atomId)
+	string[] GetTexts (string atomId)
 	{
 		if (!_atoms.TryGetValue (atomId, out var dataAtoms) || dataAtoms.Count == 0)
-			return Array.Empty<string> ();
+			return [];
 
 		var values = new List<string> (dataAtoms.Count);
 		for (var i = 0; i < dataAtoms.Count; i++) {
@@ -830,7 +912,40 @@ public sealed class Mp4Tag : Tag
 			if (!string.IsNullOrEmpty (text))
 				values.Add (text!);
 		}
-		return values;
+		return [.. values];
+	}
+
+	/// <summary>
+	/// Writes <paramref name="values"/> as one UTF-8 data atom each, so every value is kept and every reader lists them
+	/// (#283). Empty values are not written; none left removes the item.
+	/// </summary>
+	void SetTexts (string atomId, string[]? values)
+	{
+		var dataAtoms = new List<Mp4DataAtom> (values?.Length ?? 0);
+		foreach (var value in values ?? []) {
+			if (!string.IsNullOrEmpty (value))
+				dataAtoms.Add (new Mp4DataAtom (Mp4AtomMapping.TypeUtf8, BinaryData.FromStringUtf8 (value)));
+		}
+		SetAtoms (atomId, dataAtoms);
+	}
+
+	/// <summary>
+	/// True when a list setter is handed the values its getter reads, empty entries aside: it then leaves the item as
+	/// it is, so its bytes stay. Null always clears, and a copy always writes (<see cref="Tag.IsWriteBack(string?, string?)"/>).
+	/// </summary>
+	static bool IsListWriteBack (string[]? values, string[] current)
+	{
+		if (IsCopying || values is null)
+			return false;
+		var at = 0;
+		foreach (var value in values) {
+			if (string.IsNullOrEmpty (value))
+				continue;
+			if (at >= current.Length || !string.Equals (value, current[at], StringComparison.Ordinal))
+				return false;
+			at++;
+		}
+		return at == current.Length;
 	}
 
 	// The setter removes every atom the getter reads, so readers that list them all see one value.
@@ -842,6 +957,9 @@ public sealed class Mp4Tag : Tag
 
 	void SetText (string atomId, string? value)
 	{
+		// Writing back the value read keeps the item, with any further values it holds (#283).
+		if (IsWriteBack (value, GetText (atomId)))
+			return;
 		if (string.IsNullOrEmpty (value)) {
 			RemoveAtom (atomId);
 			return;
