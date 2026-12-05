@@ -83,7 +83,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <remarks>
 	/// May be null if the file has no ID3v2 tag. Will be automatically created
-	/// when setting tag properties if no ID3v2 tag exists.
+	/// when setting tag properties if no ID3v2 tag exists. A save writes no ID3v2 tag that holds no frame (ID3v2.3.0
+	/// section 3.3, ID3v2.4.0 section 4) unless it is the tag the file was read with, empty as it was read (#269). After
+	/// a successful save over the file that wrote no tag because this one was empty, the object goes on as a fresh read of
+	/// the saved file would: this property keeps the same tag, cleared and made ID3v2.4, as a view creates one. A save
+	/// elsewhere, a refused or failed save, and a save with no edit leave it as it was.
 	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
@@ -91,7 +95,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// Gets or sets the ID3v1 tag.
 	/// </summary>
 	/// <remarks>
-	/// May be null if the file has no ID3v1 tag.
+	/// May be null if the file has no ID3v1 tag. A save writes no ID3v1 tag with no field set unless it is the tag the
+	/// file was read with, blank as it was read (#269). After a successful save over the file that wrote no ID3v1 tag
+	/// because this one was blank, the object goes on as a fresh read of the saved file would and this property is null:
+	/// a reference to the tag taken before that save no longer belongs to the file. A save elsewhere, a refused or failed
+	/// save, and a save with no edit leave it as it was.
 	/// </remarks>
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
@@ -384,6 +392,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 			file.Id3v2Size = id3v2Result.BytesConsumed;
 			if (stacked > 1)
 				file._stackAsRead = id3v2Result.Tag!.RenderAsRead ();
+			file._heldEmptyId3v2 = EmptiedId3.HeldEmpty (file.Id3v2Tag);
 		}
 
 		// Read ID3v1 from the end: the last 128 bytes, and every ID3v1 tag back to back before them, merged (#195)
@@ -397,6 +406,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				file._trailerSize = id3v1Result.BytesConsumed;
 				if (run > 1)
 					file._runAsRead = id3v1Result.Tag!.Render ();
+				file._heldBlankId3v1 = EmptiedId3.HeldEmpty (file.Id3v1Tag);
 			}
 		}
 
@@ -477,6 +487,9 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 		if (parsed.IsSuccess && parsed.File?.Id3v2Tag is not null)
 			parsed.File.Id3v2Size = tag.Consumed;
+		// A tag empty only for the pictures left out is not one the file holds empty (#269).
+		if (tag.DroppedPictures && parsed.File is not null)
+			parsed.File._heldEmptyId3v2 = null;
 		return MarkSkipped (parsed);
 	}
 
@@ -826,6 +839,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		if (id3v2Result.IsSuccess) {
 			file.Id3v2Tag = id3v2Result.Tag;
 			file.Id3v2Size = id3v2Result.BytesConsumed;
+			file._heldEmptyId3v2 = EmptiedId3.HeldEmpty (file.Id3v2Tag);
 		}
 
 		if (stacked > 1)
@@ -840,6 +854,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				file._trailerSize = id3v1Result.BytesConsumed;
 				if (run > 1)
 					file._runAsRead = id3v1Result.Tag!.Render ();
+				file._heldBlankId3v1 = EmptiedId3.HeldEmpty (file.Id3v1Tag);
 			}
 		}
 
@@ -944,11 +959,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 	// The audio runs from the end of the ID3v2 tag to the ID3v1 tag of the file the object describes. A stack or a run
 	// whose merged tag renders as it did when read is kept, so a save with no edit writes the file as it is; any edit
-	// writes one tag in its place (#195).
+	// writes one tag in its place (#195), or none when the edit left it empty (#269).
 	Written Plan (long fileLength)
 	{
-		var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
-		var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
+		var id3v2 = EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2)?.Render () ?? BinaryData.Empty;
+		var id3v1 = EmptiedId3.Written (Id3v1Tag, _heldBlankId3v1)?.Render () ?? BinaryData.Empty;
 		var keptHead = RendersAsRead (_stackAsRead, id3v2) ? Id3v2Size : 0;
 		var keptTail = RendersAsRead (_runAsRead, id3v1) ? _trailerSize : 0;
 		return new (
@@ -962,6 +977,25 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 	static bool RendersAsRead (BinaryData? asRead, BinaryData rendered) =>
 		asRead is { } read && read.Span.SequenceEqual (rendered.Span);
+
+	// The empty tags the file the object describes holds as they were read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+	Id3v1Tag? _heldBlankId3v1;
+
+	// After a save over the file it describes, the object holds the tags that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's. The ID3v2 tag stays for a caller who holds it, as a view creates one
+	// (ResetToNew); the ID3v1 tag goes, so the view writes no ID3v1 tag the file does not hold (#269).
+	void AdoptTags (Written written)
+	{
+		var wroteId3v2 = written.Id3v2.Length > 0 || written.KeptHead > 0;
+		var wroteId3v1 = written.Id3v1.Length > 0 || written.KeptTail > 0;
+		if (!wroteId3v2 && Id3v2Tag is not null)
+			Id3v2Tag.ResetToNew ();
+		if (!wroteId3v1)
+			Id3v1Tag = null;
+		_heldEmptyId3v2 = wroteId3v2 ? EmptiedId3.HeldEmpty (Id3v2Tag) : null;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (Id3v1Tag);
+	}
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179): its ID3v2 tag ends where
 	// the one written ends, and a save from those bytes, by span or by path, takes the audio from there.
@@ -978,6 +1012,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				_stackAsRead = null;
 			if (written.KeptTail == 0)
 				_runAsRead = null;
+			AdoptTags (written);
 			Source.Rewrote (written.Length);
 		}
 

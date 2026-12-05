@@ -89,6 +89,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets or sets the ID3v2 tag in front of the stream. Set to null to remove it on save.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v2 tag that holds no frame (ID3v2.3.0 section 3.3, ID3v2.4.0 section 4) unless it is the tag
+	/// the file was read with, empty as it was read (#269). After a successful save over the file that wrote no tag
+	/// because this one was empty, the object goes on as a fresh read of the saved file would: this property keeps the
+	/// same tag, cleared and made ID3v2.4, as a view creates one. A save elsewhere, a refused or failed save, and a save
+	/// with no edit leave it as it was.
+	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
 	/// <summary>
@@ -116,6 +123,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets or sets the ID3v1 tag in the last 128 bytes. Set to null to remove it on save.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v1 tag with no field set unless it is the tag the file was read with, blank as it was read
+	/// (#269). After a successful save over the file that wrote no ID3v1 tag because this one was blank, the object goes
+	/// on as a fresh read of the saved file would and this property is null: a reference to the tag taken before that
+	/// save no longer belongs to the file. A save elsewhere, a refused or failed save, and a save with no edit leave it as
+	/// it was.
+	/// </remarks>
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
 	/// <summary>
@@ -253,14 +267,17 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			audioStart = Id3v2Tag.StackEnd (stream, audioStart, length);
 			stream.Position = 0;
 			int stacked;
+			var droppedPictures = false;
 			var tag = options.SkipPictures
-				? Id3v2Tag.ReadStackWithoutPictures (stream, audioStart, out stacked)
+				? Id3v2Tag.ReadStackWithoutPictures (stream, audioStart, out stacked, out droppedPictures)
 				: Id3v2Tag.ReadStack (StreamBytes.ReadAtMost (stream, (int)audioStart), new InflateBudget (), out stacked);
 			if (tag.IsSuccess && tag.Tag is not null) {
 				file.Id3v2Tag = tag.Tag;
 				file.Id3v2Size = tag.BytesConsumed;
 				if (stacked > 1)
 					file._stackAsRead = tag.Tag.RenderAsRead ();
+				// A tag empty only for the pictures left out is not one the file holds empty (#269).
+				file._heldEmptyId3v2 = droppedPictures ? null : EmptiedId3.HeldEmpty (tag.Tag);
 			}
 		}
 
@@ -288,6 +305,25 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_readApeTag = tail.ApeTag;
 		_readApeHeader = null;
 		Id3v1Tag = tail.Id3v1Tag;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (tail.Id3v1Tag);
+	}
+
+	// The empty tags the file the object describes holds as they were read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+	Id3v1Tag? _heldBlankId3v1;
+
+	// After a save over the file it describes, the object holds the tags that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's. The ID3v2 tag stays for a caller who holds it, as a view creates one
+	// (ResetToNew); the ID3v1 tag goes, so the view writes no ID3v1 tag the file does not hold (#269).
+	void AdoptId3 (Written written)
+	{
+		var wroteId3v2 = written.Id3v2.Length > 0 || written.KeptHead > 0;
+		if (!wroteId3v2 && Id3v2Tag is not null)
+			Id3v2Tag.ResetToNew ();
+		if (written.Id3v1.Length == 0)
+			Id3v1Tag = null;
+		_heldEmptyId3v2 = wroteId3v2 ? EmptiedId3.HeldEmpty (Id3v2Tag) : null;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (Id3v1Tag);
 	}
 
 	/// <summary>
@@ -480,18 +516,20 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	Written Plan (AacTailSource source)
 	{
 		var fileLength = source.Length;
-		var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
+		// An edit that empties a tag drops it (#269).
+		var id3v2 = EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2)?.Render () ?? BinaryData.Empty;
 		var keptHead = _stackAsRead is { } stack && stack.Span.SequenceEqual (id3v2.Span) ? Math.Min ((long)Id3v2Size, fileLength) : 0;
 		var audioStart = keptHead > 0 ? 0 : Math.Min ((long)Id3v2Size, fileLength);
 		var tail = AacTail.Locate (source, Math.Min (_audioStart, fileLength), readTags: false);
 		var audioEnd = Math.Max (tail.AudioEnd, audioStart);
 
 		// Lyrics3 belongs in front of ID3v1 and goes when that tag goes.
-		var keepsLyrics = Id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
+		var id3v1Tag = EmptiedId3.Written (Id3v1Tag, _heldBlankId3v1);
+		var keepsLyrics = id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
 		// An APE tag that holds nothing is not written (#258).
 		var ape = ApeTag is { StoresNothing: false } ? ApeTag : null;
 		var apeHeader = ape is not null && ApeTag.HeaderForSave (ape, _readApeTag, _readApeHeader, defaultHeader: true);
-		var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
+		var id3v1 = id3v1Tag?.Render () ?? BinaryData.Empty;
 		var keptRun = _runAsRead is { } run && run.Span.SequenceEqual (id3v1.Span) && tail.Id3v1Start >= 0;
 		if (keptRun)
 			id3v1 = new BinaryData (source.Read (tail.Id3v1Start, (int)(fileLength - tail.Id3v1Start)));
@@ -534,6 +572,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_apeGone = _apeTag is { StoresNothing: true };
 		_readApeTag = _apeGone ? null : _apeTag;
 		_readApeHeader = written.ApeHeader;
+		AdoptId3 (written);
 		Source.Rewrote (length);
 		return result;
 	}

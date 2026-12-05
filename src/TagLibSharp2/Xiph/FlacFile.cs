@@ -910,6 +910,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 	{
 		if (result.IsSuccess && SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (0, metadata))) {
 			MetadataSize = metadata.Length;
+			_tag?.Written ();
 			Source.Rewrote (length);
 		}
 

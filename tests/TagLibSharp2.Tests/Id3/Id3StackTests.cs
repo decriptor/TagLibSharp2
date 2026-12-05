@@ -338,8 +338,9 @@ public sealed class Id3StackTests
 		var changesId3v1 = edit is "title" or "clear" or "v1-title";
 		if (head is int size)
 			Assert.AreEqual (changesId3v2, TagSizeAt (written, size) is null, $"{label}: a changed stack is one ID3v2 tag, an unchanged one stays");
+		// A run the edit left blank is dropped (#269).
 		if (hasRun)
-			Assert.AreEqual (changesId3v1 ? 1 : 2, Id3v1Run (written, head ?? 0), $"{label}: a changed ID3v1 run is one tag, an unchanged one stays");
+			Assert.AreEqual (edit == "clear" ? 0 : changesId3v1 ? 1 : 2, Id3v1Run (written, head ?? 0), $"{label}: a changed ID3v1 run is one tag, an unchanged one stays");
 	}
 
 	// The size of the ID3v2 tag at offset at (ID3v2.4 structure §3.1, §3.4), or null when none starts there.
@@ -370,10 +371,11 @@ public sealed class Id3StackTests
 		Apply (file, edit);
 		var tag = Id3v2 (file);
 		var v1 = Id3v1 (file);
+		// An ID3 tag the edit left empty is not written (#269).
 		var bytes = AacTestBuilder.Concat (
-			tag?.Render ().ToArray () ?? [],
+			tag is { IsEmpty: false } ? tag.Render ().ToArray () : [],
 			Payload (carrier),
-			v1?.Render ().ToArray () ?? []);
+			v1 is { IsEmpty: false } ? v1.Render ().ToArray () : []);
 		(file as IDisposable)?.Dispose ();
 		return (IMediaFile)MediaFile.ReadFromData (bytes, Path (carrier)).File!;
 	}

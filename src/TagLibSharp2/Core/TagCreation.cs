@@ -58,6 +58,13 @@ internal sealed class TagCreation (Func<Tag> make, Action<Tag?> store)
 	/// </summary>
 	public void Settle (Tag?[] stored) => AfterWrite (stored);
 
+	/// <summary>
+	/// Called after a save over the file the object describes (#269): the created tag that save wrote is now a tag the
+	/// file holds, as a fresh read of it finds one, so a write that empties it later keeps it, as that read's does. A tag
+	/// the save dropped (<see cref="Settle"/>) is not pending, and this changes nothing.
+	/// </summary>
+	public void Written () => _created = null;
+
 	/// <summary>Drops the created tag when the file still stores it and it holds nothing.</summary>
 	public void AfterWrite (Tag?[] stored)
 	{

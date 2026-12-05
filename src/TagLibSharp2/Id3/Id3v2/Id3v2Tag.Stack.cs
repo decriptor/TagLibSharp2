@@ -190,17 +190,19 @@ public sealed partial class Id3v2Tag
 	/// positioned at the first tag, for a read that skips them: the stack up to <paramref name="limit"/> is copied without
 	/// its pictures (<see cref="CopyStackWithoutPictures"/>) and read under one budget. The stream position moves.
 	/// </summary>
-	internal static TagReadResult<Id3v2Tag> ReadStackWithoutPictures (Stream stream, long limit, out int tags)
+	internal static TagReadResult<Id3v2Tag> ReadStackWithoutPictures (Stream stream, long limit, out int tags, out bool droppedPictures)
 	{
 		var start = stream.Position;
 		var headerBytes = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
 		stream.Position = start;
 		if (!Id3v2Header.Read (headerBytes).IsSuccess) {
 			tags = 0;
+			droppedPictures = false;
 			return Read (headerBytes);
 		}
 
 		var stripped = CopyStackWithoutPictures (stream, limit);
+		droppedPictures = stripped.DroppedPictures;
 		var parsed = ReadStack (stripped.Bytes, new InflateBudget (), out tags);
 		if (!parsed.IsSuccess || parsed.Tag is null)
 			return parsed;

@@ -204,6 +204,13 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	public DffAudioProperties? Properties { get; private set; }
 
 	/// <summary>Gets or sets the ID3v2 tag (unofficial extension).</summary>
+	/// <remarks>
+	/// A save writes no ID3v2 tag that holds no frame (ID3v2.3.0 section 3.3, ID3v2.4.0 section 4) unless it is the tag
+	/// the file was read with, empty as it was read (#269). After a successful save over the file that wrote no ID3 chunk
+	/// because this one was empty, the object goes on as a fresh read of the saved file would: this property keeps the
+	/// same tag, cleared and made ID3v2.4, as a view creates one. A save elsewhere, a refused or failed save, and a save
+	/// with no edit leave it as it was.
+	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
 	/// <inheritdoc />
@@ -348,8 +355,10 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 					if (!chunkExtendsData) {
 						var id3Data = data.Slice (offset + 12, (int)chunkSize);
 						var id3Result = Id3v2Tag.Read (id3Data);
-						if (id3Result.IsSuccess)
+						if (id3Result.IsSuccess) {
 							file.Id3v2Tag = id3Result.Tag;
+							file._heldEmptyId3v2 = EmptiedId3.HeldEmpty (id3Result.Tag);
+						}
 					}
 					break;
 			}
@@ -429,6 +438,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			return DffFileReadResult.Failure ($"Data too short for DFF file: {stream.Length} bytes");
 
 		using var kept = new MemoryStream ();
+		var droppedPictures = false;
 		StreamBytes.Append (kept, head);
 		long pos = 16;
 		var length = stream.Length;
@@ -469,7 +479,9 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 
 			if (options.SkipPictures && id == "ID3 ") {
 				stream.Position = pos + 12;
-				var stripped = Id3v2Tag.CopyWithoutPictures (stream, dataEnd).Bytes;
+				var copy = Id3v2Tag.CopyWithoutPictures (stream, dataEnd);
+				droppedPictures |= copy.DroppedPictures;
+				var stripped = copy.Bytes;
 				if (stream.Position < chunkEnd)
 					PictureSkip.Discard (stream, chunkEnd - stream.Position);
 				var chunk = new byte[12 + stripped.Length + (stripped.Length & 1)];
@@ -489,6 +501,9 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		var result = Parse (kept.GetBuffer ().AsSpan (0, (int)kept.Length), audioElided: true);
 		if (result.IsSuccess && result.File is not null) {
 			result.File.Source.Record (length);
+			// A tag empty only for the pictures left out is not one the file holds empty (#269).
+			if (droppedPictures)
+				result.File._heldEmptyId3v2 = null;
 			if (options.SkipPictures)
 				result.File.MarkPicturesSkipped ();
 		}
@@ -674,22 +689,22 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		var original = _originalData;
 
 		// Nothing to remove and nothing to write.
-		if (Id3v2Tag is null && !HasId3Chunk (original))
+		if (SavedId3v2 is null && !HasId3Chunk (original))
 			return new BinaryData (original);
 
 		// Sized for the copy and the new tag, so the stream does not grow by doubling: a DSD file is usually large.
 		// The most it adds is a pad byte before the tag chunk, its 12-byte header and a pad byte after it.
-		var id3Data = Id3v2Tag?.Render () ?? BinaryData.Empty;
+		var id3Data = SavedId3v2?.Render () ?? BinaryData.Empty;
 		using var ms = new MemoryStream (original.Length + id3Data.Length + 14);
 		var removed = new List<RemovedRange> (2);
 		var dstiRegions = new List<(int Position, int Length)> (1);
 		CopySkippingId3Chunks (ms, original, removed, dstiRegions, out var trailerOffset);
 
 		// The copied length is odd only when the last on-disk chunk had no pad byte.
-		if (Id3v2Tag is not null && (ms.Length & 1) != 0)
+		if (SavedId3v2 is not null && (ms.Length & 1) != 0)
 			ms.WriteByte (0);
 
-		if (Id3v2Tag is not null) {
+		if (SavedId3v2 is not null) {
 			var id3ChunkId = System.Text.Encoding.ASCII.GetBytes ("ID3 ");
 			ms.Write (id3ChunkId, 0, id3ChunkId.Length);
 			WriteUInt64BE (ms, (ulong)id3Data.Length);
@@ -744,7 +759,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			try {
 				var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
 				var source = SavedOverSource.SourceFor (SourcePath, path, fs, _originalData is { } held ? held : originalData);
-				return Described (AtomicFileWriter.Write (path, rendered.Span, fs), source, rendered.Span);
+				return Described (AtomicFileWriter.Write (path, rendered.Span, fs), source, rendered.Span, path, fs);
 			} catch (Exception ex) {
 				return FileWriteResult.Failure ($"Failed to save file: {ex.Message}");
 			}
@@ -782,7 +797,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			try {
 				var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
 				var source = SavedOverSource.SourceFor (SourcePath, path, fs, _originalData is { } held ? held : originalData.Span);
-				return DescribedAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken), source, rendered);
+				return DescribedAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken), source, rendered, path, fs);
 			} catch (Exception ex) {
 				return Task.FromResult (FileWriteResult.Failure ($"Failed to save file: {ex.Message}"));
 			}
@@ -903,15 +918,15 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	// An object read from data renders from the bytes it holds. After a save over the file it describes (#280) it holds
 	// the bytes that save wrote, which it now describes, as an object read from a path reads its source again; a save
 	// elsewhere leaves them. Without this the next save rendered the file it read, not the one it wrote.
-	FileWriteResult Described (FileWriteResult result, string? source, ReadOnlySpan<byte> written)
+	FileWriteResult Described (FileWriteResult result, string? source, ReadOnlySpan<byte> written, string path, IFileSystem? fileSystem)
 	{
 		if (result.IsSuccess && SourcePath is null && source is not null && _originalData is not null)
 			_originalData = written.ToArray ();
-		return Source.Saved (result);
+		return Saved (result, path, fileSystem, source);
 	}
 
-	async Task<FileWriteResult> DescribedAsync (Task<FileWriteResult> save, string? source, BinaryData written) =>
-		Described (await save.ConfigureAwait (false), source, written.Span);
+	async Task<FileWriteResult> DescribedAsync (Task<FileWriteResult> save, string? source, BinaryData written, string path, IFileSystem? fileSystem) =>
+		Described (await save.ConfigureAwait (false), source, written.Span, path, fileSystem);
 
 	// A path save streams the bytes it writes, so the object reads them back.
 	FileWriteResult DescribedPath (FileWriteResult result, string? source, string path, IFileSystem? fileSystem)
@@ -919,6 +934,28 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		if (result.IsSuccess && SourcePath is null && source is not null && _originalData is not null
 			&& FileHelper.SafeReadAllBytes (path, fileSystem) is { IsSuccess: true, Data: { } written })
 			_originalData = written.ToArray ();
+		return Saved (result, path, fileSystem, source);
+	}
+
+	// The empty ID3v2 tag the file the object describes holds as it was read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+
+	// The ID3v2 tag a save writes: none for one an edit left empty (#269).
+	Id3v2Tag? SavedId3v2 => EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2);
+
+	// After a save over the file the object describes, it holds the tag that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's, and stays for a caller who holds it as a view creates one
+	// (ResetToNew) (#269). The source is SavedOverSource.SourceFor, taken before the save wrote; the check runs only
+	// when the save dropped a tag or wrote over an empty one.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	{
+		var written = SavedId3v2;
+		if (result.IsSuccess && (_heldEmptyId3v2 is not null || (Id3v2Tag is not null && written is null))
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
+			if (written is null)
+				Id3v2Tag?.ResetToNew ();
+			_heldEmptyId3v2 = EmptiedId3.HeldEmpty (written);
+		}
 		return Source.Saved (result);
 	}
 
@@ -978,7 +1015,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		var trailer = FindTrailerStart (source, length, chunk);
 		var limit = trailer >= 0 ? trailer : length;
-		if (Id3v2Tag is null && !ContainsId3 (source, limit, chunk)) {
+		if (SavedId3v2 is null && !ContainsId3 (source, limit, chunk)) {
 			if (length > 0) {
 				source.Position = 0;
 				StreamCopy.Copy (source, output, length, chunk);
@@ -1079,14 +1116,14 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			offset = chunkEnd;
 		}
 
-		if (Id3v2Tag is not null) {
+		if (SavedId3v2 is { } saved) {
 			if ((outPos & 1) != 0) {
 				chunk[0] = 0;
 				output.Write (chunk, 0, 1);
 				outPos++;
 			}
 
-			var id3Bytes = Id3v2Tag.Render ().ToArray ();
+			var id3Bytes = saved.Render ().ToArray ();
 			chunk[0] = (byte)'I';
 			chunk[1] = (byte)'D';
 			chunk[2] = (byte)'3';

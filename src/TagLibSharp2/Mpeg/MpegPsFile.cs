@@ -239,11 +239,25 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// Gets or sets the ID3v2 tag: the appended tag when the file has one (ID3v2.4 section 5),
 	/// otherwise the tag in front of the stream. Set to null to remove every ID3v2 tag the file has.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v2 tag that holds no frame (ID3v2.3.0 section 3.3, ID3v2.4.0 section 4) unless it is the tag
+	/// the file was read with, empty as it was read (#269). After a successful save over the file that wrote no tag
+	/// because this one was empty, the object goes on as a fresh read of the saved file would: this property keeps the
+	/// same tag, cleared and made ID3v2.4, as a view creates one. A save elsewhere, a refused or failed save, and a save
+	/// with no edit leave it as it was.
+	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
 	/// <summary>
 	/// Gets or sets the ID3v1 tag after the stream. Set to null to remove it.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v1 tag with no field set unless it is the tag the file was read with, blank as it was read
+	/// (#269). After a successful save over the file that wrote no ID3v1 tag because this one was blank, the object goes
+	/// on as a fresh read of the saved file would and this property is null: a reference to the tag taken before that
+	/// save no longer belongs to the file. A save elsewhere, a refused or failed save, and a save with no edit leave it as
+	/// it was.
+	/// </remarks>
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
 	/// <summary>
@@ -359,11 +373,14 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		if (tagLength > 0 && tagLength < length)
 			tagLength = (int)Math.Min (Id3v2Tag.StackEnd (stream, tagLength, length), int.MaxValue);
 		byte[] tag;
+		var droppedPictures = false;
 		if (tagLength <= 0) {
 			tag = [];
 		} else if (options.SkipPictures) {
 			stream.Position = 0;
-			tag = Id3v2Tag.CopyStackWithoutPictures (stream, tagLength).Bytes;
+			var copied = Id3v2Tag.CopyStackWithoutPictures (stream, tagLength);
+			tag = copied.Bytes;
+			droppedPictures |= copied.DroppedPictures;
 		} else {
 			tag = ReadAt (stream, 0, tagLength);
 		}
@@ -378,7 +395,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			appended = [];
 		} else if (options.SkipPictures) {
 			stream.Position = trailer.AppendedEnd - trailer.AppendedLength;
-			appended = Id3v2Tag.CopyWithoutPictures (stream, trailer.AppendedEnd).Bytes;
+			var copy = Id3v2Tag.CopyWithoutPictures (stream, trailer.AppendedEnd);
+			droppedPictures |= copy.DroppedPictures;
+			appended = copy.Bytes;
 		} else {
 			appended = ReadAt (stream, trailer.AppendedEnd - trailer.AppendedLength, trailer.AppendedLength);
 		}
@@ -390,8 +409,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			var tail = ReadAt (stream, tailStart, (int)(streamEnd - tailStart));
 			var result = Build (tag, head, trailer, appended, tail, length, tailStart, window, tagLength, out var again);
 			if (!again) {
-				if (options.SkipPictures && result.IsSuccess && result.File is not null)
+				if (options.SkipPictures && result.IsSuccess && result.File is not null) {
+					// A tag empty only for the pictures left out is not one the file holds empty (#269).
+					if (droppedPictures)
+						result.File._heldEmptyId3v2 = null;
 					result.File.MarkPicturesSkipped ();
+				}
 				return WithSource (result, sourcePath, fileSystem);
 			}
 
@@ -744,6 +767,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 				file.Id3v1Tag = file._readId3v1 = parsed.Tag;
 		}
 
+		file._heldEmptyId3v2 = EmptiedId3.HeldEmpty (file.Id3v2Tag);
+		file._heldBlankId3v1 = EmptiedId3.HeldEmpty (file.Id3v1Tag);
+
 		var duration = analysis.Duration ?? TimeSpan.Zero;
 		if (analysis.Video is MpegVideoSequenceHeader video) {
 			file.VideoVersion = video.Version;
@@ -859,12 +885,13 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		// current tag; one that did not parse stays unparsed. An appended tag is written whenever WritesAppended
 		// (RenderAppendedId3v2), and it is an update of the tag in front when it was written as one.
 		var update = EarlierTag is not null;
-		var front = written.Head == 0 ? null : WritesAppended || Id3v2Tag is null ? _readId3v2 : Id3v2Tag;
+		var front = written.Head == 0 ? null : WritesAppended || SavedId3v2 is null ? _readId3v2 : Id3v2Tag;
 		var end = WritesAppended ? Id3v2Tag : null;
 		_readId3v2 = front;
 		_readAppended = end;
 		_earlierId3v2 = end is not null && update ? front : null;
 		_readId3v1 = written.Foot > 0 ? Id3v1Tag : null;
+		AdoptId3 (written.Head > 0 || written.Appended > 0, written.Foot > 0);
 		_streamEnd = written.Head + (_streamEnd - Id3v2Size);
 		Id3v2Size = written.Head;
 		_appendedStart = written.Head + written.Stream;
@@ -906,7 +933,27 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// only v2.4 has the footer an appended tag needs (ID3v2.4 structure 3.4). It has no padding,
 	/// which 3.3 forbids with a footer. Any other tag goes in front of the stream.
 	/// </summary>
-	bool WritesAppended => _readAppended is not null && Id3v2Tag is { Version: 4 };
+	bool WritesAppended => _readAppended is not null && SavedId3v2 is { Version: 4 };
+
+	// The empty tags the file the object describes holds as they were read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+	Id3v1Tag? _heldBlankId3v1;
+
+	// The ID3v2 tag a save writes: none for one an edit left empty (#269).
+	Id3v2Tag? SavedId3v2 => EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2);
+
+	// After a save over the file it describes, the object holds the tags that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's. The ID3v2 tag stays for a caller who holds it, as a view creates one
+	// (ResetToNew); the ID3v1 tag goes, so the view writes no ID3v1 tag the file does not hold (#269).
+	void AdoptId3 (bool wroteId3v2, bool wroteId3v1)
+	{
+		if (Id3v2Tag is not null && SavedId3v2 is null)
+			Id3v2Tag.ResetToNew ();
+		if (!wroteId3v1)
+			Id3v1Tag = null;
+		_heldEmptyId3v2 = wroteId3v2 ? EmptiedId3.HeldEmpty (Id3v2Tag) : null;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (Id3v1Tag);
+	}
 
 	// The padding the tag a save writes is rendered with (#275): none for an appended tag, whose update form adds a
 	// 7-byte extended header (RenderForEnd), and the default for a prepended one.
@@ -927,9 +974,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			return appendedUnchanged ? original : [];
 		}
 
-		if (Id3v2Tag is null)
+		if (SavedId3v2 is not { } tag)
 			return unparsed ? original : [];
-		return KeepIfUnchanged (Id3v2Tag, _readId3v2, original, Id3v2Tag.Render (), static tag => tag.TryRender ());
+		return KeepIfUnchanged (tag, _readId3v2, original, tag.Render (), static tag => tag.TryRender ());
 	}
 
 	ReadOnlySpan<byte> RenderAppendedId3v2 (ReadOnlySpan<byte> original, out bool unchanged)
@@ -1013,11 +1060,11 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 
 	ReadOnlySpan<byte> RenderId3v1 (ReadOnlySpan<byte> original)
 	{
-		if (Id3v1Tag is null)
+		if (EmptiedId3.Written (Id3v1Tag, _heldBlankId3v1) is not { } tag)
 			return [];
 
-		var rendered = Id3v1Tag.Render ();
-		if (ReferenceEquals (Id3v1Tag, _readId3v1)) {
+		var rendered = tag.Render ();
+		if (ReferenceEquals (tag, _readId3v1)) {
 			// A run read as one is kept whole while the merged tag renders as it did when read (#195).
 			var reread = original.Length >= Id3v1Size ? Id3v1Tag.ReadRun (original) : default;
 			if (reread.IsSuccess && reread.Tag!.Render ().Span.SequenceEqual (rendered.Span))
