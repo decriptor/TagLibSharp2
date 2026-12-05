@@ -346,9 +346,16 @@ public sealed class MatroskaTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The tagging spec's release date is <c>DATE_RELEASED</c> (https://www.matroska.org/technical/tagging.html,
+	/// "Temporal Information"). It defines no <c>DATE</c>, but ffmpeg writes its date there (<c>-metadata date=</c>), and
+	/// ffprobe, ExifTool and MediaInfo show it, so the getter reads <c>DATE_RELEASED</c>, then <c>DATE</c>. A set
+	/// replaces the value under each of the two names the file holds, in place, and writes <c>DATE_RELEASED</c> when it
+	/// holds neither; a clear removes both (#291).
+	/// </remarks>
 	public override string? Year {
-		get => First ("DATE_RELEASED");
-		set => SetItem ("DATE_RELEASED", value);
+		get => First ("DATE_RELEASED") ?? First ("DATE");
+		set => SetItemWithAlias ("DATE_RELEASED", "DATE", value, Year);
 	}
 
 	/// <inheritdoc/>
@@ -1698,6 +1705,17 @@ public sealed class MatroskaTag : Tag
 	void SetItemReplacingLegacy (string name, string legacy, string? value, string? current) =>
 		SetItemWithFallback (name, legacy, value, current, replaceFallback: true);
 
+	// Whether a set of a field read from name, else other, is the value read and changes nothing (#136): the value read,
+	// or "" where neither name holds text. A copy still drops the other values of name.
+	bool KeepsValueRead (string name, string other, string? value, string? current)
+	{
+		if (!IsValueRead (value, current) && !(value is { Length: 0 } && !AnyText (name) && !AnyText (other)))
+			return false;
+		if (IsCopying && !string.IsNullOrEmpty (value) && All (name).Length > 1 && First (name) == value)
+			SetAtValues (ItemWriteLevel (name), name, [value!]);
+		return true;
+	}
+
 	/// <summary>
 	/// A field read from <paramref name="name"/>, else from <paramref name="fallback"/>. Writing back the value
 	/// read changes nothing, in a copy too, as the fallback is its own field; a copy still drops the other
@@ -1708,15 +1726,43 @@ public sealed class MatroskaTag : Tag
 	/// </summary>
 	void SetItemWithFallback (string name, string fallback, string? value, string? current, bool replaceFallback)
 	{
-		if (IsValueRead (value, current) || (value is { Length: 0 } && !AnyText (name) && !AnyText (fallback))) {
-			if (IsCopying && !string.IsNullOrEmpty (value) && All (name).Length > 1 && First (name) == value)
-				SetAtValues (ItemWriteLevel (name), name, [value!]);
+		if (KeepsValueRead (name, fallback, value, current))
 			return;
-		}
 
 		if (string.IsNullOrEmpty (value) || replaceFallback)
 			RemoveVisible (fallback);
 		SetItem (name, value);
+	}
+
+	/// <summary>
+	/// A field read from <paramref name="name"/>, else from <paramref name="alias"/>, another writer's name for the same
+	/// field. Writing back the value read changes nothing (the <see cref="SetItemWithFallback"/> rule). A set replaces the
+	/// value under each name that holds one, in place, so no reader is left showing the old one, and writes
+	/// <paramref name="name"/> when neither does; a clear removes both, so the getter reads null (#291).
+	/// </summary>
+	void SetItemWithAlias (string name, string alias, string? value, string? current)
+	{
+		if (KeepsValueRead (name, alias, value, current)) {
+			// A copy leaves the target holding exactly the value, and the alias is the same field: a different value
+			// under it would still show.
+			if (IsCopying && !string.IsNullOrEmpty (value) && AnyText (alias) && !(All (alias) is [var only] && only == value))
+				SetAtValues (ItemWriteLevel (alias), alias, [value!]);
+			return;
+		}
+
+		if (string.IsNullOrEmpty (value)) {
+			RemoveVisible (name);
+			RemoveVisible (alias);
+			return;
+		}
+
+		// The field changes, so each name is written whole: a name whose first value already matches still has its
+		// other values replaced (SetItem's write-back rule looks at one name and would keep them).
+		var hasAlias = AnyText (alias);
+		if (hasAlias)
+			SetAtValues (ItemWriteLevel (alias), alias, [value!]);
+		if (AnyText (name) || !hasAlias)
+			SetAtValues (ItemWriteLevel (name), name, [value!]);
 	}
 
 	/// <summary>
