@@ -273,29 +273,28 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 			var key = data.Slice (offset, 2);
 			offset += 2;
 
-			// Packet size (variable-length integer)
+			// Packet size (variable-length integer), counting the key and the size field itself: a packet of 128 bytes
+			// or more has a size of two bytes or more.
 			var sizeResult = ReadVarInt (data, offset);
 			if (!sizeResult.Success)
 				break;
 
+			var header = 2 + (sizeResult.NewOffset - offset);
 			offset = sizeResult.NewOffset;
-			var packetSize = (int)sizeResult.Value;
-
-			// Validate packet size
-			if (packetSize < 3 || offset + packetSize - 3 > data.Length)
+			// The size is a 63-bit number from the file: past the bytes left is no packet, and must not truncate to a small one.
+			if (sizeResult.Value < (ulong)header || sizeResult.Value - (ulong)header > (ulong)(data.Length - offset))
 				break;
+			var payloadSize = (int)sizeResult.Value - header;
 
 			// Parse SH (Stream Header) packet
 			if (key[0] == 'S' && key[1] == 'H') {
-				var payloadSize = packetSize - 3; // Size includes key(2) + size byte(1+)
-				if (payloadSize > 0 && offset + payloadSize <= data.Length) {
+				if (payloadSize > 0)
 					ParseSV8StreamHeader (data.Slice (offset, payloadSize), file);
-				}
 				break; // Found what we need
 			}
 
 			// Skip to next packet
-			offset += packetSize - 3;
+			offset += payloadSize;
 		}
 
 		// Defaults if SH packet not found

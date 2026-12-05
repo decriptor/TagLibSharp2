@@ -68,7 +68,6 @@ public sealed class FiledIssueTests
 	[DataRow ("data")]
 	[DataRow ("stream")]
 	[DataRow ("noseek")]
-	[KnownFailure (297, "data|stream|noseek", Expect = "the read threw", Why = "a descriptor size with its high bit set casts to a negative int and makes the slice throw")]
 	public void MonkeysAudio_ADescriptorSizeWithItsHighBitSet_FailsTheRead (string read)
 	{
 		var bytes = TestBuilders.MonkeysAudio.CreateNewFormat ();
