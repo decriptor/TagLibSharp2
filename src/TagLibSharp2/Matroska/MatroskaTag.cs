@@ -1243,12 +1243,11 @@ public sealed class MatroskaTag : Tag
 	{
 		public ulong Level { get; } = level;
 		public bool HasFlat { get; set; }
-		public List<string> Values { get; } = [];
-		public List<string> DefaultValues { get; } = [];
-		public bool HasValue => Values.Count > 0;
+		public List<SimpleTag> Tags { get; } = [];
+		public bool HasValue => Tags.Count > 0;
 
-		// The values a getter reads at this level: the default-language ones when there are any.
-		public List<string> Read => DefaultValues.Count > 0 ? DefaultValues : Values;
+		// The values a getter reads at this level: one language of them (ReadTags).
+		public List<string> Read => ReadTags (Tags).ConvertAll (tag => tag.Text ?? string.Empty);
 	}
 
 	/// <summary>
@@ -1270,9 +1269,7 @@ public sealed class MatroskaTag : Tag
 					holding.HasFlat = true;
 				if (tag.Name != name)
 					continue;
-				holding.Values.Add (tag.Text ?? string.Empty);
-				if (tag.IsDefault)
-					holding.DefaultValues.Add (tag.Text ?? string.Empty);
+				holding.Tags.Add (tag);
 			}
 		}
 
@@ -1605,24 +1602,39 @@ public sealed class MatroskaTag : Tag
 	List<string> ValuesAt (ulong level, string name) =>
 		ValuesWhere (block => block.IsFileLevel && block.Level == level, name);
 
-	// The default-language values when any Tag that matches holds one, else every value.
+	// The values a getter reads of the Tags that match, in order (ReadTags).
 	List<string> ValuesWhere (Func<TagBlock, bool> match, string name)
 	{
-		var preferDefault = false;
-		foreach (var block in _blocks) {
-			t_levelSteps++;
-			if (match (block) && block.HasDefault (name))
-				preferDefault = true;
-		}
-
-		var values = new List<string> ();
+		var found = new List<SimpleTag> ();
 		foreach (var block in _blocks) {
 			t_levelSteps++;
 			if (match (block))
-				block.Collect (name, preferDefault, values);
+				block.Collect (name, found);
 		}
 
-		return values;
+		return ReadTags (found).ConvertAll (tag => tag.Text ?? string.Empty);
+	}
+
+	/// <summary>
+	/// The SimpleTags a getter reads of <paramref name="found"/>, in order: one language of the field. TagDefault, 1 by
+	/// default, marks the default/original language to use for the tag (RFC 9559 §5.1.8.1.2.4), so the default ones
+	/// when any is, else all; of those, the ones in the language of the first that holds text, by TagLanguageBCP47, else
+	/// TagLanguage, whose default is "und" (§5.1.8.1.2.2, §5.1.8.1.2.3). A value in another language is that language's
+	/// version of the same field, not another value: ffprobe (ARTIST-fre) and ExifTool (Artist (fre)) show it as its own
+	/// field (#292). It is the language a set replaces in place (#221, #245).
+	/// </summary>
+	static List<SimpleTag> ReadTags (List<SimpleTag> found)
+	{
+		var preferDefault = found.Exists (tag => tag.IsDefault);
+		string? language = null;
+		foreach (var tag in found) {
+			if ((!preferDefault || tag.IsDefault) && !string.IsNullOrEmpty (tag.Text)) {
+				language = LanguageOf (tag);
+				break;
+			}
+		}
+
+		return found.FindAll (tag => (!preferDefault || tag.IsDefault) && (language is null || LanguageOf (tag) == language));
 	}
 
 	// A target broader than the album is not where ordinary fields are written. A Tag that holds only ARTIST
@@ -2426,17 +2438,8 @@ public sealed class MatroskaTag : Tag
 			}
 		}
 
-		var preferDefault = false;
-		foreach (var tag in matches) {
-			if (tag.IsDefault)
-				preferDefault = true;
-		}
-
-		var primary = new List<SimpleTag> ();
-		foreach (var tag in matches) {
-			if (!preferDefault || tag.IsDefault)
-				primary.Add (tag);
-		}
+		// The values the getter reads take the new ones; another language's version of the field stays (#292).
+		var primary = ReadTags (matches);
 
 		var incoming = new List<string> ();
 		if (values is not null) {
@@ -2459,13 +2462,15 @@ public sealed class MatroskaTag : Tag
 		}
 
 		var holder = BlockContaining (primary[0]);
-		ReplaceTag (primary[0], CopyTag (primary[0], incoming[0]));
+		var first = CopyTag (primary[0], incoming[0]);
+		ReplaceTag (primary[0], first);
 		if (primary.Count > 1)
 			RemoveTags (primary.GetRange (1, primary.Count - 1));
-		for (var i = 1; i < incoming.Count; i++) {
-			var source = i < primary.Count ? primary[i] : primary[0];
-			holder.Tags.Add (CopyTag (source, incoming[i]));
-		}
+		// The further values follow the first, before a value in another language that stays (#292).
+		var further = new List<SimpleTag> (incoming.Count - 1);
+		for (var i = 1; i < incoming.Count; i++)
+			further.Add (CopyTag (i < primary.Count ? primary[i] : primary[0], incoming[i]));
+		holder.Tags.InsertRange (holder.Tags.IndexOf (first) + 1, further);
 	}
 
 	static SimpleTag CopyTag (SimpleTag previous, string? text)
@@ -2691,14 +2696,11 @@ internal sealed class TagBlock
 		return false;
 	}
 
-	public void Collect (string name, bool preferDefault, List<string> values)
+	public void Collect (string name, List<SimpleTag> found)
 	{
 		foreach (var tag in Tags) {
-			if (tag.Name != name)
-				continue;
-			if (preferDefault && !tag.IsDefault)
-				continue;
-			values.Add (tag.Text ?? string.Empty);
+			if (tag.Name == name)
+				found.Add (tag);
 		}
 	}
 
