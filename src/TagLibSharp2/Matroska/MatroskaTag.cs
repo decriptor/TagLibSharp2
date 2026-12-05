@@ -57,19 +57,19 @@ public sealed class MatroskaTag : Tag
 			// also goes at 30, in a new Tag after it, with its languages and sort, as an album edit keeps it; a narrower
 			// TITLE that shadows the untargeted one is written below as before.
 			if (!string.IsNullOrEmpty (value) && UntargetedTitles ().Length > 0) {
-				var copy = UntargetedTitleCopyAtTrack ();
-				ReplaceUntargetedTitle (value!);
+				var copy = UntargetedCopyAtTrack ("TITLE");
+				ReplaceUntargeted ("TITLE", [value!]);
 				SetSegmentTitleEdit (value);
 				if (FirstOf (TitlesRead ()) == value) {
 					if (ExplicitAlbumTitles ().Length > 0)
-						CopyUntargetedTitleToTrack ();
+						CopyUntargetedToTrack ("TITLE");
 					return;
 				}
 
 				// The TITLEs at 30 are the copy an earlier edit made: they take the untargeted TITLEs again, every
 				// language, so a second edit writes what one edit to this title writes.
 				if (copy is not null) {
-					ReplaceTitleCopy (copy);
+					ReplaceCopyAtTrack ("TITLE", copy);
 					return;
 				}
 			}
@@ -103,21 +103,26 @@ public sealed class MatroskaTag : Tag
 	string[] UntargetedTitles () => TextsOf (ValuesWhere (IsUntargeted, "TITLE"));
 
 	/// <summary>
-	/// Puts <paramref name="value"/> in the untargeted TITLE that Title reads (the first default-language one), keeping
-	/// its language and nested tags, and removes the other untargeted TITLEs in that language, which would show the old
-	/// title. A TITLE in another language stays: it is that language's title.
+	/// Puts <paramref name="values"/> in the untargeted <paramref name="name"/> that its getter reads (the first
+	/// default-language one), keeping its language and nested tags, and removes the other untargeted ones in that
+	/// language, which would show the old value. A further value goes after it, in its language. One in another
+	/// language stays: it is that language's value (#221, #245).
 	/// </summary>
-	void ReplaceUntargetedTitle (string value)
+	void ReplaceUntargeted (string name, string[] values)
 	{
-		if (SortParentWhere (IsUntargeted, "TITLE") is not { } read)
+		if (SortParentWhere (IsUntargeted, name) is not { } read)
 			return;
 		var language = LanguageOf (read);
 		foreach (var block in _blocks) {
 			if (IsUntargeted (block))
-				block.Tags.RemoveAll (tag => tag.Name == "TITLE" && !ReferenceEquals (tag, read) && LanguageOf (tag) == language);
+				block.Tags.RemoveAll (tag => tag.Name == name && !ReferenceEquals (tag, read) && LanguageOf (tag) == language);
 		}
 
-		ReplaceTag (read, CopyTag (read, value));
+		var holder = BlockContaining (read);
+		var at = holder.Tags.IndexOf (read);
+		holder.Tags[at] = CopyTag (read, values[0]);
+		for (var i = 1; i < values.Length; i++)
+			holder.Tags.Insert (at + i, new SimpleTag (name, values[i], read.IsDefault) { Language = read.Language, LanguageBcp47 = read.LanguageBcp47 });
 	}
 
 	// A SimpleTag's language: its BCP 47 tag when it has one, else its TagLanguage, whose default is "und" (RFC 9559
@@ -145,6 +150,8 @@ public sealed class MatroskaTag : Tag
 		set {
 			if (IsWriteBackAt (value, All ("ARTIST"), TrackLevel, "ARTIST"))
 				return;
+			if (!string.IsNullOrEmpty (value) && ReplacedUntargetedArtists ([value!], () => FirstOf (All ("ARTIST")) == value))
+				return;
 			SetValue (TrackLevel, "ARTIST", value, ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
 			if (string.IsNullOrEmpty (value))
 				ClearUntargeted ("ARTIST", "ARTIST_SORT");
@@ -160,10 +167,39 @@ public sealed class MatroskaTag : Tag
 		set {
 			if (IsListWriteBack (value, Performers, AnyTextAt (TrackLevel, "ARTIST"), clearsOneLevel: true))
 				return;
+			if (HasText (value) && ReplacedUntargetedArtists ([.. NonEmpty (value)], () => SameValues (value, Performers)))
+				return;
 			SetValues (TrackLevel, "ARTIST", value, ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
 			if (!HasText (value))
 				ClearUntargeted ("ARTIST", "ARTIST_SORT");
 		}
+	}
+
+	/// <summary>
+	/// ffmpeg's untargeted ARTIST is the artist, as ffprobe, exiftool and MediaInfo show it, though its Tag's
+	/// TargetTypeValue is 50 by default (RFC 9559 §5.1.8.1.1.1). So <paramref name="values"/> take its place, in the
+	/// language read, and no reader is left showing the old artist (exiftool shows the first ARTIST, ffprobe and
+	/// MediaInfo the last; #245). When the getter then reads them (<paramref name="readsThem"/>), nothing more is
+	/// written, unless an explicit target-50 ARTIST, the album artist, could be the last ARTIST a reader meets: then the
+	/// untargeted ARTISTs are copied to 30, after it, as a title edit copies the untargeted TITLE (#221). A copy an
+	/// earlier edit made takes them again. Otherwise the caller writes the narrower ARTIST that shadows them as before.
+	/// </summary>
+	bool ReplacedUntargetedArtists (string[] values, Func<bool> readsThem)
+	{
+		if (TextsOf (ValuesWhere (IsUntargeted, "ARTIST")).Length == 0)
+			return false;
+		var copy = UntargetedCopyAtTrack ("ARTIST");
+		ReplaceUntargeted ("ARTIST", values);
+		if (readsThem ()) {
+			if (FirstBlock (IsExplicitAlbumArtist) is not null)
+				CopyUntargetedToTrack ("ARTIST");
+			return true;
+		}
+
+		if (copy is null)
+			return false;
+		ReplaceCopyAtTrack ("ARTIST", copy);
+		return true;
 	}
 
 	/// <inheritdoc/>
@@ -235,37 +271,34 @@ public sealed class MatroskaTag : Tag
 	/// clearing it also removes its flat <c>ALBUM_ARTIST_SORT</c>, so the specification's album-level
 	/// <c>ARTIST</c> shows through.
 	/// <para>
-	/// Setting the album artists on an ffmpeg file does not change <see cref="Artist"/>, or the artist ffprobe
-	/// and MediaInfo show (the <c>ARTIST</c> of the last Tag that has one). A target-50 <c>ARTIST</c> is also the
-	/// track's artist while no narrower <c>ARTIST</c> exists ("A tag defined for a given TargetTypeValue also
-	/// applies to all Targets with numerically smaller TargetTypeValues"). So on a file with ffmpeg's untargeted
-	/// Tag and no explicit target-50 <c>ARTIST</c>, where a write there would change the artist the track reads,
-	/// the album artists go in <c>ALBUM_ARTIST</c> at target 50 instead, which ffprobe, MediaInfo and ExifTool
-	/// report as the album artist, and a clear first keeps that <c>ARTIST</c> at 30 for the track. A file tagged
-	/// by the spec alone keeps the spec's model: its target-50 <c>ARTIST</c> is written or removed, and the track
-	/// inherits it.
+	/// ffmpeg writes the file's artist as an <c>ARTIST</c> in a Tag with an empty Targets, and ffprobe, ExifTool and
+	/// MediaInfo show it as the artist and show no album artist, though that Tag's <c>TargetTypeValue</c> is 50 by
+	/// default (RFC 9559 section 5.1.8.1.1.1). So an untargeted <c>ARTIST</c> is never read as the album artist (#246),
+	/// and on a file with ffmpeg's untargeted Tag and no explicit target-50 <c>ARTIST</c> the album artists are read
+	/// from and written to <c>ALBUM_ARTIST</c>, ffmpeg's name, which ffprobe, MediaInfo and ExifTool report as the
+	/// album artist; a write there never changes <see cref="Artist"/>. An explicit target-50 <c>ARTIST</c> beside
+	/// ffmpeg's Tag is the album artist, and a write takes it alone. A file tagged by the spec alone keeps the spec's
+	/// model: its target-50 <c>ARTIST</c> is written or removed, and the track inherits it.
 	/// </para>
 	/// </remarks>
 	public override string[] AlbumArtists {
 		get {
-			if (UsesAlbumArtistName)
+			if (AlbumArtistByName)
 				return All (AlbumArtistName);
+			if (FirstBlock (IsUntargeted) is not null)
+				return TextsOf (ValuesWhere (IsExplicitAlbum, "ARTIST"));
 			return ItemLevel >= AlbumLevel ? All ("ARTIST") : AllAt (AlbumLevel, "ARTIST");
 		}
 		set {
 			// A clear of ALBUM_ARTIST removes every visible level; the spec-level write is one level.
-			var byName = UsesAlbumArtistName;
+			var byName = AlbumArtistByName;
 			if (IsListWriteBack (value, AlbumArtists, byName ? AnyText (AlbumArtistName) : AnyTextAt (AlbumLevel, "ARTIST"), clearsOneLevel: !byName))
 				return;
-			if (!UsesAlbumArtistName) {
-				if (IsFfmpegTrackArtist (value)) {
-					if (HasText (value)) {
-						SetAtValues (AlbumLevel, AlbumArtistName, value);
-						return;
-					}
-
-					// A clear takes the album artists, not the artist: the track keeps its ARTIST at 30.
-					SetValues (TrackLevel, "ARTIST", All ("ARTIST"), ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
+			if (!byName) {
+				// Beside ffmpeg's untargeted ARTIST, which is the artist, only the explicit target-50 ARTIST is written.
+				if (TextsOf (ValuesWhere (IsUntargeted, "ARTIST")).Length > 0) {
+					WriteExplicitAlbumArtists (value);
+					return;
 				}
 
 				// ALBUM_ARTIST_SORT at 50 is the album artist's whatever the track has, so only ARTIST_SORT can be the track's.
@@ -279,8 +312,21 @@ public sealed class MatroskaTag : Tag
 				return;
 			}
 
-			SetAtValues (ChosenLevel (AlbumArtistName)!.Value, AlbumArtistName, value);
+			SetAtValues (ChosenLevel (AlbumArtistName) ?? AlbumLevel, AlbumArtistName, value);
 		}
+	}
+
+	// The explicit target-50 ARTISTs take the album artists in place, or a clear removes them with their Tag's flat sorts.
+	void WriteExplicitAlbumArtists (string[]? values)
+	{
+		if (HasText (values)) {
+			SetValuesWhere (IsExplicitAlbum, "ARTIST", values, () => FirstBlock (IsExplicitAlbumArtist)!);
+			return;
+		}
+
+		RemoveWhere (IsExplicitAlbum, "ARTIST");
+		RemoveWhere (IsExplicitAlbum, "ARTIST_SORT");
+		RemoveWhere (IsExplicitAlbum, AlbumArtistSortName);
 	}
 
 	/// <inheritdoc/>
@@ -592,7 +638,7 @@ public sealed class MatroskaTag : Tag
 		set {
 			if (IsSortWriteBack (value, AlbumArtistValueName, AlbumArtistSortName, AlbumArtistSortLevel))
 				return;
-			if (UsesAlbumArtistName) {
+			if (AlbumArtistByName) {
 				SetSort (AlbumArtistName, AlbumArtistSortName, value, null);
 				return;
 			}
@@ -1331,6 +1377,12 @@ public sealed class MatroskaTag : Tag
 	bool UsesAlbumArtistName => ChosenLevel (AlbumArtistName) is not null;
 
 	/// <summary>
+	/// The album artist is the flat <c>ALBUM_ARTIST</c>: the file has one, or it has ffmpeg's untargeted Tag and no
+	/// explicit target-50 <c>ARTIST</c>, where an <c>ARTIST</c> is the artist every reader shows (#246).
+	/// </summary>
+	bool AlbumArtistByName => UsesAlbumArtistName || (FirstBlock (IsUntargeted) is not null && FirstBlock (IsExplicitAlbumArtist) is null);
+
+	/// <summary>
 	/// When the track has no <c>ARTIST</c> of its own, <see cref="ArtistSort"/> inherits the album's,
 	/// and both it and <see cref="AlbumArtistSort"/> read the <c>SORT_WITH</c> of one SimpleTag.
 	/// Before a write that would change that shared sort, copy every <c>ARTIST</c> at the inherited
@@ -1339,7 +1391,7 @@ public sealed class MatroskaTag : Tag
 	/// </summary>
 	void SplitSharedArtist (string? value)
 	{
-		if (UsesAlbumArtistName || ChosenLevel ("ARTIST") is not ulong level)
+		if (AlbumArtistByName || ChosenLevel ("ARTIST") is not ulong level)
 			return;
 		var shared = SortParentAt (level, "ARTIST");
 		if (shared is null || !shared.Children.Exists (child => child.Name == "SORT_WITH"))
@@ -1358,18 +1410,18 @@ public sealed class MatroskaTag : Tag
 			CopyTags (artists, AlbumLevel);
 	}
 
-	// ffmpeg's untargeted TITLE, every language with its nested tags, copied to a Tag at 30 (#221).
-	void CopyUntargetedTitleToTrack () => CopyTags (TagsWhere (IsUntargeted, "TITLE"), TrackLevel);
+	// ffmpeg's untargeted TITLE or ARTIST, every language with its nested tags, copied to a Tag at 30 (#221, #245).
+	void CopyUntargetedToTrack (string name) => CopyTags (TagsWhere (IsUntargeted, name), TrackLevel);
 
 	/// <summary>
-	/// The TITLEs at 30 when they are a copy of the untargeted TITLEs (<see cref="CopyUntargetedTitleToTrack"/>): the
-	/// same tags in the same order, each with its language and nested tags. Otherwise null: a TITLE at 30 of the
-	/// file's own is written as before.
+	/// The <paramref name="name"/>s at 30 when they are a copy of the untargeted ones (<see cref="CopyUntargetedToTrack"/>):
+	/// the same tags in the same order, each with its language and nested tags. Otherwise null: one at 30 of the file's
+	/// own is written as before.
 	/// </summary>
-	List<SimpleTag>? UntargetedTitleCopyAtTrack ()
+	List<SimpleTag>? UntargetedCopyAtTrack (string name)
 	{
-		var track = TagsNamedAt (TrackLevel, "TITLE");
-		var untargeted = TagsWhere (IsUntargeted, "TITLE");
+		var track = TagsNamedAt (TrackLevel, name);
+		var untargeted = TagsWhere (IsUntargeted, name);
 		if (track.Count == 0 || track.Count != untargeted.Count)
 			return null;
 		for (var i = 0; i < track.Count; i++) {
@@ -1380,17 +1432,17 @@ public sealed class MatroskaTag : Tag
 		return track;
 	}
 
-	// The copy at 30 takes the untargeted TITLEs as they are now, where the first copied TITLE was.
-	// A file sets how many TITLEs there are, so this is linear in them: one pass removes the copy, and the new one goes in
+	// The copy at 30 takes the untargeted values as they are now, where the first copied one was.
+	// A file sets how many there are, so this is linear in them: one pass removes the copy, and the new one goes in
 	// as a range.
-	void ReplaceTitleCopy (List<SimpleTag> copy)
+	void ReplaceCopyAtTrack (string name, List<SimpleTag> copy)
 	{
 		var block = BlockContaining (copy[0]);
 		var at = block.Tags.IndexOf (copy[0]);
 		var gone = new HashSet<SimpleTag> (copy);
 		foreach (var held in _blocks)
 			held.Tags.RemoveAll (gone.Contains);
-		block.Tags.InsertRange (at, TagsWhere (IsUntargeted, "TITLE").ConvertAll (tag => CopyTag (tag, tag.Text)));
+		block.Tags.InsertRange (at, TagsWhere (IsUntargeted, name).ConvertAll (tag => CopyTag (tag, tag.Text)));
 	}
 
 	List<SimpleTag> TagsWhere (Func<TagBlock, bool> match, string name)
@@ -1714,11 +1766,11 @@ public sealed class MatroskaTag : Tag
 		return nested ?? (flatLevel is ulong read ? FirstAt (read, flatName) : null);
 	}
 
-	string AlbumArtistValueName => UsesAlbumArtistName ? AlbumArtistName : "ARTIST";
+	string AlbumArtistValueName => AlbumArtistByName ? AlbumArtistName : "ARTIST";
 
 	// The album artist is the album-level ARTIST once the file has a track level (AlbumArtists reads level 50
 	// then), so its sort belongs to that level's run; otherwise it is the value the item reads.
-	ulong? AlbumArtistSortLevel => UsesAlbumArtistName || ItemLevel >= AlbumLevel ? null : AlbumLevel;
+	ulong? AlbumArtistSortLevel => AlbumArtistByName || ItemLevel >= AlbumLevel ? null : AlbumLevel;
 
 	/// <summary>
 	/// The list form: the values read, in order, are a no-op, in a copy too, as the target then holds exactly
@@ -1998,7 +2050,7 @@ public sealed class MatroskaTag : Tag
 		// A title read from ffmpeg's untargeted TITLE is copied with its languages and nested sort, so the title and
 		// its sort read as before (#221).
 		if (ReadsUntargetedTitle ()) {
-			CopyUntargetedTitleToTrack ();
+			CopyUntargetedToTrack ("TITLE");
 			return;
 		}
 
@@ -2030,15 +2082,7 @@ public sealed class MatroskaTag : Tag
 
 	static bool IsAlbumTitleBlock (TagBlock block) => IsExplicitAlbum (block) && block.HasName ("TITLE");
 
-	/// <summary>
-	/// An ARTIST at 50 is the track's artist while no narrower ARTIST exists. On a file with ffmpeg's untargeted Tag
-	/// and no explicit target-50 ARTIST, that ARTIST is the one ffmpeg wrote for the track, so a write of other album
-	/// artists there would change the artist every reader shows.
-	/// </summary>
-	bool IsFfmpegTrackArtist (string[]? values) =>
-		FirstBlock (IsUntargeted) is not null
-		&& FirstBlock (block => IsExplicitAlbum (block) && block.HasName ("ARTIST")) is null
-		&& !HasFileLevelNameBelow (AlbumLevel, "ARTIST") && !SameValues (values, All ("ARTIST"));
+	static bool IsExplicitAlbumArtist (TagBlock block) => IsExplicitAlbum (block) && block.HasName ("ARTIST");
 
 	bool HasFileLevelNameBelow (ulong level, string name) =>
 		FirstBlock (block => block.IsFileLevel && block.Level < level && block.HasName (name)) is not null;

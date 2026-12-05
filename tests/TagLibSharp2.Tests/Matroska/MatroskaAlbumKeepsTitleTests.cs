@@ -277,6 +277,7 @@ public partial class MatroskaFileTests
 		["untargeted Tag, target 50 ARTIST"] = () => AlbumLayout (null, Untargeted (), Tag (50, Simple ("ARTIST", "AArt"))),
 		["untargeted Tag, target 70 ARTIST"] = () => AlbumLayout (null, Untargeted (), Tag (70, Simple ("ARTIST", "Coll")), Tag (30, Simple ("TITLE", "Song"))),
 		["target 70 ARTIST"] = () => AlbumLayout (null, Tag (70, Simple ("ARTIST", "Coll")), Tag (30, Simple ("TITLE", "Song"))),
+		["untargeted ARTIST, target 50 ARTIST"] = () => AlbumLayout (null, Untargeted (Simple ("ARTIST", "Art")), Tag (50, Simple ("ARTIST", "AArt"))),
 	};
 
 	static readonly Dictionary<string, Action<MatroskaTag>> AlbumArtistEdits = new () {
@@ -296,22 +297,22 @@ public partial class MatroskaFileTests
 		[("none", "clear")] = (null, "", [], []),
 		[("none", "write back")] = (null, "", [], []),
 		[("none", "set, then artist")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
-		[("none", "artist, then set")] = ("NewArt", "NewAA", ["NewAA", "NewArt"], []),
+		[("none", "artist, then set")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
 		[("none", "set, then clear")] = (null, "", [], []),
 
 		[("untargeted ARTIST", "set")] = ("Art", "NewAA", ["Art"], ["NewAA"]),
 		[("untargeted ARTIST", "clear")] = ("Art", "", ["Art"], []),
-		[("untargeted ARTIST", "write back")] = ("Art", "Art", ["Art"], []),
-		[("untargeted ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["Art", "NewArt"], ["NewAA"]),
-		[("untargeted ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewAA", "NewArt"], []),
-		[("untargeted ARTIST", "set, then clear")] = ("Art", "Art", ["Art"], []),
+		[("untargeted ARTIST", "write back")] = ("Art", "", ["Art"], []),
+		[("untargeted ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
+		[("untargeted ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
+		[("untargeted ARTIST", "set, then clear")] = ("Art", "", ["Art"], []),
 
 		[("untargeted ARTIST and ALBUM_ARTIST", "set")] = ("Art", "NewAA", ["Art"], ["NewAA"]),
-		[("untargeted ARTIST and ALBUM_ARTIST", "clear")] = ("Art", "Art", ["Art"], []),
+		[("untargeted ARTIST and ALBUM_ARTIST", "clear")] = ("Art", "", ["Art"], []),
 		[("untargeted ARTIST and ALBUM_ARTIST", "write back")] = ("Art", "AArt", ["Art"], ["AArt"]),
-		[("untargeted ARTIST and ALBUM_ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["Art", "NewArt"], ["NewAA"]),
-		[("untargeted ARTIST and ALBUM_ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["Art", "NewArt"], ["NewAA"]),
-		[("untargeted ARTIST and ALBUM_ARTIST", "set, then clear")] = ("Art", "Art", ["Art"], []),
+		[("untargeted ARTIST and ALBUM_ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
+		[("untargeted ARTIST and ALBUM_ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
+		[("untargeted ARTIST and ALBUM_ARTIST", "set, then clear")] = ("Art", "", ["Art"], []),
 
 		// Tagged by the spec alone: the track inherits the target-50 ARTIST, so the artist follows the album artist.
 		[("target 50 ARTIST", "set")] = ("NewAA", "NewAA", ["NewAA"], []),
@@ -328,11 +329,11 @@ public partial class MatroskaFileTests
 		[("target 50 and 30 ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewAA", "NewArt"], []),
 		[("target 50 and 30 ARTIST", "set, then clear")] = ("Art", "", ["Art"], []),
 
-		[("target 30 ARTIST", "set")] = ("Art", "NewAA", ["NewAA", "Art"], []),
+		[("target 30 ARTIST", "set")] = ("Art", "NewAA", ["Art"], ["NewAA"]),
 		[("target 30 ARTIST", "clear")] = ("Art", "", ["Art"], []),
 		[("target 30 ARTIST", "write back")] = ("Art", "", ["Art"], []),
-		[("target 30 ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["NewAA", "NewArt"], []),
-		[("target 30 ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewAA", "NewArt"], []),
+		[("target 30 ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
+		[("target 30 ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewArt"], ["NewAA"]),
 		[("target 30 ARTIST", "set, then clear")] = ("Art", "", ["Art"], []),
 
 		// An explicit target-50 ARTIST is the spec's album artist, beside ffmpeg's Tag too.
@@ -348,9 +349,9 @@ public partial class MatroskaFileTests
 		[("untargeted Tag, target 70 ARTIST", "clear")] = ("Coll", "", ["Coll"], []),
 		[("untargeted Tag, target 70 ARTIST", "write back")] = ("Coll", "", ["Coll"], []),
 		[("untargeted Tag, target 70 ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["Coll", "NewArt"], ["NewAA"]),
-		[("untargeted Tag, target 70 ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewAA", "Coll", "NewArt"], []),
+		[("untargeted Tag, target 70 ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["Coll", "NewArt"], ["NewAA"]),
 		[("untargeted Tag, target 70 ARTIST", "set, then clear")] = ("Coll", "", ["Coll"], []),
-		[("untargeted Tag, target 70 ARTIST", "set to the artist")] = ("Coll", "Coll", ["Coll", "Coll"], []),
+		[("untargeted Tag, target 70 ARTIST", "set to the artist")] = ("Coll", "Coll", ["Coll"], ["Coll"]),
 
 		// Tagged by the spec alone: a new target-50 Tag goes before the track's, and the track inherits its ARTIST.
 		[("target 70 ARTIST", "set")] = ("NewAA", "NewAA", ["Coll", "NewAA"], []),
@@ -362,12 +363,23 @@ public partial class MatroskaFileTests
 		[("target 70 ARTIST", "set to the artist")] = ("Coll", "Coll", ["Coll", "Coll"], []),
 
 		[("none", "set to the artist")] = (null, "", [], []),
-		[("untargeted ARTIST", "set to the artist")] = ("Art", "Art", ["Art"], []),
+		[("untargeted ARTIST", "set to the artist")] = ("Art", "Art", ["Art"], ["Art"]),
 		[("untargeted ARTIST and ALBUM_ARTIST", "set to the artist")] = ("Art", "Art", ["Art"], ["Art"]),
 		[("target 50 ARTIST", "set to the artist")] = ("AArt", "AArt", ["AArt"], []),
 		[("target 50 and 30 ARTIST", "set to the artist")] = ("Art", "Art", ["Art", "Art"], []),
-		[("target 30 ARTIST", "set to the artist")] = ("Art", "Art", ["Art", "Art"], []),
+		[("target 30 ARTIST", "set to the artist")] = ("Art", "Art", ["Art"], ["Art"]),
 		[("untargeted Tag, target 50 ARTIST", "set to the artist")] = ("AArt", "AArt", ["AArt"], []),
+
+		// ffmpeg's untargeted ARTIST is the artist and the explicit target-50 ARTIST the album artist (#246): an album
+		// artist edit takes the explicit one alone, and an artist edit the untargeted one, with a copy at 30 after the
+		// album's Tag for ffprobe and MediaInfo, which show the last ARTIST (#245).
+		[("untargeted ARTIST, target 50 ARTIST", "set")] = ("Art", "NewAA", ["Art", "NewAA"], []),
+		[("untargeted ARTIST, target 50 ARTIST", "clear")] = ("Art", "", ["Art"], []),
+		[("untargeted ARTIST, target 50 ARTIST", "write back")] = ("Art", "AArt", ["Art", "AArt"], []),
+		[("untargeted ARTIST, target 50 ARTIST", "set, then artist")] = ("NewArt", "NewAA", ["NewArt", "NewAA", "NewArt"], []),
+		[("untargeted ARTIST, target 50 ARTIST", "artist, then set")] = ("NewArt", "NewAA", ["NewArt", "NewAA", "NewArt"], []),
+		[("untargeted ARTIST, target 50 ARTIST", "set, then clear")] = ("Art", "", ["Art"], []),
+		[("untargeted ARTIST, target 50 ARTIST", "set to the artist")] = ("Art", "Art", ["Art", "Art"], []),
 	};
 
 	public static IEnumerable<object[]> AlbumArtistEditCases ()
