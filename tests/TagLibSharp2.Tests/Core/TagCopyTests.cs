@@ -371,7 +371,7 @@ public class TagCopyTests
 	}
 
 	[TestMethod]
-	public void CopyTo_ApeToMp4_KeepsOnlyTheFirstName ()
+	public void CopyTo_ApeToMp4_KeepsEveryName ()
 	{
 		var source = new ApeTag {
 			Performers = ["A", "B"],
@@ -380,17 +380,17 @@ public class TagCopyTests
 			Genres = ["Jazz", "Soul"]
 		};
 
+		// Each value is one data atom of the ilst item (#283).
 		var mp4 = new Mp4Tag ();
 		source.CopyTo (mp4);
 		Assert.AreEqual ("A", mp4.Artist);
-		Assert.HasCount (1, mp4.Performers);
-		Assert.AreEqual ("A", mp4.Performers[0]);
+		Assert.AreEqual ("A|B", string.Join ("|", mp4.Performers));
 		Assert.AreEqual ("Ada", mp4.AlbumArtist);
-		Assert.HasCount (1, mp4.AlbumArtists);
+		Assert.AreEqual ("Ada|Bea", string.Join ("|", mp4.AlbumArtists));
 		Assert.AreEqual ("Cara", mp4.Composer);
-		Assert.HasCount (1, mp4.Composers);
+		Assert.AreEqual ("Cara|Dan", string.Join ("|", mp4.Composers));
 		Assert.AreEqual ("Jazz", mp4.Genre);
-		Assert.HasCount (1, mp4.Genres);
+		Assert.AreEqual ("Jazz|Soul", string.Join ("|", mp4.Genres));
 	}
 
 	[TestMethod]

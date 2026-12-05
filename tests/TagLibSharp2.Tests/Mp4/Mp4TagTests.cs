@@ -1106,7 +1106,7 @@ public class Mp4TagTests
 	}
 
 	[TestMethod]
-	public void GetText_MultipleDataAtoms_JoinsValues ()
+	public void GetText_MultipleDataAtoms_ReadsEachAsOneValue ()
 	{
 		// Create a tag with multiple artist data atoms (simulating duplicate atom scenario)
 		var data = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
@@ -1125,8 +1125,9 @@ public class Mp4TagTests
 		};
 		tag.SetAtoms (Mp4AtomMapping.Artist, dataAtoms);
 
-		// Should return both values joined with separator
-		Assert.AreEqual ("Artist One; Artist Two", file.Artist);
+		// Each data atom is one value (#283): the single getter reads the first, the list every one
+		Assert.AreEqual ("Artist One", file.Artist);
+		Assert.AreEqual ("Artist One|Artist Two", string.Join ("|", tag.Performers));
 	}
 
 	[TestMethod]
