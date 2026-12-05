@@ -595,7 +595,7 @@ public class ExifOutsideTests
 
 		byte[] Wrap (byte[] tiff)
 		{
-			var payload = signature ? Concat ("Exif\0\0"u8.ToArray (), tiff) : tiff;
+			var payload = signature ? ExifTestBuilder.WithSignature (tiff) : tiff;
 			var chunks = new List<byte[]> { PngChunk ("eXIf", payload) };
 			if (between)
 				chunks.Add (Text ("Title", "t"));
@@ -670,20 +670,15 @@ public class ExifOutsideTests
 	static byte[] AppleExif (bool xpComment)
 	{
 		var note = AppleMakerNote ([(0x0001, 4, 1, [0, 0, 0, 1])]);
-		var comment = xpComment ? System.Text.Encoding.Unicode.GetBytes ("xp comment\0") : Concat ("ASCII\0\0\0"u8.ToArray (), "from the phone"u8.ToArray ());
+		var comment = xpComment ? ExifTestBuilder.XpValue ("xp comment") : ExifTestBuilder.UserComment ("from the phone");
 		return ExifWithNote (note, comment, xpComment);
 	}
 
 	// "Nikon", NUL, type 3 version, then a TIFF header of the note's own. The version byte stops the prefix scan.
 	static byte[] NikonExif ()
 	{
-		var note = new byte[18];
-		"Nikon\0"u8.CopyTo (note);
-		note[6] = 0x02;
-		note[7] = 0x10;
-		"MM\0*"u8.CopyTo (note.AsSpan (10));
-		note[17] = 8;
-		return ExifWithNote (note, Concat ("ASCII\0\0\0"u8.ToArray (), "blank"u8.ToArray ()), xpComment: false);
+		var note = ExifTestBuilder.NikonType3MakerNote ();
+		return ExifWithNote (note, ExifTestBuilder.UserComment ("blank"), xpComment: false);
 	}
 
 	static byte[] ExifWithNote (byte[] note, byte[] comment, bool xpComment)

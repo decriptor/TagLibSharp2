@@ -195,7 +195,7 @@ public partial class TiffSizeTests
 	{
 		// IFD0 is a reduced image whose SubIFD and next IFD are itself.
 		var cycle = Tiff ((254, 1), (256, 4), (257, 5), (330, 8));
-		BitConverter.GetBytes (8).CopyTo (cycle, cycle.Length - 4);
+		TiffBuilder.Over (cycle).U32 (cycle.Length - 4, 8);
 		Assert.IsTrue (IfdReads (cycle) <= 2, $"{IfdReads (cycle)} IFD reads");
 
 		// A SubIFD that names itself as its next IFD comes before the full-resolution SubIFD.
@@ -215,25 +215,12 @@ public partial class TiffSizeTests
 		const int A = Subs + 8;
 		const int ASize = 2 + 4;
 		const int B = A + ASize;
-		var data = new byte[B + 2 + (3 * 12) + 4];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
-		BitConverter.GetBytes (Ifd0).CopyTo (data, 4);
-		BitConverter.GetBytes ((ushort)4).CopyTo (data, Ifd0);
-		WriteLong (data, Ifd0 + 2, 254, 1);
-		WriteLong (data, Ifd0 + 14, 256, 2);
-		WriteLong (data, Ifd0 + 26, 257, 2);
-		WriteLong (data, Ifd0 + 38, 330, Subs);
-		BitConverter.GetBytes (2).CopyTo (data, Ifd0 + 42);
-		BitConverter.GetBytes (A).CopyTo (data, Subs);
-		BitConverter.GetBytes (B).CopyTo (data, Subs + 4);
-		BitConverter.GetBytes (A).CopyTo (data, A + 2);
-		BitConverter.GetBytes ((ushort)3).CopyTo (data, B);
-		WriteLong (data, B + 2, 254, 0);
-		WriteLong (data, B + 14, 256, fullWidth);
-		WriteLong (data, B + 26, 257, 600);
-		return data;
+		return new TiffBuilder (B + 2 + (3 * 12) + 4).Header (Ifd0)
+			.Table (Ifd0, [(254, 4, 1, 1), (256, 4, 1, 2), (257, 4, 1, 2), (330, 4, 2, Subs)])
+			.U32 (Subs, A).U32 (Subs + 4, B)
+			.Table (A, [], next: A)
+			.Table (B, [(254, 4, 1, 0), (256, 4, 1, fullWidth), (257, 4, 1, 600)])
+			.ToArray ();
 	}
 
 	[TestMethod]
@@ -273,8 +260,9 @@ public partial class TiffSizeTests
 		}
 
 		var data = TiffChain (ifds);
+		var unlinked = TiffBuilder.Over (data);
 		for (var d = 0; d <= Depth; d++)
-			BitConverter.GetBytes (0).CopyTo (data, offsets[d] + 2 + (12 * ifds[d].Length));
+			unlinked.U32 (offsets[d] + 2 + (12 * ifds[d].Length), 0);
 
 		var reads = IfdReads (data);
 
@@ -289,23 +277,12 @@ public partial class TiffSizeTests
 		const int Ifd0Size = 2 + (4 * 12) + 4;
 		const int Array = 8 + Ifd0Size;
 		const int Full = Array + (40 * 4);
-		var data = new byte[Full + 2 + (3 * 12) + 4];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
-		BitConverter.GetBytes (8).CopyTo (data, 4);
-		BitConverter.GetBytes ((ushort)4).CopyTo (data, 8);
-		WriteLong (data, 10, 254, 1);
-		WriteLong (data, 22, 256, 2);
-		WriteLong (data, 34, 257, 2);
-		WriteLong (data, 46, 330, Array);
-		BitConverter.GetBytes (40).CopyTo (data, 50);
+		var tiff = new TiffBuilder (Full + 2 + (3 * 12) + 4).Header (8)
+			.Table (8, [(254, 4, 1, 1), (256, 4, 1, 2), (257, 4, 1, 2), (330, 4, 40, Array)])
+			.Table (Full, [(254, 4, 1, 0), (256, 4, 1, 900), (257, 4, 1, 600)]);
 		for (var n = 0; n < 40; n++)
-			BitConverter.GetBytes (Full).CopyTo (data, Array + (4 * n));
-		BitConverter.GetBytes ((ushort)3).CopyTo (data, Full);
-		WriteLong (data, Full + 2, 254, 0);
-		WriteLong (data, Full + 14, 256, 900);
-		WriteLong (data, Full + 26, 257, 600);
+			tiff.U32 (Array + (4 * n), Full);
+		var data = tiff.ToArray ();
 
 		Assert.AreEqual (900, ((IMediaFile)MediaFile.ReadFromData (data, "a.tif").File!).ImageProperties!.Value.Width);
 	}
@@ -317,25 +294,18 @@ public partial class TiffSizeTests
 		const int Count = 4500;
 		const int Size = 2 + 12 + 4;
 		var arrayAt = 8 + (Count * Size);
-		var data = new byte[arrayAt + (Count * 32 * 4)];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
-		BitConverter.GetBytes (8).CopyTo (data, 4);
+		var tiff = new TiffBuilder (arrayAt + (Count * 32 * 4)).Header (8);
 		for (var n = 0; n < Count; n++) {
 			var at = 8 + (n * Size);
-			BitConverter.GetBytes ((ushort)1).CopyTo (data, at);
 			var list = arrayAt + (n * 32 * 4);
-			WriteLong (data, at + 2, 330, list);
-			BitConverter.GetBytes (32).CopyTo (data, at + 6);
+			tiff.Entries (at, (330, 4, 32, list));
 			for (var s = 0; s < 32; s++)
-				BitConverter.GetBytes (8 + ((((n * 31) + s + 1) % Count) * Size)).CopyTo (data, list + (4 * s));
+				tiff.U32 (list + (4 * s), 8 + ((((n * 31) + s + 1) % Count) * Size));
 		}
 
 		// IFD0 must be reduced to start the walk: replace its single SubIFD entry with NewSubFileType and keep the
 		// SubIFD list by pointing the next-IFD at IFD 1.
-		WriteLong (data, 10, 254, 1);
-		BitConverter.GetBytes (8 + Size).CopyTo (data, 8 + 2 + 12);
+		var data = tiff.LongEntry (10, 254, 1).U32 (8 + 2 + 12, 8 + Size).ToArray ();
 
 		var reads = IfdReads (data);
 		Assert.IsTrue (reads <= 4097, $"{reads} IFD reads");

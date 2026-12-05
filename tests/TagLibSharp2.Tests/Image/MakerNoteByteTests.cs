@@ -20,7 +20,7 @@ namespace TagLibSharp2.Tests.Image;
 [TestCategory ("Unit")]
 public partial class MakerNoteByteTests
 {
-	static readonly byte[] Marker = "ASCII\0\0\0"u8.ToArray ();
+	static readonly byte[] Marker = ExifTestBuilder.UserComment ("");
 	static readonly byte[] Private = "KEEPKEEP"u8.ToArray ();
 
 	[TestMethod]
@@ -170,23 +170,23 @@ public partial class MakerNoteByteTests
 		var exif = jpeg.AsSpan ().IndexOf ("Exif\0\0"u8);
 		Assert.IsTrue (exif >= 0, "Exif");
 		var tiffAt = exif + 6;
-		var tiff = jpeg.AsSpan (tiffAt);
-		Assert.IsTrue (tiff[0] == (byte)'I' && tiff[1] == (byte)'I' && tiff[2] == 42);
-		var ifd0 = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian (tiff.Slice (4));
+		var tiff = TiffBuilder.Over (jpeg[tiffAt..]);
+		Assert.IsTrue (jpeg[tiffAt] == (byte)'I' && jpeg[tiffAt + 1] == (byte)'I' && tiff.ReadU16 (2) == 42);
+		var ifd0 = (int)tiff.ReadU32 (4);
 		var exifIfd = IfdPointer (tiff, ifd0, 0x8769).Offset;
 		var note = IfdPointer (tiff, exifIfd, 0x927C);
 		return jpeg[(tiffAt + note.Offset)..(tiffAt + note.Offset + note.Count)];
 	}
 
-	static (int Offset, int Count) IfdPointer (ReadOnlySpan<byte> tiff, int ifd, int tag)
+	static (int Offset, int Count) IfdPointer (TiffBuilder tiff, int ifd, int tag)
 	{
-		var count = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian (tiff.Slice (ifd));
+		var count = tiff.ReadU16 (ifd);
 		for (var n = 0; n < count; n++) {
 			var entry = ifd + 2 + (12 * n);
-			if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian (tiff.Slice (entry)) != tag)
+			if (tiff.ReadU16 (entry) != tag)
 				continue;
-			var values = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian (tiff.Slice (entry + 4));
-			var offset = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian (tiff.Slice (entry + 8));
+			var values = (int)tiff.ReadU32 (entry + 4);
+			var offset = (int)tiff.ReadU32 (entry + 8);
 			return (offset, values);
 		}
 
@@ -575,9 +575,7 @@ public partial class MakerNoteByteTests
 	static int CountTag (byte[] tiff, int tag, bool bigEndian)
 	{
 		var type = tag == 0x9C9C ? 1 : tag == 0x9286 ? 7 : 2;
-		var needle = bigEndian
-			? new[] { (byte)(tag >> 8), (byte)tag, (byte)0, (byte)type }
-			: new[] { (byte)tag, (byte)(tag >> 8), (byte)type, (byte)0 };
+		var needle = ExifTestBuilder.EntryHead (tag, type, bigEndian);
 		return Bytes.Count (tiff, needle);
 	}
 

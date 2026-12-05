@@ -8,6 +8,7 @@ using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Tests.Core;
+using static TagLibSharp2.Tests.Image.ExifTestBuilder;
 using static TagLibSharp2.Tests.Image.GainMapTestData;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
@@ -79,20 +80,7 @@ public class AppleHeadroomTests
 	static byte[] ExpectedHeadroomExif (byte[] headroom, byte[] gain)
 	{
 		var note = AppleMakerNote ([(0x0021, 10, 1, headroom), (0x0030, 10, 1, gain)]);
-		var tiff = new byte[44];
-		"MM\0*"u8.CopyTo (tiff);
-		System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (4), 8);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (8), 1);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (10), 0x8769);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (12), 4);
-		System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (14), 1);
-		System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (18), 26);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (26), 1);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (28), 0x927C);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (30), 7);
-		System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (32), note.Length);
-		System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (36), 44);
-		return JpegExif (Concat (tiff, note));
+		return JpegExif (ExifWithMakerNote (note));
 	}
 
 	static List<int> ExifSegments (byte[] jpeg)
@@ -147,30 +135,30 @@ public class AppleHeadroomTests
 		{
 			var copy = (byte[])note.Clone ();
 			var at = AppleMakerNoteHeader.Length + 2 + (12 * entry) + field;
+			var patch = TiffBuilder.Over (copy, bigEndian: true);
 			if (field == 2)
-				System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (copy.AsSpan (at), (ushort)value);
+				patch.U16 (at, value);
 			else
-				System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (copy.AsSpan (at), value);
+				patch.U32 (at, value);
 			return copy;
 		}
 
 		static byte[] Count (byte[] note, int count)
 		{
 			var copy = (byte[])note.Clone ();
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (copy.AsSpan (AppleMakerNoteHeader.Length), (ushort)count);
+			TiffBuilder.Over (copy, bigEndian: true).U16 (AppleMakerNoteHeader.Length, count);
 			return copy;
 		}
 
 		static byte[] Magic (byte[] tiff, byte first, byte second)
 		{
-			tiff[2] = first;
-			tiff[3] = second;
+			TiffBuilder.Over (tiff).Bytes (2, [first, second]);
 			return tiff;
 		}
 
 		static byte[] Ifd0Count (byte[] tiff, int count)
 		{
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (tiff.AsSpan (8), (ushort)count);
+			TiffBuilder.Over (tiff, bigEndian: true).U16 (8, count);
 			return tiff;
 		}
 
@@ -256,12 +244,9 @@ public class AppleHeadroomTests
 	static byte[] MatrixExif (List<(int Tag, int Type, long Count, long Value)> ifd0, List<(int Tag, int Type, long Count, long Value)> exif, List<(int Tag, int Type, long Count, long Value)> note)
 	{
 		var v = 16 + (12 * note.Count) + 4;
-		var noteBytes = new byte[v + 32];
-		AppleMakerNoteHeader.CopyTo (noteBytes, 0);
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (noteBytes.AsSpan (14), (ushort)note.Count);
-		for (var n = 0; n < note.Count; n++)
-			Entry (noteBytes, 16 + (12 * n), note[n].Tag, note[n].Type, note[n].Count, note[n].Value < 0 ? v + ((-note[n].Value - 100) * 8) : note[n].Value);
-		Concat (Real21, Alt21, Real30, Alt30).CopyTo (noteBytes, v);
+		var noteBytes = new TiffBuilder (v + 32, bigEndian: true).Bytes (0, AppleMakerNoteHeader)
+			.Entries (AppleMakerNoteHeader.Length, [.. note.Select (e => (e.Tag, e.Type, e.Count, e.Value < 0 ? v + ((-e.Value - 100) * 8) : e.Value))])
+			.Bytes (v, Concat (Real21, Alt21, Real30, Alt30)).ToArray ();
 
 		var alt = AppleMakerNote ([(0x0021, 10, 1, Alt21), (0x0030, 10, 1, Alt30)]);
 		var badHeader = (byte[])alt.Clone ();
@@ -291,34 +276,17 @@ public class AppleHeadroomTests
 			TablePast => length - 2,
 			_ => value
 		};
-		var tiff = new byte[length];
-		"MM\0*"u8.CopyTo (tiff);
-		System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (4), ifd0At);
-		Table (tiff, ifd0At, ifd0);
-		Table (tiff, realIfd, exif);
-		Table (tiff, altIfd, [(0x927C, 7, alt.Length, AltNote)]);
-		Table (tiff, bareIfd, [(0x9003, 7, 4, 0x31323334)]);
-		Table (tiff, foreignIfd, [(0x927C, 7, foreign.Length, Foreign)]);
-		noteBytes.CopyTo (tiff, realNote);
-		alt.CopyTo (tiff, altNote);
-		badHeader.CopyTo (tiff, badHeaderNote);
-		foreign.CopyTo (tiff, foreignAt);
-		return tiff;
+		return new TiffBuilder (length, bigEndian: true).Header (ifd0At)
+			.Entries (ifd0At, Resolved (ifd0))
+			.Entries (realIfd, Resolved (exif))
+			.Entries (altIfd, (0x927C, 7, alt.Length, altNote))
+			.Entries (bareIfd, (0x9003, 7, 4, 0x31323334))
+			.Entries (foreignIfd, (0x927C, 7, foreign.Length, foreignAt))
+			.Bytes (realNote, noteBytes).Bytes (altNote, alt).Bytes (badHeaderNote, badHeader).Bytes (foreignAt, foreign)
+			.ToArray ();
 
-		void Table (byte[] data, int at, List<(int Tag, int Type, long Count, long Value)> entries)
-		{
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (at), (ushort)entries.Count);
-			for (var n = 0; n < entries.Count; n++)
-				Entry (data, at + 2 + (12 * n), entries[n].Tag, entries[n].Type, Resolve (entries[n].Count), Resolve (entries[n].Value));
-		}
-
-		static void Entry (byte[] data, int at, int tag, int type, long count, long value)
-		{
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (at), (ushort)tag);
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (at + 2), (ushort)type);
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian (data.AsSpan (at + 4), (uint)count);
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian (data.AsSpan (at + 8), (uint)value);
-		}
+		(int Tag, int Type, long Count, long Value)[] Resolved (List<(int Tag, int Type, long Count, long Value)> entries) =>
+			[.. entries.Select (e => (e.Tag, e.Type, Resolve (e.Count), Resolve (e.Value)))];
 	}
 
 	// A maker-note value at the real note's value area: -100 is V (real 0x21), -101 V + 8, -102 V + 16, -103 V + 24.
@@ -504,8 +472,9 @@ public class AppleHeadroomTests
 			var realIfd = 8 + 2 + (12 * 301) + 4;
 			var table = head[realIfd..(realIfd + 18)];
 			tiff = Concat (head, Enumerable.Repeat (table, 300).SelectMany (t => t).ToArray ());
+			var pointers = TiffBuilder.Over (tiff, bigEndian: true);
 			for (var n = 1; n <= 300; n++)
-				System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (tiff.AsSpan (8 + 2 + (12 * n) + 8), head.Length + (18 * (n - 1)));
+				pointers.U32 (8 + 2 + (12 * n) + 8, head.Length + (18 * (n - 1)));
 		}
 
 		IfdSteps.Count = 0;
@@ -525,23 +494,10 @@ public class AppleHeadroomTests
 	public void Clear_KeepsTheHeadroom_WhenATableHasNoNextOffset (string last, int cut)
 	{
 		var note = AppleMakerNote ([MakerNoteText, Headroom, Gain]);
-		static byte[] Table (int tag, int type, int count, int value, bool next)
-		{
-			var table = new byte[2 + 12 + (next ? 4 : 0)];
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (table, 1);
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (table.AsSpan (2), (ushort)tag);
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian (table.AsSpan (4), (ushort)type);
-			System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (table.AsSpan (6), count);
-			System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (table.AsSpan (10), value);
-			return table;
-		}
+		static byte[] Table (int tag, int type, int count, int value, bool next) =>
+			Ifd ([(tag, type, count, value)], bigEndian: true, next: next ? 0 : null);
 
-		static byte[] Header (int ifd0)
-		{
-			var header = "MM\0*\0\0\0\0"u8.ToArray ();
-			System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian (header.AsSpan (4), ifd0);
-			return header;
-		}
+		static byte[] Header (int ifd0) => TiffHeader (ifd0, bigEndian: true);
 
 		var partial = new byte[4 - cut];
 		byte[] tiff;
@@ -659,15 +615,15 @@ public class AppleHeadroomTests
 	public void Keep_TheLastUsableMakerNote_AtTheEdgesOfUsable ()
 	{
 		var first = AppleMakerNote ([(0x0021, 10, 1, Real21), (0x0030, 10, 1, Real30)]);
-		var empty = Concat (AppleMakerNoteHeader, [0, 0]);
+		var empty = Concat (AppleMakerNoteHeader, Ifd ([], bigEndian: true, next: null));
 		Assert.IsNull (AppleHeadroom.Keep (ExifWithNotes ([first, empty])), "an empty Apple maker note is the winner, and holds nothing");
 
 		// Two entries whose values are the bytes of the table itself, at 16 and 24: exactly 40 bytes.
-		var exact = Concat (AppleMakerNoteHeader, [0, 2], [0x00, 0x21, 0x00, 0x0A, 0, 0, 0, 1, 0, 0, 0, 16], [0x00, 0x30, 0x00, 0x0A, 0, 0, 0, 1, 0, 0, 0, 24]);
+		var exact = Concat (AppleMakerNoteHeader, Ifd ([(0x0021, 10, 1, 16), (0x0030, 10, 1, 24)], bigEndian: true, next: null));
 		CollectionAssert.AreEqual (Kept (exact[16..24], exact[24..32]), AppleHeadroom.Keep (ExifWithNotes ([first, exact])), "a table that ends at the note's end");
 
 		var claims = exact.ToArray ();
-		claims[15] = 3;
+		TiffBuilder.Over (claims, bigEndian: true).U16 (AppleMakerNoteHeader.Length, 3);
 		CollectionAssert.AreEqual (Kept (Real21, Real30), AppleHeadroom.Keep (ExifWithNotes ([first, claims])), "a table past the note's end");
 		CollectionAssert.AreEqual (Kept (Real21, Real30), AppleHeadroom.Keep (ExifWithNotes ([first, exact[..36]])), "a table 4 bytes past the note's end");
 	}
@@ -676,9 +632,8 @@ public class AppleHeadroomTests
 	[TestMethod]
 	public void Keep_ReadsOnlyTheMakerNotesCountedEntries ()
 	{
-		static byte[] Entry (int tag, int offset) => [(byte)(tag >> 8), (byte)tag, 0x00, 0x0A, 0, 0, 0, 1, 0, 0, 0, (byte)offset];
 		// Two counted entries, then 12 bytes where the next-IFD offset would start that read as a third, then the values.
-		var shadow = Concat (AppleMakerNoteHeader, [0, 2], Entry (0x0021, 52), Entry (0x0030, 60), Entry (0x0021, 68), Real21, Real30, Alt21);
+		var shadow = Concat (AppleMakerNoteHeader, Ifd ([(0x0021, 10, 1, 52), (0x0030, 10, 1, 60)], bigEndian: true, next: null), IfdEntry (0x0021, 10, 1, 68, bigEndian: true), Real21, Real30, Alt21);
 
 		CollectionAssert.AreEqual (Kept (Real21, Real30), AppleHeadroom.Keep (ExifWithNotes ([shadow])));
 	}
@@ -693,21 +648,15 @@ public class AppleHeadroomTests
 	{
 		const int Ifd0 = 8, Exif = Ifd0 + 2 + 24 + 4, Note = Exif + 2 + 12 + 4, Entries = 10;
 		var valuesAt = 16 + (12 * Entries) + 4;
-		var note = new List<byte> ();
-		note.AddRange (AppleMakerNoteHeader);
-		note.AddRange (new byte[] { 0, Entries });
-		note.AddRange (new byte[] { 0x00, 0x21, 0x00, 0x0A, 0, 0, 0, 1, 0, 0, 0, (byte)valuesAt });
-		note.AddRange (new byte[] { 0x00, 0x30, 0x00, 0x0A, 0, 0, 0, 1, 0, 0, 0, (byte)(valuesAt + 8) });
+		var entries = new List<(int Tag, int Type, long Count, long Value)> { (0x0021, 10, 1, valuesAt), (0x0030, 10, 1, valuesAt + 8) };
 		for (var n = 2; n < Entries; n++)
-			note.AddRange (new byte[] { 0x00, (byte)fillerTag, 0x00, 0x03, 0, 0, 0, 1, 0, 0, 0, 0 });
-		note.AddRange (new byte[4]);
-		note.AddRange (Real21);
-		note.AddRange (Real30);
-		var length = Note + note.Count;
+			entries.Add ((fillerTag, 3, 1, 0));
+		var note = Concat (AppleMakerNoteHeader, Ifd (entries, bigEndian: true), Real21, Real30);
+		var length = Note + note.Length;
 		Assert.AreEqual (7 + Entries, length / 12, "fixture: the bound");
 		var tiff = new TiffBuilder (length, bigEndian: true).Header (Ifd0)
 			.Table (Ifd0, [(0x8769, 4, 1, Exif), (0x8769, 4, 1, Note + 16 + 24)])
-			.Table (Exif, [(0x927C, 7, note.Count, Note)]).Bytes (Note, note.ToArray ()).ToArray ();
+			.Table (Exif, [(0x927C, 7, note.Length, Note)]).Bytes (Note, note).ToArray ();
 
 		var result = AppleHeadroom.Keep (tiff);
 

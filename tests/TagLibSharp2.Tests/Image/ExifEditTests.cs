@@ -10,6 +10,7 @@ using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Image.Xmp;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.Image.ExifTestBuilder;
 using static TagLibSharp2.Tests.Image.ExifTestData;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
@@ -24,8 +25,8 @@ public partial class ExifEditTests
 	{
 		// Make and Artist share value bytes; Artist points into IFD0's table; Artist points at the header.
 		yield return ["shared value", (Action<byte[], int, int>)((tiff, artist, make) => Array.Copy (tiff, make + 4, tiff, artist + 4, 8))];
-		yield return ["into the IFD table", (Action<byte[], int, int>)((tiff, artist, _) => { BitConverter.GetBytes (20).CopyTo (tiff, artist + 4); BitConverter.GetBytes (8).CopyTo (tiff, artist + 8); })];
-		yield return ["into the header", (Action<byte[], int, int>)((tiff, artist, _) => { BitConverter.GetBytes (8).CopyTo (tiff, artist + 4); BitConverter.GetBytes (0).CopyTo (tiff, artist + 8); })];
+		yield return ["into the IFD table", (Action<byte[], int, int>)((tiff, artist, _) => { TiffBuilder.Over (tiff).U32 (artist + 4, 20).U32 (artist + 8, 8); })];
+		yield return ["into the header", (Action<byte[], int, int>)((tiff, artist, _) => { TiffBuilder.Over (tiff).U32 (artist + 4, 8).U32 (artist + 8, 0); })];
 	}
 
 	// A removed value that shares bytes with another value, or that lies inside an IFD table, is not plain: the edit
@@ -58,39 +59,16 @@ public partial class ExifEditTests
 	// IFD0 (Make, Artist, GPS pointer) -> IFD1, and a GPS IFD; Artist's value is also named by IFD1 or GPS.
 	static byte[] SharedArtistTiff (string shape)
 	{
-		var data = new byte[256];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
 		const int Ifd0 = 8, Ifd1 = 8 + 2 + (3 * 12) + 4, Gps = Ifd1 + 2 + (2 * 12) + 4, Make = Gps + 2 + 12 + 4, Artist = Make + 10;
-		BitConverter.GetBytes (Ifd0).CopyTo (data, 4);
-		void Entry (int at, int tag, int type, int count, int value)
-		{
-			BitConverter.GetBytes ((ushort)tag).CopyTo (data, at);
-			BitConverter.GetBytes ((ushort)type).CopyTo (data, at + 2);
-			BitConverter.GetBytes (count).CopyTo (data, at + 4);
-			BitConverter.GetBytes (value).CopyTo (data, at + 8);
-		}
-
-		BitConverter.GetBytes ((ushort)3).CopyTo (data, Ifd0);
-		Entry (Ifd0 + 2, 0x010F, 2, 10, Make);
-		Entry (Ifd0 + 14, 0x013B, 2, 10, Artist);
-		Entry (Ifd0 + 26, 0x8825, 4, 1, Gps);
-		BitConverter.GetBytes (Ifd1).CopyTo (data, Ifd0 + 38);
-		BitConverter.GetBytes ((ushort)2).CopyTo (data, Ifd1);
-		if (shape == "thumbnail") {
-			Entry (Ifd1 + 2, 0x0201, 4, 1, Artist);
-			Entry (Ifd1 + 14, 0x0202, 4, 1, 10);
-		} else {
-			Entry (Ifd1 + 2, 0x0131, 2, 10, shape == "IFD1 value" ? Artist : Make);
-			Entry (Ifd1 + 14, 0x0132, 2, 10, Make);
-		}
-
-		BitConverter.GetBytes ((ushort)1).CopyTo (data, Gps);
-		Entry (Gps + 2, 0x0012, 2, 10, shape == "GPS value" ? Artist : Make);
-		"CanonMake\0"u8.CopyTo (data.AsSpan (Make));
-		"OldArtist\0"u8.CopyTo (data.AsSpan (Artist));
-		return data[..(Artist + 10)];
+		var ifd1 = shape == "thumbnail"
+			? new (int, int, long, long)[] { (0x0201, 4, 1, Artist), (0x0202, 4, 1, 10) }
+			: [(0x0131, 2, 10, shape == "IFD1 value" ? Artist : Make), (0x0132, 2, 10, Make)];
+		return new TiffBuilder (Artist + 10).Header (Ifd0)
+			.Table (Ifd0, [(0x010F, 2, 10, Make), (0x013B, 2, 10, Artist), (0x8825, 4, 1, Gps)], next: Ifd1)
+			.Table (Ifd1, ifd1)
+			.Table (Gps, [(0x0012, 2, 10, shape == "GPS value" ? Artist : Make)])
+			.Bytes (Make, "CanonMake\0"u8).Bytes (Artist, "OldArtist\0"u8)
+			.ToArray ();
 	}
 
 	// Artist's value is also a thumbnail, an IFD1 string or a GPS string. Zeroing it would change that other use, so
@@ -170,8 +148,8 @@ public partial class ExifEditTests
 				break;
 			case "StripOffsets given twice in IFD0 and in IFD1":
 				// Each table alone would stop the zeroing; two of them must too.
-				tiff.Entries (Ifd0, (0x8769, 4, 1, ExifA), (0x0111, 4, 1, Gps), (0x0111, 4, 1, Two)).Entries (ExifA, Comment (One, OldOne), Comment (Two, OldTwo));
-				tiff.Bytes (Ifd0 + 2 + 36, BitConverter.GetBytes (ExifB)).Entries (ExifB, (0x0111, 4, 1, Gps), (0x0111, 4, 1, Two));
+				tiff.Table (Ifd0, [(0x8769, 4, 1, ExifA), (0x0111, 4, 1, Gps), (0x0111, 4, 1, Two)], next: ExifB).Entries (ExifA, Comment (One, OldOne), Comment (Two, OldTwo));
+				tiff.Entries (ExifB, (0x0111, 4, 1, Gps), (0x0111, 4, 1, Two));
 				shared = true;
 				break;
 			case "a kept RATIONAL value shares the old comment's bytes":
@@ -214,15 +192,15 @@ public partial class ExifEditTests
 		if (shape == "two Exif IFDs") {
 			// The compacted table's freed bytes are cleared: its one entry is gone, its next offset moves up, and the
 			// 12 bytes after it hold nothing of the old entry.
-			Assert.AreEqual (0, BitConverter.ToUInt16 (exif, ExifA));
+			Assert.AreEqual (0, TiffBuilder.Over (exif).ReadU16 (ExifA));
 			CollectionAssert.AreEqual (new byte[16], exif[(ExifA + 2)..(ExifA + 18)], "the freed bytes are zero");
 		}
 
 		if (shape == "the same Exif IFD twice") {
 			// The table is compacted once: the entries kept are the two dates, in order.
-			Assert.AreEqual (2, BitConverter.ToUInt16 (exif, ExifA));
-			Assert.AreEqual (0x9003, BitConverter.ToUInt16 (exif, ExifA + 2));
-			Assert.AreEqual (0x9004, BitConverter.ToUInt16 (exif, ExifA + 14));
+			Assert.AreEqual (2, TiffBuilder.Over (exif).ReadU16 (ExifA));
+			Assert.AreEqual (0x9003, TiffBuilder.Over (exif).ReadU16 (ExifA + 2));
+			Assert.AreEqual (0x9004, TiffBuilder.Over (exif).ReadU16 (ExifA + 14));
 		}
 
 		Assert.IsTrue (exif.AsSpan ().IndexOf ("old comment one"u8) < 0, $"{shape}: the first comment's bytes are zeroed");
@@ -253,10 +231,10 @@ public partial class ExifEditTests
 		tiff.Entries (Exif, [.. exif]);
 		var data = tiff.ToArray ();
 		if (tag == 0)
-			BitConverter.GetBytes (bad).CopyTo (data, Ifd0 + 2 + (12 * ifd0.Count));
+			TiffBuilder.Over (data).U32 (Ifd0 + 2 + (12 * ifd0.Count), bad);
 		if (tag == -1) {
 			// No reader reads anything of this block (exiftool: "Bad IFD0 directory"), so the edit saves it as it is.
-			BitConverter.GetBytes (bad).CopyTo (data, 4);
+			TiffBuilder.Over (data).U32 (4, bad);
 			var unread = Open (Png (PngChunk ("eXIf", data), Text ("Comment", "c")), "a.png");
 			unread.Tag!.Comment = "New";
 			Assert.IsTrue (unread.SaveToFile ("/a.png", new MockFileSystem ()).IsSuccess, shape);
@@ -276,7 +254,7 @@ public partial class ExifEditTests
 		Assert.IsTrue (exifOut.AsSpan ().IndexOf ("old comment one"u8) < 0, shape);
 	}
 
-	static readonly byte[] OldXp = Encoding.Unicode.GetBytes ("old xp comment\0");
+	static readonly byte[] OldXp = XpValue ("old xp comment");
 
 	// TIFF 6.0 §2 puts a 4-byte next-IFD offset after every table. A field edit still runs when that field is wholly
 	// absent (cut = 4). One, two or three bytes present are not plain, so the edit is refused and nothing is written.
@@ -332,12 +310,12 @@ public partial class ExifEditTests
 		var tiff = new TiffBuilder (length + cut).Header (8).Bytes (One, OldOne).Bytes (Xp, OldXp);
 		foreach (var (at, entries, next) in data) {
 			tiff.Entries (at, [.. entries]);
-			tiff.Bytes (at + 2 + (12 * entries.Length), BitConverter.GetBytes (next));
+			tiff.U32 (at + 2 + (12 * entries.Length), next);
 		}
 
 		var bytes = tiff.ToArray ()[..length];
 		var ifd0 = table == "IFD0" ? At (1) : At (0);
-		BitConverter.GetBytes (ifd0).CopyTo (bytes, 4);
+		TiffBuilder.Over (bytes).U32 (4, ifd0);
 		var file = Open (Png (PngChunk ("eXIf", bytes), Text ("Comment", "c")), "a.png");
 		file.Tag!.Comment = "New";
 
@@ -428,7 +406,7 @@ public partial class ExifEditTests
 	public void Edit_RemovesTheCopiesExiftoolReadsInNestedTables (string carrier, string where, int copy)
 	{
 		const int Ifd0 = 8, E = 60, N = 100, Ifd1 = 140, Ifd2 = 180, Value = 240;
-		var copyBytes = copy == 0x9C9C ? Encoding.Unicode.GetBytes ("old copy\0") : copy == 0x9286 ? "ASCII\0\0\0old copy"u8.ToArray () : "old copy\0"u8.ToArray ();
+		var copyBytes = copy == 0x9C9C ? XpValue ("old copy") : copy == 0x9286 ? UserComment ("old copy") : "old copy\0"u8.ToArray ();
 		var entry = (copy, copy switch { 0x9C9C => 1, 0x9286 => 7, _ => 2 }, copyBytes.Length, Value);
 		var filler = (0x9003, 7, 4, 0x31303032);
 		var tiff = new TiffBuilder (Value + 32, bigEndian: carrier == "jpeg").Header (Ifd0).Bytes (Value, copyBytes);
@@ -487,7 +465,7 @@ public partial class ExifEditTests
 			tiff.Table (Ifd0, [(0x9286, 7, SecretUc.Length, ucAt), (0x014A, 4, 2, arrayAt)]);
 		} else {
 			arrayAt = Value + 8;
-			tiff.Table (Ifd0, [(0x9286, 7, 24, ucAt), (0x014A, 4, 2, arrayAt)]).Bytes (ucAt, "ASCII\0\0\0"u8).U32 (arrayAt, S1).U32 (arrayAt + 4, S2);
+			tiff.Table (Ifd0, [(0x9286, 7, 24, ucAt), (0x014A, 4, 2, arrayAt)]).Bytes (ucAt, UserComment ("")).U32 (arrayAt, S1).U32 (arrayAt + 4, S2);
 		}
 
 		var data = tiff.ToArray ();
@@ -511,7 +489,7 @@ public partial class ExifEditTests
 	public void Edit_LeavesTablesExiftoolDoesNotReadAsTheyAre (string where)
 	{
 		const int Ifd0 = 8, E = 60, X = 100, Value = 160, Other = 200;
-		var otherUc = "ASCII\0\0\0other-uc"u8.ToArray ();
+		var otherUc = UserComment ("other-uc");
 		var tiff = new TiffBuilder (Other + otherUc.Length, bigEndian: false).Header (Ifd0).Bytes (Value, SecretUc).Bytes (Other, otherUc)
 			.Table (X, [(0x9286, 7, otherUc.Length, Other)]);
 		if (where == "a GPS table")
@@ -535,7 +513,7 @@ public partial class ExifEditTests
 	[TestMethod]
 	public void RemoveExif_WithNoChangedField_ChangesNothing ()
 	{
-		var tiff = new TiffBuilder (64, bigEndian: false).Header (8).Table (8, [(0x9286, 7, 8, 40)]).Bytes (40, "ASCII\0\0\0"u8).ToArray ();
+		var tiff = new TiffBuilder (64, bigEndian: false).Header (8).Table (8, [(0x9286, 7, 8, 40)]).Bytes (40, UserComment ("")).ToArray ();
 		var copy = (byte[])tiff.Clone ();
 		var tag = new ImageTag (MediaFormat.Png, (ImageStores)0x3F);
 
@@ -561,7 +539,7 @@ public partial class ExifEditTests
 	public void Edit_KeepsTheStructureOfTablesNoReaderReads (string shape)
 	{
 		const int Value = 100;
-		var removed = "ASCII\0\0\0secret-uc-long-text"u8.ToArray ();
+		var removed = UserComment ("secret-uc-long-text");
 		var length = Value + removed.Length + 40;
 		var tiff = new TiffBuilder (length, bigEndian: false).Bytes (Value, removed);
 		var comment = (0x9286, 7, removed.Length, Value);
@@ -654,7 +632,7 @@ public partial class ExifEditTests
 	public void Edit_AtTheEdgesOfTheData_ReadsWhatFitsAndNothingPast (string carrier, string shape)
 	{
 		const int Value = 120;
-		var copy = "ASCII\0\0\0old-copy"u8.ToArray ();
+		var copy = UserComment ("old-copy");
 		var comment = (0x9286, 7, copy.Length, Value);
 		byte[] data;
 		switch (shape) {
@@ -711,20 +689,15 @@ public partial class ExifEditTests
 		// does not fit, so the artist edit is refused and nothing is written.
 		var tiff = ExifTiff ([(0x010F, "Canon"), (0x013B, "Old artist")], []);
 		var far = Concat (tiff[..10], new byte[12 * 2], tiff[10..]);
-		far[8] = 4;
-		for (var (at, tag) = (10, 0x0111); at < 34; at += 12, tag = 0x0117) {
-			BitConverter.GetBytes ((ushort)tag).CopyTo (far, at);
-			BitConverter.GetBytes ((ushort)4).CopyTo (far, at + 2);
-			BitConverter.GetBytes (2).CopyTo (far, at + 4);
-			BitConverter.GetBytes (0x7FFF0000).CopyTo (far, at + 8);
-		}
+		var edit = TiffBuilder.Over (far).U16 (8, 4);
+		for (var (at, tag) = (10, 0x0111); at < 34; at += 12, tag = 0x0117)
+			edit.Entry (at, tag, 4, 2, 0x7FFF0000);
 
 		// Shift the original entries' out-of-line offsets by the 24 bytes inserted.
 		for (var n = 2; n < 4; n++) {
 			var entry = 10 + (12 * n);
-			var value = BitConverter.ToInt32 (far, entry + 8);
-			if (BitConverter.ToInt32 (far, entry + 4) > 4)
-				BitConverter.GetBytes (value + 24).CopyTo (far, entry + 8);
+			if (edit.ReadU32 (entry + 4) > 4)
+				edit.U32 (entry + 8, edit.ReadU32 (entry + 8) + 24);
 		}
 
 		var input = Png (PngChunk ("eXIf", far), Text ("Author", "a"));
@@ -833,7 +806,7 @@ public partial class ExifEditTests
 		Assert.IsTrue (save.IsSuccess, save.Error);
 		var exif = ExifOf (file.Render ().ToArray ());
 		foreach (var table in tables)
-			Assert.AreEqual (1, U16 (exif, table, false), $"the table at {table} keeps only its other entry");
+			Assert.AreEqual (1, TiffBuilder.Over (exif).ReadU16 (table), $"the table at {table} keeps only its other entry");
 		AssertOnlyTheCopiesAreGone (tiff, exif, "two arrays at one offset", 0x9286, 0x9C9C);
 	}
 
@@ -887,7 +860,7 @@ public partial class ExifEditTests
 
 		Assert.IsTrue (save.IsSuccess, save.Error);
 		var exif = ExifOf (file.Render ().ToArray ());
-		Assert.AreEqual (1, U16 (exif, Target, false), "the table at 200 keeps only its other entry");
+		Assert.AreEqual (1, TiffBuilder.Over (exif).ReadU16 (Target), "the table at 200 keeps only its other entry");
 		AssertOnlyTheCopiesAreGone (tiff, exif, "an UNDEFINED pointer of 200", 0x9286, 0x9C9C);
 	}
 
@@ -946,7 +919,7 @@ public partial class ExifEditTests
 		var length = atTheEnd ? 240 : 300;
 		var lengths = atTheEnd ? length - (3 * size) + (cut ? 2 : 0) : 260;
 		var offsets = lengths - (3 * size);
-		var removed = "ASCII\0\0\0old-comment!"u8.ToArray ();
+		var removed = UserComment ("old-comment!");
 		var tiff = new TiffBuilder (length).Header (8)
 			.Table (8, [(0x0111, type, 3, offsets), (0x0117, type, 3, lengths), (0x9286, 7, removed.Length, V)])
 			.Bytes (V, removed);
@@ -1090,11 +1063,9 @@ public partial class ExifEditTests
 		Assert.IsTrue (save.IsSuccess, $"{shape}: {save.Error}");
 		var exif = ExifOf (file.Render ().ToArray ());
 		foreach (var table in tables)
-			Assert.AreEqual (1, U16 (exif, table, bigEndian), $"{shape}: the table at {table} keeps only its other entry");
+			Assert.AreEqual (1, TiffBuilder.Over (exif, bigEndian).ReadU16 (table), $"{shape}: the table at {table} keeps only its other entry");
 		AssertOnlyTheCopiesAreGone (tiff, exif, shape, 0x9286, 0x9C9C);
 	}
-
-	static int U16 (byte[] data, int at, bool bigEndian) => bigEndian ? (data[at] << 8) | data[at + 1] : data[at] | (data[at + 1] << 8);
 
 	// Zeroing a removed value must not empty a table a typed pointer names: big-endian, IFD0's Exif IFD (or GPS)
 	// pointer typed SHORT names a table whose count is the last two bytes of IFD0's removed UserComment. Read as a
@@ -1108,7 +1079,7 @@ public partial class ExifEditTests
 	public void Edit_NeverZeroesATableATypedPointerNames (int tag, int type)
 	{
 		const int Values = 100;
-		var uc = "ASCII\0\0\0secret-uc"u8.ToArray ();
+		var uc = UserComment ("secret-uc");
 		var target = Values + uc.Length - 2;
 		var t = new TiffBuilder (target + 70, bigEndian: true).Header (8)
 			.Table (8, [(0x9286, 7, uc.Length, Values), (tag, type, 1, type == 3 ? target << 16 : target)])

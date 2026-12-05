@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace TagLibSharp2.Tests.Image;
 
@@ -90,7 +89,7 @@ public class ExifReaderGoldenTests
 		return (int.Parse (header[2], CultureInfo.InvariantCulture), header[4], summaries, sequence);
 	}
 
-	static readonly byte[] Uc = "ASCII\0\0\0probe-uc!"u8.ToArray ();
+	static readonly byte[] Uc = ExifTestBuilder.UserComment ("probe-uc!");
 
 	/// <summary>A probe of each reading rule, as the golden file lists them.</summary>
 	internal static IEnumerable<(string Name, byte[] Tiff)> Probes () =>
@@ -171,31 +170,12 @@ public class ExifReaderGoldenTests
 				break;
 		}
 
-		t.Table (carrier, [(pointer, type, count, 0)]).Bytes (carrier + 2 + 8, Field (type, count, target, bigEndian));
+		t.Table (carrier, [(pointer, type, count, 0)]).Bytes (carrier + 2 + 8, ExifTestBuilder.InlineValue (type, count, target, bigEndian));
 		if (pointer == 0x8825)
 			t.Table (target, [(0x0001, 2, 2, 0)]).Bytes (target + 2 + 8, "N\0"u8);
 		else
 			t.Table (target, [(0x9286, 7, Uc.Length, 300), (0x010E, 2, 8, 330)]).Bytes (300, Uc).Bytes (330, "desc-ok\0"u8);
 		return t.ToArray ();
-	}
-
-	// The value as the type stores it, left-justified in the 4-byte field (a count of 2 repeats a 1- or 2-byte value).
-	static byte[] Field (int type, int count, int value, bool bigEndian)
-	{
-		var size = type switch { 1 or 2 or 6 or 7 => 1, 3 or 8 => 2, _ => 4 };
-		var field = new byte[4];
-		if (size == 1) {
-			field[0] = (byte)value;
-		} else if (size == 2) {
-			(field[0], field[1]) = bigEndian ? ((byte)(value >> 8), (byte)value) : ((byte)value, (byte)(value >> 8));
-		} else {
-			for (var k = 0; k < 4; k++)
-				field[bigEndian ? k : 3 - k] = (byte)(value >> (8 * (3 - k)));
-		}
-
-		if (count == 2 && size <= 2)
-			field.AsSpan (0, size).CopyTo (field.AsSpan (size));
-		return field;
 	}
 
 	// Pointers with 1-3 distinct values (BYTE, SHORT, SSHORT, SBYTE inline and out of line) and a LONG array of two,
@@ -216,10 +196,7 @@ public class ExifReaderGoldenTests
 
 		foreach (var (type, value, name) in new[] { (6, 0xC8L, "SBYTE negative"), (8, 0xFF38L, "SSHORT negative"), (9, 0xFFFFFFC8L, "SLONG negative"), (4, 0L, "LONG 0"), (3, 0L, "SHORT 0"), (4, 3L, "LONG into the header"), (4, 399L, "LONG at the data's end") }) {
 			var t = new TiffBuilder (400).Header (8).Table (8, [(0x8769, type, 1, 0)]);
-			var field = new byte[4];
-			for (var k = 0; k < 4; k++)
-				field[k] = (byte)(value >> (8 * k));
-			yield return ($"pointer value {name}", t.Bytes (8 + 2 + 8, field).ToArray ());
+			yield return ($"pointer value {name}", t.U32 (8 + 2 + 8, value).ToArray ());
 		}
 	}
 
@@ -227,11 +204,7 @@ public class ExifReaderGoldenTests
 	{
 		var t = new TiffBuilder (600, bigEndian).Header (8);
 		long[] targets = size == 1 ? [100, 140, 180] : [100, 200, 300];
-		var bytes = new byte[count * size];
-		for (var k = 0; k < count; k++) {
-			for (var b = 0; b < size; b++)
-				bytes[(k * size) + b] = (byte)(targets[k] >> (8 * (bigEndian ? size - 1 - b : b)));
-		}
+		var bytes = ExifTestBuilder.Pack (size, targets[..count], bigEndian);
 
 		t.Table (8, [(pointer, type, count, 0)]);
 		if (bytes.Length <= 4)
@@ -244,7 +217,7 @@ public class ExifReaderGoldenTests
 			if (pointer == 0x8825)
 				t.Table (at, [(0x0001, 2, 2, 0)]).Bytes (at + 2 + 8, [(byte)"NSE"[k], 0]);
 			else
-				t.Table (at, [(0x9286, 7, Uc.Length, 450 + (40 * k))]).Bytes (450 + (40 * k), Encoding.ASCII.GetBytes ("ASCII\0\0\0" + names[k] + "-uc!"));
+				t.Table (at, [(0x9286, 7, Uc.Length, 450 + (40 * k))]).Bytes (450 + (40 * k), ExifTestBuilder.UserComment (names[k] + "-uc!"));
 		}
 
 		return t.ToArray ();

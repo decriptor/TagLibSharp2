@@ -105,23 +105,15 @@ public class ExifEditRefusalTests
 	public void Edit_OfABlockThatIsNotClassicTiff_IsRefusedOnlyWhenItMayHoldTheField (string carrier, string form, string field, bool holdsTag, int type = 2)
 	{
 		// With a type no TIFF or BigTIFF reader knows (0, 19), the field's tag bytes are no entry: nothing to remove.
-		var block = new byte[72];
 		var bigEndian = form != "BigTIFF II";
-		block[0] = block[1] = form switch { "BigTIFF MM" => (byte)'M', "BigTIFF II" => (byte)'I', _ => (byte)'X' };
-		block[bigEndian ? 3 : 2] = form == "unknown order" ? (byte)42 : (byte)0x2B;
-		block[bigEndian ? 5 : 4] = 8;
-		block[bigEndian ? 15 : 8] = 16;
-		block[bigEndian ? 23 : 16] = 1; // an 8-byte entry count at 16, then 20-byte entries
-		block[bigEndian ? 24 : 25] = 1; // tag 0x0100 ImageWidth
-		block[bigEndian ? 27 : 26] = 3;
-		if (holdsTag || type != 2) {
-			// A second entry with one of the field's tags (Title 0x9C9B, Artist 0x013B, Comment 0x9286).
-			var fieldTag = field switch { "Title" => 0x9C9B, "Artist" => 0x013B, _ => 0x9286 };
-			block[bigEndian ? 44 : 45] = (byte)(fieldTag >> 8);
-			block[bigEndian ? 45 : 44] = (byte)fieldTag;
-			block[bigEndian ? 47 : 46] = (byte)type;
-			block[bigEndian ? 23 : 16] = 2;
-		}
+		var fieldTag = field switch { "Title" => 0x9C9B, "Artist" => 0x013B, _ => 0x9286 };
+		// BigTIFF: an 8-byte entry count at 16, then 20-byte entries. The first is tag 0x0100 ImageWidth; a second one
+		// has one of the field's tags (Title 0x9C9B, Artist 0x013B, Comment 0x9286).
+		(int, int, long, long)[] entries = holdsTag || type != 2 ? [(0x0100, 3, 0, 0), (fieldTag, type, 0, 0)] : [(0x0100, 3, 0, 0)];
+		var tiff = new TiffBuilder (72, bigEndian, big: true).Header (16).Table (16, entries, next: null);
+		if (form == "unknown order")
+			tiff.Bytes (0, "XX"u8).U16 (2, 42);
+		var block = tiff.ToArray ();
 
 		var input = InCarrier (carrier, block);
 		var file = Open (input, carrier == "png" ? "a.png" : "a.jpg");

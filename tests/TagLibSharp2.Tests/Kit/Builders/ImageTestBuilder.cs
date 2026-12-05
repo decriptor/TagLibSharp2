@@ -85,44 +85,39 @@ static class ImageTestBuilder
 		var exifSize = exifIfd.Count == 0 ? 0 : 2 + (12 * exifIfd.Count) + 4;
 		var valuesAt = 8 + ifd0Size + exifSize;
 		var values = new List<byte> ();
-		var data = new byte[valuesAt];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
-		BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (4), 8);
 		var all = ifd0.Select (e => (e.Tag, (string?)e.Value)).ToList ();
 		if (exifIfd.Count > 0)
 			all.Add ((0x8769, null));
 		all.Sort ((a, b) => a.Item1.CompareTo (b.Item1));
-		WriteIfd (data, 8, all, valuesAt, values, exifAt: 8 + ifd0Size);
-		if (exifIfd.Count > 0)
-			WriteIfd (data, 8 + ifd0Size, exifIfd.Select (e => (e.Tag, (string?)e.Value)).ToList (), valuesAt, values, exifAt: 0);
-		return Concat (data, [.. values]);
+		var rows0 = AsciiEntries (all, valuesAt, values, exifAt: 8 + ifd0Size);
+		var rowsExif = exifIfd.Count > 0 ? AsciiEntries (exifIfd.Select (e => (e.Tag, (string?)e.Value)).ToList (), valuesAt, values, exifAt: 0) : null;
+		var tiff = new TiffBuilder (valuesAt + values.Count).Header (8).Table (8, rows0);
+		if (rowsExif is not null)
+			tiff.Table (8 + ifd0Size, rowsExif);
+		return tiff.Bytes (valuesAt, [.. values]).ToArray ();
 	}
 
-	static void WriteIfd (byte[] data, int at, List<(int Tag, string? Value)> entries, int valuesAt, List<byte> values, int exifAt)
+	// An ASCII entry is NUL-terminated; a value of 4 bytes or fewer is held in the entry, a longer one is appended
+	// to the value area. An entry without a string is an IFD pointer (LONG, count 1).
+	static (int Tag, int Type, long Count, long Value)[] AsciiEntries (List<(int Tag, string? Value)> entries, int valuesAt, List<byte> values, int exifAt)
 	{
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at), (ushort)entries.Count);
+		var rows = new (int, int, long, long)[entries.Count];
 		for (var n = 0; n < entries.Count; n++) {
-			var e = at + 2 + (12 * n);
-			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (e), (ushort)entries[n].Tag);
 			if (entries[n].Value is not string value) {
-				BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (e + 2), 4);
-				BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (e + 4), 1);
-				BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (e + 8), exifAt);
+				rows[n] = (entries[n].Tag, 4, 1, exifAt);
 				continue;
 			}
 
 			var bytes = Concat (Encoding.ASCII.GetBytes (value), [0]);
-			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (e + 2), 2);
-			BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (e + 4), bytes.Length);
 			if (bytes.Length <= 4) {
-				bytes.CopyTo (data, e + 8);
+				rows[n] = (entries[n].Tag, 2, bytes.Length, ExifTestBuilder.InlineBytes (bytes, bigEndian: false));
 			} else {
-				BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (e + 8), valuesAt + values.Count);
+				rows[n] = (entries[n].Tag, 2, bytes.Length, valuesAt + values.Count);
 				values.AddRange (bytes);
 			}
 		}
+
+		return rows;
 	}
 
 	public static List<(string Type, byte[] Payload)> PngChunks (byte[] file)
@@ -339,32 +334,15 @@ static class ImageTestBuilder
 	/// <summary>A chain of IFDs linked by their next-IFD offsets, each with LONG entries.</summary>
 	public static byte[] TiffChain (IReadOnlyList<(int Tag, int Value)[]> ifds)
 	{
-		var size = 8 + ifds.Sum (e => 2 + (12 * e.Length) + 4);
-		var data = new byte[size];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
-		BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (4), 8);
+		var tiff = new TiffBuilder (8 + ifds.Sum (e => 2 + (12 * e.Length) + 4)).Header (8);
 		var at = 8;
 		for (var n = 0; n < ifds.Count; n++) {
-			var entries = ifds[n];
-			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at), (ushort)entries.Length);
-			for (var e = 0; e < entries.Length; e++)
-				WriteLong (data, at + 2 + (12 * e), entries[e].Tag, entries[e].Value);
-			var next = at + 2 + (12 * entries.Length) + 4;
-			BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (next - 4), n + 1 < ifds.Count ? next : 0);
+			var next = at + 2 + (12 * ifds[n].Length) + 4;
+			tiff.Table (at, [.. ifds[n].Select (e => (e.Tag, 4, 1L, (long)e.Value))], n + 1 < ifds.Count ? next : 0);
 			at = next;
 		}
 
-		return data;
-	}
-
-	public static void WriteLong (byte[] data, int at, int tag, int value)
-	{
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at), (ushort)tag);
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (at + 2), 4);
-		BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (at + 4), 1);
-		BinaryPrimitives.WriteInt32LittleEndian (data.AsSpan (at + 8), value);
+		return tiff.ToArray ();
 	}
 
 	public static byte[] Zlib (byte[] raw) => Zlib (raw, CompressionLevel.Optimal);
@@ -437,7 +415,7 @@ static class ImageTestBuilder
 	public static byte[] JpegXmp (string packet) =>
 		JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), Encoding.UTF8.GetBytes (packet)));
 
-	public static byte[] JpegExif (byte[] tiff) => JpegSegment (0xE1, Concat ("Exif\0\0"u8.ToArray (), tiff));
+	public static byte[] JpegExif (byte[] tiff) => JpegSegment (0xE1, ExifTestBuilder.WithSignature (tiff));
 
 	/// <summary>The marker and payload of each segment before the scan (T.81 §B.1.1.4), in file order.</summary>
 	public static List<(byte Marker, byte[] Payload)> JpegSegments (byte[] jpeg)
@@ -512,25 +490,19 @@ static class ImageTestBuilder
 	{
 		header ??= AppleMakerNoteHeader;
 		var valuesAt = header.Length + 2 + (12 * entries.Count) + 4;
-		var table = new byte[valuesAt];
-		header.CopyTo (table, 0);
-		BinaryPrimitives.WriteUInt16BigEndian (table.AsSpan (header.Length), (ushort)entries.Count);
 		var values = new List<byte> ();
+		var rows = new (int, int, long, long)[entries.Count];
 		for (var n = 0; n < entries.Count; n++) {
-			var e = header.Length + 2 + (12 * n);
 			var (tag, type, count, value) = entries[n];
-			BinaryPrimitives.WriteUInt16BigEndian (table.AsSpan (e), (ushort)tag);
-			BinaryPrimitives.WriteUInt16BigEndian (table.AsSpan (e + 2), (ushort)type);
-			BinaryPrimitives.WriteInt32BigEndian (table.AsSpan (e + 4), count);
 			if (value.Length <= 4) {
-				value.CopyTo (table, e + 8);
+				rows[n] = (tag, type, count, ExifTestBuilder.InlineBytes (value, bigEndian: true));
 			} else {
-				BinaryPrimitives.WriteInt32BigEndian (table.AsSpan (e + 8), valuesAt + values.Count);
+				rows[n] = (tag, type, count, valuesAt + values.Count);
 				values.AddRange (value);
 			}
 		}
 
-		return Concat (table, [.. values]);
+		return new TiffBuilder (valuesAt + values.Count, bigEndian: true).Bytes (0, header).Table (header.Length, rows).Bytes (valuesAt, [.. values]).ToArray ();
 	}
 
 	/// <summary>
@@ -544,71 +516,42 @@ static class ImageTestBuilder
 		const int Gps = Ifd0 + 2 + (12 * 5) + 4;
 		const int Exif = Gps + 2 + (12 * 2) + 4;
 		const int ValuesAt = Exif + 2 + (12 * 2) + 4;
-		var data = new byte[ValuesAt];
-		(littleEndian ? "II*\0"u8 : "MM\0*"u8).CopyTo (data);
-		U32 (data.AsSpan (4), Ifd0);
 		var values = new List<byte> ();
-		void Ifd (int at, (int Tag, int Type, int Count, byte[] Value)[] entries)
+		(int, int, long, long)[] Entries (params (int Tag, int Type, int Count, byte[] Value)[] entries)
 		{
-			U16 (data.AsSpan (at), entries.Length);
+			var rows = new (int, int, long, long)[entries.Length];
 			for (var n = 0; n < entries.Length; n++) {
-				var e = at + 2 + (12 * n);
 				var (tag, type, count, value) = entries[n];
-				U16 (data.AsSpan (e), tag);
-				U16 (data.AsSpan (e + 2), type);
-				U32 (data.AsSpan (e + 4), count);
 				if (value.Length <= 4) {
-					value.CopyTo (data, e + 8);
+					rows[n] = (tag, type, count, ExifTestBuilder.InlineBytes (value, !littleEndian));
 				} else {
-					U32 (data.AsSpan (e + 8), ValuesAt + values.Count);
+					rows[n] = (tag, type, count, ValuesAt + values.Count);
 					values.AddRange (value);
 					if (values.Count % 2 == 1)
 						values.Add (0);
 				}
 			}
+
+			return rows;
 		}
 
-		void U16 (Span<byte> at, int value)
-		{
-			if (littleEndian)
-				BinaryPrimitives.WriteUInt16LittleEndian (at, (ushort)value);
-			else
-				BinaryPrimitives.WriteUInt16BigEndian (at, (ushort)value);
-		}
-
-		void U32 (Span<byte> at, int value)
-		{
-			if (littleEndian)
-				BinaryPrimitives.WriteInt32LittleEndian (at, value);
-			else
-				BinaryPrimitives.WriteInt32BigEndian (at, value);
-		}
-
-		byte[] Long (int value)
-		{
-			var bytes = new byte[4];
-			U32 (bytes, value);
-			return bytes;
-		}
+		byte[] Long (int value) => new TiffBuilder (4, !littleEndian).U32 (0, value).ToArray ();
 
 		// RATIONAL values in the TIFF's byte order (the maker note keeps its own big-endian order).
-		byte[] Rational (int numerator, int denominator)
-		{
-			var bytes = new byte[8];
-			U32 (bytes, numerator);
-			U32 (bytes.AsSpan (4), denominator);
-			return bytes;
-		}
+		byte[] Rational (int numerator, int denominator) =>
+			new TiffBuilder (8, !littleEndian).U32 (0, numerator).U32 (4, denominator).ToArray ();
 
-		Ifd (Ifd0, [
+		var rows0 = Entries (
 			(0x010F, 2, 6, Ascii ("Apple")),
 			(0x0110, 2, 15, Ascii ("iPhone 13 Jane")),
 			(0x0132, 2, 20, Ascii ("2024:05:01 10:00:00")),
 			(0x8769, 4, 1, Long (exifIfd ?? Exif)),
-			(0x8825, 4, 1, Long (Gps))]);
-		Ifd (Gps, [(0x0001, 2, 2, Ascii ("N")), (0x0002, 5, 3, Concat (Rational (47, 1), Rational (30, 1), Rational (0, 1)))]);
-		Ifd (Exif, [(0x9003, 2, 20, Ascii ("2024:05:01 10:00:00")), (0x927C, makerNoteType, makerNoteCount ?? makerNote.Length, makerNote)]);
-		return Concat (data, [.. values]);
+			(0x8825, 4, 1, Long (Gps)));
+		var rowsGps = Entries ((0x0001, 2, 2, Ascii ("N")), (0x0002, 5, 3, Concat (Rational (47, 1), Rational (30, 1), Rational (0, 1))));
+		var rowsExif = Entries ((0x9003, 2, 20, Ascii ("2024:05:01 10:00:00")), (0x927C, makerNoteType, makerNoteCount ?? makerNote.Length, makerNote));
+		return new TiffBuilder (ValuesAt + values.Count, !littleEndian).Header (Ifd0)
+			.Table (Ifd0, rows0).Table (Gps, rowsGps).Table (Exif, rowsExif)
+			.Bytes (ValuesAt, [.. values]).ToArray ();
 	}
 
 	/// <summary>An APP11 JUMBF segment (ISO/IEC 19566-5): "JP", box instance En, sequence Z, then the box bytes.</summary>
