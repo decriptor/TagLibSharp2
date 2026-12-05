@@ -152,7 +152,9 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void MemberCapability_AnEmptiedOrInventedList_IsNotTheFirstValueFailure ()
 	{
-		var entry = Entries (nameof (MemberCapabilityContract.EveryMember_HoldsItsValue_UnlessItsTagDropsIt)).First (known => known.Issue == 283);
+		var entry = new KnownFailureAttribute (283, "m4a|m4a.*", "*") {
+			Expect = "the tag keeps [Performers1]|the tag keeps [AlbumArtists1]|the tag keeps [Composers1]|the tag keeps [Genres1]",
+		};
 
 		Assert.IsFalse (entry.Explains ("Performers (ascii): set to [Performers1,Performers2], the tag keeps []"));
 		Assert.IsFalse (entry.Explains ("Conductor (ascii): set to [Conductor1,Conductor2], the tag keeps [Conductor1]"));
