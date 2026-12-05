@@ -120,7 +120,12 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	private const int MinNewFormatSize = 4 + DescriptorSize + HeaderSize;
 
 	private byte[] _originalData = Array.Empty<byte> ();
-	private long _fileLength;
+
+	// The audio: the compressed frames, after the descriptor, header, seek table and WAV header data, up to the trailing
+	// tags (APEv2, Lyrics3, ID3v1), which are not audio. The bitrate is these bytes over the duration (#285).
+	private long _audioStart;
+	private long _audioEnd;
+	private long _terminatingBytes;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -234,6 +239,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 		// Store original data for calculations and rendering
 		file._originalData = data.ToArray ();
+		file._audioEnd = ApeTagLocation.Locate (data).AudioEnd;
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -288,11 +294,11 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			rest.CopyTo (header, prefix.Length);
 		}
 
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < header.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioEnd: ApeTagTail.AudioEnd (stream, found, tagAt)), options);
 	}
 
 	static MonkeysAudioFileReadResult Mark (MonkeysAudioFileReadResult parsed, MediaReadOptions options)
@@ -325,7 +331,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		string? sourcePath,
 		IFileSystem? fileSystem,
 		bool keepPayload,
-		long? fileLength = null)
+		long? audioEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -333,7 +339,8 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		result.File.SourcePath = sourcePath;
 		result.File._sourceFileSystem = fileSystem;
 		if (!keepPayload) {
-			result.File._fileLength = fileLength ?? 0;
+			if (audioEnd is long end)
+				result.File._audioEnd = end;
 			result.File._originalData = [];
 			result.File.CalculateProperties ();
 		}
@@ -434,6 +441,14 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		// [4] sample rate
 		file.SampleRate = Rates.SampleRate (BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (headerStart + 20, 4)));
 
+		// The frames follow the descriptor, the header, the seek table and the WAV header data, and the terminating
+		// data follows them.
+		file._audioStart = (long)descriptorBytes
+			+ BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (12, 4))
+			+ BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (16, 4))
+			+ BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (20, 4));
+		file._terminatingBytes = BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (32, 4));
+
 		return ParseResult.Success ();
 	}
 
@@ -464,7 +479,8 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		// [10-13] header bytes (skip)
 		offset += 4;
 
-		// [14-17] terminating bytes (skip)
+		// [14-17] terminating bytes
+		file._terminatingBytes = BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (offset, 4));
 		offset += 4;
 
 		// [18-21] total frames
@@ -481,6 +497,10 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			file.BitsPerSample = 24;
 		else
 			file.BitsPerSample = 16; // Default
+
+		// The fixed header ends the fields read here. The optional peak level, seek table and WAV header data that follow
+		// are a few hundred bytes, left in the audio for these old versions.
+		file._audioStart = offset + 4;
 
 		// BlocksPerFrame calculated based on version and compression per APE spec
 		file.BlocksPerFrame = CalculateOldFormatBlocksPerFrame (file.Version, file.CompressionLevel);
@@ -513,11 +533,11 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		var durationSeconds = (double)totalBlocks / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
-		// Calculate bitrate from file size if we have original data
+		// The bitrate is the audio over the duration, never the file: tags and pictures are not audio (#285)
 		var bitrate = 0;
-		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && durationSeconds > 0)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		var audioBytes = _audioEnd - _terminatingBytes - _audioStart;
+		if (audioBytes > 0 && durationSeconds > 0)
+			bitrate = Rates.Kbps (audioBytes * 8 / durationSeconds);
 
 		// AudioProperties: duration, bitrate, sampleRate, bitsPerSample, channels, codec
 		Properties = new AudioProperties (

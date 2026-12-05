@@ -60,6 +60,10 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	IFileSystem? _sourceFileSystem;
 	long _fileSize;
 
+	// Where the audio pages start: RFC 7845 §3 puts the OpusHead and OpusTags packets in front of them, and neither is
+	// audio. The bitrate is the audio pages' bytes over the duration, so a tag or a picture does not change it (#285).
+	long _headerLength;
+
 	/// <summary>
 	/// Gets or sets the Vorbis Comment block containing metadata tags.
 	/// </summary>
@@ -311,7 +315,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			: OggWindow.DurationGranule (data, packetsResult.BytesConsumed, granulePage);
 
 		// Create audio properties (Opus always outputs at 48kHz)
-		var properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length);
+		var properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length - packetsResult.BytesConsumed);
 
 		// Create the file and set properties
 		var file = new OggOpusFile (properties) {
@@ -319,7 +323,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			PreSkip = preSkip,
 			InputSampleRate = inputSampleRate,
 			OutputGain = outputGain,
-			_fileSize = data.Length
+			_fileSize = data.Length,
+			_headerLength = packetsResult.BytesConsumed
 		};
 
 		return OggOpusFileReadResult.Success (file, data.Length);
@@ -340,33 +345,36 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return WithSource (copied, sourcePath, fileSystem, stream.CanSeek ? stream.Length : null);
 		}
 
-		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures);
+		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures, out var headerEnd);
 		var granulePage = OggWindow.ReadGranulePage (stream);
-		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem, stream.Length);
+		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem, stream.Length, headerEnd);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
 	}
 
-	static OggOpusFileReadResult WithSource (OggOpusFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength)
+	static OggOpusFileReadResult WithSource (OggOpusFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength, long? headerEnd = null)
 	{
 		if (result.IsSuccess && result.File is not null) {
 			result.File.SourcePath = sourcePath;
 			result.File._sourceFileSystem = fileSystem;
 			if (fileLength is long length && length > 0)
-				result.File.UseFileLength (length);
+				result.File.UseFileLength (length, headerEnd ?? result.File._headerLength);
 		}
 
 		return result;
 	}
 
-	void UseFileLength (long length)
+	// headerEnd: where the audio pages start in the file. A windowed read parsed only the header pages, so the length it
+	// parsed is no file's.
+	void UseFileLength (long length, long headerEnd)
 	{
 		_fileSize = length;
+		_headerLength = headerEnd;
 		if (Properties.Duration.TotalSeconds <= 0)
 			return;
 
-		var bitrate = Rates.Kbps (length * 8 / Properties.Duration.TotalSeconds);
+		var bitrate = Rates.Kbps (Math.Max (0, length - headerEnd) * 8 / Properties.Duration.TotalSeconds);
 		Properties = new AudioProperties (
 			Properties.Duration,
 			bitrate,
