@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
 using TagLibSharp2.Tests.Kit.Contracts;
@@ -46,14 +47,11 @@ public class Mp4AudioPropertiesParserTests
 		Assert.AreEqual (2, properties.Channels);
 	}
 
-	// The cookie and the AudioSampleEntry disagree, so a fallback to the sample entry cannot pass. #294 reads the cookie
-	// one byte early and rejects it, and the parser then reports the sample entry.
+	// The cookie and the AudioSampleEntry disagree, so a fallback to the sample entry cannot pass (#294).
 	[ContractTestMethod]
 	[DataRow ("sample rate", 48000, 44100)]
 	[DataRow ("channels", 1, 2)]
 	[DataRow ("bits", 24, 16)]
-	[KnownFailure (294, "sample rate|channels|bits", "*", Expect = "reads the sample entry",
-		Why = "the cookie is read one byte early, so a real file's cookie is rejected and the sample entry is used")]
 	public void Parse_ValidAlacFile_ReadsTheCookie (string field, int cookie, int entry)
 	{
 		var mp4Data = field switch {
@@ -87,6 +85,165 @@ public class Mp4AudioPropertiesParserTests
 		Assert.AreEqual (48000, properties.SampleRate);
 		Assert.AreEqual (2, properties.Channels);
 		Assert.AreEqual (24, properties.BitsPerSample);
+	}
+
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Parse_AlacCookie_ReadsEveryFieldAtItsOffset (bool wrapInWave)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, channels: 6, bitsPerSample: 24, avgBitrate: 0x177000, wrapInWave: wrapInWave);
+
+		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+
+		Assert.AreEqual (1536, properties.Bitrate); // no sample table: the cookie is the fallback
+		Assert.AreEqual (48000, properties.SampleRate);
+		Assert.AreEqual (6, properties.Channels);
+		Assert.AreEqual (24, properties.BitsPerSample);
+		Assert.AreEqual ("ALAC", properties.Codec);
+	}
+
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Read_AlacCookie_FileTakesBitrateAndFormatFromTheCookie (bool wrapInWave)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, channels: 6, bitsPerSample: 24, avgBitrate: 0x177000, wrapInWave: wrapInWave);
+
+		var result = Mp4File.Read (mp4Data);
+
+		Assert.IsTrue (result.IsSuccess);
+		var properties = result.File!.Properties;
+		Assert.AreEqual (1536, properties.Bitrate); // no sample table: the cookie is the fallback
+		Assert.AreEqual (48000, properties.SampleRate);
+		Assert.AreEqual (6, properties.Channels);
+		Assert.AreEqual (24, properties.BitsPerSample);
+	}
+
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Hostile_EveryTruncationOfAnAlacFile_NeverThrows (bool wrapInWave)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, wrapInWave: wrapInWave);
+
+		for (var length = 0; length <= mp4Data.Length; length++) {
+			var truncated = mp4Data.AsSpan (0, length).ToArray ();
+			_ = Mp4AudioPropertiesParser.Parse (truncated);
+			_ = Mp4File.Read (truncated);
+		}
+	}
+
+	// Where the inner 'alac' box of a built ALAC file starts: the second "alac" is the box inside the entry.
+	static int InnerAlacBox (byte[] file)
+	{
+		var first = file.AsSpan ().IndexOf ("alac"u8);
+		return first + 4 + file.AsSpan (first + 4).IndexOf ("alac"u8) - 4;
+	}
+
+	[TestMethod]
+	[DataRow (4u, 0UL, DisplayName = "Size4")]
+	[DataRow (7u, 0UL, DisplayName = "Size7")]
+	[DataRow (0x7FFFFFFFu, 0UL, DisplayName = "Size0x7FFFFFFF")]
+	[DataRow (0xFFFFFFFFu, 0UL, DisplayName = "Size0xFFFFFFFF")]
+	[DataRow (1u, 1UL << 40, DisplayName = "LargeSize2Pow40")]
+	[DataRow (1u, 0UL, DisplayName = "LargeSize0")]
+	[DataRow (1u, 15UL, DisplayName = "LargeSize15")]
+	public void Hostile_InnerAlacBoxSize_FallsBackToTheSampleEntry (uint size, ulong largeSize)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000);
+		var at = InnerAlacBox (mp4Data);
+		BinaryPrimitives.WriteUInt32BigEndian (mp4Data.AsSpan (at), size);
+		if (size == 1)
+			BinaryPrimitives.WriteUInt64BigEndian (mp4Data.AsSpan (at + 8), largeSize);
+
+		var parsed = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var read = Mp4File.Read (mp4Data);
+
+		Assert.AreEqual (0, parsed.Bitrate);
+		Assert.AreEqual (1, parsed.Channels);
+		Assert.IsTrue (read.IsSuccess);
+		Assert.AreEqual (0, read.File!.Properties.Bitrate);
+		Assert.AreEqual (1, read.File.Properties.Channels);
+	}
+
+	[TestMethod]
+	public void Hostile_InnerAlacBoxSizeZero_RunsToTheEndOfTheEntry ()
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000);
+		BinaryPrimitives.WriteUInt32BigEndian (mp4Data.AsSpan (InnerAlacBox (mp4Data)), 0);
+
+		Assert.AreEqual (1536, Mp4AudioPropertiesParser.Parse (mp4Data).Bitrate);
+		Assert.AreEqual (1536, Mp4File.Read (mp4Data).File!.Properties.Bitrate);
+	}
+
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Hostile_ByteFlipsInAnAlacSampleEntry_NeverThrow (bool wrapInWave)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, wrapInWave: wrapInWave);
+		var entry = mp4Data.AsSpan ().IndexOf ("alac"u8) - 4;
+		byte[] values = [0, 1, 7, 8, 0x7f, 0x80, 0xff];
+
+		for (var i = entry; i < mp4Data.Length; i++) {
+			var original = mp4Data[i];
+			foreach (var value in values) {
+				mp4Data[i] = value;
+				_ = Mp4AudioPropertiesParser.Parse (mp4Data);
+				_ = Mp4File.Read (mp4Data);
+			}
+
+			mp4Data[i] = original;
+		}
+	}
+
+	// stsz body: sample_size, sample_count, then one 32-bit size per sample when sample_size is 0.
+	static byte[] Stsz (uint constant, uint count, params uint[] table)
+	{
+		var body = new byte[8 + table.Length * 4];
+		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (0), constant);
+		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4), count);
+		for (var i = 0; i < table.Length; i++)
+			BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (8 + i * 4), table[i]);
+		return body;
+	}
+
+	// 750 samples of 1000 bytes over the 60 s the built file lasts: 750000 bytes, 100 kbps. The cookie says 1536.
+	public static IEnumerable<object[]> MeasuredStszBodies => [
+		[Stsz (1000, 750)],
+		[Stsz (0, 750, Enumerable.Repeat (1000u, 750).ToArray ())]
+	];
+
+	[TestMethod]
+	[DynamicData (nameof (MeasuredStszBodies))]
+	public void Alac_Bitrate_IsTheSampleBytesOverTheDuration (byte[] stszBody)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, stszBody: stszBody, mdatBytes: 750000);
+
+		Assert.AreEqual (100, Mp4AudioPropertiesParser.Parse (mp4Data).Bitrate);
+		Assert.AreEqual (100, Mp4File.Read (mp4Data).File!.Properties.Bitrate);
+	}
+
+	public static IEnumerable<object[]> HostileStszBodies => [
+		[Stsz (0, uint.MaxValue)], // a count with no table
+		[Stsz (0, 750, 10, 10)], // a truncated table
+		[Stsz (uint.MaxValue, uint.MaxValue)], // a product past 2^63
+		[Stsz (uint.MaxValue, 2)], // more bytes than the file holds
+		[Stsz (0, 3, uint.MaxValue, uint.MaxValue, uint.MaxValue)], // a table that sums past the file
+		[Stsz (1000, 0)], // no samples
+		[new byte[] { 0, 0, 0 }], // shorter than its header
+		[Array.Empty<byte> ()]
+	];
+
+	[TestMethod]
+	[DynamicData (nameof (HostileStszBodies))]
+	public void Hostile_Stsz_FallsBackToTheCookieBitrate (byte[] stszBody)
+	{
+		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, stszBody: stszBody, mdatBytes: 1000);
+
+		Assert.AreEqual (1536, Mp4AudioPropertiesParser.Parse (mp4Data).Bitrate);
+		Assert.AreEqual (1536, Mp4File.Read (mp4Data).File!.Properties.Bitrate);
 	}
 
 	[TestMethod]
@@ -139,21 +296,41 @@ public class Mp4AudioPropertiesParserTests
 		int bitsPerSample = 16,
 		uint? cookieRate = null,
 		byte? cookieChannels = null,
-		byte? cookieBits = null)
+		byte? cookieBits = null,
+		uint avgBitrate = 0,
+		bool wrapInWave = false,
+		byte[]? stszBody = null,
+		int mdatBytes = 0)
 	{
-		return CreateMovie (1000, 60000, TestBuilders.Mp4.CreateAudioSampleEntry (
-			"alac", (uint)sampleRate, (ushort)channels,
-			TestBuilders.Mp4.CreateAlacCookieBox (cookieRate ?? (uint)sampleRate, cookieChannels ?? (byte)channels, cookieBits ?? (byte)bitsPerSample),
-			(ushort)bitsPerSample));
+		var cookie = TestBuilders.Mp4.CreateAlacCookieBox (
+			cookieRate ?? (uint)sampleRate,
+			cookieChannels ?? (byte)channels,
+			cookieBits ?? (byte)bitsPerSample,
+			averageBitrate: avgBitrate);
+		var child = wrapInWave
+			? TestBuilders.Mp4.CreateContainerBox ("wave", TestBuilders.Mp4.CreateBox ("frma", "alac"u8.ToArray ()), cookie)
+			: cookie;
+		// When cookie overrides aren't given, set the sample entry to distinct fallback values so tests prove the cookie was read.
+		var entryRate = cookieRate.HasValue ? (uint)sampleRate : 11025u;
+		var entryChannels = cookieChannels.HasValue ? (ushort)channels : (ushort)1;
+		var entryBits = cookieBits.HasValue ? (ushort)bitsPerSample : (ushort)8;
+		var sampleEntry = TestBuilders.Mp4.CreateAudioSampleEntry ("alac", entryRate, entryChannels, child, entryBits);
+		var movie = CreateMovie (1000, 60000, sampleEntry, stszBody);
+		return mdatBytes > 0
+			? [.. movie, .. TestBuilders.Mp4.CreateBox ("mdat", new byte[mdatBytes])]
+			: movie;
 	}
 
 	// ftyp, then a moov of a truncated mvhd (its timescale and duration, then 68 zero bytes) and one audio trak whose
 	// dref is empty and whose stsd holds sampleEntry.
-	private static byte[] CreateMovie (uint timescale, uint duration, byte[] sampleEntry)
+	private static byte[] CreateMovie (uint timescale, uint duration, byte[] sampleEntry, byte[]? stszBody = null)
 	{
 		using var mvhdBuilder = new BinaryDataBuilder ();
 		var mvhd = mvhdBuilder.AddUInt32BE (0).AddUInt32BE (0).AddUInt32BE (timescale).AddUInt32BE (duration).AddZeros (68).ToArray ();
-		var stbl = TestBuilders.Mp4.CreateContainerBox ("stbl", TestBuilders.Mp4.CreateEntryListBox ("stsd", sampleEntry));
+		var stblChildren = stszBody is not null
+			? new[] { TestBuilders.Mp4.CreateEntryListBox ("stsd", sampleEntry), TestBuilders.Mp4.CreateFullBox ("stsz", 0, 0, stszBody) }
+			: new[] { TestBuilders.Mp4.CreateEntryListBox ("stsd", sampleEntry) };
+		var stbl = TestBuilders.Mp4.CreateContainerBox ("stbl", stblChildren);
 		var minf = TestBuilders.Mp4.CreateContainerBox (
 			"minf",
 			TestBuilders.Mp4.CreateSmhd (),
