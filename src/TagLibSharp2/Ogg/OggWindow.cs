@@ -47,6 +47,9 @@ internal static partial class OggWindow
 		public bool Continued { get; }
 
 		public byte[] Lacing { get; }
+
+		// The first page of a logical stream; after the first page, the first page of a chained file's next link.
+		public bool BeginsStream => (Prefix[5] & (byte)OggPageFlags.BeginOfStream) != 0;
 	}
 
 	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind) =>
@@ -101,8 +104,9 @@ internal static partial class OggWindow
 				break;
 			}
 
+			// The next link of a chained file ends the first link's header pages, as the packet scan ends them (#298).
 			var bodyAt = stream.Position;
-			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
+			if ((kept.Length > 0 && header.BeginsStream) || ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
 				stream.Position = pageAt;
 				break;
 			}

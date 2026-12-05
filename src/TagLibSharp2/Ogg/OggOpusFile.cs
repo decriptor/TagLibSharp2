@@ -658,6 +658,9 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			0, // Granule position (header pages have 0)
 			headerInfo.SerialNumber,
 			1); // Start at sequence 1
+				// A first link with no audio page ends on its last header page, before the next link (#298).
+		if (OggPageHelper.BeginsLinkAt (originalData, headerInfo.AudioDataStart))
+			OggPageHelper.EndStream (tagsPages[^1]);
 		foreach (var page in tagsPages)
 			builder.Add (page);
 
