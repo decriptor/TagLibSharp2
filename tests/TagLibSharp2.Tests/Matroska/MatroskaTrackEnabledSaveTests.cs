@@ -90,7 +90,7 @@ public partial class MatroskaFileTests
 
 		Assert.AreEqual (original.Length, saved.Length);
 		Assert.AreEqual (1, DifferingBytes (original, saved));
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0xB9, new byte[] { 0, 1 })) >= 0);
+		Assert.IsTrue (IndexOf (saved, Element (0xB9, new byte[] { 0, 1 })) >= 0);
 		Assert.IsTrue (MatroskaFile.Read (saved).File!.Tracks[0].IsEnabled);
 	}
 
@@ -105,7 +105,7 @@ public partial class MatroskaFileTests
 
 		Assert.AreEqual (original.Length, saved.Length);
 		Assert.AreEqual (IndexOf (original, ClusterMarker), IndexOf (saved, ClusterMarker));
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0xEC, new byte[15])) >= 0);
+		Assert.IsTrue (IndexOf (saved, Element (0xEC, new byte[15])) >= 0);
 		AssertSeeksLand (original, saved);
 		var again = MatroskaFile.Read (saved).File!;
 		Assert.IsFalse (again.Tracks[0].IsEnabled);
@@ -124,7 +124,7 @@ public partial class MatroskaFileTests
 
 		Assert.AreEqual (original.Length, saved.Length);
 		Assert.AreEqual (IndexOf (original, ClusterMarker), IndexOf (saved, ClusterMarker));
-		Assert.AreEqual (-1, saved.AsSpan ().IndexOf (new byte[] { 0xEC, 0x81, 0x00 }));
+		Assert.AreEqual (-1, IndexOf (saved, new byte[] { 0xEC, 0x81, 0x00 }));
 		Assert.IsFalse (MatroskaFile.Read (saved).File!.Tracks[0].IsEnabled);
 	}
 
@@ -202,7 +202,7 @@ public partial class MatroskaFileTests
 
 		AssertMovedCorrectly (original, saved);
 		Assert.IsTrue (TryReadCueClusterPosition (saved, out var cluster, out _));
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0xA7, new byte[] { (byte)(cluster >> 8), (byte)cluster })) >= 0,
+		Assert.IsTrue (IndexOf (saved, Element (0xA7, new byte[] { (byte)(cluster >> 8), (byte)cluster })) >= 0,
 			$"Cluster Position should be {cluster}");
 	}
 
@@ -230,7 +230,7 @@ public partial class MatroskaFileTests
 		var saved = Save (parsed, original);
 
 		Assert.AreEqual (original.Length + 3, saved.Length);
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0xEC, new byte[2])) >= 0);
+		Assert.IsTrue (IndexOf (saved, Element (0xEC, new byte[2])) >= 0);
 		AssertMovedCorrectly (original, saved);
 	}
 
@@ -244,7 +244,7 @@ public partial class MatroskaFileTests
 		var saved = Save (parsed, original);
 
 		Assert.AreEqual (original.Length, saved.Length);
-		Assert.IsTrue (saved.AsSpan ().IndexOf (new byte[] { 0xB9, 0x81, 0x00, 0xEC, 0x80 }) >= 0);
+		Assert.IsTrue (IndexOf (saved, new byte[] { 0xB9, 0x81, 0x00, 0xEC, 0x80 }) >= 0);
 		Assert.IsFalse (MatroskaFile.Read (saved).File!.Tracks[0].IsEnabled);
 	}
 
@@ -319,8 +319,8 @@ public partial class MatroskaFileTests
 		var saved = Save (parsed, original);
 
 		Assert.AreEqual (original.Length, saved.Length);
-		Assert.IsTrue (saved.AsSpan ().IndexOf (new byte[] { 0xB9, 0x81, 0x00 }) >= 0);
-		Assert.IsTrue (saved.AsSpan ().IndexOf (new byte[] { 0xEC, 0x80, 0x12, 0x54, 0xC3, 0x67 }) >= 0, "a 2-octet Void is left before Tags");
+		Assert.IsTrue (IndexOf (saved, new byte[] { 0xB9, 0x81, 0x00 }) >= 0);
+		Assert.IsTrue (IndexOf (saved, new byte[] { 0xEC, 0x80, 0x12, 0x54, 0xC3, 0x67 }) >= 0, "a 2-octet Void is left before Tags");
 		AssertSeeksLand (original, saved);
 		Assert.IsFalse (MatroskaFile.Read (saved).File!.Tracks[0].IsEnabled);
 	}
@@ -339,7 +339,7 @@ public partial class MatroskaFileTests
 		var saved = Save (parsed, original);
 
 		Assert.AreEqual (original.Length, saved.Length);
-		Assert.IsTrue (saved.AsSpan ().IndexOf (new byte[] { 0xB9, 0x81, 0x00, 0xEC, 0x80 }) >= 0);
+		Assert.IsTrue (IndexOf (saved, new byte[] { 0xB9, 0x81, 0x00, 0xEC, 0x80 }) >= 0);
 		AssertSeeksLand (original, saved);
 		var again = MatroskaFile.Read (saved).File!;
 		Assert.IsFalse (again.Tracks[0].IsEnabled);
@@ -400,8 +400,8 @@ public partial class MatroskaFileTests
 
 		var saved = Save (parsed, original);
 
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0x4287, new byte[] { 2 })) >= 0);
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0x4285, new byte[] { 1 })) >= 0);
+		Assert.IsTrue (IndexOf (saved, Element (0x4287, new byte[] { 2 })) >= 0);
+		Assert.IsTrue (IndexOf (saved, Element (0x4285, new byte[] { 1 })) >= 0);
 		Assert.IsTrue (CrcMatches (saved.AsSpan (5, header.Length - 5)));
 		Assert.IsFalse (MatroskaFile.Read (saved).File!.Tracks[0].IsEnabled);
 	}

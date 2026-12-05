@@ -81,7 +81,7 @@ public partial class MatroskaFileTests
 		var again = Reopen (file, original);
 		AssertCustom (again.Tag.GetCustomField ("LABEL"), "File label");
 		var bytes = again.Tag.Render ().ToArray ();
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("Chapter label"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "Chapter label"u8) >= 0);
 	}
 
 	[TestMethod]

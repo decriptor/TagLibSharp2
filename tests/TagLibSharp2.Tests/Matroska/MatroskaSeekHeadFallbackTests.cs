@@ -161,7 +161,7 @@ public partial class MatroskaFileTests
 		AssertSeeksPreserved (original, bytes);
 		AssertEverySeekAndCue (bytes);
 		Assert.IsTrue (EveryCrcMatches (bytes));
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (entry) >= 0);
+		Assert.IsTrue (IndexOf (bytes, entry) >= 0);
 		Assert.AreEqual (1, CountOf (bytes, marker));
 		Assert.IsTrue (TryReadCueClusterPosition (bytes, out var cuePosition, out _));
 		Assert.AreEqual (cuePosition, ClusterPositionOf (bytes));

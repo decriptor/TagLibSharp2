@@ -79,7 +79,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Movie", again.Tag.Title);
 		Assert.AreEqual ("Movie", again.Tag.Album);
 		Assert.AreEqual ("Someone", again.Tag.Artist);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x63C4, new byte[] { 7 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x63C4, new byte[] { 7 })) >= 0);
 	}
 
 	[TestMethod]
@@ -104,7 +104,7 @@ public partial class MatroskaFileTests
 		var round = MatroskaFile.Read (bytes).File!.Tag;
 		Assert.AreEqual ("Movie", round.Title);
 		Assert.AreEqual ("Movie", round.Album);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x447A, "eng"u8)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x447A, "eng"u8)) >= 0);
 	}
 
 	[TestMethod]
@@ -224,7 +224,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Added", tag.Title);
 		Assert.AreEqual ("Someone", tag.Artist);
 		// The segment title follows the title edit (#210), so no reader shows the old one.
-		Assert.AreEqual (-1, bytes.AsSpan ().IndexOf ("Segment Title"u8));
+		Assert.AreEqual (-1, IndexOf (bytes, "Segment Title"u8));
 	}
 
 	[TestMethod]
@@ -282,8 +282,8 @@ public partial class MatroskaFileTests
 
 		Assert.IsTrue (saved.IsSuccess, saved.Error);
 		var bytes = fs.ReadAllBytes ("/clip.webm");
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("webm"u8) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("matroska"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "webm"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "matroska"u8) < 0);
 		var tag = MatroskaFile.Read (bytes).File!.Tag;
 		Assert.AreEqual ("Web Clip", tag.Title);
 		Assert.AreEqual ("Camera", tag.Artist);
@@ -436,6 +436,37 @@ public partial class MatroskaFileTests
 		inner[^1] ^= 0xFF;
 
 		Assert.IsFalse (EveryCrcMatches (FileWith (Master (0x7373, inner))));
+	}
+
+	/// <summary>
+	/// A pattern inside the value of a UID a save draws at random is not counted or found (#274): one row per UID of
+	/// DrawnUidIds, each holding the marker in its own place, so leaving one out of that set turns its row red. The
+	/// cluster's marker, after an unknown-size Cluster's header, and a marker inside a value no save draws still count.
+	/// </summary>
+	[TestMethod]
+	[DataRow (0x73C4u, "ChapterUID")]
+	[DataRow (0x45BCu, "EditionUID")]
+	[DataRow (0x46AEu, "FileUID")]
+	[DataRow (0x63C4u, "TagChapterUID")]
+	[DataRow (0x63C9u, "TagEditionUID")]
+	[DataRow (0x63C6u, "TagAttachmentUID")]
+	public void Search_MarkerInsideADrawnUid_IsNotCounted (uint uidId, string name)
+	{
+		byte[] marker = [0xFA, 0xCE];
+		byte[] uid = [0x80, 0x01, 0xFA, 0xCE, 0x02, 0x03, 0x04, 0x05];
+		var holder = uidId switch {
+			0x73C4 => Master (0x1043A770, Master (0x45B9, Master (0xB6, Concat (Element (0x73C4, uid), Element (0x91, new byte[] { 0 }))))),
+			0x45BC => Master (0x1043A770, Master (0x45B9, Element (0x45BC, uid))),
+			0x46AE => Master (0x1941A469, Master (0x61A7, Concat (Element (0x466E, "a.bin"u8), Element (0x46AE, uid)))),
+			_ => Master (0x1254C367, Master (0x7373, Master (0x63C0, Element (uidId, uid)))),
+		};
+		var file = FileWith (holder, Unknown (MatroskaIds.Cluster, Element (0xE7, marker)));
+
+		Assert.AreEqual (2, Kit.Bytes.Count (file, marker), name);
+		Assert.AreEqual (1, CountOf (file, marker), name);
+		Assert.IsTrue (IndexOf (file, marker) > IndexOf (file, Id (MatroskaIds.Cluster)), name);
+		Assert.AreEqual (2, CountOf (FileWith (Master (0x1549A966, Element (0x7BA9, uid)), Unknown (MatroskaIds.Cluster, Element (0xE7, marker))), marker),
+			"a value no save draws, a WritingApp here, still counts");
 	}
 
 	/// <summary>
@@ -1065,7 +1096,7 @@ public partial class MatroskaFileTests
 		var again = MatroskaFile.Read (bytes).File!;
 		Assert.AreEqual (title, again.Tag.Title);
 		Assert.AreEqual ("Anmerkung", again.Tag.Comment);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (System.Text.Encoding.UTF8.GetBytes (title)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, System.Text.Encoding.UTF8.GetBytes (title)) >= 0);
 	}
 
 	[TestMethod]
@@ -1085,9 +1116,9 @@ public partial class MatroskaFileTests
 		var again = MatroskaFile.Read (bytes).File!;
 		Assert.AreEqual ("Renamed", again.Tag.Title);
 		Assert.IsNull (again.Tag.Album);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("Collection"u8) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 70 })) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 30 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "Collection"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 70 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 30 })) >= 0);
 	}
 
 	[TestMethod]
@@ -1113,8 +1144,8 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Someone", again.Tag.Artist);
 		Assert.AreEqual (1, again.Tag.Pictures.Length);
 		CollectionAssert.AreEqual (picture, again.Tag.Pictures[0].PictureData.ToArray ());
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("cover.png"u8) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("FrontCover.jpg"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "cover.png"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "FrontCover.jpg"u8) < 0);
 	}
 
 	[TestMethod]
@@ -1275,9 +1306,9 @@ public partial class MatroskaFileTests
 		var round = MatroskaFile.Read (bytes).File!.Tag;
 		Assert.AreEqual ("Movie", round.Title);
 		Assert.AreEqual ("Movie", round.Album);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x447B, "en-US"u8)) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x4485, new byte[] { 1, 2, 3 })) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x63CA, "MOVIE"u8)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x447B, "en-US"u8)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x4485, new byte[] { 1, 2, 3 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x63CA, "MOVIE"u8)) >= 0);
 	}
 
 	[TestMethod]
@@ -1410,7 +1441,7 @@ public partial class MatroskaFileTests
 	{
 		if (!TrySegmentBody (file, out var body, out _))
 			return -1;
-		var at = body.AsSpan ().IndexOf (marker);
+		var at = IndexOf (body, marker);
 		if (at < 0)
 			return -1;
 		var offset = 0;
@@ -1841,25 +1872,66 @@ public partial class MatroskaFileTests
 		return false;
 	}
 
-	static int IndexOf (byte[] data, byte[] pattern)
+	/// <summary>
+	/// Every place <paramref name="pattern"/> starts in <paramref name="data"/>, overlaps included, except inside the
+	/// value of a UID a save draws at random (<see cref="DrawnUidValues"/>): that value is 63 random bits, so it holds
+	/// any test's few marker bytes now and then, and a count or a position taken from it would vary from run to run (#274).
+	/// </summary>
+	static List<int> PlacesOf (byte[] data, ReadOnlySpan<byte> pattern)
 	{
-		var found = data.AsSpan ().IndexOf (pattern);
-		return found;
-	}
-
-	static int CountOf (byte[] data, byte[] pattern)
-	{
-		var count = 0;
-		var span = data.AsSpan ();
+		var drawn = DrawnUidValues (data);
+		var places = new List<int> ();
 		var at = 0;
-		while (at <= span.Length - pattern.Length) {
-			var found = span.Slice (at).IndexOf (pattern);
+		while (pattern.Length > 0 && at <= data.Length - pattern.Length) {
+			var found = data.AsSpan (at).IndexOf (pattern);
 			if (found < 0)
 				break;
-			count++;
+			if (!drawn.Exists (range => at + found >= range.Start && at + found < range.End))
+				places.Add (at + found);
 			at += found + 1;
 		}
 
-		return count;
+		return places;
+	}
+
+	/// <summary>The first place of <paramref name="pattern"/> outside a drawn UID value (<see cref="PlacesOf"/>), or -1.</summary>
+	static int IndexOf (byte[] data, ReadOnlySpan<byte> pattern) => PlacesOf (data, pattern) is [var first, ..] ? first : -1;
+
+	/// <summary>How many times <paramref name="pattern"/> occurs outside a drawn UID value (<see cref="PlacesOf"/>).</summary>
+	static int CountOf (byte[] data, ReadOnlySpan<byte> pattern) => PlacesOf (data, pattern).Count;
+
+	/// <summary>
+	/// The UIDs a save draws at random: ChapterUID, EditionUID and FileUID (RFC 9559 sections 5.1.7.1.4.1, 5.1.7.1.1 and
+	/// 5.1.6.1.5; MatroskaChapters.NewUid, MatroskaAttachments.NewUid), and the tag targets that name them, TagChapterUID,
+	/// TagEditionUID and TagAttachmentUID. Each value is 63 random bits, so it can hold any test's marker bytes (#274).
+	/// </summary>
+	static readonly HashSet<ulong> DrawnUidIds = [0x73C4, 0x45BC, 0x46AE, 0x63C4, 0x63C9, 0x63C6];
+
+	/// <summary>
+	/// The value of every UID in <paramref name="data"/> that a save can draw (<see cref="DrawnUidIds"/>), as
+	/// [start, end) ranges, found by walking the EBML elements from the start into the Segment and every master of
+	/// <see cref="MasterIds"/>. A pattern found inside one is part of a random value, not the structure a test looks for.
+	/// The walk keeps its own stack, so a file nested 100,000 deep does not overflow the test's. Bytes that do not
+	/// parse as EBML, such as a rendered tag or a payload, give no range.
+	/// </summary>
+	static List<(int Start, int End)> DrawnUidValues (byte[] data)
+	{
+		var values = new List<(int Start, int End)> ();
+		var pending = new Stack<(int Offset, int End)> ();
+		pending.Push ((0, data.Length));
+		while (pending.Count > 0) {
+			var (offset, end) = pending.Pop ();
+			while (offset < end && EbmlReader.TryRead (data, offset, end, out var element)) {
+				// An element of unknown size runs until its parent ends.
+				var elementEnd = element.UnknownSize ? end : element.End;
+				if (DrawnUidIds.Contains (element.Id))
+					values.Add ((element.DataOffset, elementEnd));
+				else if (element.Id == MatroskaIds.Segment || MasterIds.Contains (element.Id))
+					pending.Push ((element.DataOffset, elementEnd));
+				offset = elementEnd;
+			}
+		}
+
+		return values;
 	}
 }

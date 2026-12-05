@@ -112,7 +112,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (newTitle, tag.Title);
 		Assert.IsNull (tag.Album);
 		CollectionAssert.AreEqual (new[] { newTitle }, FileLevelTexts (saved, "TITLE"), "one TITLE, the new one");
-		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("Song"u8), "no byte of the old title");
+		Assert.AreEqual (-1, IndexOf (saved, "Song"u8), "no byte of the old title");
 	}
 
 	static readonly string[] NewTitleAndFrench = [NewTitle, "Chanson"];

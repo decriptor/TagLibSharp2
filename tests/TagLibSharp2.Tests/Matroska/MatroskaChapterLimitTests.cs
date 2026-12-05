@@ -92,7 +92,7 @@ public partial class MatroskaFileTests
 		}
 
 		var bytes = Save (file, data);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
+		Assert.IsTrue (IndexOf (bytes, last) >= 0);
 		var back = MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0];
 		Assert.AreEqual ("First", back.Title);
 		Assert.AreEqual (chapter.Displays.Count, back.Displays.Count, "every display read is read again");
@@ -128,7 +128,7 @@ public partial class MatroskaFileTests
 		Assert.IsFalse (file.SaveToFile ("/out.mka", data, new TagLibSharp2.Tests.Core.MockFileSystem ()).IsSuccess);
 		edition.Chapters[0].Uid = 1;
 		var bytes = Save (file, data);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
+		Assert.IsTrue (IndexOf (bytes, last) >= 0);
 		CollectionAssert.AreEqual (data, bytes);
 	}
 
@@ -154,7 +154,7 @@ public partial class MatroskaFileTests
 		Assert.IsFalse (file.Chapters.IsEmpty);
 		file.Tag.Artist = "Someone";
 		var bytes = Save (file, data);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (kept) >= 0);
+		Assert.IsTrue (IndexOf (bytes, kept) >= 0);
 	}
 
 	[TestMethod]

@@ -225,8 +225,8 @@ public partial class MatroskaFileTests
 		Assert.IsFalse (FileTargetHas (bytes, 60, "TOTAL_PARTS"));
 		Assert.IsFalse (FileTargetHas (bytes, 50, "TOTAL_PARTS"));
 		Assert.IsTrue (FileTargetHas (bytes, 30, "PART_NUMBER"));
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("DISC_NUMBER"u8) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("PART_OFFSET"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "DISC_NUMBER"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "PART_OFFSET"u8) < 0);
 	}
 
 	[TestMethod]
@@ -285,7 +285,7 @@ public partial class MatroskaFileTests
 			Assert.AreEqual ("Jazz", again.Genre);
 			Assert.AreEqual ("1991", again.Year);
 			Assert.IsNull (again.Track);
-			Assert.IsFalse (bytes.AsSpan ().IndexOf ("PART_NUMBER"u8) >= 0);
+			Assert.IsFalse (IndexOf (bytes, "PART_NUMBER"u8) >= 0);
 			Assert.IsTrue (FileTargetHas (bytes, 50, "GENRE"));
 			Assert.IsTrue (FileTargetHas (bytes, 50, "DATE_RELEASED"));
 			Assert.IsTrue (TargetTypeIsExplicit (bytes, 50));
@@ -348,8 +348,8 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Renamed", again.Title);
 		Assert.AreEqual (5u, again.Track);
 		Assert.IsNull (again.DiscNumber);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Id (MatroskaIds.Targets)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 50 })) < 0);
+		Assert.IsTrue (IndexOf (bytes, Id (MatroskaIds.Targets)) >= 0);
 		Assert.IsTrue (AllTagsHaveTargets (bytes));
 		Assert.AreEqual (1, CountOf (bytes, marker));
 	}
@@ -374,7 +374,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Renamed", again.Album);
 		Assert.AreEqual (2u, again.DiscNumber);
 		Assert.IsNull (again.Track);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 50 })) >= 0);
 		Assert.IsTrue (TargetTypeIsExplicit (bytes, 50));
 	}
 
@@ -713,7 +713,7 @@ public partial class MatroskaFileTests
 
 		var again = SaveAndReread (parsed, original, out var bytes);
 		AssertNumbers (again, 4, 12, null, null, "set");
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < 0, "no new album target");
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 50 })) < 0, "no new album target");
 		Assert.AreEqual (1, CountOf (bytes, Id (0x7373)));
 	}
 
@@ -743,7 +743,7 @@ public partial class MatroskaFileTests
 		var ffAgain = SaveAndReread (fromFfmpeg, ffmpeg, out var ffBytes);
 		AssertNumbers (ffAgain, 4, 12, 2, 3, "ffmpeg saved");
 		CollectionAssert.AreEqual (Array.Empty<ulong> (), TargetLevelsInOrder (ffBytes));
-		Assert.IsTrue (ffBytes.AsSpan ().IndexOf ("2/3"u8) > 0, "DISC 2/3");
+		Assert.IsTrue (IndexOf (ffBytes, "2/3"u8) > 0, "DISC 2/3");
 	}
 
 	[TestMethod]
@@ -783,10 +783,10 @@ public partial class MatroskaFileTests
 
 		var again = SaveAndReread (parsed, original, out var bytes);
 		Assert.AreEqual ("NewAlbum", again.Album);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("FlatAlbum"u8) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("SpecAlbum"u8) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("KeepTitle"u8) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("NewAlbum"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "FlatAlbum"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "SpecAlbum"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "KeepTitle"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "NewAlbum"u8) >= 0);
 	}
 
 	[TestMethod]
@@ -804,7 +804,7 @@ public partial class MatroskaFileTests
 		var again = SaveAndReread (parsed, original, out var bytes);
 		Assert.AreEqual ("NewAlbum", again.Album);
 		Assert.AreEqual ("KeepTitle", again.Title);
-		Assert.IsTrue (HasTagName (bytes, "ALBUM") || bytes.AsSpan ().IndexOf ("NewAlbum"u8) >= 0);
+		Assert.IsTrue (HasTagName (bytes, "ALBUM") || IndexOf (bytes, "NewAlbum"u8) >= 0);
 	}
 
 	[TestMethod]
@@ -1200,12 +1200,10 @@ public partial class MatroskaFileTests
 	{
 		var levels = new List<ulong> ();
 		var pattern = Id (0x68CA);
-		for (var i = file.AsSpan ().IndexOf (pattern); i >= 0;) {
+		foreach (var i in PlacesOf (file, pattern)) {
 			var at = i + pattern.Length;
 			if (at + 1 < file.Length && file[at] == 0x81)
 				levels.Add (file[at + 1]);
-			var next = file.AsSpan (at).IndexOf (pattern);
-			i = next < 0 ? -1 : at + next;
 		}
 
 		return levels;
@@ -1213,10 +1211,10 @@ public partial class MatroskaFileTests
 
 	// A TagString element holding exactly this text.
 	static bool HasTagString (byte[] file, string text) =>
-		file.AsSpan ().IndexOf (Element (0x4487, Encoding.UTF8.GetBytes (text))) >= 0;
+		IndexOf (file, Element (0x4487, Encoding.UTF8.GetBytes (text))) >= 0;
 
 	static bool HasTagName (byte[] file, string name) =>
-		file.AsSpan ().IndexOf (Element (0x45A3, Encoding.UTF8.GetBytes (name))) >= 0;
+		IndexOf (file, Element (0x45A3, Encoding.UTF8.GetBytes (name))) >= 0;
 
 	[TestMethod]
 	public void Save_EmptyTargets_StaysEmptyAndOmitsTargetType50 ()
@@ -1241,9 +1239,9 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Renamed", again.Title);
 		Assert.AreEqual (4u, again.Track);
 		Assert.IsNull (again.DiscNumber);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Id (MatroskaIds.Targets)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Id (MatroskaIds.Targets)) >= 0);
 		Assert.IsTrue (AllTagsHaveTargets (bytes));
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 50 })) < 0);
 	}
 
 	[TestMethod]
@@ -1284,9 +1282,9 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (4u, again.TotalTracks);
 		Assert.IsNull (again.Track);
 		Assert.IsNull (again.TotalDiscs);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, Array.Empty<byte> ())) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 0 })) < 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 50 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, Array.Empty<byte> ())) < 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x68CA, new byte[] { 0 })) < 0);
 	}
 
 	[TestMethod]

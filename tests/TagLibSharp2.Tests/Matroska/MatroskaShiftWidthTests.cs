@@ -39,7 +39,7 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (cue > 0xFFFF);
 		Assert.AreEqual (cue, ClusterPositionOf (bytes));
 		Assert.AreEqual (1, CountOf (bytes, marker));
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (KeptSeekHeadChild) >= 0);
+		Assert.IsTrue (IndexOf (bytes, KeptSeekHeadChild) >= 0);
 		Assert.AreEqual (70000, MatroskaFile.Read (bytes).File!.Tag.Pictures[0].PictureData.Length);
 	}
 
