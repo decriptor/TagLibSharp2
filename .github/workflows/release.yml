@@ -101,5 +101,5 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: release-${{ needs.validate.outputs.version }}
-          path: ./artifacts/*.nupkg
+          path: ./artifacts/TagLibSharp2.*.nupkg
           retention-days: 90
