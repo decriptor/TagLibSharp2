@@ -57,7 +57,6 @@ public sealed class SaveAfterSaveContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void SecondSave_WritesWhatAFreshReadWrites (string fixtureName, string firstName, string secondName, string saveName, string readName)
 	{

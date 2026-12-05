@@ -519,6 +519,9 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 		var combinedSegments = CalculateSegmentsNeeded (commentPacket.Length) + CalculateSegmentsNeeded (headerInfo.SetupPacket.Length);
 		uint nextSequence;
 
+		// A first link with no audio page ends on its last header page, before the next link (#298).
+		var endsLink = OggPageHelper.BeginsLinkAt (originalData, headerInfo.AudioDataStart);
+
 		if (combinedSegments <= 255) {
 			// Both packets fit on one page
 			var page2 = OggPageHelper.BuildOggPage (
@@ -527,6 +530,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 				0, // Granule position (header pages have 0)
 				headerInfo.SerialNumber,
 				1); // Sequence 1
+			if (endsLink)
+				OggPageHelper.EndStream (page2);
 			builder.Add (page2);
 			nextSequence = 2;
 		} else {
@@ -547,6 +552,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 				0,
 				headerInfo.SerialNumber,
 				seqAfterComment);
+			if (endsLink)
+				OggPageHelper.EndStream (setupPages[^1]);
 			foreach (var page in setupPages)
 				builder.Add (page);
 			nextSequence = seqAfterSetup;

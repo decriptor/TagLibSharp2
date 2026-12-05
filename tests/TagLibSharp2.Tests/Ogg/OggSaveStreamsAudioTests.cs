@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Xiph;
@@ -67,6 +68,60 @@ public sealed class OggSaveStreamsAudioTests
 			allocated < original.Length / 2,
 			$"save allocated {allocated} bytes for a {original.Length} byte file");
 		AssertSameBytes (Expected (kind, original), fs.Bytes ("/out.ogg"));
+	}
+
+	/// <summary>
+	/// A chained file's next link is copied as it was, in chunks, not read as one buffer, and the path save writes what
+	/// the render of the file's bytes writes (#298).
+	/// </summary>
+	[TestMethod]
+	[DataRow ("vorbis")]
+	[DataRow ("opus")]
+	[DataRow ("flac")]
+	public void SaveToFile_ChainedFile_CopiesTheNextLinkInChunks (string kind)
+	{
+		var first = Link (kind, 1);
+		byte[] original = [.. first, .. Link (kind, 0x5EC0D)];
+		var fs = new PageSizedFileSystem (original.Length + (64 * 1024));
+		fs.Add ("/in.ogg", original);
+
+		var read = MediaFile.Read ("/in.ogg", fs);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		read.Tag!.Title = "Changed";
+
+		var before = GC.GetAllocatedBytesForCurrentThread ();
+		var save = Save (read.File!, "/out.ogg", fs);
+		var allocated = GC.GetAllocatedBytesForCurrentThread () - before;
+
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		Assert.IsTrue (
+			allocated < original.Length / 4,
+			$"save allocated {allocated} bytes for a {original.Length} byte file");
+		var written = fs.Bytes ("/out.ogg");
+		AssertSameBytes (Expected (kind, original), written);
+		CollectionAssert.AreEqual (original[first.Length..], written[^(original.Length - first.Length)..], "the next link changed");
+	}
+
+	// The whole pages of Build (kind), without the page cut short after them, with their serial number set to serial
+	// and their CRCs set again: one link of a chain.
+	static byte[] Link (string kind, uint serial)
+	{
+		var pages = Build (kind);
+		var offset = 0;
+		while (offset + 27 <= pages.Length) {
+			var segments = pages[offset + 26];
+			var length = 27 + segments;
+			for (var i = 0; offset + 27 + segments <= pages.Length && i < segments; i++)
+				length += pages[offset + 27 + i];
+			if (offset + length > pages.Length)
+				break;
+			BinaryPrimitives.WriteUInt32LittleEndian (pages.AsSpan (offset + 14), serial);
+			pages.AsSpan (offset + 22, 4).Clear ();
+			BinaryPrimitives.WriteUInt32LittleEndian (pages.AsSpan (offset + 22), OggCrc.Calculate (pages.AsSpan (offset, length)));
+			offset += length;
+		}
+
+		return pages[..offset];
 	}
 
 	/// <summary>

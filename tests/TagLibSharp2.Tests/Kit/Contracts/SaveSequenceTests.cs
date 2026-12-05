@@ -48,11 +48,9 @@ public sealed class SaveSequenceTests
 	/// </summary>
 	internal static readonly KnownSequenceFailure[] Known = [
 		// The saved files that are malformed (SavedOutput), by what the problem says: any step whose save writes a
-		// performer-role frame (#263; a step can set PerformersRole) or another v2.4-only frame (#271) in a v2.3 tag,
-		// or merges a chained Ogg file (#298).
+		// performer-role frame (#263; a step can set PerformersRole) or another v2.4-only frame (#271) in a v2.3 tag.
 		new (263, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.PerformerRoleFramesWhy) { Expect = KnownIssues.PerformerRoleFrames },
 		new (271, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.V24FramesWhy) { Expect = KnownIssues.V24Frames },
-		new (298, KnownIssues.Chained, "*", "*", SequenceProperty.SavedOutput, KnownIssues.ChainMergedWhy) { Expect = KnownIssues.ChainMerged },
 		// #299: every save of a header-only Ogg stream, the fresh read's first among them, clears its EOS flag.
 		new (299, KnownIssues.HeaderOnlyOgg, "*", "*", SequenceProperty.SavedOutput, KnownIssues.EosLostWhy) { Expect = KnownIssues.EosLost },
 	];
