@@ -89,8 +89,22 @@ internal static class PathSave
 		}
 	}
 
-	static FileWriteResult ReadFailure (IOException ex) =>
-		FileWriteResult.Failure ($"Failed to re-read source file: Failed to read file: {ex.Message}");
+	/// <summary>
+	/// Whether <paramref name="ex"/> is the source failing to be read: an I/O error or denied access.
+	/// Programming errors and cancellation are not.
+	/// </summary>
+	/// <param name="ex">The exception a source read threw.</param>
+	/// <returns>True when a save reports it as a failure result instead of throwing.</returns>
+	public static bool IsReadFailure (Exception ex) => ex is IOException or UnauthorizedAccessException;
+
+	/// <summary>
+	/// The failure a save returns for an exception <see cref="IsReadFailure"/> accepts.
+	/// </summary>
+	/// <param name="ex">The exception a source read threw.</param>
+	/// <returns>The failure result, worded as the other path saves word a source read error.</returns>
+	public static FileWriteResult ReadFailure (Exception ex) => ex is UnauthorizedAccessException
+		? FileWriteResult.Failure ($"Failed to re-read source file: Access denied: {ex.Message}")
+		: FileWriteResult.Failure ($"Failed to re-read source file: Failed to read file: {ex.Message}");
 }
 
 /// <summary>

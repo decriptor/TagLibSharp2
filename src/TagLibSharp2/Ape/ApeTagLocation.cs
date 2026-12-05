@@ -300,6 +300,8 @@ internal readonly struct ApeTagLocation
 				CopyRewrite (opened.Stream, output, suffix, suffixStart, tag, copyBuffer));
 			source = null;
 			return written;
+		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
+			return PathSave.ReadFailure (ex);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
