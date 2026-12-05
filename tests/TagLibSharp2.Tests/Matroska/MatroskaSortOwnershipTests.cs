@@ -81,10 +81,11 @@ public partial class MatroskaFileTests
 	}
 
 	[TestMethod]
-	public void ArtistSort_OnAnFfmpegFile_AfterANewTrackArtist_StaysWithTheTrackArtist ()
+	public void ArtistSort_OnAnFfmpegFile_ANewArtistRenamesTheUntargetedOne_WithItsSort ()
 	{
-		// ffmpeg's untargeted Tag holds ARTIST and its ARTIST_SORT. A track ARTIST at 30 is a different
-		// value, so its sort goes beside it and the album's pair is kept.
+		// ffmpeg's untargeted Tag holds the artist and its ARTIST_SORT; it is no album artist (#246). A new artist
+		// renames that ARTIST in place (#245), and a rename keeps its sort, as a rename at any level does. A new sort
+		// then replaces that one, so no copy of the old sort is left.
 		var original = DocumentWithSegment (
 			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()),
 				SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort")))),
@@ -92,18 +93,19 @@ public partial class MatroskaFileTests
 		var parsed = MatroskaFile.Read (original).File!;
 
 		parsed.Tag.Artist = "Solo";
-		Assert.IsNull (parsed.Tag.ArtistSort, "Ada's sort is not Solo's");
+		Assert.AreEqual ("Ada sort", parsed.Tag.ArtistSort, "a rename keeps its sort");
+		Assert.IsEmpty (parsed.Tag.AlbumArtists);
 		parsed.Tag.ArtistSort = "Solo, X";
 
 		var again = SaveAndReread (parsed, original, out var bytes);
 		Assert.AreEqual ("Solo", again.Artist);
 		Assert.AreEqual ("Solo, X", again.ArtistSort);
-		Assert.IsTrue (FileTargetHas (bytes, 30, "ARTIST_SORT"));
-		Assert.IsTrue (HasTagString (bytes, "Ada sort"), "the album's sort is kept");
+		Assert.IsFalse (FileTargetHas (bytes, 30, "ARTIST"), "no copy at 30");
+		Assert.IsFalse (HasTagString (bytes, "Ada") || HasTagString (bytes, "Ada sort"), "no old artist or its sort");
 
 		again.ArtistSort = null;
 		Assert.IsNull (again.ArtistSort);
-		Assert.IsTrue (HasTagString (again.Render ().ToArray (), "Ada sort"), "a clear keeps the album's sort");
+		Assert.IsFalse (HasTagString (again.Render ().ToArray (), "Solo, X"), "a clear removes the sort");
 	}
 
 	[TestMethod]
