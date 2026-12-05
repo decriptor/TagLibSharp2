@@ -118,7 +118,7 @@ public sealed partial class Id3v2Tag
 		}
 
 		// A footer counts only when its "3DI" is there, within the bytes a full read would be given (#202).
-		var totalSize = start + header.FooterOffset <= end ? header.TotalSizeIn (stream, start) : header.FooterOffset;
+		var totalSize = header.TotalSizeIn (stream, start, end);
 		stream.Position = Math.Min (start + totalSize, end);
 		return new StrippedId3v2Tag (Finish (kept, unsync), Consumed (totalSize, available, consumed, unsync ? stopAt - bodyStart : consumed), dropped);
 	}

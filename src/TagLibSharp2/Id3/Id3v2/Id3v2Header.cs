@@ -102,9 +102,12 @@ public readonly struct Id3v2Header : IEquatable<Id3v2Header>
 	/// <see cref="TotalSizeIn(ReadOnlySpan{byte})"/> for the tag that starts at <paramref name="tagStart"/> in a seekable
 	/// stream: the footer's identifier is read there. The stream position moves.
 	/// </summary>
-	internal uint TotalSizeIn (Stream stream, long tagStart)
+	internal uint TotalSizeIn (Stream stream, long tagStart) => TotalSizeIn (stream, tagStart, stream.Length);
+
+	internal uint TotalSizeIn (Stream stream, long tagStart, long limit)
 	{
-		if (!HasFooter || tagStart + FooterOffset > stream.Length)
+		var end = Math.Min (limit, stream.Length);
+		if (!HasFooter || end - tagStart < (long)FooterOffset + 3)
 			return FooterOffset;
 		stream.Position = tagStart + FooterOffset;
 		return IsFooterIdentifier (StreamBytes.ReadAtMost (stream, 3)) ? TotalSize : FooterOffset;

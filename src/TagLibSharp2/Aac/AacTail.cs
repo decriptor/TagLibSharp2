@@ -168,12 +168,14 @@ internal readonly struct AacTail
 
 		Id3v1Tag? id3v1 = null;
 		long id3Start = -1;
-		if (length - Id3v1Size >= audioStart) {
-			var read = Id3v1Tag.Read (source.Read (length - Id3v1Size, Id3v1Size));
-			if (read.IsSuccess && read.Tag is not null) {
-				id3v1 = read.Tag;
-				id3Start = length - Id3v1Size;
-			}
+		if (length - Id3v1Size >= audioStart && Id3v1Tag.IsMagic (source.Read (length - Id3v1Size, 3))) {
+			// ID3v1 tags back to back are one run (#195), of at most Id3v1Tag.MaxRun tags: three bytes a step, and only a
+			// read parses the run's bytes, so detection and a save's plan copy nothing.
+			id3Start = length - Id3v1Size;
+			for (var count = 1; count < Id3v1Tag.MaxRun && id3Start - Id3v1Size >= audioStart && Id3v1Tag.IsMagic (source.Read (id3Start - Id3v1Size, 3)); count++)
+				id3Start -= Id3v1Size;
+			if (readTags)
+				id3v1 = Id3v1Tag.ReadRun (source.Read (id3Start, (int)(length - id3Start))).Tag;
 		}
 
 		var lyricsStart = id3Start >= 0 ? FindLyricsStart (source, id3Start, audioStart) : -1;
