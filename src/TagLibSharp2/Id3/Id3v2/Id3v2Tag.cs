@@ -1374,7 +1374,14 @@ public sealed partial class Id3v2Tag : Tag
 	/// Reads a tag, inflating its compressed frames within <paramref name="budget"/>, which a file read that parses more
 	/// than one tag shares among them (#275).
 	/// </summary>
-	internal static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget)
+	internal static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget) => Read (data, budget, into: null);
+
+	/// <summary>
+	/// <see cref="Read(ReadOnlySpan{byte}, InflateBudget)"/> into <paramref name="into"/> when it is given: a tag a stack
+	/// read reuses for each inner tag (#195), emptied of the frames the last one held, so a stack of many small tags does
+	/// not build a tag for each.
+	/// </summary>
+	static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget, Id3v2Tag? into)
 	{
 		var headerResult = Id3v2Header.Read (data);
 
@@ -1385,7 +1392,11 @@ public sealed partial class Id3v2Tag : Tag
 			return TagReadResult<Id3v2Tag>.Failure (headerResult.Error!);
 
 		var header = headerResult.Header;
-		var tag = new Id3v2Tag (header.MajorVersion);
+		var tag = into ?? new Id3v2Tag (header.MajorVersion);
+		if (into is not null) {
+			into.ClearFrames ();
+			into.Version = header.MajorVersion;
+		}
 
 		// Determine frame header size based on version
 		// v2.2: 6 bytes (3-byte ID + 3-byte size)
@@ -1490,7 +1501,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (bytesConsumed < Id3v2Header.HeaderSize)
 			bytesConsumed = Math.Min (Id3v2Header.HeaderSize, data.Length);
 
-		var hasDuplicateTag = HasDuplicateTagAfter (data, bytesConsumed);
+		var hasDuplicateTag = totalSize <= (uint)data.Length && HasDuplicateTagAfter (data, bytesConsumed);
 
 		return TagReadResult<Id3v2Tag>.Success (tag, bytesConsumed, hasDuplicateTag);
 	}

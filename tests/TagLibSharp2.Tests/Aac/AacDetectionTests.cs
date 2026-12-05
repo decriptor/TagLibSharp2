@@ -199,7 +199,8 @@ public class AacDetectionTests
 			Assert.AreEqual (aac, AacFile.IsValidFormat (stream), label);
 			// An AAC start also checks the trailing-tag markers: 3 bytes at EOF-128 and 8 at EOF-32. An MP3, even
 			// with an ID3v1 tag, is decided at its first frame and never reads the tail.
-			var budget = 10 + 16 + 7 + (aac ? 3 + 8 : 0);
+			// A tagged file also reads the 3 bytes after the tag, where a stacked tag would start (#195).
+			var budget = 10 + 16 + 7 + (aac ? 3 + 8 : 0) + (label.StartsWith ("id3", StringComparison.Ordinal) ? 3 : 0);
 			Assert.IsTrue (stream.BytesRead <= budget, $"{label}: read {stream.BytesRead} bytes, budget {budget}");
 		}
 	}
@@ -315,8 +316,10 @@ public class AacDetectionTests
 		var result = MediaFile.Read (stream, "song.mp3");
 
 		Assert.AreEqual (MediaFormat.Mp3, result.Format);
-		// The MPEG-PS probe after the tag (MpegPsFile.StartsAfterId3v2) adds its 10-byte header and 64-byte reads.
-		var budget = 32 + tag.Length + 32 * 1024 + 128 + 64 + 10 + 64;
+		// The MPEG-PS probe after the tag (MpegPsFile.StartsAfterId3v2) adds its 10-byte header and 64-byte reads. The
+		// footer read takes the 128 bytes before ID3v1 too, where a run of ID3v1 tags would go on, and the MPEG-PS and AAC
+		// probes 3 bytes after the tag each, where a stacked tag would start (#195).
+		var budget = 32 + tag.Length + 32 * 1024 + 2 * 128 + 64 + 10 + 64 + 2 * 3;
 		Assert.IsTrue (stream.BytesRead <= budget, $"read {stream.BytesRead} bytes, budget {budget}");
 	}
 

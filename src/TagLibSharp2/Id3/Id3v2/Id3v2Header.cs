@@ -102,13 +102,29 @@ public readonly struct Id3v2Header : IEquatable<Id3v2Header>
 	/// <see cref="TotalSizeIn(ReadOnlySpan{byte})"/> for the tag that starts at <paramref name="tagStart"/> in a seekable
 	/// stream: the footer's identifier is read there. The stream position moves.
 	/// </summary>
-	internal uint TotalSizeIn (Stream stream, long tagStart)
+	internal uint TotalSizeIn (Stream stream, long tagStart) => TotalSizeIn (stream, tagStart, stream.Length);
+
+	internal uint TotalSizeIn (Stream stream, long tagStart, long limit)
 	{
-		if (!HasFooter || tagStart + FooterOffset > stream.Length)
+		if (!FooterMayFollow (stream, tagStart, limit))
 			return FooterOffset;
 		stream.Position = tagStart + FooterOffset;
 		return IsFooterIdentifier (StreamBytes.ReadAtMost (stream, 3)) ? TotalSize : FooterOffset;
 	}
+
+	/// <summary><see cref="TotalSizeIn(Stream, long, long)"/> through asynchronous reads.</summary>
+	internal async Task<uint> TotalSizeInAsync (Stream stream, long tagStart, long limit, CancellationToken cancellationToken)
+	{
+		if (!FooterMayFollow (stream, tagStart, limit))
+			return FooterOffset;
+		stream.Position = tagStart + FooterOffset;
+		var identifier = await StreamBytes.ReadAtMostAsync (stream, 3, cancellationToken).ConfigureAwait (false);
+		return IsFooterIdentifier (identifier) ? TotalSize : FooterOffset;
+	}
+
+	// Whether the footer flag is set and the stream, up to limit, holds the 3 bytes a footer's identifier takes.
+	bool FooterMayFollow (Stream stream, long tagStart, long limit) =>
+		HasFooter && Math.Min (limit, stream.Length) - tagStart >= (long)FooterOffset + 3;
 
 	/// <summary>Whether <paramref name="data"/> starts with a footer's identifier, "3DI".</summary>
 	internal static bool IsFooterIdentifier (ReadOnlySpan<byte> data) =>
