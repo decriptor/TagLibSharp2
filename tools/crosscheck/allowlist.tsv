@@ -33,6 +33,7 @@ fixture:jpg|*|mediainfo|missing|artist	The JPEG save stores the title (XMP dc:ti
 fixture:gif|-|reader|none|-	The GIF comment extension is the only text the library writes and no reader reports it as a title, artist, album or track. Observed.
 fixture:mpc|-|reader|none|-	The built Musepack SV8 fixture is a stub stream: ffprobe rejects it, and exiftool and mediainfo report no field from it even before the edit
 fixture:mpc.bare|-|reader|none|-	Same stub stream as fixture:mpc
+fixture:mpg|clear|mediainfo|unread|-	The built MPEG-PS fixture is a 128-byte stub stream and mediainfo recognises it only with the ID3v2 tag in front; the cleared output drops the emptied ID3v2 tag (#269), leaving the 128-byte stub byte for byte (same as mpg.bare). Observed.
 fixture:wv|clear|ffprobe|unread|-	The built WavPack fixture is one 32-byte block with no audio data and ffprobe accepts it only with the APE tag after it; the cleared output is the input without the tag, byte for byte, so the library removed the tag and nothing else. Observed (xxd).
 fixture:wv.riff|*|exiftool|warning|Warning: File has wrong extension (should be WAV, not WV)	The fixture is a RIFF/WAVE wrapper stored as .wv, which exiftool identifies as WAV
 fixture:wv.riff|-|reader|none|-	The fixture is a RIFF/WAVE wrapper with no audio data stored as .wv: ffprobe, exiftool and mediainfo report no field from it

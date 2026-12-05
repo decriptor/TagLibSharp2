@@ -572,11 +572,17 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	// describes (#280); the object then keeps the bytes it wrote in place of the ones it read.
 	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[]? written = null)
 	{
-		if (result.IsSuccess && SourcePath is null && source is not null && written is not null && _originalData.Length > 0)
+		if (!result.IsSuccess)
+			return Source.Saved (result);
+		_creation?.Settle ([ApeTag]);
+		if (SourcePath is null && source is not null && written is not null && _originalData.Length > 0)
 			_originalData = written;
-		if (result.IsSuccess && ApeTag is { StoresNothing: true } && _readApeTag is not null
-			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem ?? fileSystem, source, path, fileSystem))
-			_readApeTag = null;
+		if (((ApeTag is { StoresNothing: true } && _readApeTag is not null) || _creation?.Holds (ApeTag) == true)
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem ?? fileSystem, source, path, fileSystem)) {
+			if (ApeTag is { StoresNothing: true })
+				_readApeTag = null;
+			_creation?.Written ();
+		}
 
 		return Source.Saved (result);
 	}
@@ -603,7 +609,13 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
+		var rendered = RenderBytes (originalData);
 		_creation?.Settle ([ApeTag]);
+		return rendered;
+	}
+
+	byte[] RenderBytes (ReadOnlySpan<byte> originalData)
+	{
 		byte[] tagData = ApeTagBytes ();
 		var location = ApeTagLocation.Locate (originalData);
 		return ApeTagLocation.Rewrite (originalData, location, tagData);
@@ -665,10 +677,9 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 		if (Source.Refuse ("Monkey's Audio", originalData.Length) is { } mismatch)
 			return mismatch;
-		_creation?.Settle ([ApeTag]);
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData);
+		var rendered = RenderBytes (originalData);
 		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
 		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
 	}
@@ -690,13 +701,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave), path, fs, SourcePath);
-	}
-
-	byte[] RenderTagForPathSave ()
-	{
-		_creation?.Settle ([ApeTag]);
-		return ApeTagBytes ();
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes), path, fs, SourcePath);
 	}
 
 	/// <summary>
@@ -734,10 +739,9 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			return mismatch;
 		if (cancellationToken.IsCancellationRequested)
 			return FileWriteResult.Failure ("Operation was cancelled");
-		_creation?.Settle ([ApeTag]);
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData.Span);
+		var rendered = RenderBytes (originalData.Span);
 		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
 		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source, rendered);
 	}
@@ -763,7 +767,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave, cancellationToken), path, fs, SourcePath));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes, cancellationToken), path, fs, SourcePath));
 	}
 
 	/// <summary>

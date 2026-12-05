@@ -47,16 +47,9 @@ public sealed class SaveSequenceTests
 	/// an entry once its bug is fixed.
 	/// </summary>
 	internal static readonly KnownSequenceFailure[] Known = [
-		// #269: an untagged file, a step after a save wrote the tag the view created, an emptying edit among the pending
-		// ones, and a fresh read that writes more (it keeps the emptied tag).
-		// Only FLAC's empty comment is a longer file with no frameless line. An ID3v2 carrier's emptied tag holds no frame.
-		new (269, "flac.bare|flac.picture|corpus:*.flac", "*", Emptying, SequenceProperty.BytesFreshLonger, SaveAfterSaveContract.EmptiedWhy) { UntaggedOnly = true, AfterASaveOnly = true, Expect = "a fresh read is longer" },
-		// The same bug also leaves the emptied tag frameless. The longer fresh read counts only together with that line.
-		new (269, Untagged, "*", Emptying, SequenceProperty.SavedOutput, SaveAfterSaveContract.EmptiedWhy) { UntaggedOnly = true, AfterASaveOnly = true, Expect = KnownIssues.Frameless + "|a fresh read is longer" },
-		// The saved files that are malformed (SavedOutput), by what the problem says: any step whose save leaves an ID3v2
-		// tag with no frame (#269), writes a performer-role frame (#263; a step can set PerformersRole) or another
-		// v2.4-only frame (#271) in a v2.3 tag, or merges a chained Ogg file (#298).
-		new (269, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.FramelessWhy) { Expect = KnownIssues.Frameless },
+		// The saved files that are malformed (SavedOutput), by what the problem says: any step whose save writes a
+		// performer-role frame (#263; a step can set PerformersRole) or another v2.4-only frame (#271) in a v2.3 tag,
+		// or merges a chained Ogg file (#298).
 		new (263, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.PerformerRoleFramesWhy) { Expect = KnownIssues.PerformerRoleFrames },
 		new (271, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.V24FramesWhy) { Expect = KnownIssues.V24Frames },
 		new (298, KnownIssues.Chained, "*", "*", SequenceProperty.SavedOutput, KnownIssues.ChainMergedWhy) { Expect = KnownIssues.ChainMerged },
@@ -66,10 +59,6 @@ public sealed class SaveSequenceTests
 
 	// The formats whose stored ID3v2 tag the sequences write, built and from the corpus.
 	const string Id3v2Carriers = KnownIssues.Id3v2CarrierFamilies + "|" + KnownIssues.CorpusId3v2;
-
-	// #269's ID3v2 fixtures: the built files with no tag, and the corpus files of the same formats (UntaggedOnly keeps a
-	// tagged one out; FLAC has its own BytesFreshLonger entry above because it writes no ID3v2 tag).
-	const string Untagged = "aac.bare|dff.bare|dsf.bare|mp3.bare|mpg.bare|" + KnownIssues.CorpusId3v2Bare;
 
 	/// <summary>The edits that empty a member or the whole tag: the named ones, and a member set to its cleared or empty value.</summary>
 	internal const string Emptying = "clear|title-null|custom-remove|pictures-none|set:*=<null>|set:*=[]|set:*=pictures:|set:*=False|set:*=\"\"";

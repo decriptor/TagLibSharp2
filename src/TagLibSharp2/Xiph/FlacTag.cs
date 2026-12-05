@@ -522,6 +522,16 @@ public sealed class FlacTag : Tag
 	/// <summary>Before a save: drops the Vorbis comment this view created when it stores nothing (TagCreation.Settle).</summary>
 	internal void Settle () => _creation.Settle (Stored ());
 
+	/// <summary>Non-destructively omits a view-created Vorbis comment that stores nothing during rendering (#281).</summary>
+	internal VorbisComment? WrittenComment (VorbisComment? comment) =>
+		comment is { StoresNothing: true } && _creation.Holds (comment) ? null : comment;
+
+	/// <summary>Whether the Vorbis comment currently stored on the file was created by this view.</summary>
+	internal bool HasCreated => _creation.Holds (Stored ());
+
+	/// <summary>After a save over the file the object describes: the Vorbis comment this view created is the file's (#269).</summary>
+	internal void Written () => _creation.Written ();
+
 	/// <inheritdoc/>
 	public override bool SupportsCustomFields => true;
 

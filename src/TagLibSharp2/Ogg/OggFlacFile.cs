@@ -921,7 +921,16 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
+		var source = SavedOverSource.SourceFor (_sourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source);
+	}
+
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	{
+		if (result.IsSuccess && _tag?.HasCreated == true
+			&& SavedOverSource.WroteOver (_sourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
+			_tag.Written ();
+		return Source.Saved (result);
 	}
 
 	/// <summary>
@@ -936,7 +945,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
 
-		return Source.Saved (SaveStreaming (path, fs, default));
+		return Saved (SaveStreaming (path, fs, default), path, fs, _sourcePath);
 	}
 
 	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
@@ -996,7 +1005,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
+		var source = SavedOverSource.SourceFor (_sourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source);
 	}
 
 	/// <summary>
@@ -1013,7 +1023,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
 
-		return Task.FromResult (Source.Saved (SaveStreaming (path, fs, cancellationToken)));
+		return Task.FromResult (Saved (SaveStreaming (path, fs, cancellationToken), path, fs, _sourcePath));
 	}
 
 	/// <summary>

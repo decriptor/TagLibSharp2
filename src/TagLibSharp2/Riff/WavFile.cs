@@ -232,11 +232,16 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	// describes (#280).
 	FileWriteResult SettleEmptyTags (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
 	{
+		var hasCreated = _creation?.Holds (Id3v2Tag) == true;
 		if (!result.IsSuccess
-			|| (_id3v2Tag is not { IsEmpty: true } && _infoTag is not { IsEmpty: true } && !_id3Gone && !_infoGone)
+			|| (_id3v2Tag is not { IsEmpty: true } && _infoTag is not { IsEmpty: true } && !_id3Gone && !_infoGone && !hasCreated)
 			|| !SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
 			return result;
 
+		_creation?.Written ();
+
+		if (_id3v2Tag is not { IsEmpty: true } && _infoTag is not { IsEmpty: true } && !_id3Gone && !_infoGone)
+			return result;
 		_id3Gone = _id3v2Tag is { IsEmpty: true };
 		_infoGone = _infoTag is { IsEmpty: true };
 		// The empty tag replaced any id3 chunk the read could not parse; the file written holds none. The tag kept is now

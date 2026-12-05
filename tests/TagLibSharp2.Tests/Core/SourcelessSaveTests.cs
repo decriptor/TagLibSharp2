@@ -94,27 +94,28 @@ public sealed class SourcelessSaveTests
 	[TestMethod]
 	[DynamicData (nameof (SpanRows))]
 	public async Task SpanSave_AfterASave_WritesWhatAFreshReadWrites (string fixture, string read, string save, string edit, bool elsewhere) =>
-		await SecondSave (fixture, Fixtures.TryGetValue (fixture, out var kit) ? kit.Build () : MoreSpans[fixture] (), read, save, edit, elsewhere);
+		await SecondSave (fixture, Fixtures.TryGetValue (fixture, out var kit) ? kit.Build () : MoreSpans[fixture] (), read, save, Edits[edit], elsewhere, edit);
 
 	[TestMethod]
 	[DynamicData (nameof (PathRows))]
 	public async Task PathSave_AfterASave_WritesWhatAFreshReadWrites (string fixture, string read, string save, string edit, bool elsewhere) =>
-		await SecondSave (fixture, Held[fixture] (), read, save, edit, elsewhere);
+		await SecondSave (fixture, Held[fixture] (), read, save, Edits[edit], elsewhere, edit);
 
 	// The first save goes over /in, or to /other when elsewhere, and each later save goes to the same place. Over /in,
 	// each save is checked against a fresh read of the file the save before it wrote, given its edit, and a third save
 	// checks that the second left the object describing what it wrote too; elsewhere, the second save is checked
 	// against a fresh read of /in given both edits.
-	static async Task SecondSave (string fixture, byte[] bytes, string read, string save, string edit, bool elsewhere)
+	internal static async Task SecondSave (
+		string fixture, byte[] bytes, string read, string save, (Action<IMediaFile> First, Action<IMediaFile> Second) edits, bool elsewhere, string edit)
 	{
 		var extension = Extension (fixture);
 		var source = "/in" + extension;
 		var target = elsewhere ? "/other" + extension : source;
-		var (first, second) = Edits[edit];
+		var (first, second) = edits;
 		Action<IMediaFile>[] steps = elsewhere ? [first, second] : [first, second, file => Retitle (file, "Third")];
 		var files = new MockFileSystem ();
 		files.AddFile (source, bytes);
-		using var file = Read (bytes, source, read);
+		using var file = Read (bytes, source, read, files);
 
 		var described = bytes;
 		var pending = new List<Action<IMediaFile>> ();
@@ -141,9 +142,10 @@ public sealed class SourcelessSaveTests
 		}
 	}
 
-	static IMediaFile Read (byte[] bytes, string name, string read)
+	static IMediaFile Read (byte[] bytes, string name, string read, MockFileSystem files)
 	{
 		var result = read switch {
+			"path" => MediaFile.Read (name, files),
 			"stream" => MediaFile.Read (new MemoryStream (bytes, writable: false), name),
 			"async-stream" => MediaFile.ReadAsync (new MemoryStream (bytes, writable: false), name).GetAwaiter ().GetResult (),
 			"noseek" => MediaFile.Read (new NonSeekable (bytes), name),

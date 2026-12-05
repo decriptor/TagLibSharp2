@@ -5,6 +5,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using TagLibSharp2.Core;
+using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 
 #pragma warning disable CA1513 // Use ObjectDisposedException.ThrowIf (not available in netstandard)
@@ -170,6 +171,13 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	/// Gets or sets the ID3v2 tag containing metadata.
 	/// May be null if the file has no metadata.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v2 tag that holds no frame (ID3v2.3.0 section 3.3, ID3v2.4.0 section 4) unless it is the tag
+	/// the file was read with, empty as it was read (#269). After a successful save over the file that wrote no tag (metadata pointer 0)
+	/// because this one was empty, the object goes on as a fresh read of the saved file would: this property keeps the
+	/// same tag, cleared and made ID3v2.4, as a view creates one. A save elsewhere, a refused or failed save, and a save
+	/// with no edit leave it as it was.
+	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
 	/// <summary>
@@ -268,6 +276,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		_audioDataOffset = audioDataOffset;
 		_audioDataEnd = dsdChunk.HasMetadata ? (long)dsdChunk.MetadataOffset : fileLength;
 		Id3v2Tag = tag;
+		_heldEmptyId3v2 = EmptiedId3.HeldEmpty (tag);
 	}
 
 	/// <summary>
@@ -407,10 +416,11 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		}
 
 		Id3v2Tag? tag = null;
+		var droppedPictures = false;
 		if (dsdChunk.HasMetadata) {
 			stream.Position = (long)dsdChunk.MetadataOffset;
 			if (options.SkipPictures) {
-				var id3Result = Id3v2Tag.ReadWithoutPictures (stream);
+				var id3Result = Id3v2Tag.ReadWithoutPictures (stream, long.MaxValue, out droppedPictures);
 				if (id3Result.IsSuccess)
 					tag = id3Result.Tag;
 			} else {
@@ -427,6 +437,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			_sourceFileSystem = fileSystem
 		};
 		parsed.Source.Record (stream.Length);
+		// A tag empty only for the pictures left out is not one the file holds empty (#269).
+		if (droppedPictures)
+			parsed._heldEmptyId3v2 = null;
 		if (options.SkipPictures)
 			parsed.MarkPicturesSkipped ();
 		return DsfFileReadResult.Success (parsed);
@@ -551,7 +564,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
-		_creation?.Settle ([Id3v2Tag]);
 
 		// A path or stream read leaves the sound on disk: it is read back from the source, as a path save reads it.
 		return RenderFrom (_originalData ?? RenderSource.Read (SourcePath, _sourceFileSystem, "DSF"));
@@ -561,7 +573,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		TryRenderFrom (original, out var rendered, out var error) ? rendered : throw new InvalidOperationException (error);
 
 	// Bytes that end before the sound the read found render nothing: Render throws, a save returns the failure.
-	bool TryRenderFrom (ReadOnlySpan<byte> original, out BinaryData rendered, out string error)
+	bool TryRenderFrom (ReadOnlySpan<byte> original, out BinaryData rendered, out string error, bool settle = true)
 	{
 		rendered = BinaryData.Empty;
 		error = "";
@@ -571,15 +583,17 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			error = NoSound;
 			return false;
 		}
-		_creation?.Settle ([Id3v2Tag]);
 		var audioDataSize = (int)(audioDataEnd - _audioDataOffset);
 
 		// Render ID3v2 tag if present
 		byte[] id3Data = Array.Empty<byte> ();
-		if (Id3v2Tag is not null) {
-			var renderedTag = Id3v2Tag.Render ();
+		if (SavedId3v2 is { } tag) {
+			var renderedTag = tag.Render ();
 			id3Data = renderedTag.ToArray ();
 		}
+
+		if (settle)
+			_creation?.Settle ([Id3v2Tag]);
 
 		// Calculate new file size
 		var newFileSize = DsfDsdChunk.Size + DsfFmtChunk.Size +
@@ -644,29 +658,54 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 				return mismatch;
 
 			var fs = fileSystem ?? _sourceFileSystem;
-			if (!TryRenderWith (originalData, out var rendered, out var error))
+			if (!TryRenderWith (originalData, out var rendered, out var error, settle: false))
 				return FileWriteResult.Failure (error);
 			if (rendered.IsEmpty)
 				return FileWriteResult.Failure ("Failed to render DSF file");
 
-			return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
+			var source = SavedOverSource.SourceFor (SourcePath, path, fs, _originalData is { } held ? held : originalData);
+			return Saved (AtomicFileWriter.Write (path, rendered.Span, fs), path, fs, source, rendered);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
 	}
 
+	// The empty ID3v2 tag the file the object describes holds as it was read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+
+	// The ID3v2 tag a save writes: none for one an edit left empty (#269).
+	Id3v2Tag? SavedId3v2 => EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2);
+
+	// After a save over the file the object describes, it holds the tag that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's, and stays for a caller who holds it as a view creates one
+	// (ResetToNew) (#269). The source is SavedOverSource.SourceFor, taken before the save wrote; the check runs only
+	// when the save dropped a tag or wrote over an empty one.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, BinaryData rendered = default)
+	{
+		if (!result.IsSuccess)
+			return Source.Saved (result);
+		_creation?.Settle ([Id3v2Tag]);
+		if (SourcePath is null && source is not null && _originalData is not null && !rendered.IsEmpty)
+			_originalData = rendered.ToArray ();
+		var written = SavedId3v2;
+		if ((_heldEmptyId3v2 is not null || (Id3v2Tag is not null && written is null) || _creation?.Holds (Id3v2Tag) == true)
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
+			if (written is null)
+				Id3v2Tag?.ResetToNew ();
+			_heldEmptyId3v2 = EmptiedId3.HeldEmpty (written);
+			_creation?.Written ();
+		}
+		return Source.Saved (result);
+	}
+
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source, BinaryData rendered = default) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem, source, rendered);
+
 	const string NoSound = "Cannot render this DSF file: the source no longer holds the sound it was read with.";
 
 	// Held bytes are the file and render as Render does; otherwise the caller's bytes are the source.
-	bool TryRenderWith (ReadOnlySpan<byte> originalData, out BinaryData rendered, out string error)
-	{
-		if (_originalData is null)
-			return TryRenderFrom (originalData, out rendered, out error);
-
-		rendered = Render ();
-		error = "";
-		return true;
-	}
+	bool TryRenderWith (ReadOnlySpan<byte> originalData, out BinaryData rendered, out string error, bool settle = true) =>
+		TryRenderFrom (_originalData is { } held ? held : originalData, out rendered, out error, settle);
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
@@ -695,13 +734,14 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (mismatch);
 
 			var fs = fileSystem ?? _sourceFileSystem;
-			if (!TryRenderWith (originalData.Span, out var rendered, out var error))
+			if (!TryRenderWith (originalData.Span, out var rendered, out var error, settle: false))
 				return Task.FromResult (FileWriteResult.Failure (error));
 			if (rendered.IsEmpty)
 				return Task.FromResult (FileWriteResult.Failure ("Failed to render DSF file"));
 
 			cancellationToken.ThrowIfCancellationRequested ();
-			return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
+			var source = SavedOverSource.SourceFor (SourcePath, path, fs, _originalData is { } held ? held : originalData.Span);
+			return Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken), path, fs, source, rendered);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -732,9 +772,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 
 			var fs = fileSystem ?? _sourceFileSystem;
 			if (_originalData is not null)
-				return Source.Saved (WriteHeld (path, fs));
+				return Saved (WriteHeld (path, fs), path, fs, SourcePath);
 
-			return Source.Saved (SaveFromSource (path, fs));
+			return Saved (SaveFromSource (path, fs), path, fs, SourcePath);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -748,17 +788,16 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		if (audioDataSize < 0)
 			return FileWriteResult.Failure ("Failed to render DSF file");
 
-		if (cancellationToken.IsCancellationRequested)
-			return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
-
-		_creation?.Settle ([Id3v2Tag]);
-		var id3 = Id3v2Tag is not null ? Id3v2Tag.Render () : BinaryData.Empty;
+		var id3 = SavedId3v2?.Render () ?? BinaryData.Empty;
 		var preamble = (long)DsfDsdChunk.Size + DsfFmtChunk.Size + DsfDataChunk.HeaderSize;
 		var newFileSize = preamble + audioDataSize + id3.Length;
 		var metadataOffset = id3.Length > 0 ? preamble + audioDataSize : 0L;
 		var dsd = DsfDsdChunk.Create ((ulong)newFileSize, (ulong)metadataOffset).Render ();
 		var fmt = _fmtChunk.Render ();
 		var dataHeader = DsfDataChunk.Create ((ulong)(DsfDataChunk.HeaderSize + audioDataSize)).RenderHeader ();
+
+		if (cancellationToken.IsCancellationRequested)
+			return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
 		var chunk = StreamCopy.Rent ();
 		try {
@@ -793,17 +832,16 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			if (audioDataSize < 0)
 				return FileWriteResult.Failure ("Failed to render DSF file");
 
-			if (cancellationToken.IsCancellationRequested)
-				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
-
-			_creation?.Settle ([Id3v2Tag]);
-			var id3 = Id3v2Tag is not null ? Id3v2Tag.Render () : BinaryData.Empty;
+			var id3 = SavedId3v2?.Render () ?? BinaryData.Empty;
 			var preamble = (long)DsfDsdChunk.Size + DsfFmtChunk.Size + DsfDataChunk.HeaderSize;
 			var newFileSize = preamble + audioDataSize + id3.Length;
 			var metadataOffset = id3.Length > 0 ? preamble + audioDataSize : 0L;
 			var dsd = DsfDsdChunk.Create ((ulong)newFileSize, (ulong)metadataOffset).Render ();
 			var fmt = _fmtChunk.Render ();
 			var dataHeader = DsfDataChunk.Create ((ulong)(DsfDataChunk.HeaderSize + audioDataSize)).RenderHeader ();
+
+			if (cancellationToken.IsCancellationRequested)
+				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
 			chunk = StreamCopy.Rent ();
 			var copyBuffer = chunk;
@@ -884,9 +922,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
 			if (_originalData is not null)
-				return Task.FromResult (Source.Saved (WriteHeld (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+				return Task.FromResult (Saved (WriteHeld (path, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, SourcePath));
 
-			return Task.FromResult (Source.Saved (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+			return Task.FromResult (Saved (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, SourcePath));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}

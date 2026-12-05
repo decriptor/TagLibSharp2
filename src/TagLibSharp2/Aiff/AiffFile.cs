@@ -1049,13 +1049,14 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	// describes (#280).
 	FileWriteResult SettleEmptyId3 (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
 	{
-		if (result.IsSuccess && (_id3 is { IsEmpty: true } || _id3Gone)
+		if (result.IsSuccess && (_id3 is { IsEmpty: true } || _id3Gone || _id3Creation?.Holds (_id3) == true)
 			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
 			_id3Gone = _id3 is { IsEmpty: true };
 			// The tag kept is now the one a view creates on that file, so its next value is written as a fresh read's
 			// would be (review 3 B1).
 			if (_id3Gone)
 				_id3!.ResetToNew ();
+			_id3Creation?.Written ();
 		}
 
 		return result;
