@@ -124,14 +124,32 @@ public class OggTagViewTests
 		Assert.IsNull (file.Tag, format);
 	}
 
-	/// <summary>A file that keeps its comment returns that comment as its tag, as before.</summary>
+	/// <summary>An Ogg Vorbis or Opus file that keeps its comment returns that comment as its tag, as before.</summary>
 	[TestMethod]
-	[DynamicData (nameof (Formats))]
+	[DataRow ("ogg")]
+	[DataRow ("opus")]
 	public void KeptComment_IsTheTag (string format)
 	{
 		var file = (IMediaFile)MediaFile.ReadFromData (Build (format), "file." + format).File!;
 
 		Assert.AreSame (Comment (file), file.Tag, format);
+	}
+
+	/// <summary>
+	/// An Ogg FLAC file's tag is a view over its comment and its PICTURE packets, as a FLAC file's is over its blocks
+	/// (#284): it reads and writes the comment it keeps.
+	/// </summary>
+	[TestMethod]
+	public void KeptOggFlacComment_IsWhatTheTagViews ()
+	{
+		var file = (OggFlacFile)MediaFile.ReadFromData (Build ("oga"), "file.oga").File!;
+		var comment = file.VorbisComment!;
+
+		Assert.IsInstanceOfType<FlacTag> (file.Tag);
+		file.Tag!.Title = "Through the view";
+
+		Assert.AreSame (comment, file.VorbisComment);
+		Assert.AreEqual ("Through the view", comment.Title);
 	}
 
 	static byte[] Build (string format) => format switch {

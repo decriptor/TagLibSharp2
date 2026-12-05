@@ -43,7 +43,7 @@ public interface IMediaFile : IDisposable
 	/// <remarks>
 	/// The returned tag type depends on the file format. For example:
 	/// <list type="bullet">
-	/// <item>FLAC files return a FlacTag over the Vorbis comment and the PICTURE blocks</item>
+	/// <item>FLAC and Ogg FLAC files return a FlacTag over the Vorbis comment and the PICTURE blocks</item>
 	/// <item>MP3 files return a combined tag (Id3v2Tag preferred, Id3v1Tag fallback)</item>
 	/// <item>MP4 files return Mp4Tag</item>
 	/// </list>

@@ -664,7 +664,9 @@ if (result.IsSuccess)
 
 ### Ogg FLAC Files
 
-Ogg FLAC wraps FLAC audio in an Ogg container, using Vorbis Comments for metadata.
+Ogg FLAC wraps FLAC audio in an Ogg container, using Vorbis Comments for metadata. Its `Tag` is the same `FlacTag`
+view a FLAC file has: `Tag.Pictures` holds the PICTURE packets and the comment's `METADATA_BLOCK_PICTURE` fields, and a
+set or `Clear` replaces or removes the PICTURE packets.
 
 ```csharp
 var result = OggFlacFile.ReadFromFile("audio.oga");
