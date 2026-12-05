@@ -195,18 +195,40 @@ static class PngText
 		return PngChunks.Chunk (type, payload);
 	}
 
-	/// <summary>A new text chunk: tEXt when the value is Latin-1, otherwise an uncompressed iTXt.</summary>
-	public static void Add (BinaryDataBuilder builder, string keyword, string value)
+	/// <summary>
+	/// The keyword of a text chunk as ISO-8859-1 bytes, one rule for tEXt, zTXt and iTXt (PNG 3rd ed. §11.3.3):
+	/// 1-79 characters from 32-126 and 161-255, with no leading, trailing or consecutive space.
+	/// </summary>
+	internal static bool TryKeywordBytes (string keyword, out byte[] bytes)
 	{
-		if (IsLatin1 (value))
-			PngChunks.Add (builder, "tEXt"u8, Latin1Text (keyword, value));
-		else
-			PngChunks.Add (builder, "iTXt"u8, InternationalText (keyword, value));
+		bytes = [];
+		if (keyword.Length is 0 or > 79 || keyword[0] == ' ' || keyword[^1] == ' ')
+			return false;
+		var previous = '\0';
+		foreach (var c in keyword) {
+			if (c is < (char)32 or (> (char)126 and < (char)161) or > (char)255 || (c == ' ' && previous == ' '))
+				return false;
+			previous = c;
+		}
+
+		bytes = Polyfills.Latin1.GetBytes (keyword);
+		return true;
 	}
 
-	static byte[] Latin1Text (string keyword, string value)
+	/// <summary>A new text chunk: tEXt when the value is Latin-1, otherwise an uncompressed iTXt. False, with nothing added, when the keyword cannot be held.</summary>
+	public static bool Add (BinaryDataBuilder builder, string keyword, string value)
 	{
-		var key = Polyfills.Latin1.GetBytes (keyword);
+		if (!TryKeywordBytes (keyword, out var key))
+			return false;
+		if (IsLatin1 (value))
+			PngChunks.Add (builder, "tEXt"u8, Latin1Text (key, value));
+		else
+			PngChunks.Add (builder, "iTXt"u8, InternationalText (key, value));
+		return true;
+	}
+
+	static byte[] Latin1Text (byte[] key, string value)
+	{
 		var text = Polyfills.Latin1.GetBytes (value);
 		var payload = new byte[key.Length + 1 + text.Length];
 		key.CopyTo (payload, 0);
@@ -214,9 +236,8 @@ static class PngText
 		return payload;
 	}
 
-	static byte[] InternationalText (string keyword, string value)
+	static byte[] InternationalText (byte[] key, string value)
 	{
-		var key = Encoding.ASCII.GetBytes (keyword);
 		var text = Encoding.UTF8.GetBytes (value);
 		var payload = new byte[key.Length + 5 + text.Length];
 		key.CopyTo (payload, 0);
