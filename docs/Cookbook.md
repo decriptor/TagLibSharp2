@@ -511,7 +511,7 @@ if (result.IsSuccess)
     Console.WriteLine($"Sample Rate: {props?.SampleRate} Hz");
     Console.WriteLine($"DSD Format: {GetDsdFormat(props?.SampleRate)}");
     Console.WriteLine($"Channels: {props?.Channels}");
-    Console.WriteLine($"Channel Type: {props?.ChannelType}");  // Mono, Stereo, Surround
+    Console.WriteLine($"Channel Type: {props?.ChannelType}");  // Mono, Stereo, FivePointOne, ...
     Console.WriteLine($"Duration: {props?.Duration}");
     Console.WriteLine($"Bits Per Sample: {props?.BitsPerSample}");
 }
