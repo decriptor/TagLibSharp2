@@ -89,6 +89,59 @@ public static class Bounds
 	public static void AssertCallsGrowLinearly (long one, long two, long four, double slack = 1.5) =>
 		AssertSeriesGrowsLinearly (one, two, four, slack, absoluteFloor: 0, minPercentFloor: 16, what: "count", unit: "calls");
 
+	/// <summary>
+	/// Fails when <paramref name="run"/> on an input eight times as large takes more than <paramref name="bound"/> times as
+	/// long: linear work takes about 8 times, n log n a little more, quadratic about 64.
+	/// </summary>
+	/// <remarks>
+	/// For work that allocates nothing and has no count to observe, such as list shifts or hash-bucket collisions, which
+	/// <see cref="AssertCallsGrowLinearly"/> and <see cref="AssertLinearAllocation"/> cannot see. It compares two times
+	/// measured on the same machine, never an absolute limit. Load from other processes only adds time, so the least of
+	/// <paramref name="runs"/> runs of each size, the runs of the two sizes interleaved, is the estimate; a ratio at or over
+	/// <paramref name="bound"/> is measured again, up to <paramref name="attempts"/> times, before it fails. Quadratic
+	/// work measures about 64x on every attempt; load that slows only the large runs of one attempt does not repeat across
+	/// all of them. Size <paramref name="n"/> so the small run takes milliseconds, not microseconds.
+	/// </remarks>
+	/// <param name="build">Builds the input for a size; not measured.</param>
+	/// <param name="run">The work measured.</param>
+	public static void AssertTimeGrowsSubquadratically<T> (Func<int, T> build, Action<T> run, int n, double bound = 24, int runs = 7, int attempts = 3)
+	{
+		ArgumentNullException.ThrowIfNull (build);
+		ArgumentNullException.ThrowIfNull (run);
+		var small = build (n);
+		var large = build (n * 8);
+		run (small);
+		run (large);
+		var measured = "";
+		for (var attempt = 0; attempt < Math.Max (attempts, 1); attempt++) {
+			var smallMs = double.MaxValue;
+			var largeMs = double.MaxValue;
+			for (var r = 0; r < Math.Max (runs, 1); r++) {
+				smallMs = Math.Min (smallMs, Milliseconds (() => run (small)));
+				largeMs = Math.Min (largeMs, Milliseconds (() => run (large)));
+			}
+
+			var ratio = largeMs / Math.Max (smallMs, 0.001);
+			if (ratio < bound)
+				return;
+			measured += $" {ratio:F1}x ({smallMs:F1} ms -> {largeMs:F1} ms);";
+		}
+
+		Assert.Fail ($"time grew from n = {n} to 8n on every attempt:{measured} linear is about 8x, quadratic 64x, the bound {bound:F0}x");
+	}
+
+	// A full collection first, so the run does not pay for garbage other tests left: a collection's cost grows with the
+	// heap, not with the input.
+	static double Milliseconds (Action action)
+	{
+		GC.Collect ();
+		GC.WaitForPendingFinalizers ();
+		var watch = System.Diagnostics.Stopwatch.StartNew ();
+		action ();
+		watch.Stop ();
+		return watch.Elapsed.TotalMilliseconds;
+	}
+
 	static void AssertSeriesGrowsLinearly (long one, long two, long four, double slack, long absoluteFloor, long minPercentFloor, string what, string unit)
 	{
 		var percent = Math.Max (one / 100, minPercentFloor);

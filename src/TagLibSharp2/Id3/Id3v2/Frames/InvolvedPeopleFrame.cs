@@ -80,6 +80,17 @@ public sealed class InvolvedPeopleFrame
 	}
 
 	/// <summary>
+	/// The same pairs under <paramref name="frameId"/>: ID3v2.3's IPLS and ID3v2.4's TIPL and TMCL hold the same list
+	/// (id3v2.4.0-changes, "IPLS ... replaced by TMCL and TIPL"), for a frame moved into a tag of the other version (#195).
+	/// </summary>
+	internal InvolvedPeopleFrame WithId (string frameId)
+	{
+		var copy = new InvolvedPeopleFrame (frameId) { Encoding = Encoding };
+		copy._pairs.AddRange (_pairs);
+		return copy;
+	}
+
+	/// <summary>
 	/// Adds a role/person pair. Multiple people can have the same role.
 	/// </summary>
 	/// <param name="role">The role or instrument. Cannot be null or empty.</param>
