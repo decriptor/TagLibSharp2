@@ -75,8 +75,6 @@ public sealed class SaveAfterSaveContract
 		Listed = "SaveAfterSave.280.refused", Expect = "the second save failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
 	[KnownFailure (280, "ape|mpc|mpc.sv7|png|wav.id3v23|wav.info|wma.bare|wv|wv.riff|" + KnownIssues.CorpusAiff + "|corpus:*.ape|" + KnownIssues.CorpusAsf + "|" + KnownIssues.CorpusMp4 + "|" + KnownIssues.CorpusMpc + "|corpus:*.png|corpus:*.wav|corpus:*.wv", "clear|custom|performers|title-null", "custom|performers|title|title-long", "path|path-async|span", "async-stream|data|noseek|skip-stream",
 		Listed = "SaveAfterSave.280.missaved", Expect = "the second save, a fresh read", Why = "an object read from a stream or data saves again from the state of the first read")]
-	[KnownFailure (282, "wma|wma.bare|" + KnownIssues.CorpusAsf, "custom|picture|pictures-two|title|title-long", "performers|title|title-long", "inplace|inplace-async|path|path-async", "format-async-path|format-path",
-		Listed = "SaveAfterSave.282", Expect = "the second save, a fresh read", Why = "after the format's own read, a save after a save differs from a fresh read of the file it wrote")]
 	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void SecondSave_WritesWhatAFreshReadWrites (string fixtureName, string firstName, string secondName, string saveName, string readName)

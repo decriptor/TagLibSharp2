@@ -1077,17 +1077,6 @@ public static class KnownFailureRows
 			mpg.bare performers clear span data
 			mpg.bare picture clear span-async noseek
 """);
-		Add ("SaveAfterSave.282", """
-			wma custom performers path format-path
-			wma pictures-two performers inplace format-path
-			wma.bare custom performers path format-path
-			wma.bare picture title-long path format-async-path
-			wma.bare pictures-two performers inplace format-path
-			wma.bare pictures-two title inplace-async format-async-path
-			wma.bare pictures-two title-long path-async format-path
-			wma.bare title performers path format-async-path
-			wma.bare title-long performers path-async format-path
-			""");
 		Add ("TwoValues.263.271", """
 			aac Id3v2Tag.v3
 			aac.ape Id3v2Tag.v3
