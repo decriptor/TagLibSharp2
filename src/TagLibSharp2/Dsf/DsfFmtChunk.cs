@@ -265,7 +265,8 @@ public sealed class DsfFmtChunk
 		var channelType = channelCount switch {
 			1 => DsfChannelType.Mono,
 			2 => DsfChannelType.Stereo,
-			6 => DsfChannelType.Surround51,
+			5 => DsfChannelType.FivePointZero,
+			6 => DsfChannelType.FivePointOne,
 			_ => (DsfChannelType)channelCount
 		};
 
