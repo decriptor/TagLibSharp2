@@ -72,6 +72,11 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// tag's own read layout is the file's.
 	bool? _readApeHeader;
 
+	// A stack of ID3v2 tags, or a run of ID3v1 tags, read as one (#195): the merged tag as read, rendered. A save whose tag
+	// renders the same keeps the stack or run as it is; any other writes the one tag in its place.
+	BinaryData? _stackAsRead;
+	BinaryData? _runAsRead;
+
 	AacFile ()
 	{
 	}
@@ -242,15 +247,20 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		var prefix = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
 		var header = Id3v2Header.Read (prefix);
 		if (header.IsSuccess) {
-			// The audio starts after the tag, and after its footer only when one is there (#202).
+			// The audio starts after the tag, and after its footer only when one is there (#202), and after every tag
+			// stacked behind it, which are read merged with it (#195).
 			audioStart = Math.Min ((long)header.Header.TotalSizeIn (stream, 0), length);
+			audioStart = Id3v2Tag.StackEnd (stream, audioStart, length);
 			stream.Position = 0;
+			int stacked;
 			var tag = options.SkipPictures
-				? Id3v2Tag.ReadWithoutPictures (stream, audioStart)
-				: Id3v2Tag.Read (StreamBytes.ReadAtMost (stream, (int)audioStart));
+				? Id3v2Tag.ReadStackWithoutPictures (stream, audioStart, out stacked)
+				: Id3v2Tag.ReadStack (StreamBytes.ReadAtMost (stream, (int)audioStart), new InflateBudget (), out stacked);
 			if (tag.IsSuccess && tag.Tag is not null) {
 				file.Id3v2Tag = tag.Tag;
 				file.Id3v2Size = tag.BytesConsumed;
+				if (stacked > 1)
+					file._stackAsRead = tag.Tag.RenderAsRead ();
 			}
 		}
 
@@ -259,6 +269,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			? AacTail.Locate (new AacTailSource (bytes.Span), audioStart, readTags: true, options.SkipPictures)
 			: AacTail.Locate (new AacTailSource (stream), audioStart, readTags: true, options.SkipPictures);
 		file.TakeTags (tail);
+		if (tail.Id3v1Tag is { } run && tail.Id3v1Start < length - Id3v1Tag.TagSize)
+			file._runAsRead = run.Render ();
 		var audioEnd = tail.AudioEnd;
 		if (!AacStream.TryRead (stream, audioStart, audioEnd, out var properties)) {
 			file.Dispose ();
@@ -388,7 +400,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		stream.Position = 0;
 		var header = Id3v2Header.Read (StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize));
-		var start = header.IsSuccess ? (int)Math.Min (header.Header.TotalSizeIn (stream, 0), int.MaxValue) : 0;
+		var start = header.IsSuccess
+			? (int)Math.Min (Id3v2Tag.StackEnd (stream, header.Header.TotalSizeIn (stream, 0), stream.Length), int.MaxValue)
+			: 0;
 		return AacStream.FindStart (stream, start, SearchBytes (start), -1, out _) >= 0;
 	}
 
@@ -396,13 +410,16 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// AacFile.Read allows. Without a tag only offset 0 counts; the .aac extension covers the rest.
 	static int SearchBytes (int start) => start > 0 ? AacStream.FirstFrameSearchBytes : 1;
 
-	// The byte after a leading ID3v2 tag (header, body, and a v2.4 footer that is there), or 0 without one.
+	// The byte after a leading ID3v2 tag (header, body, and a v2.4 footer that is there) and every tag stacked behind it
+	// (#195), or 0 without one.
 	static int StreamStart (ReadOnlySpan<byte> data)
 	{
 		var header = Id3v2Header.Read (data);
 		if (!header.IsSuccess)
 			return 0;
-		var total = header.Header.TotalSizeIn (data);
+		var total = (long)header.Header.TotalSizeIn (data);
+		if (total < data.Length)
+			total = Id3v2Tag.StackEnd (data, total);
 		return total > int.MaxValue ? int.MaxValue : (int)total;
 	}
 
@@ -450,16 +467,22 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		bool ApeHeader,
 		long LyricsStart,
 		long LyricsLength,
-		BinaryData Id3v1)
+		BinaryData Id3v1,
+		long KeptHead = 0,
+		bool KeptRun = false)
 	{
 		public long Length => Id3v2.Length + AudioLength + Ape.Length + LyricsLength + Id3v1.Length;
 	}
 
-	// The read's tail rule against the read's audio start, so a save keeps every frame the read counted.
+	// The read's tail rule against the read's audio start, so a save keeps every frame the read counted. A stack of ID3v2
+	// tags or a run of ID3v1 tags whose merged tag renders as it did when read is kept as it is, copied with the audio or
+	// from the file, so a save with no edit writes the file as it is; any edit writes one tag in its place (#195).
 	Written Plan (AacTailSource source)
 	{
 		var fileLength = source.Length;
-		var audioStart = Math.Min ((long)Id3v2Size, fileLength);
+		var id3v2 = Id3v2Tag?.Render () ?? BinaryData.Empty;
+		var keptHead = _stackAsRead is { } stack && stack.Span.SequenceEqual (id3v2.Span) ? Math.Min ((long)Id3v2Size, fileLength) : 0;
+		var audioStart = keptHead > 0 ? 0 : Math.Min ((long)Id3v2Size, fileLength);
 		var tail = AacTail.Locate (source, Math.Min (_audioStart, fileLength), readTags: false);
 		var audioEnd = Math.Max (tail.AudioEnd, audioStart);
 
@@ -468,15 +491,21 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		// An APE tag that holds nothing is not written (#258).
 		var ape = ApeTag is { StoresNothing: false } ? ApeTag : null;
 		var apeHeader = ape is not null && ApeTag.HeaderForSave (ape, _readApeTag, _readApeHeader, defaultHeader: true);
+		var id3v1 = Id3v1Tag?.Render () ?? BinaryData.Empty;
+		var keptRun = _runAsRead is { } run && run.Span.SequenceEqual (id3v1.Span) && tail.Id3v1Start >= 0;
+		if (keptRun)
+			id3v1 = new BinaryData (source.Read (tail.Id3v1Start, (int)(fileLength - tail.Id3v1Start)));
 		return new Written (
-			Id3v2Tag?.Render () ?? BinaryData.Empty,
+			keptHead > 0 ? BinaryData.Empty : id3v2,
 			audioStart,
 			audioEnd - audioStart,
 			ape?.RenderWithOptions (apeHeader) ?? BinaryData.Empty,
 			apeHeader,
 			keepsLyrics ? tail.LyricsStart : 0,
 			keepsLyrics ? tail.Id3v1Start - tail.LyricsStart : 0,
-			Id3v1Tag?.Render () ?? BinaryData.Empty);
+			id3v1,
+			keptHead,
+			keptRun);
 	}
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179), as a read of it would: the
@@ -492,8 +521,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				new WrittenBytes (length - written.Id3v1.Length, written.Id3v1.Memory)))
 			return result;
 
-		_audioStart = written.Id3v2.Length;
-		Id3v2Size = written.Id3v2.Length;
+		_audioStart = written.Id3v2.Length + written.KeptHead;
+		Id3v2Size = (int)(written.Id3v2.Length + written.KeptHead);
+		// A stack or run the save replaced is one tag now.
+		if (written.KeptHead == 0)
+			_stackAsRead = null;
+		if (!written.KeptRun)
+			_runAsRead = null;
 		// No empty APE tag was written (#258), so the file holds none: the tag the object holds, kept for a caller who
 		// holds it (review 2 B1), is then not a tag the file read, and a value set next is written with the layout of a
 		// tag this file did not read, as a fresh read's view writes it. A save elsewhere does not get here (round 3, R1).
