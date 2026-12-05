@@ -1,0 +1,10 @@
+<Project>
+
+	<Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+	<PropertyGroup>
+		<!-- Only the library is packed: the root pack must not produce a package for a sample or tool -->
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+</Project>
