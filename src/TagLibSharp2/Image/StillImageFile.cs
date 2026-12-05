@@ -246,7 +246,7 @@ public sealed class StillImageFile : IMediaFile
 
 			var opened = source!;
 			source = null;
-			return Adopt (CopyOpened (path, opened, plan, cancellationToken), plan, fileSystem);
+			return Adopt (CopyOpened (path, opened, plan, cancellationToken), plan, SourcePath, fileSystem);
 		} finally {
 			source?.Dispose ();
 		}
@@ -254,11 +254,12 @@ public sealed class StillImageFile : IMediaFile
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179): the next plan is made
 	// against those bytes, as the next save copies its ranges from them, and the tag holds their text with no change
-	// pending. An unchanged file stays as it is.
-	FileWriteResult Adopt (FileWriteResult result, ImagePlan plan, IFileSystem? fileSystem)
+	// pending. An unchanged file stays as it is. After a read with no source, the source is the file the save wrote over
+	// when it held the bytes the object holds (#280).
+	FileWriteResult Adopt (FileWriteResult result, ImagePlan plan, string? source, IFileSystem? fileSystem)
 	{
 		if (!result.IsSuccess || plan.IsWhole (_data.Length)
-			|| !SavedOverSource.Holds (SourcePath, fileSystem, plan.Length, plan.Literals ()))
+			|| !SavedOverSource.Holds (source, fileSystem, plan.Length, plan.Literals ()))
 			return result;
 
 		_data = plan.Materialize (_data);
@@ -277,8 +278,12 @@ public sealed class StillImageFile : IMediaFile
 		ImagePlan plan,
 		CancellationToken cancellationToken = default)
 	{
-		if (string.IsNullOrEmpty (SourcePath))
-			return WriteHeld (path, fileSystem, plan, cancellationToken);
+		if (string.IsNullOrEmpty (SourcePath)) {
+			if (!SpliceFormat)
+				return WriteHeld (path, fileSystem, plan, cancellationToken);
+			var source = SavedOverSource.SourceFor (null, path, fileSystem, _data);
+			return Adopt (WriteHeld (path, fileSystem, plan, cancellationToken), plan, source, fileSystem);
+		}
 		return WriteSource (path, fileSystem, plan, cancellationToken);
 	}
 

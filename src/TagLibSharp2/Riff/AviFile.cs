@@ -505,7 +505,8 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error))
 				return FileWriteResult.Failure (error);
 
-			return Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem), path, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem ?? _sourceFileSystem, originalData);
+			return Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem), path, fileSystem, source);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -525,7 +526,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (string.IsNullOrEmpty (SourcePath))
 				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-			return Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None), path, fileSystem);
+			return Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None), path, fileSystem, SourcePath);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -573,7 +574,8 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error))
 				return Task.FromResult (FileWriteResult.Failure (error));
 
-			return Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem ?? _sourceFileSystem, originalData.Span);
+			return Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, source);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -597,7 +599,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (string.IsNullOrEmpty (SourcePath))
 				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-			return Task.FromResult (Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem));
+			return Task.FromResult (Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, SourcePath));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -664,10 +666,12 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	// A successful save describes the file it wrote (SourceLength). It writes no empty ID3v2 tag, so after one over the
 	// source the file holds none, and the view goes on as a fresh read's (ViewId3); the tag itself stays attached. After a
 	// save elsewhere the object still describes its source, which holds the tag (contract suite round 3).
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280).
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
 	{
 		if (result.IsSuccess && (_id3v2Tag is { IsEmpty: true } || _id3Gone)
-			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem, path, fileSystem ?? _sourceFileSystem)) {
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
 			_id3Gone = _id3v2Tag is { IsEmpty: true };
 			// The tag kept is now a new one, as a tag assigned to the saved file would be, so its next value is written as
 			// that one's (review 3 B1).
@@ -678,8 +682,8 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 		return Source.Saved (result);
 	}
 
-	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem) =>
-		Saved (await save.ConfigureAwait (false), path, fileSystem);
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem, source);
 
 	/// <summary>Releases the tags held by this instance.</summary>
 	public void Dispose ()

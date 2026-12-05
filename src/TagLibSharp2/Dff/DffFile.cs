@@ -743,7 +743,8 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			var fs = fileSystem ?? _sourceFileSystem;
 			try {
 				var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
-				return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fs));
+				var source = SavedOverSource.SourceFor (SourcePath, path, fs, _originalData is { } held ? held : originalData);
+				return Described (AtomicFileWriter.Write (path, rendered.Span, fs), source, rendered.Span);
 			} catch (Exception ex) {
 				return FileWriteResult.Failure ($"Failed to save file: {ex.Message}");
 			}
@@ -780,7 +781,8 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			var fs = fileSystem ?? _sourceFileSystem;
 			try {
 				var rendered = _originalData is null ? RenderFrom (originalData.ToArray ()) : Render ();
-				return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken));
+				var source = SavedOverSource.SourceFor (SourcePath, path, fs, _originalData is { } held ? held : originalData.Span);
+				return DescribedAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken), source, rendered);
 			} catch (Exception ex) {
 				return Task.FromResult (FileWriteResult.Failure ($"Failed to save file: {ex.Message}"));
 			}
@@ -811,7 +813,8 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure (NoSourcePath);
 			_creation?.Settle ([Id3v2Tag]);
 
-			return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default));
+			var source = HeldSource (path, fileSystem ?? _sourceFileSystem);
+			return DescribedPath (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default), source, path, fileSystem ?? _sourceFileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -860,7 +863,8 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure (NoSourcePath));
 			_creation?.Settle ([Id3v2Tag]);
 
-			return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
+			var source = HeldSource (path, fileSystem ?? _sourceFileSystem);
+			return Task.FromResult (DescribedPath (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken), source, path, fileSystem ?? _sourceFileSystem));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -895,6 +899,32 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	}
 
 	const string NoSourcePath = "No source path available. File was not read from disk.";
+
+	// An object read from data renders from the bytes it holds. After a save over the file it describes (#280) it holds
+	// the bytes that save wrote, which it now describes, as an object read from a path reads its source again; a save
+	// elsewhere leaves them. Without this the next save rendered the file it read, not the one it wrote.
+	FileWriteResult Described (FileWriteResult result, string? source, ReadOnlySpan<byte> written)
+	{
+		if (result.IsSuccess && SourcePath is null && source is not null && _originalData is not null)
+			_originalData = written.ToArray ();
+		return Source.Saved (result);
+	}
+
+	async Task<FileWriteResult> DescribedAsync (Task<FileWriteResult> save, string? source, BinaryData written) =>
+		Described (await save.ConfigureAwait (false), source, written.Span);
+
+	// A path save streams the bytes it writes, so the object reads them back.
+	FileWriteResult DescribedPath (FileWriteResult result, string? source, string path, IFileSystem? fileSystem)
+	{
+		if (result.IsSuccess && SourcePath is null && source is not null && _originalData is not null
+			&& FileHelper.SafeReadAllBytes (path, fileSystem) is { IsSuccess: true, Data: { } written })
+			_originalData = written.ToArray ();
+		return Source.Saved (result);
+	}
+
+	// The file a path save writes over, taken before it writes: an object read from data writes from the bytes it holds.
+	string? HeldSource (string path, IFileSystem? fileSystem) =>
+		SourcePath ?? (_originalData is { } held ? SavedOverSource.SourceFor (null, path, fileSystem, held) : null);
 
 	// Same bytes as Render. Sound is copied in chunks. The destination is seekable, so the form
 	// size and DSTI offsets are patched after the copy. DSTI values are taken from the source
