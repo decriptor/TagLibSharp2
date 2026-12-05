@@ -56,31 +56,31 @@ public sealed class Id3v1Tag : Tag
 	/// <inheritdoc/>
 	public override string? Title {
 		get => _title;
-		set => _title = value;
+		set => _title = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Artist {
 		get => _artist;
-		set => _artist = value;
+		set => _artist = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Album {
 		get => _album;
-		set => _album = value;
+		set => _album = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Year {
 		get => _year;
-		set => _year = value;
+		set => _year = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Comment {
 		get => _comment;
-		set => _comment = value;
+		set => _comment = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
@@ -236,10 +236,13 @@ public sealed class Id3v1Tag : Tag
 		_track = null;
 	}
 
+	// A field with no text is null, as in every other tag type (#211, #268).
+	static string? NullIfEmpty (string? value) => string.IsNullOrEmpty (value) ? null : value;
+
 	/// <summary>
-	/// Reads a null-padded Latin-1 field and trims trailing nulls and spaces.
+	/// Reads a null-padded Latin-1 field and trims trailing nulls and spaces. A field with no text reads null.
 	/// </summary>
-	static string ReadField (ReadOnlySpan<byte> data, int offset, int size)
+	static string? ReadField (ReadOnlySpan<byte> data, int offset, int size)
 	{
 		var field = data.Slice (offset, size);
 
@@ -249,7 +252,7 @@ public sealed class Id3v1Tag : Tag
 			end--;
 
 		if (end == 0)
-			return string.Empty;
+			return null;
 
 		return new BinaryData (field[..end]).ToStringLatin1 ();
 	}

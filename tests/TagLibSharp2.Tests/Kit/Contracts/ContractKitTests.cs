@@ -133,7 +133,7 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void ReadBack_ASetValueThatReadsEmpty_IsNotTheClearedId3v1Failure ()
 	{
-		var entry = Entries (nameof (ReadBackContract.EverySetValue_ReadsBackAsTheObjectReportsIt)).First (known => known.Issue == 268);
+		var entry = new KnownFailureAttribute (268, "*", "Id3v1Tag|Id3v1Tag.new") { Expect = "the saved file reads \"\", on the cleared step" };
 
 		Assert.IsFalse (entry.Explains ("set Title: the object reported \"v-Title\", the saved file reads \"\""));
 		Assert.IsFalse (entry.Explains ("set Title: the object reported <null>, the saved file reads \"\""));
