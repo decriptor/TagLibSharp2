@@ -883,6 +883,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			});
 			source = null;
 			return Wrote (written, fileSize, (headerBytes?.Length ?? 0) + tail, headerBytes ?? ReadOnlyMemory<byte>.Empty, fileSystem);
+		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
+			return PathSave.ReadFailure (ex);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
