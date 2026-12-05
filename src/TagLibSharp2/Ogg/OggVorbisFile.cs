@@ -487,7 +487,9 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 			return BinaryData.Empty;
 
 		// Build new comment packet
-		var commentData = EnsureVorbisComment ().Render ();
+		// A file with no comment is written with an empty one, which the stream needs; the object stays as it is, so a
+		// save that fails changes nothing (#281).
+		var commentData = (VorbisComment ?? NewComment ()).Render ();
 		var commentPacket = new byte[7 + commentData.Length + 1];
 		commentPacket[0] = 3; // Type 3 = comment
 		commentPacket[1] = (byte)'v';
