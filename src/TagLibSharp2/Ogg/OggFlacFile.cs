@@ -620,6 +620,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		builder.Write (page1, 0, page1.Length);
 
 		uint nextSequence = 1;
+		var lastPage = (At: 0, Length: page1.Length);
 
 		// Write each metadata block as a separate Ogg page.
 		// Length bytes come from FlacMetadataBlockHeader, which refuses a value above 24 bits.
@@ -640,10 +641,17 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 				0,
 				headerInfo.SerialNumber,
 				nextSequence);
-			foreach (var page in pages)
+			foreach (var page in pages) {
+				lastPage = ((int)builder.Length, page.Length);
 				builder.Write (page, 0, page.Length);
+			}
+
 			nextSequence = next;
 		}
+
+		// A first link with no audio page ends on its last header page, before the next link (#298).
+		if (OggPageHelper.BeginsLinkAt (originalData, headerInfo.AudioDataStart))
+			OggPageHelper.EndStream (builder.GetBuffer ().AsSpan (lastPage.At, lastPage.Length));
 
 		// Remaining pages: Audio data (renumbered)
 		// The audio pages, carried across whole or not at all (#199).

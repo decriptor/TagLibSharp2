@@ -59,8 +59,10 @@ internal static class OggStreamSave
 
 			byte[] headers;
 			bool headerCut;
+			bool endsLink;
 			try {
 				headers = OggWindow.ReadHeaders (source, kind, out headerCut);
+				endsLink = BeginsLink (source);
 			} catch (IOException ex) {
 				return FileWriteResult.Failure ($"Failed to re-read source file: Failed to read file: {ex.Message}");
 			} catch (UnauthorizedAccessException ex) {
@@ -72,8 +74,13 @@ internal static class OggStreamSave
 				return FileWriteResult.Failure (renderError);
 
 			var rendered = renderHeaders (headers);
-			if (rendered is null || rendered.Length == 0 || !TryDescribe (rendered, out var serial, out var startSequence))
+			if (rendered is null || rendered.Length == 0 || !TryDescribe (rendered, out var serial, out var startSequence, out var lastPageAt))
 				return FileWriteResult.Failure (renderError);
+
+			// A first link with no audio page ends on its last header page, before the next link, as the render of the
+			// file's bytes ends it (#298).
+			if (endsLink)
+				OggPageHelper.EndStream (rendered.AsSpan (lastPageAt));
 
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Operation was cancelled");
@@ -95,14 +102,26 @@ internal static class OggStreamSave
 		}
 	}
 
-	static bool TryDescribe (byte[] rendered, out uint serial, out uint pageCount)
+	// Whether the page the header pages end at, where the copy of the audio starts, begins the next link of a chained
+	// file. The stream is left where it was.
+	static bool BeginsLink (Stream source)
+	{
+		var at = source.Position;
+		var head = StreamBytes.ReadAtMost (source, OggPageHelper.LinkHeadBytes);
+		source.Position = at;
+		return OggPageHelper.BeginsLink (head);
+	}
+
+	static bool TryDescribe (byte[] rendered, out uint serial, out uint pageCount, out int lastPageAt)
 	{
 		serial = 0;
 		pageCount = 0;
+		lastPageAt = 0;
 		var offset = 0;
 		while (offset < rendered.Length) {
 			if (!TryPageLength (rendered, offset, out var length))
 				return false;
+			lastPageAt = offset;
 			if (pageCount == 0) {
 				serial = rendered[offset + 14]
 					| ((uint)rendered[offset + 15] << 8)

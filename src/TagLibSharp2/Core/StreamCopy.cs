@@ -39,12 +39,14 @@ internal static class StreamCopy
 	/// <param name="source">Stream positioned at the first byte to copy.</param>
 	/// <param name="destination">Stream that receives those bytes.</param>
 	/// <param name="count">Number of bytes to copy. Zero copies nothing.</param>
-	/// <param name="chunk">Buffer from <see cref="Rent"/>.</param>
+	/// <param name="chunk">Buffer from <see cref="Rent"/>, or another the caller holds; no read or write is longer than
+	/// it or than <see cref="ChunkSize"/>.</param>
 	public static void Copy (Stream source, Stream destination, long count, byte[] chunk)
 	{
 		var left = count;
+		var most = Math.Min (ChunkSize, chunk.Length);
 		while (left > 0) {
-			var want = (int)Math.Min (ChunkSize, left);
+			var want = (int)Math.Min (most, left);
 			var read = source.Read (chunk, 0, want);
 			if (read <= 0)
 				throw new EndOfStreamException ("The source ended before the requested bytes were copied");
