@@ -50,7 +50,6 @@ public sealed class FiledIssueTests
 	// duration (mdhd), as #285 set for every format; the esds bitrate is a codec's declared value.
 	[ContractTestMethod]
 	[DataRow ("aac")]
-	[KnownFailure (296, "aac", Expect = "Bitrate is 128", Why = "MP4 bitrate is the esds nominal value, not the measured rate")]
 	public void Mp4_Bitrate_IsTheMeasuredRate (string codec)
 	{
 		// Ten 1,000-byte samples over one second: 80 kbps measured; the esds declares 128 kbps.

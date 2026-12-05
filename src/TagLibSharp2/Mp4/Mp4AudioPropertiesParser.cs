@@ -19,7 +19,7 @@ namespace TagLibSharp2.Mp4;
 /// - Duration: moov → mvhd (movie header) or moov → trak → mdia → mdhd (media header)
 /// - Sample rate: moov → trak → mdia → minf → stbl → stsd → mp4a/alac → codec-specific box
 /// - Channels: AudioSampleEntry or codec-specific configuration
-/// - Bitrate: esds (AAC), alac magic cookie, or calculated from sample table
+/// - Bitrate: the sample bytes (stsz) over the duration; esds (AAC) or the alac magic cookie when there is no sample table
 /// </para>
 /// <para>
 /// Reference: ISO/IEC 14496-12 (ISO Base Media File Format), ISO/IEC 14496-14 (MP4 File Format)
@@ -52,15 +52,20 @@ public static class Mp4AudioPropertiesParser
 			return AudioProperties.Empty;
 
 		// Parse media header for more accurate duration and timescale
+		var mediaDuration = TimeSpan.Zero;
+		var mediaTimescale = 0u;
 		var mdiaBox = FindBox (audioTrack, "mdia");
 		if (!mdiaBox.IsEmpty) {
 			var mdhdBox = FindBox (mdiaBox, "mdhd");
 			if (!mdhdBox.IsEmpty) {
-				var trackDuration = ParseMdhdDuration (mdhdBox);
-				if (trackDuration > TimeSpan.Zero)
-					duration = trackDuration;
+				mediaDuration = ParseMdhdDuration (mdhdBox);
+				mediaTimescale = MdhdTimescale (mdhdBox);
 			}
 		}
+
+		// One duration for the property and the bitrate: mdhd, else mvhd, else the movie fragments' sample durations
+		var fragments = FragmentSamples (data, moovBox, audioTrack);
+		duration = Mp4SampleTable.Duration (mediaDuration > TimeSpan.Zero ? mediaDuration : duration, TimeSpan.Zero, fragments, mediaTimescale);
 
 		// Navigate to sample description
 		var minfBox = FindBox (mdiaBox, "minf");
@@ -73,11 +78,43 @@ public static class Mp4AudioPropertiesParser
 		// Parse sample description to get codec and properties
 		var properties = ParseSampleDescription (stsdBox, duration);
 
-		// ALAC is lossless: the cookie's avgBitRate is nominal, so the bitrate is the sample bytes over the duration
-		if (properties.Codec == "ALAC")
-			properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), data.Length, duration, properties.Bitrate * 1000L) };
+		// The bitrate is the sample bytes over the duration; the codec's declared value is the fallback
+		properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), fragments, data.Length, duration, properties.Bitrate * 1000L) };
 
 		return properties;
+	}
+
+	/// <summary>The media timescale of an mdhd box body, or 0 when the box is too short.</summary>
+	static uint MdhdTimescale (ReadOnlySpan<byte> mdhd) => mdhd.Length switch {
+		>= 24 when mdhd[0] == 0 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (12, 4)),
+		>= 36 when mdhd[0] == 1 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (20, 4)),
+		_ => 0
+	};
+
+	/// <summary>
+	/// The sample bytes and durations of <paramref name="audioTrack"/> in the file's movie fragments, or null: the
+	/// same walk as <c>Mp4File</c> (<see cref="Mp4SampleTable.FragmentSamples"/>), over the top-level moof boxes.
+	/// </summary>
+	static Mp4SampleTable.FragmentTotals? FragmentSamples (ReadOnlySpan<byte> data, ReadOnlySpan<byte> moov, ReadOnlySpan<byte> audioTrack)
+	{
+		var mvex = FindBox (moov, "mvex");
+		if (mvex.IsEmpty || Mp4SampleTable.TrackId (FindBox (audioTrack, "tkhd")) is not uint trackId)
+			return null;
+
+		uint defaultDuration = 0;
+		uint defaultSize = 0;
+		for (var at = 0; TryReadBoxHeader (mvex, at, out var headerSize, out var size); at += size) {
+			if (mvex.Slice (at + 4, 4).SequenceEqual ("trex"u8))
+				Mp4SampleTable.ApplyTrex (mvex.Slice (at + headerSize, size - headerSize), trackId, ref defaultDuration, ref defaultSize);
+		}
+
+		var moofs = new List<Mp4Box> ();
+		for (var at = 0; TryReadBoxHeader (data, at, out _, out var size); at += size) {
+			if (data.Slice (at + 4, 4).SequenceEqual ("moof"u8) && Mp4BoxParser.ParseBox (data.Slice (at, size)) is { IsSuccess: true, Box: { } moof })
+				moofs.Add (moof);
+		}
+
+		return moofs.Count == 0 ? null : Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, data.Length);
 	}
 
 	/// <summary>
