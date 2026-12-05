@@ -920,7 +920,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return Mp4FileReadResult.Failure ("Invalid MP4 file: missing moov box");
 
 		// Extract audio and video properties from moov/trak/mdia. A video sample entry is not audio.
-		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov);
+		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov, sampleSource?.Length ?? data.Length);
 		if (firstChunk is long chunk && MpegCodecName (ReadAt (data, sampleSource, chunk, MpegFrame.HeaderSize)) is string mpeg)
 			properties = properties with { Codec = mpeg };
 
@@ -988,7 +988,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// The movie's audio and video properties and its audio codec, and for MPEG audio the file offset of the sound
 	/// track's first chunk, where the frame that names its layer starts (<see cref="MpegCodecName"/>).
 	/// </summary>
-	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov)
+	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov, long fileLength)
 	{
 		// First try to get duration from mvhd (movie header) for overall duration
 		uint movieTimescale = 0;
@@ -1072,6 +1072,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var sampleRate = 0;
 		var bitsPerSample = 0;
 		var bitrate = 0;
+		long alacBitsPerSecond = 0;
 
 		if (stsd is not null && stsd.Data.Length >= 16) {
 			// stsd is a FullBox: version(1) + flags(3) + entry_count(4) + sample_entries
@@ -1128,6 +1129,19 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				if (sampleEntrySize > boxes && entryData.Length > boxes) {
 					bitrate = ExtractBitrateFromCodecBox (entryData.Slice (boxes), codec);
 				}
+
+				// ALAC keeps its configuration in the magic cookie: the bit depth, channels and sample rate it
+				// names are the codec's own. The entry fields are the fallback.
+				if (codec == Mp4AudioCodec.Alac && sampleEntrySize > boxes && entryData.Length > boxes) {
+					var end = (int)Math.Min (sampleEntrySize, (uint)entryData.Length);
+					if (AlacMagicCookie.ParseEntryBoxes (entryData.Slice (boxes, end - boxes).Span) is { } alac) {
+						alacBitsPerSecond = alac.AvgBitrate;
+						bitsPerSample = alac.SampleSize;
+						channels = alac.Channels;
+						if (alac.SampleRate > 0)
+							sampleRate = alac.SampleRate;
+					}
+				}
 			}
 		}
 
@@ -1136,6 +1150,13 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			sampleRate = Rates.SampleRate (trackTimescale);
 
 		var audioDuration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+
+		// ALAC is lossless, so the cookie's avgBitRate is a nominal figure (often the PCM rate). The bitrate is the
+		// track's sample bytes over its duration, as ffprobe reports it; the cookie's is the fallback.
+		if (codec == Mp4AudioCodec.Alac) {
+			var stsz = stbl?.FindChild ("stsz");
+			bitrate = Mp4SampleTable.Kbps (stsz is null ? default : stsz.Data.Span, fileLength, audioDuration, alacBitsPerSecond);
+		}
 
 		var codecName = codec switch {
 			Mp4AudioCodec.Aac => "AAC",
@@ -1266,11 +1287,8 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// description of version 1 or 2 has, whose version is the first 2 of the reserved bytes (QTFF, Sound sample
 	/// descriptions).
 	/// </summary>
-	static int AudioBoxesOffset (BinaryData entry) => (entry.Length >= 18 ? entry.ToUInt16BE (16) : 0) switch {
-		1 => 36 + 16,
-		2 => 36 + 36,
-		_ => 36
-	};
+	static int AudioBoxesOffset (BinaryData entry) =>
+		entry.Length >= 8 ? 8 + Mp4AudioPropertiesParser.AudioSampleEntryBoxesOffset (entry.Span.Slice (8)) : 36;
 
 	/// <summary>
 	/// The codec an mp4a objectTypeIndication names (https://mp4ra.org/registered-types/object-types): 0x6B and 0x69
