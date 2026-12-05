@@ -58,9 +58,9 @@ public class AsfFileSizeTests
 			CollectionAssert.AreEqual (original, saved, $"{cell}: a save with no edit is byte for byte");
 		else
 			Assert.AreNotEqual (original.Length, saved.Length, $"{cell}: the edit changes the length");
-		// An object read from bytes has no source to save over: it still describes the bytes read (contract suite round 3).
-		var described = entry is "span" or "async-span" ? original : saved;
-		Assert.AreEqual (AsfFile.Read (described).File!.FileProperties!.FileSize, file.FileProperties!.FileSize, $"{cell}: the object describes the file it saved over, or the bytes it read");
+		// Every entry saves over the file the object describes; an object read from bytes then describes what it wrote too,
+		// as one read from a path does (#280).
+		Assert.AreEqual (AsfFile.Read (saved).File!.FileProperties!.FileSize, file.FileProperties!.FileSize, $"{cell}: the object describes the file it saved over");
 	}
 
 	/// <summary>A second save after a save over the source keeps the File Size true too, as a fresh read's save does.</summary>

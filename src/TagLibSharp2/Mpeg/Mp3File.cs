@@ -1004,10 +1004,10 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179): its ID3v2 tag ends where
 	// the one written ends, and a save from those bytes, by span or by path, takes the audio from there.
-	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, Written written, string? source, IFileSystem? fileSystem)
 	{
 		if (result.IsSuccess
-			&& SavedOverSource.Holds (SourcePath, fileSystem, written.Length,
+			&& SavedOverSource.Holds (source, fileSystem, written.Length,
 				new WrittenBytes (0, written.Id3v2.Memory),
 				new WrittenBytes (written.Length - written.Id3v1.Length, written.Id3v1.Memory))) {
 			Id3v2Size = (int)(written.Id3v2.Length + written.KeptHead);
@@ -1023,8 +1023,8 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, source, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
@@ -1032,7 +1032,9 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <param name="path">The target file path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
 	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
-	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
+	/// file it saved elsewhere among them, fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -1054,7 +1056,8 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("Failed to render MP3 file");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -1066,7 +1069,9 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <param name="path">The target file path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
 	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
-	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
+	/// file it saved elsewhere among them, fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -1093,7 +1098,8 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure ("Failed to render MP3 file"));
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -1228,7 +1234,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 			});
 			// Replace closes the source before the destination is replaced.
 			source = null;
-			return Adopt (saved, written, fileSystem);
+			return Adopt (saved, written, SourcePath, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)

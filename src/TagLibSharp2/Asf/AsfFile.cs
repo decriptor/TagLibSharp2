@@ -631,12 +631,19 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 	// that save wrote. A save elsewhere leaves the source described, as a fresh read of it given the same edits describes
 	// it (contract suite round 3, R3); a failed save changes neither. Either way the payload of a later span save may come
 	// from any file the object saved (SourceLength).
-	FileWriteResult Wrote (FileWriteResult result, ulong? fileSize, long writtenLength, ReadOnlyMemory<byte> header, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object describes
+	// (#280); an object read from data then keeps the bytes it wrote, which it now describes, in place of the ones it read.
+	FileWriteResult Wrote (
+		FileWriteResult result, ulong? fileSize, long writtenLength, ReadOnlyMemory<byte> header, string? source, IFileSystem? fileSystem,
+		byte[]? written = null)
 	{
-		if (result.IsSuccess && SavedOverSource.Holds (SourcePath, _sourceFileSystem ?? fileSystem, writtenLength, new WrittenBytes (0, header))) {
+		var files = SourcePath is null ? fileSystem : _sourceFileSystem ?? fileSystem;
+		if (result.IsSuccess && SavedOverSource.Holds (source, files, writtenLength, new WrittenBytes (0, header))) {
 			_describedLength = writtenLength;
 			if (fileSize is { } size && FileProperties is { } properties)
 				FileProperties = properties.WithFileSize (size);
+			if (SourcePath is null && written is not null && _originalData.Length > 0)
+				_originalData = written;
 		}
 
 		return Source.Saved (result);
@@ -801,7 +808,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		var rendered = Render (originalData, out var fileSize, out var headerLength);
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure (HeaderNotWhole);
-		return Wrote (AtomicFileWriter.Write (path, rendered, fs), fileSize, rendered.Length, rendered.AsMemory (0, headerLength), fs);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
+		return Wrote (AtomicFileWriter.Write (path, rendered, fs), fileSize, rendered.Length, rendered.AsMemory (0, headerLength), source, fs, rendered);
 	}
 
 	/// <summary>
@@ -882,7 +890,7 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 					StreamCopy.Copy (opened.Stream, output, tail, copyBuffer);
 			});
 			source = null;
-			return Wrote (written, fileSize, (headerBytes?.Length ?? 0) + tail, headerBytes ?? ReadOnlyMemory<byte>.Empty, fileSystem);
+			return Wrote (written, fileSize, (headerBytes?.Length ?? 0) + tail, headerBytes ?? ReadOnlyMemory<byte>.Empty, SourcePath, fileSystem);
 		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
 			return PathSave.ReadFailure (ex);
 		} finally {
@@ -950,7 +958,8 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		var rendered = Render (originalData.Span, out var fileSize, out var headerLength);
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure (HeaderNotWhole);
-		return Wrote (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), fileSize, rendered.Length, rendered.AsMemory (0, headerLength), fs);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
+		return Wrote (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), fileSize, rendered.Length, rendered.AsMemory (0, headerLength), source, fs, rendered);
 	}
 
 	/// <summary>

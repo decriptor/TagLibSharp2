@@ -248,6 +248,37 @@ public sealed class OggFlacPictureTests
 		Assert.AreEqual (afterRemove, DeclaredHeaderPackets (file.Render (original)));
 	}
 
+	// After a save over its source the object describes the file it wrote, so a second save counts against that file's
+	// packets, as a fresh read of it does: a count the original gave wrongly (5 for 3 packets) was made true by the first
+	// save (4), and the second, back to 3 packets, writes 3, not the original's 5 it would keep against the original's
+	// own 3 packets (#284).
+	[TestMethod]
+	[DataRow ("format-path")]
+	[DataRow ("path")]
+	[DataRow ("async-path")]
+	[DataRow ("data")]
+	[DataRow ("format-span")]
+	public void ASecondSaveOverTheSource_CountsAgainstTheFileTheFirstWrote (string entry)
+	{
+		var original = Build (pictures: [Front], commentPictures: [], title: "Original", declaredPackets: 5);
+		Assert.HasCount (3, MetadataPackets (original));
+		using var held = Open (original, entry, out var files);
+		held.Tag!.Pictures = [Front, Back];
+		Assert.IsTrue (held.SaveToFile (Source, files).IsSuccess, "first save");
+		var afterFirst = files.ReadAllBytes (Source);
+		Assert.AreEqual (4, DeclaredHeaderPackets (afterFirst));
+
+		held.Tag.Pictures = [Front];
+		Assert.IsTrue (held.SaveToFile (Source, files).IsSuccess, "second save");
+
+		using var fresh = Open (afterFirst, entry, out var freshFiles);
+		fresh.Tag!.Pictures = [Front];
+		Assert.IsTrue (fresh.SaveToFile (Source, freshFiles).IsSuccess, "fresh save");
+		var saved = files.ReadAllBytes (Source);
+		Assert.AreEqual (MetadataPackets (saved).Count, DeclaredHeaderPackets (saved));
+		CollectionAssert.AreEqual (freshFiles.ReadAllBytes (Source), saved);
+	}
+
 	[TestMethod]
 	public void ASkipRead_RendersWhatAFullReadWithoutPicturesRenders ()
 	{

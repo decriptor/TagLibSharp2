@@ -929,7 +929,21 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
+		var source = SavedOverSource.SourceFor (_sourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
+	}
+
+	// An object that holds the bytes it read keeps the bytes it wrote over its source in their place, as the other formats
+	// that hold their bytes do after a read with no source: its next save then renders from the file as it is, and counts
+	// the header packets that file declares (#284), as a fresh read's save does.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[] written)
+	{
+		if (result.IsSuccess && _originalData.Length > 0
+			&& SavedOverSource.WroteOver (_sourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
+			_originalData = written;
+			_cachedWalk = null;
+		}
+		return Source.Saved (result);
 	}
 
 	/// <summary>
@@ -1004,7 +1018,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
+		var source = SavedOverSource.SourceFor (_sourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source, rendered);
 	}
 
 	/// <summary>
