@@ -279,6 +279,9 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 				break;
 
 			offset = sizeResult.NewOffset;
+			// The size is a 63-bit number from the file: past the bytes left is no packet, and must not truncate to a small one.
+			if (sizeResult.Value > (ulong)(data.Length - offset) + 3)
+				break;
 			var packetSize = (int)sizeResult.Value;
 
 			// Validate packet size

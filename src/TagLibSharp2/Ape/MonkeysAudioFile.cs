@@ -268,7 +268,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			if (prefix.Length < 16)
 				return MonkeysAudioFileReadResult.Failure ("Invalid Monkey's Audio file: truncated descriptor");
 			var descriptor = BinaryPrimitives.ReadUInt32LittleEndian (prefix.AsSpan (8, 4));
-			need = (int)descriptor + HeaderSize;
+			need = (int)Math.Min (DescriptorEnd (descriptor), int.MaxValue);
 			if (need < MinNewFormatSize)
 				need = MinNewFormatSize;
 		} else {
@@ -378,6 +378,10 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		return data[0] == 'M' && data[1] == 'A' && data[2] == 'C' && data[3] == ' ';
 	}
 
+	// Where the APE header ends: the descriptor size, a uint from the file, and the header after it. Both reads take their
+	// bounds from this, as a long, so a size with its high bit set is past the data, never a negative offset (#297).
+	private static long DescriptorEnd (uint descriptorBytes) => (long)descriptorBytes + HeaderSize;
+
 	private static ParseResult ParseNewFormat (ReadOnlySpan<byte> data, MonkeysAudioFile file)
 	{
 		// Minimum size check for new format
@@ -401,7 +405,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		var descriptorBytes = BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (8, 4));
 
 		// Ensure we can read the header
-		if (data.Length < (int)descriptorBytes + HeaderSize)
+		if (data.Length < DescriptorEnd (descriptorBytes))
 			return ParseResult.Failure ("File too short for APE header");
 
 		// APE_HEADER starts at descriptorBytes offset (absolute from file start)
