@@ -75,16 +75,16 @@ public sealed class BitRatePastIntTests
 	public void MatroskaRateAndChannelsPastInt_AreZero (string entry)
 	{
 		byte[] channels = [0, 0, 1, 0, 0, 0, 0, 0];
-		var audio = Matroska.MatroskaFileTests.Master (0xE1, [
-			.. Matroska.MatroskaFileTests.Element (0xB5, Matroska.MatroskaFileTests.Float32 (1e20f)),
-			.. Matroska.MatroskaFileTests.Element (0x9F, channels)]);
-		var entry1 = Matroska.MatroskaFileTests.Master (0xAE, [
-			.. Matroska.MatroskaFileTests.Element (0xD7, new byte[] { 1 }),
-			.. Matroska.MatroskaFileTests.Element (0x83, new byte[] { 2 }),
+		var audio = TestBuilders.Matroska.Master (0xE1, [
+			.. TestBuilders.Matroska.Element (0xB5, TestBuilders.Matroska.FloatData4 (1e20f)),
+			.. TestBuilders.Matroska.Element (0x9F, channels)]);
+		var entry1 = TestBuilders.Matroska.Master (0xAE, [
+			.. TestBuilders.Matroska.Element (0xD7, new byte[] { 1 }),
+			.. TestBuilders.Matroska.Element (0x83, new byte[] { 2 }),
 			.. audio]);
-		var mkv = Matroska.MatroskaFileTests.Matroska (Matroska.MatroskaFileTests.Master (0x18538067,
-			Matroska.MatroskaFileTests.Master (0x1549A966, Matroska.MatroskaFileTests.Element (0x4489, Matroska.MatroskaFileTests.Float32 (1000f))),
-			Matroska.MatroskaFileTests.Master (0x1654AE6B, entry1)));
+		var mkv = TestBuilders.Matroska.Document (TestBuilders.Matroska.Master (0x18538067,
+			TestBuilders.Matroska.Master (0x1549A966, TestBuilders.Matroska.Element (0x4489, TestBuilders.Matroska.FloatData4 (1000f))),
+			TestBuilders.Matroska.Master (0x1654AE6B, entry1)));
 
 		var file = (IMediaFile)DurationUnknownTests.Open (mkv, ".mkv", entry);
 

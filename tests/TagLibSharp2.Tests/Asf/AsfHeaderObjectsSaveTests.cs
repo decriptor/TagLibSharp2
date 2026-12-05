@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using TagLibSharp2.Asf;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
 
@@ -131,7 +132,7 @@ public sealed class AsfHeaderObjectsSaveTests
 	static readonly byte[] StreamProperties = AsfTestBuilder.CreateAudioStreamPropertiesObject (44100, 2, 16);
 
 	// An object no reader parses: its own GUID, then 40 bytes.
-	static readonly byte[] Unknown = [.. Enumerable.Range (0, 16).Select (i => (byte)(0xA0 + i)), .. BitConverter.GetBytes (64UL), .. SpanSaveKit.Sound (40)];
+	static readonly byte[] Unknown = AsfTestBuilder.CreateObject (AsfGuid.Parse ([.. Enumerable.Range (0, 16).Select (i => (byte)(0xA0 + i))]).Value, SpanSaveKit.Sound (40));
 
 	// A WMA header of File Properties, Stream Properties, a Content Description with the title "Title" and an unknown
 	// object, then the Data Object. count-*: the header's count is 0, 1, or 9 past the four objects. size-cuts: the

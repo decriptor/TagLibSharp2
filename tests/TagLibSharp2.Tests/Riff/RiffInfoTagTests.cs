@@ -12,23 +12,10 @@ namespace TagLibSharp2.Tests.Riff;
 [TestCategory ("Riff")]
 public class RiffInfoTagTests
 {
-	static BinaryData CreateInfoChunk (string fieldId, string value)
-	{
-		var valueBytes = System.Text.Encoding.Latin1.GetBytes (value + "\0");
-		using var builder = new BinaryDataBuilder (4 + 8 + valueBytes.Length + (valueBytes.Length & 1));
-		builder.AddStringLatin1 ("INFO");
-		builder.AddStringLatin1 (fieldId);
-		builder.AddUInt32LE ((uint)valueBytes.Length);
-		builder.Add (new BinaryData (valueBytes));
-		if ((valueBytes.Length & 1) != 0)
-			builder.Add (0);
-		return builder.ToBinaryData ();
-	}
-
 	[TestMethod]
 	public void Parse_ValidInfoChunk_ReturnsTag ()
 	{
-		var data = CreateInfoChunk ("INAM", "Test Title");
+		var data = TestBuilders.Riff.InfoData (("INAM", "Test Title"));
 		var tag = RiffInfoTag.Parse (data);
 
 		Assert.IsNotNull (tag);
@@ -131,7 +118,7 @@ public class RiffInfoTagTests
 	[TestMethod]
 	public void Track_InvalidNumber_ReturnsNull ()
 	{
-		var data = CreateInfoChunk ("ITRK", "not-a-number");
+		var data = TestBuilders.Riff.InfoData (("ITRK", "not-a-number"));
 		var tag = RiffInfoTag.Parse (data);
 		Assert.IsNull (tag?.Track);
 	}

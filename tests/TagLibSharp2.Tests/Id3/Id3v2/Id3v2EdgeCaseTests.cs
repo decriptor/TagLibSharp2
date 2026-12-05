@@ -41,7 +41,7 @@ public class Id3v2EdgeCaseTests
 		// Big-endian: 0x00 0x00 0x01 0x00 = 256
 
 		// Create a v2.3 tag with a frame that has syncsafe-encoded size
-		var frameContent = CreateTextFrameContent ("A" + new string ('X', 126)); // 1 + 127 = 128 bytes
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, "A" + new string ('X', 126)); // 1 + 127 = 128 bytes
 		var tagData = CreateV23TagWithSyncsafeFrameSize ("TIT2", frameContent);
 
 		var result = Id3v2Tag.Read (tagData);
@@ -76,7 +76,7 @@ public class Id3v2EdgeCaseTests
 		// Size = 200 bytes: Big-endian = 0x00 0x00 0x00 0xC8 (MSB set in last byte)
 		// Syncsafe 200 = 0x00 0x00 0x01 0x48
 
-		var frameContent = CreateTextFrameContent (new string ('Y', 199)); // 1 + 199 = 200 bytes
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, new string ('Y', 199)); // 1 + 199 = 200 bytes
 		var tagData = CreateV23TagWithRawFrameSize ("TIT2", frameContent, 0x00, 0x00, 0x01, 0x48);
 
 		var result = Id3v2Tag.Read (tagData);
@@ -171,74 +171,27 @@ public class Id3v2EdgeCaseTests
 
 	#region Helper Methods
 
-	static byte[] CreateTextFrameContent (string text)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add ((byte)TextEncodingType.Latin1);
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (text));
-		return builder.ToBinaryData ().ToArray ();
-	}
-
 	static byte[] CreateV23TagWithSyncsafeFrameSize (string frameId, byte[] frameContent)
 	{
 		// Encode frame size as syncsafe (like v2.4) but in a v2.3 tag
-		var size = (uint)frameContent.Length;
-		var sizeBytes = new byte[4];
-		Kit.Syncsafe.Write (sizeBytes, size);
+		var sizeBytes = Kit.Syncsafe.Encode (frameContent.Length);
 
 		return CreateV23TagWithRawFrameSize (frameId, frameContent, sizeBytes[0], sizeBytes[1], sizeBytes[2], sizeBytes[3]);
 	}
 
-	static byte[] CreateV23TagWithRawFrameSize (string frameId, byte[] frameContent, byte s0, byte s1, byte s2, byte s3)
-	{
-		using var builder = new BinaryDataBuilder ();
+	static byte[] CreateV23TagWithRawFrameSize (string frameId, byte[] frameContent, byte s0, byte s1, byte s2, byte s3) =>
+		TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3, TestBuilders.Id3v2.CreateFrameWithRawSize (frameId, frameContent, s0, s1, s2, s3));
 
-		// ID3v2.3 header
-		builder.Add (System.Text.Encoding.ASCII.GetBytes ("ID3"));
-		builder.Add ((byte)3); // Version 2.3
-		builder.Add ((byte)0); // Revision
-		builder.Add ((byte)0); // Flags
-
-		// Tag size (syncsafe) - frame header (10) + frame content
-		var tagSize = (uint)(10 + frameContent.Length);
-		builder.Add (Kit.Syncsafe.Encode (tagSize));
-
-		// Frame header
-		builder.Add (System.Text.Encoding.ASCII.GetBytes (frameId));
-		builder.Add (s0);
-		builder.Add (s1);
-		builder.Add (s2);
-		builder.Add (s3);
-		builder.Add ((byte)0); // Flags byte 1
-		builder.Add ((byte)0); // Flags byte 2
-
-		// Frame content
-		builder.Add (frameContent);
-
-		return builder.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] CreateUtf16FrameWithoutBom (string text)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add ((byte)TextEncodingType.Utf16WithBom);
+	static byte[] CreateUtf16FrameWithoutBom (string text) =>
 		// No BOM, just raw UTF-16 LE bytes
-		builder.Add (System.Text.Encoding.Unicode.GetBytes (text));
-		return builder.ToBinaryData ().ToArray ();
-	}
+		[(byte)TextEncodingType.Utf16WithBom, .. TestBuilders.Id3v2.CreateUtf16String (text, bom: false)];
 
-	static byte[] CreateUtf16LyricsFrameWithoutBom (string lyrics, string language, string description)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add ((byte)TextEncodingType.Utf16WithBom);
-		builder.Add (System.Text.Encoding.ASCII.GetBytes (language.PadRight (3).Substring (0, 3)));
-		// Description without BOM
-		builder.Add (System.Text.Encoding.Unicode.GetBytes (description));
-		builder.Add (new byte[] { 0x00, 0x00 }); // Null terminator
-												 // Lyrics without BOM
-		builder.Add (System.Text.Encoding.Unicode.GetBytes (lyrics));
-		return builder.ToBinaryData ().ToArray ();
-	}
+	static byte[] CreateUtf16LyricsFrameWithoutBom (string lyrics, string language, string description) =>
+		[(byte)TextEncodingType.Utf16WithBom,
+			.. System.Text.Encoding.ASCII.GetBytes (language.PadRight (3).Substring (0, 3)),
+			.. TestBuilders.Id3v2.CreateUtf16String (description, bom: false),
+			.. TestBuilders.Id3v2.CreateTerminator (TextEncodingType.Utf16WithBom),
+			.. TestBuilders.Id3v2.CreateUtf16String (lyrics, bom: false)];
 
 	#endregion
 }

@@ -1,10 +1,8 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using TagLibSharp2.Core;
 using TagLibSharp2.Dff;
-using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
 
@@ -207,133 +205,42 @@ public sealed class DffSaveStreamsAudioTests
 	// payload and the DSTI offset that points into it. An APE footer and ID3v1 tag sit after FRM8.
 	static Built Build ()
 	{
-		using var ms = new MemoryStream ();
-		ms.Write ("FRM8"u8);
-		var sizeAt = ms.Position;
-		WriteUInt64 (ms, 0);
-		ms.Write ("DSD "u8);
-
-		ms.Write ("FVER"u8);
-		WriteUInt64 (ms, 4);
-		WriteUInt32 (ms, 0x01050000);
-
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizeAt = ms.Position;
-		WriteUInt64 (ms, 0);
-		ms.Write ("SND "u8);
-		ms.Write ("FS  "u8);
-		WriteUInt64 (ms, 4);
-		WriteUInt32 (ms, 2822400);
-		ms.Write ("CHNL"u8);
-		WriteUInt64 (ms, 10);
-		WriteUInt16 (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-		ms.Write ("CMPR"u8);
-		WriteUInt64 (ms, 19);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-		var propSize = ms.Position - propStart - 12;
-		var propEnd = ms.Position;
-		ms.Position = propSizeAt;
-		WriteUInt64 (ms, (ulong)propSize);
-		ms.Position = propEnd;
-		if ((propSize & 1) != 0)
-			ms.WriteByte (0);
-
 		var id3 = new Id3v2Tag { Title = "Old" }.Render ().ToArray ();
-		if ((id3.Length & 1) == 0) {
-			var odd = new byte[id3.Length + 1];
-			id3.CopyTo (odd, 0);
-			id3 = odd;
-		}
+		if ((id3.Length & 1) == 0)
+			id3 = [.. id3, 0];
 
-		ms.Write ("ID3 "u8);
-		WriteUInt64 (ms, (ulong)id3.Length);
-		ms.Write (id3, 0, id3.Length);
-		ms.WriteByte (0);
-
-		var audioByte = (int)ms.Position + 12;
-		ms.Write ("DSD "u8);
-		WriteUInt64 (ms, (ulong)AudioBytes);
 		var audio = new byte[AudioBytes];
 		for (var i = 0; i < audio.Length; i++)
 			audio[i] = (byte)((i * 17) % 200 + 1);
-		ms.Write (audio, 0, audio.Length);
+
+		var version = TestBuilders.Dff.VersionChunk ();
+		var prop = TestBuilders.Dff.StandardProp (2822400, 2);
+		var id3Chunk = TestBuilders.Dff.Chunk ("ID3 ", id3);
+		var audioByte = 16 + version.Length + prop.Length + id3Chunk.Length + 12;
 
 		var marker = (ulong)(audioByte + 17);
-		ms.Write ("DSTI"u8);
-		WriteUInt64 (ms, 24);
-		WriteUInt64 (ms, 16);
-		WriteUInt32 (ms, 4);
-		WriteUInt64 (ms, marker);
-		WriteUInt32 (ms, 4);
+		var file = TestBuilders.Dff.Frm8 (
+			version,
+			prop,
+			id3Chunk,
+			TestBuilders.Dff.Chunk ("DSD ", audio, padByte: null),
+			TestBuilders.Dff.DstiChunk ((16, 4), (marker, 4)));
 
-		var formEnd = ms.Position;
-		ms.Position = sizeAt;
-		WriteUInt64 (ms, (ulong)(formEnd - 12));
-		ms.Position = formEnd;
-
-		var file = ms.ToArray ();
-		var withTrailer = new byte[file.Length + 32 + Id3v1Tag.TagSize];
-		file.CopyTo (withTrailer, 0);
-		"APETAGEX"u8.CopyTo (withTrailer.AsSpan (file.Length));
-		BinaryPrimitives.WriteUInt32LittleEndian (withTrailer.AsSpan (file.Length + 8), 2000);
-		BinaryPrimitives.WriteUInt32LittleEndian (withTrailer.AsSpan (file.Length + 12), 32);
-		withTrailer[file.Length + 32] = (byte)'T';
-		withTrailer[file.Length + 33] = (byte)'A';
-		withTrailer[file.Length + 34] = (byte)'G';
+		byte[] withTrailer = [
+			.. file,
+			.. TestBuilders.Ape.CreateFramedTag ([], headerFlags: null, footerFlags: 0),
+			.. TestBuilders.Id3v1.CreateTag (genre: 0)];
 
 		return new Built (file, withTrailer, audioByte, ExpectedOf (file), ExpectedOf (withTrailer));
 	}
 
-	static byte[] BuildPlain ()
-	{
-		using var ms = new MemoryStream ();
-		ms.Write ("FRM8"u8);
-		var sizeAt = ms.Position;
-		WriteUInt64 (ms, 0);
-		ms.Write ("DSD "u8);
-		ms.Write ("FVER"u8);
-		WriteUInt64 (ms, 4);
-		WriteUInt32 (ms, 0x01050000);
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizeAt = ms.Position;
-		WriteUInt64 (ms, 0);
-		ms.Write ("SND "u8);
-		ms.Write ("FS  "u8);
-		WriteUInt64 (ms, 4);
-		WriteUInt32 (ms, 2822400);
-		ms.Write ("CHNL"u8);
-		WriteUInt64 (ms, 10);
-		WriteUInt16 (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-		ms.Write ("CMPR"u8);
-		WriteUInt64 (ms, 19);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-		var propSize = ms.Position - propStart - 12;
-		var propEnd = ms.Position;
-		ms.Position = propSizeAt;
-		WriteUInt64 (ms, (ulong)propSize);
-		ms.Position = propEnd;
-		if ((propSize & 1) != 0)
-			ms.WriteByte (0);
-		ms.Write ("DSD "u8);
-		WriteUInt64 (ms, (ulong)AudioBytes);
-		ms.Write (new byte[AudioBytes], 0, AudioBytes);
-		var formEnd = ms.Position;
-		ms.Position = sizeAt;
-		WriteUInt64 (ms, (ulong)(formEnd - 12));
-		ms.Position = formEnd;
-		ms.Write (new byte[] { 1, 2, 3, 4, 5 }, 0, 5);
-		return ms.ToArray ();
-	}
+	// FRM8 with its sound and five bytes after the form.
+	static byte[] BuildPlain () =>
+		[.. TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (2822400, 2),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[AudioBytes], padByte: null)),
+		1, 2, 3, 4, 5];
 
 	static byte[] ExpectedOf (byte[] file)
 	{
@@ -358,24 +265,4 @@ public sealed class DffSaveStreamsAudioTests
 		Assert.AreEqual (-1, mismatch, $"first mismatched byte at {mismatch}");
 	}
 
-	static void WriteUInt64 (Stream stream, ulong value)
-	{
-		Span<byte> bytes = stackalloc byte[8];
-		BinaryPrimitives.WriteUInt64BigEndian (bytes, value);
-		stream.Write (bytes);
-	}
-
-	static void WriteUInt32 (Stream stream, uint value)
-	{
-		Span<byte> bytes = stackalloc byte[4];
-		BinaryPrimitives.WriteUInt32BigEndian (bytes, value);
-		stream.Write (bytes);
-	}
-
-	static void WriteUInt16 (Stream stream, ushort value)
-	{
-		Span<byte> bytes = stackalloc byte[2];
-		BinaryPrimitives.WriteUInt16BigEndian (bytes, value);
-		stream.Write (bytes);
-	}
 }

@@ -866,7 +866,7 @@ public class Mp4QuickTimeKeysTests
 	[TestMethod]
 	public void BothMetas_KeyedMovieItemBeatsMovieItunesAtomAndUdta ()
 	{
-		var udta = UdtaMeta (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("UdtaT")));
+		var udta = TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("UdtaT")));
 		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title"),
 			[TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("InjT")), TestBuilders.Mp4.CreateMdtaItem (1, "AppleT")],
 			inMovie: true, udtaExtra: udta);
@@ -883,7 +883,7 @@ public class Mp4QuickTimeKeysTests
 		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta",
 			TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title", "com.apple.quicktime.make", "com.apple.quicktime.location.ISO6709"),
 			[TestBuilders.Mp4.CreateMdtaItem (1, "AppleT"), make, location], inMovie: true,
-			udtaExtra: UdtaMeta (TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"))));
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"))));
 
 		var file = Mp4File.Read (data).File!;
 		file.Title = "New";
@@ -932,11 +932,6 @@ public class Mp4QuickTimeKeysTests
 		Assert.AreEqual ("Last", Mp4File.Read (data).File!.Title);
 	}
 
-	static byte[] UdtaMeta (params byte[][] items) => TestBuilders.Mp4.CreateBox ("meta", [
-		0, 0, 0, 0,
-		.. TestBuilders.Mp4.CreateBox ("hdlr", [0, 0, 0, 0, 0, 0, 0, 0, .. "mdirappl"u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-		.. TestBuilders.Mp4.CreateBox ("ilst", [.. items.SelectMany (item => item)])]);
-
 	// A moov/meta whose handler is not "mdta" is not QuickTime metadata: AVFoundation, ExifTool,
 	// TagLib# and mutagen read the udta/meta value. Its atoms give no value, but a mapped one is
 	// its field's copy (ffprobe shows it), so a set drops it; an unknown atom stays.
@@ -946,7 +941,7 @@ public class Mp4QuickTimeKeysTests
 		var movieTitle = TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("MovieMdir"));
 		var unknown = TestBuilders.Mp4.CreateBox ("orch", [0x0A, 0x0B]);
 		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdir", null, [movieTitle, unknown], inMovie: true,
-			udtaExtra: UdtaMeta (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("UdtaT"))));
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("UdtaT"))));
 
 		var file = Mp4File.Read (data).File!;
 		Assert.AreEqual ("UdtaT", file.Title);
@@ -968,7 +963,7 @@ public class Mp4QuickTimeKeysTests
 		var make = TestBuilders.Mp4.CreateMdtaItem (2, "Apple");
 		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title", "com.apple.quicktime.make"),
 			[TestBuilders.Mp4.CreateMdtaItem (1, "AppleT"), make], inMovie: true,
-			udtaExtra: UdtaMeta (TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"))));
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"))));
 
 		var file = Mp4File.Read (data).File!;
 		file.Tag = new Mp4Tag { Title = "X" };
@@ -986,9 +981,7 @@ public class Mp4QuickTimeKeysTests
 	{
 		var source = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title"),
 			[TestBuilders.Mp4.CreateMdtaItem (1, "AppleT")], inMovie: true,
-			udtaExtra: UdtaMeta (
-				TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("Shadowed")),
-				TestBuilders.Mp4.CreateIlstChild ("©alb", 1, Encoding.UTF8.GetBytes ("UdtaAl"))));
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("Shadowed")), TestBuilders.Mp4.CreateIlstChild ("©alb", 1, Encoding.UTF8.GetBytes ("UdtaAl"))));
 		var target = TestBuilders.Mp4.CreateWithIlstAtoms (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("Old")));
 
 		var from = Mp4File.Read (source).File!;
@@ -1009,7 +1002,7 @@ public class Mp4QuickTimeKeysTests
 	{
 		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title"),
 			[TestBuilders.Mp4.CreateMdtaItem (1, "AppleT")], inMovie: true,
-			udtaExtra: UdtaMeta (TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"))), udtaFirst: true);
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"))), udtaFirst: true);
 
 		var file = Mp4File.Read (data).File!;
 		CollectionAssert.AreEqual (data, file.Render (data).ToArray ());
@@ -1101,10 +1094,10 @@ public class Mp4QuickTimeKeysTests
 		return layout switch {
 			"udta-itunes" => (TestBuilders.Mp4.CreateWithIlstAtoms (userTitle, orch), [orch]),
 			"moov-mdta" => (TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", appleKeys, appleItems, inMovie: true, udtaExtra: null), [make]),
-			"both" => (TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", appleKeys, appleItems, inMovie: true, udtaExtra: UdtaMeta (userTitle, orch)), [make, orch]),
+			"both" => (TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", appleKeys, appleItems, inMovie: true, udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (userTitle, orch)), [make, orch]),
 			"udta-mdta" => (TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", appleKeys, appleItems, inMovie: false, udtaExtra: null), [make]),
 			_ => (TestBuilders.Mp4.CreateWithKeyedMeta ("mdir", null,
-				[TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("OldMovie")), orch], inMovie: true, udtaExtra: UdtaMeta (userTitle)), [orch]),
+				[TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("OldMovie")), orch], inMovie: true, udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (userTitle)), [orch]),
 		};
 	}
 
@@ -1214,7 +1207,7 @@ public class Mp4QuickTimeKeysTests
 			? TestBuilders.Mp4.CreateCovrAtom ([0xFF, 0xD8, 0xFF, 0x02], Mp4AtomMapping.TypeJpeg)
 			: TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "MOOD", "UdtaMood");
 		var unknown = TestBuilders.Mp4.CreateBox ("orch", [0x0A, 0x0B]);
-		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdir", null, [movieCopy, unknown], inMovie: true, udtaExtra: UdtaMeta (udtaValue));
+		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdir", null, [movieCopy, unknown], inMovie: true, udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (udtaValue));
 
 		var file = Mp4File.Read (data).File!;
 		CollectionAssert.AreEqual (data, file.Render (data).ToArray ());
@@ -1277,8 +1270,6 @@ public class Mp4QuickTimeKeysTests
 		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateMdtaItem (1, "T")), "the target's key 1 holds the copied title");
 		AssertOnlyKeyedItems (rendered, Keys (rendered).Count);
 	}
-
-	static byte[] NameType () => [0xA9, (byte)'n', (byte)'a', (byte)'m'];
 
 	// mutagen pads the meta with a free box of zeros. It goes back as it was, not rebuilt from what
 	// its zeros parse as.

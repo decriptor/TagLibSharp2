@@ -6,6 +6,8 @@ using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -62,10 +64,10 @@ public partial class MatroskaFileTests
 	public void SaveChapters_UntouchedLeafMovedIntoAnOrderedEdition_Fails ()
 	{
 		// RFC 9559 section 20.2.4: a leaf in an ordered edition needs an end, wherever it came from.
-		var original = FileWith (
+		var original = DocumentWithSegment (
 			ChaptersElement (
-				EditionEntry (UInt (0x45BC, 1), Atom (10, 0, Second), Atom (11, 2 * Second, null, Display ("No end"))),
-				EditionEntry (UInt (0x45BC, 2), UInt (0x45DD, 1), Atom (20, 0, Second, Display ("Ordered leaf")))),
+				EditionEntry (UnsignedElement (0x45BC, 1), ChapterAtom (10, 0, Second), ChapterAtom (11, 2 * Second, null, ChapterDisplay ("No end"))),
+				EditionEntry (UnsignedElement (0x45BC, 2), UnsignedElement (0x45DD, 1), ChapterAtom (20, 0, Second, ChapterDisplay ("Ordered leaf")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 
 		var moved = MatroskaFile.Read (original).File!;
@@ -75,10 +77,10 @@ public partial class MatroskaFileTests
 		AssertFailure (moved, new MockFileSystem (), "/moved.mkv", original, "edition 2, chapter 2, UID 11");
 
 		// A nested leaf without an end, moved to the top of the ordered edition, is checked the same way.
-		var nestedFile = FileWith (
+		var nestedFile = DocumentWithSegment (
 			ChaptersElement (
-				EditionEntry (Atom (30, 0, 10 * Second, Atom (31, Second, null, Display ("Nested, no end")))),
-				EditionEntry (UInt (0x45DD, 1), Atom (40, 0, Second))),
+				EditionEntry (ChapterAtom (30, 0, 10 * Second, ChapterAtom (31, Second, null, ChapterDisplay ("Nested, no end")))),
+				EditionEntry (UnsignedElement (0x45DD, 1), ChapterAtom (40, 0, Second))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var lifted = MatroskaFile.Read (nestedFile).File!;
 		var parent = lifted.Chapters.Editions[0].Chapters[0];
@@ -122,12 +124,12 @@ public partial class MatroskaFileTests
 	public void SaveChapters_UntouchedEdition_KeepsItsBytes ()
 	{
 		// The second edition carries a CRC-32 that a rewrite would drop. Editing the first leaves it as it was.
-		var body = Concat (UInt (0x45BC, 2), Atom (5, 0, Second, Display ("Second edition")));
+		var body = Nesting.Concat (UnsignedElement (0x45BC, 2), ChapterAtom (5, 0, Second, ChapterDisplay ("Second edition")));
 		var crc = new byte[4];
 		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crc, new BinaryData (body).ComputeCrc32 ());
-		var second = Master (0x45B9, Concat (Element (0xBF, crc), body));
-		var original = FileWith (
-			ChaptersElement (EditionEntry (UInt (0x45BC, 1), Atom (4, 0, Second, Display ("First"))), second),
+		var second = Master (0x45B9, Nesting.Concat (Element (0xBF, crc), body));
+		var original = DocumentWithSegment (
+			ChaptersElement (EditionEntry (UnsignedElement (0x45BC, 1), ChapterAtom (4, 0, Second, ChapterDisplay ("First"))), second),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.Editions[0].Chapters[0].Title = "Edited";
@@ -144,11 +146,11 @@ public partial class MatroskaFileTests
 		// An edition without chapters is never written, so adding one leaves the file byte-identical,
 		// CRC-32 and unmodelled WebM children included.
 		foreach (var docType in new[] { "matroska", "webm" }) {
-			var body = Concat (EditionEntry (UInt (0x45BC, 1), Atom (1, 0, Second, Display ("Kept"), Master (0x6944, UInt (0x6955, 0)))));
+			var body = Nesting.Concat (EditionEntry (UnsignedElement (0x45BC, 1), ChapterAtom (1, 0, Second, ChapterDisplay ("Kept"), Master (0x6944, UnsignedElement (0x6955, 0)))));
 			var crc = new byte[4];
 			System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crc, new BinaryData (body).ComputeCrc32 ());
-			var original = Matroska (Master (0x18538067, Concat (
-				Master (0x1043A770, Concat (Element (0xBF, crc), body)),
+			var original = Document (Master (0x18538067, Nesting.Concat (
+				Master (0x1043A770, Nesting.Concat (Element (0xBF, crc), body)),
 				Master (0x1F43B675, new byte[] { 1 }))), docType);
 
 			var added = MatroskaFile.Read (original).File!;
@@ -166,11 +168,11 @@ public partial class MatroskaFileTests
 	/// then chapter 3 (20–30 s, "C").
 	/// </summary>
 	static byte[] ChapterFixture (string docType) =>
-		Matroska (Master (0x18538067, Concat (
+		Document (Master (0x18538067, Nesting.Concat (
 			ChaptersElement (EditionEntry (
-				UInt (0x45BC, 5),
-				Atom (1, 0, 10 * Second, Display ("A", "eng", "us"), Atom (2, Second, 2 * Second, Display ("B", "eng"))),
-				Atom (3, 20 * Second, 30 * Second, Display ("C", "eng")))),
+				UnsignedElement (0x45BC, 5),
+				ChapterAtom (1, 0, 10 * Second, ChapterDisplay ("A", "eng", "us"), ChapterAtom (2, Second, 2 * Second, ChapterDisplay ("B", "eng"))),
+				ChapterAtom (3, 20 * Second, 30 * Second, ChapterDisplay ("C", "eng")))),
 			Master (0x1F43B675, new byte[] { 1 }))), docType);
 
 	static IEnumerable<ChapterEdit> ChapterEdits ()

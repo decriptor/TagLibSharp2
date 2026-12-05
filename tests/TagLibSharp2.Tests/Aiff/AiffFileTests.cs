@@ -4,6 +4,7 @@
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Aiff;
 
@@ -206,232 +207,39 @@ public class AiffFileTests
 
 	// Helper methods to create test AIFF data
 
+	// Helper methods to create test AIFF data
+
 	static BinaryData CreateMinimalAiffFile (
 		int sampleRate,
 		int bitsPerSample,
 		int channels,
 		uint sampleFrames,
-		bool isAifc = false)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// Create COMM chunk first to calculate sizes
-		var commChunk = CreateCommChunk (channels, sampleFrames, bitsPerSample, sampleRate);
-
-		// Create minimal SSND chunk (just header, no actual samples)
-		var ssndChunk = CreateSsndChunk (8); // Just offset + blockSize
-
-		// Calculate total size (everything after the size field)
-		var contentSize = 4 + commChunk.Length + ssndChunk.Length; // formType + chunks
-
-		// FORM header
-		builder.Add (0x46, 0x4F, 0x52, 0x4D); // "FORM"
-		builder.AddUInt32BE ((uint)contentSize);
-		builder.Add (isAifc
-			? [0x41, 0x49, 0x46, 0x43]  // "AIFC"
-			: [0x41, 0x49, 0x46, 0x46]); // "AIFF"
-
-		// Add chunks
-		builder.Add (commChunk);
-		builder.Add (ssndChunk);
-
-		return builder.ToBinaryData ();
-	}
-
-	static byte[] CreateCommChunk (int channels, uint sampleFrames, int bitsPerSample, int sampleRate)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// COMM chunk header
-		builder.Add (0x43, 0x4F, 0x4D, 0x4D); // "COMM"
-		builder.AddUInt32BE (18); // Size: 2 + 4 + 2 + 10 = 18 bytes
-
-		// COMM data
-		builder.AddUInt16BE ((ushort)channels);
-		builder.AddUInt32BE (sampleFrames);
-		builder.AddUInt16BE ((ushort)bitsPerSample);
-		builder.Add (ExtendedFloat.FromDouble (sampleRate)); // 10-byte extended float
-
-		return builder.ToArray ();
-	}
-
-	static byte[] CreateAifcCommChunk (int channels, uint sampleFrames, int bitsPerSample, int sampleRate,
-		string compressionType, string compressionName)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// AIFC COMM data: standard 18 bytes + 4-byte type + Pascal string
-		var nameBytes = System.Text.Encoding.ASCII.GetBytes (compressionName);
-		var pascalStringSize = 1 + nameBytes.Length; // Length byte + string
-		if (pascalStringSize % 2 == 1) pascalStringSize++; // Pad to even
-
-		var dataSize = 18 + 4 + pascalStringSize;
-
-		// COMM chunk header
-		builder.Add (0x43, 0x4F, 0x4D, 0x4D); // "COMM"
-		builder.AddUInt32BE ((uint)dataSize);
-
-		// COMM data - standard AIFF fields
-		builder.AddUInt16BE ((ushort)channels);
-		builder.AddUInt32BE (sampleFrames);
-		builder.AddUInt16BE ((ushort)bitsPerSample);
-		builder.Add (ExtendedFloat.FromDouble (sampleRate)); // 10-byte extended float
-
-		// AIFC additions: compression type (4 bytes)
-		var typeBytes = System.Text.Encoding.ASCII.GetBytes (compressionType.PadRight (4).Substring (0, 4));
-		builder.Add (typeBytes);
-
-		// Pascal string: length byte + string + optional pad
-		builder.Add ((byte)nameBytes.Length);
-		if (nameBytes.Length > 0)
-			builder.Add (nameBytes);
-		if ((1 + nameBytes.Length) % 2 == 1)
-			builder.Add (0x00); // Pad to even
-
-		return builder.ToArray ();
-	}
+		bool isAifc = false) =>
+		TestBuilders.Aiff.Form (isAifc ? "AIFC" : "AIFF",
+			TestBuilders.Aiff.CommChunk (channels, sampleFrames, bitsPerSample, sampleRate),
+			TestBuilders.Aiff.SsndChunk (8));
 
 	static BinaryData CreateAifcFileWithCompression (int sampleRate, int bitsPerSample, int channels, uint sampleFrames,
-		string compressionType, string compressionName)
-	{
-		var builder = new BinaryDataBuilder ();
+		string compressionType, string compressionName) =>
+		TestBuilders.Aiff.Form ("AIFC",
+			TestBuilders.Aiff.AifcCommChunk (channels, sampleFrames, bitsPerSample, sampleRate, compressionType, compressionName),
+			TestBuilders.Aiff.SsndChunk (8));
 
-		// Create AIFC COMM chunk with compression
-		var commChunk = CreateAifcCommChunk (channels, sampleFrames, bitsPerSample, sampleRate, compressionType, compressionName);
-		var ssndChunk = CreateSsndChunk (8);
+	// COMM, an ID3 chunk with a UTF-8 ID3v2.4 tag, then SSND.
+	static BinaryData CreateAiffWithId3Tag (string title, string artist) =>
+		TestBuilders.Aiff.Form ("AIFF",
+			TestBuilders.Aiff.CommChunk (2, 1000, 16, 44100),
+			TestBuilders.Aiff.Chunk ("ID3 ", Nesting.Id3v2Tag (Nesting.Concat (
+				Nesting.Id3v2TextFrame ("TIT2", title),
+				Nesting.Id3v2TextFrame ("TPE1", artist)))),
+			TestBuilders.Aiff.SsndChunk (8));
 
-		// Calculate total size
-		var contentSize = 4 + commChunk.Length + ssndChunk.Length;
-
-		// FORM header
-		builder.Add (0x46, 0x4F, 0x52, 0x4D); // "FORM"
-		builder.AddUInt32BE ((uint)contentSize);
-		builder.Add (0x41, 0x49, 0x46, 0x43); // "AIFC"
-
-		// Add chunks
-		builder.Add (commChunk);
-		builder.Add (ssndChunk);
-
-		return builder.ToBinaryData ();
-	}
-
-	static byte[] CreateSsndChunk (int sampleDataSize)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// SSND chunk header
-		builder.Add (0x53, 0x53, 0x4E, 0x44); // "SSND"
-		builder.AddUInt32BE ((uint)(8 + sampleDataSize)); // Size: offset(4) + blockSize(4) + sampleData
-
-		// SSND data
-		builder.AddUInt32BE (0); // offset
-		builder.AddUInt32BE (0); // blockSize
-		if (sampleDataSize > 0)
-			builder.Add (new byte[sampleDataSize]); // Sample data
-
-		return builder.ToArray ();
-	}
-
-	static BinaryData CreateAiffWithId3Tag (string title, string artist)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// Create ID3v2 tag
-		var id3Data = CreateId3v2Tag (title, artist);
-
-		// Create COMM and SSND chunks
-		var commChunk = CreateCommChunk (2, 1000, 16, 44100);
-		var ssndChunk = CreateSsndChunk (8);
-
-		// ID3 chunk
-		var id3ChunkBuilder = new BinaryDataBuilder ();
-		id3ChunkBuilder.Add (0x49, 0x44, 0x33, 0x20); // "ID3 " (note space padding)
-		id3ChunkBuilder.AddUInt32BE ((uint)id3Data.Length);
-		id3ChunkBuilder.Add (id3Data);
-		if (id3Data.Length % 2 == 1)
-			id3ChunkBuilder.Add (0); // Pad to even
-		var id3Chunk = id3ChunkBuilder.ToArray ();
-
-		// Calculate total size
-		var contentSize = 4 + commChunk.Length + ssndChunk.Length + id3Chunk.Length;
-
-		// Build file
-		builder.Add (0x46, 0x4F, 0x52, 0x4D); // "FORM"
-		builder.AddUInt32BE ((uint)contentSize);
-		builder.Add (0x41, 0x49, 0x46, 0x46); // "AIFF"
-		builder.Add (commChunk);
-		builder.Add (id3Chunk);
-		builder.Add (ssndChunk);
-
-		return builder.ToBinaryData ();
-	}
-
-	static byte[] CreateId3v2Tag (string title, string artist)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// ID3v2 header
-		builder.Add (0x49, 0x44, 0x33); // "ID3"
-		builder.Add (0x04, 0x00); // Version 2.4.0
-		builder.Add (0x00); // Flags
-
-		// Build frames first to get size
-		var frames = new BinaryDataBuilder ();
-
-		// TIT2 frame (title)
-		AddTextFrame (frames, "TIT2", title);
-
-		// TPE1 frame (artist)
-		AddTextFrame (frames, "TPE1", artist);
-
-		var framesData = frames.ToArray ();
-
-		// Syncsafe size
-		builder.AddSyncSafeUInt32 ((uint)framesData.Length);
-		builder.Add (framesData);
-
-		return builder.ToArray ();
-	}
-
-	static void AddTextFrame (BinaryDataBuilder builder, string frameId, string text)
-	{
-		var textBytes = System.Text.Encoding.UTF8.GetBytes (text);
-		var frameSize = 1 + textBytes.Length; // encoding byte + text
-
-		builder.Add (System.Text.Encoding.ASCII.GetBytes (frameId));
-		builder.AddSyncSafeUInt32 ((uint)frameSize);
-		builder.Add (0x00, 0x00); // Flags
-		builder.Add (0x03); // UTF-8 encoding
-		builder.Add (textBytes);
-	}
-
-	static BinaryData CreateAiffWithOddChunk ()
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// Create chunks
-		var commChunk = CreateCommChunk (2, 1000, 16, 44100);
-		var ssndChunk = CreateSsndChunk (8);
-
-		// Create odd-sized annotation chunk
-		var annoChunkBuilder = new BinaryDataBuilder ();
-		annoChunkBuilder.Add (0x41, 0x4E, 0x4E, 0x4F); // "ANNO"
-		annoChunkBuilder.AddUInt32BE (5); // Odd size
-		annoChunkBuilder.Add (0x48, 0x65, 0x6C, 0x6C, 0x6F); // "Hello" (5 bytes)
-		annoChunkBuilder.Add (0x00); // Padding byte
-		var annoChunk = annoChunkBuilder.ToArray ();
-
-		var contentSize = 4 + commChunk.Length + annoChunk.Length + ssndChunk.Length;
-
-		builder.Add (0x46, 0x4F, 0x52, 0x4D); // "FORM"
-		builder.AddUInt32BE ((uint)contentSize);
-		builder.Add (0x41, 0x49, 0x46, 0x46); // "AIFF"
-		builder.Add (commChunk);
-		builder.Add (annoChunk);
-		builder.Add (ssndChunk);
-
-		return builder.ToBinaryData ();
-	}
+	// COMM, an odd-sized ANNO chunk and its pad byte, then SSND.
+	static BinaryData CreateAiffWithOddChunk () =>
+		TestBuilders.Aiff.Form ("AIFF",
+			TestBuilders.Aiff.CommChunk (2, 1000, 16, 44100),
+			TestBuilders.Aiff.Chunk ("ANNO", "Hello"u8),
+			TestBuilders.Aiff.SsndChunk (8));
 
 	// Write support tests
 

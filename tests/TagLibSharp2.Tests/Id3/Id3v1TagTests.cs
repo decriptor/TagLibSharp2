@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3;
 
 namespace TagLibSharp2.Tests.Id3;
@@ -25,7 +24,7 @@ public class Id3v1TagTests
 	[TestMethod]
 	public void Read_ValidTag_ParsesAllFields ()
 	{
-		var data = CreateId3v1Tag (
+		var data = TestBuilders.Id3v1.CreateTag (
 			title: "Test Title",
 			artist: "Test Artist",
 			album: "Test Album",
@@ -50,7 +49,7 @@ public class Id3v1TagTests
 	[TestMethod]
 	public void Read_Version11WithTrack_ParsesTrackNumber ()
 	{
-		var data = CreateId3v11Tag (
+		var data = TestBuilders.Id3v1.CreateTagV11 (
 			title: "Track Test",
 			artist: "Artist",
 			album: "Album",
@@ -98,7 +97,7 @@ public class Id3v1TagTests
 	[TestMethod]
 	public void Read_NullPaddedFields_TrimsCorrectly ()
 	{
-		var data = CreateId3v1Tag (
+		var data = TestBuilders.Id3v1.CreateTag (
 			title: "Short",
 			artist: "A",
 			album: "",
@@ -125,7 +124,7 @@ public class Id3v1TagTests
 		var album = new string ('L', 30);
 		var comment = new string ('C', 30);
 
-		var data = CreateId3v1Tag (title, artist, album, "2024", comment, 1);
+		var data = TestBuilders.Id3v1.CreateTag (title, artist, album, "2024", comment, 1);
 
 		var result = Id3v1Tag.Read (data);
 
@@ -140,7 +139,7 @@ public class Id3v1TagTests
 	public void Read_TrackZero_TreatedAsNoTrack ()
 	{
 		// If track byte is 0, it's not a valid track number
-		var data = CreateId3v11Tag ("Title", "Artist", "Album", "2024", "Comment", track: 0, genre: 0);
+		var data = TestBuilders.Id3v1.CreateTagV11 ("Title", "Artist", "Album", "2024", "Comment", track: 0, genre: 0);
 
 		var result = Id3v1Tag.Read (data);
 
@@ -346,49 +345,4 @@ public class Id3v1TagTests
 		tag = new Id3v1Tag { Track = 1 };
 		Assert.IsFalse (tag.IsEmpty);
 	}
-
-
-
-	static byte[] CreateId3v1Tag (string title, string artist, string album,
-		string year, string comment, byte genre)
-	{
-		var data = new byte[128];
-		data[0] = (byte)'T';
-		data[1] = (byte)'A';
-		data[2] = (byte)'G';
-
-		WriteField (data, 3, 30, title);
-		WriteField (data, 33, 30, artist);
-		WriteField (data, 63, 30, album);
-		WriteField (data, 93, 4, year);
-		WriteField (data, 97, 30, comment);
-		data[127] = genre;
-
-		return data;
-	}
-
-	static byte[] CreateId3v11Tag (string title, string artist, string album,
-		string year, string comment, byte track, byte genre)
-	{
-		var data = CreateId3v1Tag (title, artist, album, year, comment, genre);
-
-		// ID3v1.1: comment is 28 bytes, then null, then track
-		// Rewrite comment field for v1.1
-		for (var i = 97; i < 127; i++)
-			data[i] = 0;
-
-		WriteField (data, 97, 28, comment);
-		data[125] = 0; // Null separator (indicates v1.1)
-		data[126] = track;
-
-		return data;
-	}
-
-	static void WriteField (byte[] data, int offset, int size, string value)
-	{
-		var bytes = System.Text.Encoding.Latin1.GetBytes (value);
-		var length = Math.Min (bytes.Length, size);
-		Array.Copy (bytes, 0, data, offset, length);
-	}
-
 }

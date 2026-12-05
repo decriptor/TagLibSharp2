@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Mpeg.MpegPsAppendedTagTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
@@ -20,7 +21,7 @@ namespace TagLibSharp2.Tests.Mpeg;
 public sealed class MpegPsTinyStreamTests
 {
 	// A pack header and the end code: the shortest program stream there is.
-	static byte[] TinyStream () => Concat (PackHeader1 (0), [0x00, 0x00, 0x01, 0xB9]);
+	static byte[] TinyStream () => Nesting.Concat (PackHeader1 (0), [0x00, 0x00, 0x01, 0xB9]);
 
 	/// <summary>
 	/// An ID3v2.3 tag whose TXXX text puts "TAG" 128 bytes before the end of the file, then a
@@ -34,7 +35,7 @@ public sealed class MpegPsTinyStreamTests
 			var tag = new Id3v2Tag (Id3v2Version.V23) { Title = "Front" };
 			tag.SetUserText ("PAD", "TAG" + new string ('q', pad));
 			var bytes = tag.Render (0).ToArray ();
-			var data = Concat (bytes, stream);
+			var data = Nesting.Concat (bytes, stream);
 			if (data.Length >= 128 && data.AsSpan (data.Length - 128, 3).SequenceEqual ("TAG"u8))
 				return data;
 		}
@@ -71,7 +72,7 @@ public sealed class MpegPsTinyStreamTests
 	{
 		// A lone pack header before ID3v1: no start code follows it inside the stream, and the
 		// reader, which sees the stream cut at ID3v1, must agree with detection, which sees "TAG".
-		var data = Concat (Id3v2 ("Front"), PackHeader2 (0), Id3v1 ("Footer"));
+		var data = Nesting.Concat (Id3v2 ("Front"), PackHeader2 (0), TestBuilders.Id3v1.CreateTag ("Footer"));
 
 		Assert.IsFalse (MpegPsFile.Read (data).IsSuccess);
 		Assert.IsFalse (MpegPsFile.IsValidFormat (data));
@@ -83,7 +84,7 @@ public sealed class MpegPsTinyStreamTests
 	[TestMethod]
 	public void Read_TinyStreamWithARealId3v1_ReadsIt ()
 	{
-		var data = Concat (Id3v2 ("Front"), TinyStream (), Id3v1 ("Footer"));
+		var data = Nesting.Concat (Id3v2 ("Front"), TinyStream (), TestBuilders.Id3v1.CreateTag ("Footer"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -127,12 +128,12 @@ public sealed class MpegPsTinyStreamTests
 		var ape = TestBuilders.Ape.CreateTag (title: "Ape");
 		var fixtures = new[] {
 			OverlappingId3v1 (),
-			Concat (Id3v2 ("Front"), TinyStream (), Id3v1 ("Footer")),
-			Concat (Id3v2 ("Front"), PackHeader2 (0), [0x00, 0x00, 0x01, 0xB9], Id3v1 ("Footer")),
-			Concat (Id3v2 ("Front"), TinyStream (), Appended ("Back"), Id3v1 ("Footer")),
-			Concat (TinyStream (), Appended ("Back"), ape),
-			Concat (Id3v2 ("Front"), TinyStream (), ape, Appended ("Back"), Id3v1 ("Footer")),
-			Concat (ProgramStream (new Options { VideoFrames = 3, VideoFrameBytes = 16 }), UpdateTag ("Upd"))
+			Nesting.Concat (Id3v2 ("Front"), TinyStream (), TestBuilders.Id3v1.CreateTag ("Footer")),
+			Nesting.Concat (Id3v2 ("Front"), PackHeader2 (0), [0x00, 0x00, 0x01, 0xB9], TestBuilders.Id3v1.CreateTag ("Footer")),
+			Nesting.Concat (Id3v2 ("Front"), TinyStream (), Appended ("Back"), TestBuilders.Id3v1.CreateTag ("Footer")),
+			Nesting.Concat (TinyStream (), Appended ("Back"), ape),
+			Nesting.Concat (Id3v2 ("Front"), TinyStream (), ape, Appended ("Back"), TestBuilders.Id3v1.CreateTag ("Footer")),
+			Nesting.Concat (ProgramStream (new Options { VideoFrames = 3, VideoFrameBytes = 16 }), UpdateTag ("Upd"))
 		};
 
 		var inputs = 0;

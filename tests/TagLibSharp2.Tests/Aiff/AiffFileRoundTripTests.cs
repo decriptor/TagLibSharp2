@@ -14,54 +14,10 @@ namespace TagLibSharp2.Tests.Aiff;
 [TestClass]
 public class AiffFileRoundTripTests
 {
-	static BinaryData CreateMinimalAiff ()
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// Create COMM chunk
-		var commChunk = CreateCommChunk (2, 1000, 16, 44100);
-		var ssndChunk = CreateSsndChunk ();
-
-		// Calculate total size
-		var contentSize = 4 + commChunk.Length + ssndChunk.Length;
-
-		// FORM header
-		builder.Add (0x46, 0x4F, 0x52, 0x4D); // "FORM"
-		builder.AddUInt32BE ((uint)contentSize);
-		builder.Add (0x41, 0x49, 0x46, 0x46); // "AIFF"
-
-		builder.Add (commChunk);
-		builder.Add (ssndChunk);
-
-		return builder.ToBinaryData ();
-	}
-
-	static byte[] CreateCommChunk (int channels, uint sampleFrames, int bitsPerSample, int sampleRate)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		builder.Add (0x43, 0x4F, 0x4D, 0x4D); // "COMM"
-		builder.AddUInt32BE (18);
-
-		builder.AddUInt16BE ((ushort)channels);
-		builder.AddUInt32BE (sampleFrames);
-		builder.AddUInt16BE ((ushort)bitsPerSample);
-		builder.Add (ExtendedFloat.FromDouble (sampleRate));
-
-		return builder.ToArray ();
-	}
-
-	static byte[] CreateSsndChunk ()
-	{
-		var builder = new BinaryDataBuilder ();
-
-		builder.Add (0x53, 0x53, 0x4E, 0x44); // "SSND"
-		builder.AddUInt32BE (8);
-		builder.AddUInt32BE (0); // offset
-		builder.AddUInt32BE (0); // blockSize
-
-		return builder.ToArray ();
-	}
+	static BinaryData CreateMinimalAiff () =>
+		TestBuilders.Aiff.Form ("AIFF",
+			TestBuilders.Aiff.CommChunk (2, 1000, 16, 44100),
+			TestBuilders.Aiff.SsndChunk (0));
 
 	[TestMethod]
 	public void MinimalFile_PreservesStructure ()

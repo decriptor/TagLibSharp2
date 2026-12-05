@@ -116,44 +116,26 @@ public sealed class RiffWalkAgreementTests
 		else
 			order.Insert (1, target);
 
-		using var body = new MemoryStream ();
-		body.Write ("WAVE"u8);
-		var sizeAt = -1;
-		var trueSize = 0;
-		foreach (var id in order) {
-			var payload = Payload (id);
-			if (id == target) {
-				sizeAt = (int)body.Position + 4;
-				trueSize = payload.Length;
-			}
-
-			body.Write (System.Text.Encoding.ASCII.GetBytes (id));
-			body.Write (BitConverter.GetBytes ((uint)payload.Length));
-			body.Write (payload);
-			if ((payload.Length & 1) != 0)
-				body.WriteByte (0);
-		}
-
-		var formBytes = body.ToArray ();
+		var trueSize = Payload (target).Length;
 		var declared = size switch {
 			"below" => (uint)(trueSize - 1),
 			"+1" => (uint)(trueSize + 1),
 			"+1000" => (uint)(trueSize + 1000),
 			_ => Convert.ToUInt32 (size, 16),
 		};
-		BinaryPrimitives.WriteUInt32LittleEndian (formBytes.AsSpan (sizeAt), declared);
+		var chunks = order.Select (id => TestBuilders.Riff.Chunk (id, Payload (id), id == target ? declared : null)).ToArray ();
 
-		byte[] riff = [.. "RIFF"u8, .. new byte[4], .. formBytes, .. trailing ? Enumerable.Repeat ((byte)0x33, 128) : []];
+		var formLength = 4 + chunks.Sum (chunk => chunk.Length);
 		var formSize = form switch {
 			"placeholder" => uint.MaxValue,
 			"0" => 0u,
 			"4" => 4u,
-			"half" => (uint)(formBytes.Length / 2),
-			"larger" => (uint)(formBytes.Length + 1000),
-			_ => (uint)formBytes.Length,
+			"half" => (uint)(formLength / 2),
+			"larger" => (uint)(formLength + 1000),
+			_ => (uint)formLength,
 		};
-		BinaryPrimitives.WriteUInt32LittleEndian (riff.AsSpan (4), formSize);
-		return riff;
+		byte[] riff = TestBuilders.Riff.FormDeclaring ("WAVE", formSize, chunks);
+		return trailing ? [.. riff, .. Enumerable.Repeat ((byte)0x33, 128)] : riff;
 	}
 
 	static byte[] Payload (string id) => id switch {

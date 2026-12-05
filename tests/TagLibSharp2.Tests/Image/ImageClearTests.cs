@@ -75,16 +75,7 @@ public class ImageClearTests
 	static byte[] GifWithXmp (string comment, byte[] trap)
 	{
 		var gif = GifWithComment (comment, trap);
-		var trailer = gif.Length - 1;
-		var xmp = Encoding.ASCII.GetBytes ("XMP DataXMP");
-		var block = new byte[3 + xmp.Length + 1 + 3 + 1];
-		block[0] = 0x21;
-		block[1] = 0xFF;
-		block[2] = 11;
-		xmp.CopyTo (block, 3);
-		block[3 + xmp.Length] = 3;
-		block[^1] = 0;
-		return Concat (gif.AsSpan (0, trailer).ToArray (), block, [0x3B]);
+		return Concat (gif.AsSpan (0, gif.Length - 1).ToArray (), GifApplication ("XMP DataXMP", new byte[3]), [0x3B]);
 	}
 
 	static byte[] JpegWithMetadata ()
@@ -103,18 +94,6 @@ public class ImageClearTests
 			JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x08, 0x01, 0x01, 0x11, 0x00]),
 			JpegSegment (0xDA, []),
 			[0xFF, 0xD9]);
-	}
-
-	static byte[] JpegSegment (byte marker, byte[] payload)
-	{
-		var length = payload.Length + 2;
-		var segment = new byte[4 + payload.Length];
-		segment[0] = 0xFF;
-		segment[1] = marker;
-		segment[2] = (byte)(length >> 8);
-		segment[3] = (byte)length;
-		payload.CopyTo (segment, 4);
-		return segment;
 	}
 
 	public static IEnumerable<object[]> ClearCases ()

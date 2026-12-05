@@ -2,10 +2,10 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using TagLibSharp2.Core;
-using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
 
 namespace TagLibSharp2.Tests.Mpeg;
@@ -82,7 +82,7 @@ public sealed class MpegPsFileTests
 	public void Read_StreamCutMidGop_FindsTheSequenceHeaderSplitAcrossPackets ()
 	{
 		var o = new Options { Mpeg2 = true, Width = 720, Height = 576 };
-		var header = Concat (SequenceHeader (o), GopHeader (0, 0, 1, 0, false), Picture (32));
+		var header = Nesting.Concat (SequenceHeader (o), GopHeader (0, 0, 1, 0, false), Picture (32));
 		using var output = new MemoryStream ();
 		for (var i = 0; i < 40; i++) {
 			var payload = i switch {
@@ -90,7 +90,7 @@ public sealed class MpegPsFileTests
 				21 => header.AsSpan (7).ToArray (),
 				_ => Picture (1000)
 			};
-			var bytes = Concat (PackHeader2 (i * 3600L), Pes (0xE0, i == 20 ? null : 45_000 + (i * 3600L), payload, mpeg2: true));
+			var bytes = Nesting.Concat (PackHeader2 (i * 3600L), Pes (0xE0, i == 20 ? null : 45_000 + (i * 3600L), payload, mpeg2: true));
 			output.Write (bytes, 0, bytes.Length);
 		}
 
@@ -357,7 +357,7 @@ public sealed class MpegPsFileTests
 	public void Read_Id3v2PrefixedProgramStream_ReadsTheTag ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (Id3v2 ("Prefixed"), stream);
+		var data = Nesting.Concat (Id3v2 ("Prefixed"), stream);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -370,7 +370,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Read_TrailingId3v1_ReadsTheTag ()
 	{
-		var data = Concat (ProgramStream (), Id3v1 ("Footer"));
+		var data = Nesting.Concat (ProgramStream (), TestBuilders.Id3v1.CreateTag ("Footer"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -382,7 +382,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Read_BothTags_PrefersId3v2 ()
 	{
-		var data = Concat (Id3v2 ("Head"), ProgramStream (), Id3v1 ("Foot"));
+		var data = Nesting.Concat (Id3v2 ("Head"), ProgramStream (), TestBuilders.Id3v1.CreateTag ("Foot"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -395,7 +395,7 @@ public sealed class MpegPsFileTests
 		Assert.IsFalse (MpegPsFile.Read ([]).IsSuccess);
 		Assert.IsFalse (MpegPsFile.Read ([0x00, 0x00, 0x01]).IsSuccess);
 		Assert.IsFalse (MpegPsFile.Read ([0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00]).IsSuccess);
-		Assert.IsFalse (MpegPsFile.Read (Concat (Id3v2 ("x"), [0xFF, 0xFB, 0x90, 0x00])).IsSuccess);
+		Assert.IsFalse (MpegPsFile.Read (Nesting.Concat (Id3v2 ("x"), [0xFF, 0xFB, 0x90, 0x00])).IsSuccess);
 		Assert.IsFalse (MpegPsFile.Read ([0x00, 0x00, 0x01, 0xBA, 0x00, 0x00]).IsSuccess);
 	}
 
@@ -405,7 +405,7 @@ public sealed class MpegPsFileTests
 		Assert.IsTrue (MpegPsFile.IsValidFormat (ProgramStream ()));
 		Assert.IsTrue (MpegPsFile.IsValidFormat (ProgramStream (new Options { Mpeg2 = true })));
 		Assert.IsTrue (MpegPsFile.IsValidFormat (ElementaryStream ()));
-		Assert.IsTrue (MpegPsFile.IsValidFormat (Concat (Id3v2 ("t"), ProgramStream ())));
+		Assert.IsTrue (MpegPsFile.IsValidFormat (Nesting.Concat (Id3v2 ("t"), ProgramStream ())));
 		Assert.IsFalse (MpegPsFile.IsValidFormat ([0x00, 0x00, 0x01, 0xBA, 0x00, 0x00, 0x00, 0x00]));
 		Assert.IsFalse (MpegPsFile.IsValidFormat ([0x00, 0x00, 0x01, 0xE0]));
 		Assert.IsFalse (MpegPsFile.IsValidFormat ([0xFF, 0xFB, 0x90, 0x00]));
@@ -424,7 +424,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void DetectFormat_Id3v2ThenProgramStream_IsMpegPsNotMp3 ()
 	{
-		var data = Concat (Id3v2 ("Prefixed"), ProgramStream ());
+		var data = Nesting.Concat (Id3v2 ("Prefixed"), ProgramStream ());
 
 		Assert.AreEqual (MediaFormat.MpegPs, MediaFile.DetectFormat (data));
 		var opened = MediaFile.ReadFromData (data);
@@ -437,7 +437,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Read_StreamWithId3v2ThenProgramStream_IsMpegPs ()
 	{
-		var data = Concat (Id3v2 ("Prefixed"), ProgramStream ());
+		var data = Nesting.Concat (Id3v2 ("Prefixed"), ProgramStream ());
 
 		var opened = MediaFile.Read (new MemoryStream (data), "clip.mpg");
 
@@ -449,7 +449,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public async Task ReadAsync_StreamWithId3v2ThenProgramStream_IsMpegPs ()
 	{
-		var data = Concat (Id3v2 ("Prefixed"), ProgramStream ());
+		var data = Nesting.Concat (Id3v2 ("Prefixed"), ProgramStream ());
 
 		var opened = await MediaFile.ReadAsync (new MemoryStream (data), "clip.mpg");
 
@@ -462,11 +462,11 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void DetectFormat_Id3v2ThenMpegAudio_StaysMp3 ()
 	{
-		var mp3 = Concat (Id3v2 ("Song"), Mp3Frame (), Mp3Frame ());
+		var mp3 = Nesting.Concat (Id3v2 ("Song"), TestBuilders.Mpeg.CreateAudioFrame (), TestBuilders.Mpeg.CreateAudioFrame ());
 
 		Assert.AreEqual (MediaFormat.Mp3, MediaFile.DetectFormat (mp3));
 		Assert.AreEqual (MediaFormat.Mp3, MediaFile.Read (new MemoryStream (mp3), "song.mp3").Format);
-		Assert.AreEqual (MediaFormat.Mp3, MediaFile.DetectFormat (Concat (Id3v2 ("x"), [0xFF, 0xFB, 0x90, 0x00])));
+		Assert.AreEqual (MediaFormat.Mp3, MediaFile.DetectFormat (Nesting.Concat (Id3v2 ("x"), [0xFF, 0xFB, 0x90, 0x00])));
 	}
 
 	[TestMethod]
@@ -512,7 +512,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void MediaFileRead_ProgramStream_ReturnsTheFile ()
 	{
-		var opened = MediaFile.ReadFromData (Concat (ProgramStream (), Id3v1 ("Footer")), "clip.mpg");
+		var opened = MediaFile.ReadFromData (Nesting.Concat (ProgramStream (), TestBuilders.Id3v1.CreateTag ("Footer")), "clip.mpg");
 
 		Assert.IsTrue (opened.IsSuccess, opened.Error);
 		Assert.AreEqual (MediaFormat.MpegPs, opened.Format);
@@ -528,7 +528,7 @@ public sealed class MpegPsFileTests
 	public void ReadFromFile_ReadsAndRemembersTheSource ()
 	{
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/clip.mpg", Concat (Id3v2 ("Disk"), ProgramStream ()));
+		fs.AddFile ("/clip.mpg", Nesting.Concat (Id3v2 ("Disk"), ProgramStream ()));
 
 		var result = MpegPsFile.ReadFromFile ("/clip.mpg", fs);
 
@@ -542,7 +542,7 @@ public sealed class MpegPsFileTests
 	public async Task ReadFromFileAsync_ReadsAndRemembersTheSource ()
 	{
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/clip.mpg", Concat (Id3v2 ("Disk"), ProgramStream ()));
+		fs.AddFile ("/clip.mpg", Nesting.Concat (Id3v2 ("Disk"), ProgramStream ()));
 
 		var result = await MpegPsFile.ReadFromFileAsync ("/clip.mpg", fs);
 
@@ -578,7 +578,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Read_SpanAndStream_Agree ()
 	{
-		var data = Concat (Id3v2 ("Same"), ProgramStream (new Options { Mpeg2 = true, AudioKind = Audio.Ac3, VideoFrames = 400 }), Id3v1 ("Same"));
+		var data = Nesting.Concat (Id3v2 ("Same"), ProgramStream (new Options { Mpeg2 = true, AudioKind = Audio.Ac3, VideoFrames = 400 }), TestBuilders.Id3v1.CreateTag ("Same"));
 
 		var span = MpegPsFile.Read (data).File!;
 		var opened = MediaFile.Read (new MemoryStream (data), "clip.vob");
@@ -593,7 +593,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Read_NonSeekableStream_ReadsTheBytes ()
 	{
-		var data = Concat (Id3v2 ("Pipe"), ProgramStream ());
+		var data = Nesting.Concat (Id3v2 ("Pipe"), ProgramStream ());
 
 		var opened = MediaFile.Read (new NonSeekableStream (data), "clip.mpg");
 
@@ -665,7 +665,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Tag_IsACombinedViewThatWritesBothTags ()
 	{
-		var data = Concat (Id3v2 ("Head"), ProgramStream (), Id3v1 ("Foot"));
+		var data = Nesting.Concat (Id3v2 ("Head"), ProgramStream (), TestBuilders.Id3v1.CreateTag ("Foot"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Tag!.Artist = "Both";
@@ -715,7 +715,7 @@ public sealed class MpegPsFileTests
 	[TestMethod]
 	public void Dispose_ClearsTheTags ()
 	{
-		var file = MpegPsFile.Read (Concat (Id3v2 ("x"), ProgramStream ())).File!;
+		var file = MpegPsFile.Read (Nesting.Concat (Id3v2 ("x"), ProgramStream ())).File!;
 
 		file.Dispose ();
 		file.Dispose ();
@@ -729,18 +729,6 @@ public sealed class MpegPsFileTests
 		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = title };
 		return tag.Render ().ToArray ();
 	}
-
-	// MPEG-1 Layer III, 128 kbps, 44.1 kHz: 417 bytes.
-	static byte[] Mp3Frame ()
-	{
-		var frame = new byte[417];
-		frame[0] = 0xFF;
-		frame[1] = 0xFB;
-		frame[2] = 0x90;
-		return frame;
-	}
-
-	internal static byte[] Id3v1 (string title) => new Id3v1Tag { Title = title }.Render ().ToArray ();
 
 	/// <summary>A seekable stream of zeros with bytes at its start and its end.</summary>
 	sealed class Sparse (long length, byte[] head, long tailAt, byte[] tail) : Stream

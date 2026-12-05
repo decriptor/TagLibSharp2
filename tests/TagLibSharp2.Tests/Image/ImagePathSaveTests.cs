@@ -803,20 +803,10 @@ public sealed class ImagePathSaveTests
 			PngChunk ("eXIf", ExifTiff ([(0x010F, "Canon"), (0x013B, "Jane")], [])),
 			Text ("Author", "Jane")),
 		"raw-title" => Png (RawProfile ("xmp", "abcd"u8.ToArray ()), Text ("Title", "Old")),
-		"idot-title" => IdotPng (),
-		"idot-comment" => IdotPng (Text ("Comment", "Old")),
+		"idot-title" => PngWithIdot (),
+		"idot-comment" => PngWithIdot (Text ("Comment", "Old")),
 		_ => Png (Text ("Comment", "Old"))
 	};
-
-	static byte[] IdotPng (params byte[][] between) =>
-		Concat (
-			PngSignature,
-			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
-			Text ("Title", "Old"),
-			PngChunk ("iDOT", new byte[28]),
-			Concat (between),
-			PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]),
-			PngChunk ("IEND", []));
 
 	static void ApplyPng (StillImageFile file, string op)
 	{

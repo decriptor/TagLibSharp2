@@ -1,8 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.IO.Compression;
-
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
@@ -26,26 +24,9 @@ public class Id3v2InflateBudgetTests
 {
 	const int MiB = 1024 * 1024;
 
-	static byte[] Deflate (byte[] data)
-	{
-		using var output = new MemoryStream ();
-		using (var zlib = new ZLibStream (output, CompressionLevel.Optimal))
-			zlib.Write (data);
-		return output.ToArray ();
-	}
-
 	/// <summary>A v2.3 compressed frame body: the 4-byte decompressed size, then the zlib stream.</summary>
 	static byte[] Compressed (byte[] content) =>
-		[(byte)(content.Length >> 24), (byte)(content.Length >> 16), (byte)(content.Length >> 8), (byte)content.Length, .. Deflate (content)];
-
-	static byte[] Frame (string id, byte[] body, byte format = 0)
-	{
-		var frame = TestBuilders.Id3v2.CreateFrame (id, body, 3);
-		frame[9] = format;
-		return frame;
-	}
-
-	static byte[] Tag (byte[] frames) => [.. TestBuilders.Id3v2.CreateHeader (3, (uint)frames.Length), .. frames];
+		TestBuilders.Id3v2.CreateCompressedBody (TestBuilders.Id3v2.Deflate (content), content.Length, 3);
 
 	/// <summary><paramref name="count"/> compressed top-level TXXX frames, each inflating to <paramref name="size"/> bytes.</summary>
 	static byte[] TopLevel (int count, int size)
@@ -53,9 +34,9 @@ public class Id3v2InflateBudgetTests
 		var frames = new List<byte> ();
 		for (var i = 0; i < count; i++) {
 			byte[] content = [0, .. System.Text.Encoding.ASCII.GetBytes ("d" + i), 0, .. Enumerable.Repeat ((byte)'a', size)];
-			frames.AddRange (Frame ("TXXX", Compressed (content), 0x80));
+			frames.AddRange (TestBuilders.Id3v2.CreateFrame ("TXXX", Compressed (content), 3, formatFlags: 0x80));
 		}
-		return Tag ([.. frames]);
+		return TestBuilders.Id3v2.CreateTag (3, [.. frames]);
 	}
 
 	/// <summary>A CHAP holding <paramref name="count"/> compressed text frames of <paramref name="id"/> in UTF-8.</summary>
@@ -64,21 +45,21 @@ public class Id3v2InflateBudgetTests
 		var body = Compressed ([3, .. Enumerable.Repeat ((byte)'a', size)]);
 		var sub = new List<byte> ();
 		for (var i = 0; i < count; i++)
-			sub.AddRange (Frame (id, body, 0x80));
-		byte[] chap = [.. "ch1"u8, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. sub];
-		return Tag (Frame ("CHAP", chap));
+			sub.AddRange (TestBuilders.Id3v2.CreateFrame (id, body, 3, formatFlags: 0x80));
+		var chap = TestBuilders.Id3v2.CreateChapterBody ("ch1", 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, [.. sub]);
+		return TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("CHAP", chap, 3));
 	}
 
 	/// <summary><paramref name="count"/> CHAPs, each holding one compressed text frame of <paramref name="id"/> in UTF-8.</summary>
 	static byte[] Chapters (int count, int size, string id)
 	{
-		var sub = Frame (id, Compressed ([3, .. Enumerable.Repeat ((byte)'a', size)]), 0x80);
+		var sub = TestBuilders.Id3v2.CreateFrame (id, Compressed ([3, .. Enumerable.Repeat ((byte)'a', size)]), 3, formatFlags: 0x80);
 		var frames = new List<byte> ();
 		for (var i = 0; i < count; i++) {
-			byte[] chap = [.. System.Text.Encoding.ASCII.GetBytes ("c" + i), 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. sub];
-			frames.AddRange (Frame ("CHAP", chap));
+			var chap = TestBuilders.Id3v2.CreateChapterBody ("c" + i, 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, sub);
+			frames.AddRange (TestBuilders.Id3v2.CreateFrame ("CHAP", chap, 3));
 		}
-		return Tag ([.. frames]);
+		return TestBuilders.Id3v2.CreateTag (3, [.. frames]);
 	}
 
 	// The budget is the tag's, not each CHAP's: many CHAPs each holding one compressed title, or one compressed text
@@ -110,8 +91,10 @@ public class Id3v2InflateBudgetTests
 	{
 		var big = Compressed ([0, .. Enumerable.Repeat ((byte)'b', 16 * MiB - 1)]);
 		var url = Compressed ("http://a.example/"u8.ToArray ());
-		var tag = Tag ([.. Frame ("TIT2", big, 0x80), .. Frame ("TPE1", big, 0x80), .. Frame ("TALB", big, 0x80),
-			.. Frame ("TCOM", big, 0x80), .. Frame ("WOAR", url, 0x80)]);
+		var tag = TestBuilders.Id3v2.CreateTag (3, [
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", big, 3, formatFlags: 0x80), .. TestBuilders.Id3v2.CreateFrame ("TPE1", big, 3, formatFlags: 0x80),
+			.. TestBuilders.Id3v2.CreateFrame ("TALB", big, 3, formatFlags: 0x80),
+			.. TestBuilders.Id3v2.CreateFrame ("TCOM", big, 3, formatFlags: 0x80), .. TestBuilders.Id3v2.CreateFrame ("WOAR", url, 3, formatFlags: 0x80)]);
 
 		var written = Id3v2WrittenEncodingTests.WrittenFrames (Id3v2Tag.Read (tag).Tag!.Render ().ToArray ());
 
@@ -206,8 +189,10 @@ public class Id3v2InflateBudgetTests
 	{
 		var big = Compressed ([0, .. Enumerable.Repeat ((byte)'b', 16 * MiB - 1)]);
 		var past = Compressed ([0, .. "x"u8, 0, .. Enumerable.Repeat ((byte)'c', 8)]);
-		var tag = Tag ([.. Frame ("TIT2", big, 0x80), .. Frame ("TPE1", big, 0x80), .. Frame ("TALB", big, 0x80),
-			.. Frame ("TCOM", big, 0x80), .. Frame ("TXXX", past, 0x80)]);
+		var tag = TestBuilders.Id3v2.CreateTag (3, [
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", big, 3, formatFlags: 0x80), .. TestBuilders.Id3v2.CreateFrame ("TPE1", big, 3, formatFlags: 0x80),
+			.. TestBuilders.Id3v2.CreateFrame ("TALB", big, 3, formatFlags: 0x80),
+			.. TestBuilders.Id3v2.CreateFrame ("TCOM", big, 3, formatFlags: 0x80), .. TestBuilders.Id3v2.CreateFrame ("TXXX", past, 3, formatFlags: 0x80)]);
 
 		var read = Id3v2Tag.Read (tag).Tag!;
 		var written = Id3v2WrittenEncodingTests.WrittenFrames (read.Render ().ToArray ());
@@ -221,9 +206,9 @@ public class Id3v2InflateBudgetTests
 	[TestMethod]
 	public void ReadAndRender_OrdinaryCompressedFrames_RoundTrip ()
 	{
-		var tag = Tag ([
-			.. Frame ("TIT2", Compressed ([0, .. "Song"u8]), 0x80),
-			.. Frame ("TPE1", Compressed ([0, .. "Band"u8]), 0x80)]);
+		var tag = TestBuilders.Id3v2.CreateTag (3, [
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", Compressed ([0, .. "Song"u8]), 3, formatFlags: 0x80),
+			.. TestBuilders.Id3v2.CreateFrame ("TPE1", Compressed ([0, .. "Band"u8]), 3, formatFlags: 0x80)]);
 
 		var read = Id3v2Tag.Read (tag).Tag!;
 		var again = Id3v2Tag.Read (read.Render ().ToArray ()).Tag!;
@@ -269,7 +254,7 @@ public class Id3v2InflateBudgetTests
 	[DynamicData (nameof (CarrierSaves))]
 	public async Task Save_TagTooLarge_FailsAndWritesNothing (string format, string extension, string save)
 	{
-		var original = Id3v22CarrierBuilder.Build (format, [.. TestBuilders.Id3v2.CreateHeader (3, 16), .. new byte[16]]);
+		var original = Id3v22CarrierBuilder.Build (format, TestBuilders.Id3v2.CreateTagWithPadding (3, 16));
 		var files = new TagLibSharp2.Tests.Core.MockFileSystem ();
 		var name = "/file" + extension;
 		files.AddFile (name, original);
@@ -295,7 +280,7 @@ public class Id3v2InflateBudgetTests
 	[TestMethod]
 	public void Render_Mp3WithTagTooLarge_ThrowsInvalidOperation ()
 	{
-		byte[] mp3 = [.. TestBuilders.Id3v2.CreateHeader (3, 16), .. new byte[16], .. new byte[256]];
+		byte[] mp3 = [.. TestBuilders.Id3v2.CreateTagWithPadding (3, 16), .. new byte[256]];
 		var file = Mp3File.Read (mp3).File!;
 		file.Id3v2Tag!.Title = new string ('x', 3000);
 
@@ -306,43 +291,28 @@ public class Id3v2InflateBudgetTests
 	}
 
 	/// <summary>A v2.3 tag whose one compressed TIT2 declares 16 MiB, about 16 KB stored.</summary>
-	static byte[] BombTag () => Tag (Frame ("TIT2", Compressed ([0, .. Enumerable.Repeat ((byte)'a', 16 * MiB - 1)]), 0x80));
-
-	static byte[] Chunk (string id, byte[] body, bool bigEndian)
-	{
-		var size = body.Length;
-		byte[] header = [.. System.Text.Encoding.ASCII.GetBytes (id),
-			.. bigEndian
-				? new[] { (byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size }
-				: new[] { (byte)size, (byte)(size >> 8), (byte)(size >> 16), (byte)(size >> 24) }];
-		return (size & 1) == 1 ? [.. header, .. body, 0] : [.. header, .. body];
-	}
+	static byte[] BombTag () => TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("TIT2", Compressed ([0, .. Enumerable.Repeat ((byte)'a', 16 * MiB - 1)]), 3, formatFlags: 0x80));
 
 	/// <summary>An AIFF with <paramref name="inForm"/> ID3 chunks in its FORM and <paramref name="trailing"/> after it.</summary>
 	static byte[] Aiff (int inForm, int trailing)
 	{
-		var form = TestBuilders.Aiff.CreateMinimal ().ToList ();
-		var tag = BombTag ();
+		var form = TestBuilders.Aiff.CreateMinimal ();
+		var chunk = TestBuilders.Aiff.Chunk ("ID3 ", BombTag ());
 		for (var i = 0; i < inForm; i++)
-			form.AddRange (Chunk ("ID3 ", tag, bigEndian: true));
-		var size = form.Count - 8;
-		form[4] = (byte)(size >> 24); form[5] = (byte)(size >> 16); form[6] = (byte)(size >> 8); form[7] = (byte)size;
+			form = TestBuilders.Aiff.AppendChunk (form, chunk);
 		for (var i = 0; i < trailing; i++)
-			form.AddRange (Chunk ("ID3 ", tag, bigEndian: true));
-		return [.. form];
+			form = [.. form, .. chunk];
+		return form;
 	}
 
 	/// <summary>A WAV with one id3 chunk in its RIFF and <paramref name="trailing"/> after it.</summary>
 	static byte[] Wav (int trailing)
 	{
-		var riff = TestBuilders.Wav.CreateMinimal ().ToList ();
-		var tag = BombTag ();
-		riff.AddRange (Chunk ("id3 ", tag, bigEndian: false));
-		var size = riff.Count - 8;
-		riff[4] = (byte)size; riff[5] = (byte)(size >> 8); riff[6] = (byte)(size >> 16); riff[7] = (byte)(size >> 24);
+		var chunk = TestBuilders.Riff.Chunk ("id3 ", BombTag ());
+		var riff = TestBuilders.Riff.AppendChunk (TestBuilders.Wav.CreateMinimal (), chunk);
 		for (var i = 0; i < trailing; i++)
-			riff.AddRange (Chunk ("id3 ", tag, bigEndian: false));
-		return [.. riff];
+			riff = [.. riff, .. chunk];
+		return riff;
 	}
 
 	public static IEnumerable<object[]> ManyTagFiles => [
@@ -380,17 +350,8 @@ public class Id3v2InflateBudgetTests
 	public void Read_FewLargeCompressedFrames_ReadWhole (byte version)
 	{
 		byte[] Big (int size) => [0, .. "eng"u8, 0, .. Enumerable.Repeat ((byte)'c', size)];
-		byte[] Pack (byte[] content) => version == 4
-			? [.. Syncsafe.Encode (content.Length), .. Deflate (content)]
-			: Compressed (content);
-		byte flags = version == 4 ? (byte)0x09 : (byte)0x80;
-		byte[] F (string id, byte[] content)
-		{
-			var frame = TestBuilders.Id3v2.CreateFrame (id, Pack (content), version);
-			frame[9] = flags;
-			return frame;
-		}
-		byte[] T (byte[] frames) => [.. TestBuilders.Id3v2.CreateHeader (version, (uint)frames.Length), .. frames];
+		byte[] F (string id, byte[] content) => TestBuilders.Id3v2.CreateCompressedFrame (id, TestBuilders.Id3v2.Deflate (content), content.Length, version);
+		byte[] T (byte[] frames) => TestBuilders.Id3v2.CreateTag (version, frames);
 		byte[] Picture (byte kind) => [0, .. "image/png"u8, 0, kind, 0, .. Enumerable.Repeat ((byte)'p', 10 * MiB)];
 
 		var commentFirst = Id3v2Tag.Read (T ([.. F ("COMM", Big (16 * MiB - 10)), .. F ("TIT2", [0, .. "Song"u8])])).Tag!;
@@ -414,10 +375,10 @@ public class Id3v2InflateBudgetTests
 		for (var i = 0; i < 5; i++) {
 			var body = Compressed ([0, .. System.Text.Encoding.ASCII.GetBytes ("d" + i), 0, .. Enumerable.Repeat ((byte)'v', 16 * MiB - 16)]);
 			bodies.Add (body);
-			frames.AddRange (Frame ("TXXX", body, 0x80));
+			frames.AddRange (TestBuilders.Id3v2.CreateFrame ("TXXX", body, 3, formatFlags: 0x80));
 		}
 
-		var tag = Id3v2Tag.Read (Tag ([.. frames])).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (3, [.. frames])).Tag!;
 		var written = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ()).Where (f => f.Id == "TXXX").ToList ();
 
 		Assert.HasCount (4, tag.UserTextFrames, "four frames fit the budget");
@@ -531,7 +492,7 @@ public class Id3v2InflateBudgetTests
 	[TestMethod]
 	public void SizeRefusal_LargeUnreadFrame_IsRefusedBelowItsSize ()
 	{
-		var tag = Id3v2Tag.Read (Tag (Frame ("ZZZZ", new byte[Large]))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("ZZZZ", new byte[Large], 3))).Tag!;
 		var rendered = tag.Render ().Length;
 
 		using (Id3v2TagTooLargeException.LowerLimit (rendered - Id3v2Header.HeaderSize - 1))
@@ -546,8 +507,8 @@ public class Id3v2InflateBudgetTests
 	{
 		var stored = 80 * MiB;
 		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', stored - 4), 0xE6, 0x97, 0xA5];
-		byte[] chap = [.. "ch1"u8, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. Frame ("TIT3", text)];
-		byte[] mp3 = [.. Tag (Frame ("CHAP", chap)), .. new byte[256]];
+		var chap = TestBuilders.Id3v2.CreateChapterBody ("ch1", 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, TestBuilders.Id3v2.CreateFrame ("TIT3", text, 3));
+		byte[] mp3 = [.. TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("CHAP", chap, 3)), .. new byte[256]];
 		var files = new TagLibSharp2.Tests.Core.MockFileSystem ();
 		files.AddFile ("/in.mp3", mp3);
 		var file = Mp3File.ReadFromFile ("/in.mp3", files).File!;
@@ -586,16 +547,11 @@ public class Id3v2InflateBudgetTests
 		var frames = new List<byte> ();
 		for (var i = 0; i < count; i++) {
 			byte[] content = [0, .. System.Text.Encoding.ASCII.GetBytes ("d" + i), 0, .. Enumerable.Repeat ((byte)'a', size)];
-			byte[] body = [.. Syncsafe.Encode (content.Length), .. Deflate (content)];
-			var frame = TestBuilders.Id3v2.CreateFrame ("TXXX", body, 4);
-			frame[9] = 0x09;
-			frames.AddRange (frame);
+			frames.AddRange (TestBuilders.Id3v2.CreateCompressedFrame ("TXXX", TestBuilders.Id3v2.Deflate (content), content.Length, 4));
 		}
-		var length = frames.Count;
-		var size4 = Syncsafe.Encode (length);
 		byte flags = footer ? (byte)0x10 : (byte)0;
-		byte[] header = [.. "ID3"u8, 4, 0, flags, .. size4];
-		return footer ? [.. header, .. frames, .. "3DI"u8, 4, 0, flags, .. size4] : [.. header, .. frames];
+		byte[] header = TestBuilders.Id3v2.CreateHeader (4, 0, flags, (uint)frames.Count);
+		return footer ? [.. header, .. frames, .. TestBuilders.Id3v2.CreateFooter (4, 0, flags, (uint)frames.Count)] : [.. header, .. frames];
 	}
 
 	// An MPEG program stream's front tag and appended tag share one read's budget (#275 review 7): a front tag that fills
@@ -634,8 +590,8 @@ public class Id3v2InflateBudgetTests
 	{
 		var stored = 80 * MiB;
 		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', stored - 4), 0xE6, 0x97, 0xA5];
-		byte[] ctoc = [.. "toc"u8, 0, 0x03, 1, .. "ch1"u8, 0, .. Frame ("TIT3", text)];
-		var tag = Id3v2Tag.Read (Tag (Frame ("CTOC", ctoc))).Tag!;
+		var ctoc = TestBuilders.Id3v2.CreateTableOfContentsBody ("toc", true, true, ["ch1"], TestBuilders.Id3v2.CreateFrame ("TIT3", text, 3));
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("CTOC", ctoc, 3))).Tag!;
 
 		var rendered = tag.Render ().Length;
 
@@ -650,8 +606,8 @@ public class Id3v2InflateBudgetTests
 	public void SizeBound_CompressedEmbeddedFrame_CoversTheInflatedReEncode ()
 	{
 		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 16 * MiB - 4), 0xE6, 0x97, 0xA5];
-		byte[] chap = [.. "ch1"u8, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. Frame ("TIT3", Compressed (text), 0x80)];
-		var tag = Id3v2Tag.Read (Tag (Frame ("CHAP", chap))).Tag!;
+		var chap = TestBuilders.Id3v2.CreateChapterBody ("ch1", 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, TestBuilders.Id3v2.CreateFrame ("TIT3", Compressed (text), 3, formatFlags: 0x80));
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("CHAP", chap, 3))).Tag!;
 
 		var rendered = tag.Render ().Length;
 

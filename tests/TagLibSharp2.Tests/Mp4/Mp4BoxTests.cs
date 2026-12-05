@@ -218,7 +218,7 @@ public class Mp4BoxTests
 	{
 		// Arrange - create extended size box where claimed size matches actual data
 		var content = new byte[100];
-		var data = CreateExtendedSizeBoxWithActualSize ("mdat", content);
+		var data = TestBuilders.Mp4.CreateExtendedSizeBox ("mdat", content);
 
 		// Act
 		var result = Mp4Box.Parse (data);
@@ -239,7 +239,7 @@ public class Mp4BoxTests
 	{
 		// Arrange - create box claiming 5GB but only providing 100 bytes
 		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-		var data = CreateExtendedSizeBoxWithClaimedSize ("mdat", fiveGigabytes, new byte[100]);
+		var data = TestBuilders.Mp4.CreateExtendedSizeBox ("mdat", fiveGigabytes, new byte[100]);
 
 		// Act - should handle without integer overflow or exception
 		var result = Mp4Box.Parse (data);
@@ -256,7 +256,7 @@ public class Mp4BoxTests
 	{
 		// Arrange - maximum theoretical size (minus header)
 		const ulong hugeSize = ulong.MaxValue - 16;
-		var data = CreateExtendedSizeBoxWithClaimedSize ("mdat", hugeSize, new byte[100]);
+		var data = TestBuilders.Mp4.CreateExtendedSizeBox ("mdat", hugeSize, new byte[100]);
 
 		// Act - should parse the header without integer overflow
 		var result = Mp4Box.Parse (data);
@@ -274,7 +274,7 @@ public class Mp4BoxTests
 	{
 		// Arrange - create a valid extended size box with matching data
 		var content = new byte[50];
-		var originalData = CreateExtendedSizeBoxWithActualSize ("mdat", content);
+		var originalData = TestBuilders.Mp4.CreateExtendedSizeBox ("mdat", content);
 
 		// Act - parse
 		var result = Mp4Box.Parse (originalData);
@@ -301,7 +301,7 @@ public class Mp4BoxTests
 	{
 		// Arrange - value that requires all 8 bytes: 0x0001020304050607
 		const ulong testSize = 0x0001020304050607UL;
-		var data = CreateExtendedSizeBoxWithClaimedSize ("mdat", testSize, new byte[10]);
+		var data = TestBuilders.Mp4.CreateExtendedSizeBox ("mdat", testSize, new byte[10]);
 
 		// Assert - verify the 64-bit value is encoded in big-endian format
 		// Extended size is at bytes 8-15
@@ -313,53 +313,6 @@ public class Mp4BoxTests
 		Assert.AreEqual (0x05, data[13]);
 		Assert.AreEqual (0x06, data[14]);
 		Assert.AreEqual (0x07, data[15]);
-	}
-
-	/// <summary>
-	/// Creates an MP4 extended size box where claimed size matches actual data.
-	/// </summary>
-	static byte[] CreateExtendedSizeBoxWithActualSize (string type, byte[] content)
-	{
-		var headerSize = 16;
-		var actualSize = (ulong)(headerSize + content.Length);
-		return CreateExtendedSizeBoxWithClaimedSize (type, actualSize, content);
-	}
-
-	/// <summary>
-	/// Creates an MP4 box with extended (64-bit) size header.
-	/// Format: size(4)=1 + type(4) + extended_size(8) + data
-	/// </summary>
-	static byte[] CreateExtendedSizeBoxWithClaimedSize (string type, ulong claimedSize, byte[] content)
-	{
-		var headerSize = 16;
-		var data = new byte[headerSize + content.Length];
-
-		// Size field = 1 (signals extended size)
-		data[0] = 0;
-		data[1] = 0;
-		data[2] = 0;
-		data[3] = 1;
-
-		// Type
-		data[4] = (byte)type[0];
-		data[5] = (byte)type[1];
-		data[6] = (byte)type[2];
-		data[7] = (byte)type[3];
-
-		// Extended size (big-endian 64-bit)
-		data[8] = (byte)(claimedSize >> 56);
-		data[9] = (byte)(claimedSize >> 48);
-		data[10] = (byte)(claimedSize >> 40);
-		data[11] = (byte)(claimedSize >> 32);
-		data[12] = (byte)(claimedSize >> 24);
-		data[13] = (byte)(claimedSize >> 16);
-		data[14] = (byte)(claimedSize >> 8);
-		data[15] = (byte)claimedSize;
-
-		// Content
-		Array.Copy (content, 0, data, headerSize, content.Length);
-
-		return data;
 	}
 
 	#endregion

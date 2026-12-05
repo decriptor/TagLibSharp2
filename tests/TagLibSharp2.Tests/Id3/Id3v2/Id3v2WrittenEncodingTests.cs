@@ -580,7 +580,7 @@ public class Id3v2WrittenEncodingTests
 
 	/// <summary>An MP3 holding an ID3v2 tag of <paramref name="version"/> with no frames, only padding, and some audio bytes.</summary>
 	static byte[] Mp3 (Id3v2Version version) =>
-		[.. TestBuilders.Id3v2.CreateHeader ((byte)version, 64), .. new byte[64], .. new byte[256]];
+		[.. TestBuilders.Id3v2.CreateTagWithPadding ((byte)version, 64), .. new byte[256]];
 
 	/// <summary>The encoding byte of every frame in a rendered tag that has one (<see cref="WrittenFrames"/>).</summary>
 	static List<(string Id, byte Encoding)> EncodingBytes (byte[] tag) =>

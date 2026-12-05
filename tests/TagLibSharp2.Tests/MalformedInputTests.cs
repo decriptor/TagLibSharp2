@@ -1045,7 +1045,7 @@ public class MalformedInputTests
 		});
 		var elementary = MpegPsTestBuilder.ElementaryStream (new MpegPsTestBuilder.Options { Mpeg2 = true, VideoFrames = 6, VideoFrameBytes = 16 }, gopLength: 2);
 		var tag = new Id3v2Tag { Title = "t" }.Render ().ToArray ();
-		var tagged = MpegPsTestBuilder.Concat (tag, program);
+		var tagged = Nesting.Concat (tag, program);
 
 		foreach (var data in new[] { program, dvd, elementary, tagged }) {
 			Hostile.EveryTruncation (data, slice => {
@@ -1079,7 +1079,7 @@ public class MalformedInputTests
 	public void MpegPsFile_PacketLengthsPastTheEnd_AreBounded ()
 	{
 		// A PES packet that claims 65535 bytes and a PES header that claims 255 bytes.
-		var data = MpegPsTestBuilder.Concat (
+		var data = Nesting.Concat (
 			MpegPsTestBuilder.PackHeader2 (0),
 			[0x00, 0x00, 0x01, 0xE0, 0xFF, 0xFF, 0x80, 0x80, 0xFF, 0x21, 0x00, 0x01, 0x00, 0x01]);
 
@@ -1099,7 +1099,7 @@ public class MalformedInputTests
 			flood[i + 3] = 0xBA;
 		}
 
-		var data = MpegPsTestBuilder.Concat (MpegPsTestBuilder.PackHeader1 (0), flood);
+		var data = Nesting.Concat (MpegPsTestBuilder.PackHeader1 (0), flood);
 		var watch = System.Diagnostics.Stopwatch.StartNew ();
 
 		var result = MpegPsFile.Read (data);
@@ -1133,7 +1133,7 @@ public class MalformedInputTests
 			flood[i + 3] = (byte)((i / 4 % 2) == 0 ? 0xB8 : 0x00);
 		}
 
-		var data = MpegPsTestBuilder.Concat (header, flood);
+		var data = Nesting.Concat (header, flood);
 		var watch = System.Diagnostics.Stopwatch.StartNew ();
 
 		var result = MpegPsFile.Read (data);
@@ -1212,12 +1212,12 @@ public class MalformedInputTests
 	public void AacFile_TruncatedAtEveryByte_DoesNotThrow ()
 	{
 		int[] front = [2, 1];
-		var data = Aac.AacTestBuilder.Concat (
+		var data = Nesting.Concat (
 			Aac.AacTestBuilder.Id3v2Bytes ("Front"),
 			Aac.AacTestBuilder.Adts (6, length: 80, channelConfiguration: 0, crc: true, payload: Aac.AacTestBuilder.PceBlock (front)),
 			Aac.AacTestBuilder.ApeBytes ("Ape"),
-			Aac.AacTestBuilder.Id3v1Bytes ("Back"));
-		var adif = Aac.AacTestBuilder.Concat (Aac.AacTestBuilder.Adif (64_000, comment: "x", payloadBytes: 50), Aac.AacTestBuilder.Id3v1Bytes ("B"));
+			TestBuilders.Id3v1.CreateTag ("Back"));
+		var adif = Nesting.Concat (Aac.AacTestBuilder.Adif (64_000, comment: "x", payloadBytes: 50), TestBuilders.Id3v1.CreateTag ("B"));
 
 		foreach (var whole in new[] { data, adif }) {
 			for (var cut = 0; cut <= whole.Length; cut++) {

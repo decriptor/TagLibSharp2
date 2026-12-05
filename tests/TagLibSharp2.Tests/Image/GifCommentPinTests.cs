@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Runtime.InteropServices;
-using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
@@ -21,7 +20,7 @@ public partial class GifCommentTests
 	[TestMethod]
 	public void Gif_GlobalColorTable_StaysAheadOfTheComment_AndACharacterIsNotSplit ()
 	{
-		var gif = GifWithTable ();
+		var gif = GifWithGlobalColorTable ();
 		var file = Open (gif, "a.gif");
 		file.Tag!.Comment = new string ('a', 254) + "é";
 		var saved = file.SaveToFile ("/a.gif", new MockFileSystem ());
@@ -34,18 +33,6 @@ public partial class GifCommentTests
 		Assert.AreEqual (2, comment[2 + 1 + 254]);
 		Assert.AreEqual (0xC3, comment[2 + 1 + 254 + 1]);
 		Assert.AreEqual (0xA9, comment[2 + 1 + 254 + 2]);
-	}
-
-	static byte[] GifWithTable ()
-	{
-		var header = new byte[19];
-		"GIF89a"u8.CopyTo (header);
-		header[6] = 1;
-		header[8] = 1;
-		header[10] = 0x80;
-		for (var i = 0; i < 6; i++)
-			header[13 + i] = (byte)(10 + i);
-		return Concat (header, [0x3B]);
 	}
 
 	static byte[] GifCommentBytes (byte[] gif)
@@ -72,15 +59,15 @@ public partial class GifCommentTests
 	[TestMethod]
 	public void Gif_NetscapeIdOnADifferentLabelOrBlockLength_IsDroppedOnClear ()
 	{
-		var wrongLabel = GifWithExtension (ApplicationWithSize (0x99, 11, "NETSCAPE2.0"));
-		var wrongSize = GifWithExtension (ApplicationWithSize (0xFF, 12, "NETSCAPE2.0" + "X"));
+		var wrongLabel = GifWithBlocks (GifExtensionBlock (0x99, 11, "NETSCAPE2.0"));
+		var wrongSize = GifWithBlocks (GifExtensionBlock (0xFF, 12, "NETSCAPE2.0" + "X"));
 		var labelFile = Open (wrongLabel, "a.gif");
 		var sizeFile = Open (wrongSize, "b.gif");
 		labelFile.Tag!.Clear ();
 		sizeFile.Tag!.Clear ();
 
-		CollectionAssert.AreEqual (GifTrailerOnly (), labelFile.Render ().Span.ToArray ());
-		CollectionAssert.AreEqual (GifTrailerOnly (), sizeFile.Render ().Span.ToArray ());
+		CollectionAssert.AreEqual (GifWithBlocks (), labelFile.Render ().Span.ToArray ());
+		CollectionAssert.AreEqual (GifWithBlocks (), sizeFile.Render ().Span.ToArray ());
 	}
 
 	[TestMethod]
@@ -95,7 +82,7 @@ public partial class GifCommentTests
 		upgraded.Tag!.Comment = "Z";
 		CollectionAssert.AreEqual ("GIF89a"u8.ToArray (), upgraded.Render ().Span.Slice (0, 6).ToArray ());
 
-		var gif = GifWithLocalTable ();
+		var gif = GifWithLocalColorTable ();
 		var file = Open (gif, "b.gif");
 		file.Tag!.Comment = "Z";
 		var output = file.Render ().ToArray ();
@@ -110,7 +97,7 @@ public partial class GifCommentTests
 	{
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "Z";
-		var data = GifWithExtension ([0x2A, 0x00, 0x00]);
+		var data = GifWithBlocks ([0x2A, 0x00, 0x00]);
 
 		Assert.IsNull (GifRewriter.Plan (data, tag, out var error));
 		Assert.AreEqual (GifRewriter.SpliceError, error);
@@ -126,7 +113,7 @@ public partial class GifCommentTests
 		"XXXXXXXXXXX"u8.CopyTo (block.AsSpan (3));
 		block[14] = 11;
 		"UserComment"u8.CopyTo (block.AsSpan (15));
-		var data = GifWithExtension (block);
+		var data = GifWithBlocks (block);
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "Z";
 
@@ -175,7 +162,7 @@ public partial class GifCommentTests
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "Z";
 
-		Assert.IsNull (GifRewriter.Plan (GifWithExtension ([0x21, 0xFE, 5, 0x3B]), tag, out var error));
+		Assert.IsNull (GifRewriter.Plan (GifWithBlocks ([0x21, 0xFE, 5, 0x3B]), tag, out var error));
 		Assert.AreEqual (GifRewriter.SpliceError, error);
 	}
 
@@ -293,7 +280,7 @@ public partial class GifCommentTests
 		var packet = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
 			+ "<rdf:Description rdf:about='' xmlns:exif='http://ns.adobe.com/exif/1.0/'><exif:UserComment><rdf:Alt>"
 			+ "<rdf:li xml:lang='x-default'>Old</rdf:li></rdf:Alt></exif:UserComment></rdf:Description></rdf:RDF></x:xmpmeta>";
-		var data = GifWithExtension (GifSubBlockXmp (packet));
+		var data = GifWithBlocks (GifSubBlockXmp (packet));
 		string? comment = null;
 		byte[]? output = null;
 		for (var n = 1; n <= 255 && output is null; n++) {
@@ -319,7 +306,7 @@ public partial class GifCommentTests
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "Z";
 
-		Assert.IsNull (GifRewriter.Plan (GifWithExtension (GifXmp ("<UserComment")), tag, out var error));
+		Assert.IsNull (GifRewriter.Plan (GifWithBlocks (GifXmp ("<UserComment")), tag, out var error));
 		Assert.IsNotNull (error);
 		StringAssert.Contains (error, "GIF XMP packet");
 		StringAssert.Contains (error, "not well-formed XML");
@@ -333,7 +320,7 @@ public partial class GifCommentTests
 		Assert.IsNull (GifRewriter.Plan (new byte[10], tag, out var headerError));
 		Assert.AreEqual (GifRewriter.HeaderError, headerError);
 
-		var xmp = GifWithExtension (XmpUserCommentBlock ());
+		var xmp = GifWithBlocks (XmpUserCommentBlock ());
 		Assert.IsNull (GifRewriter.Plan (xmp, tag, out var xmpError));
 		Assert.AreEqual (
 			"The GIF XMP extension is neither the XMP raw form with its magic trailer nor data sub-blocks, and holds a UserComment, so that copy of Comment cannot be located and updated.",
@@ -343,30 +330,13 @@ public partial class GifCommentTests
 	[TestMethod]
 	public void GifClear_KeepsTheLoopExtension_AndDropsAnUnknownApplicationExtension ()
 	{
-		var gif = GifWithExtension (Application ("XXXXXXXXXXX"), Application ("NETSCAPE2.0"));
+		var gif = GifWithBlocks (GifExtensionBlock (0xFF, 11, "XXXXXXXXXXX"), GifExtensionBlock (0xFF, 11, "NETSCAPE2.0"));
 		var file = Open (gif, "a.gif");
 		file.Tag!.Clear ();
 		var output = file.Render ().ToArray ();
 
 		Assert.IsTrue (output.AsSpan ().IndexOf ("NETSCAPE2.0"u8) >= 0);
 		Assert.IsTrue (output.AsSpan ().IndexOf ("XXXXXXXXXXX"u8) < 0);
-	}
-
-	static byte[] GifWithLocalTable ()
-	{
-		var data = new byte[32];
-		"GIF89a"u8.CopyTo (data);
-		data[6] = 1;
-		data[8] = 1;
-		data[13] = 0x2C;
-		data[18] = 1;
-		data[20] = 1;
-		data[22] = 0x80;
-		for (var i = 0; i < 6; i++)
-			data[23 + i] = (byte)(0xA0 + i);
-		data[29] = 2;
-		data[31] = 0x3B;
-		return data;
 	}
 
 	static int XmpSubBlockPayload (byte[] data)
@@ -382,46 +352,6 @@ public partial class GifCommentTests
 		}
 
 		return payload;
-	}
-
-	static byte[] GifWithExtension (params byte[][] blocks)
-	{
-		var header = new byte[13];
-		"GIF89a"u8.CopyTo (header);
-		header[6] = 1;
-		header[8] = 1;
-		return Concat (header, Concat (blocks), [0x3B]);
-	}
-
-	static byte[] Application (string id)
-	{
-		var block = new byte[3 + 11 + 1];
-		block[0] = 0x21;
-		block[1] = 0xFF;
-		block[2] = 11;
-		Encoding.ASCII.GetBytes (id).CopyTo (block, 3);
-		return block;
-	}
-
-	/// <summary>An extension whose first sub-block is <paramref name="payload"/>, then a zero terminator.</summary>
-	static byte[] ApplicationWithSize (byte label, int size, string payload)
-	{
-		var block = new byte[3 + size + 1];
-		block[0] = 0x21;
-		block[1] = label;
-		block[2] = (byte)size;
-		Encoding.ASCII.GetBytes (payload).CopyTo (block, 3);
-		return block;
-	}
-
-	static byte[] GifTrailerOnly ()
-	{
-		var data = new byte[14];
-		"GIF89a"u8.CopyTo (data);
-		data[6] = 1;
-		data[8] = 1;
-		data[13] = 0x3B;
-		return data;
 	}
 
 	static byte[] XmpUserCommentBlock ()

@@ -79,7 +79,7 @@ public static class FormatRegistry
 		new ("wv", ".wv", () => TestBuilders.WavPack.CreateWithMetadata (title: "Title")),
 		new ("wv.bare", ".wv", () => TestBuilders.WavPack.CreateMinimal ()),
 		// A legacy WavPack stream inside RIFF/WAVE, read through the RIFF walk.
-		new ("wv.riff", ".wv", () => [.. TagLibSharp2.Tests.WavPack.WavPackFileTests.CreateLegacyRiffWavPack (3, 44100, 4096), .. TestBuilders.Ape.CreateTag ("Title")]),
+		new ("wv.riff", ".wv", () => [.. TestBuilders.WavPack.CreateLegacyRiff (3, 44100, 4096), .. TestBuilders.Ape.CreateTag ("Title")]),
 		// RIFF and IFF
 		new ("wav", ".wav", () => TestBuilders.Wav.CreateMinimal (soundBytes: 4096)),
 		new ("wav.info", ".wav", () => Edited (".wav", () => TestBuilders.Wav.CreateMinimal (soundBytes: 4096), file => ((WavFile)file).InfoTag = new RiffInfoTag { Title = "Title" })),

@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Kit;
 
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
@@ -95,7 +96,7 @@ public sealed class MpegPsSaveStreamsAudioTests
 			PaddingPack = 1
 		});
 		var ape = TestBuilders.Ape.CreateTag ("Kept");
-		return Concat (Id3v2 ("Front"), stream, ape, Id3v1 ("Back"));
+		return Nesting.Concat (Id3v2 ("Front"), stream, ape, TestBuilders.Id3v1.CreateTag ("Back"));
 	}
 
 	static void AssertSameBytes (byte[] expected, byte[] actual)

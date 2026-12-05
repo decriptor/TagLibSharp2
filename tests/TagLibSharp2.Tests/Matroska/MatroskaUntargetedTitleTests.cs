@@ -5,6 +5,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -48,7 +49,7 @@ public partial class MatroskaFileTests
 	[DataRow ("path")]
 	public async Task UntargetedTitle_AlbumClear_LeavesTheTitle (string entry)
 	{
-		var original = AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle)));
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle)));
 
 		var saved = await EditAndSave (original, entry, tag => tag.Album = null);
 
@@ -61,7 +62,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task UntargetedTitle_ItsSortIsTheTitleSort_NotTheAlbumSort ()
 	{
-		var original = AlbumLayout (null, Untargeted (SimpleSorted ("TITLE", OldTitle, "Title key")));
+		var original = AlbumLayout (null, Untargeted (SimpleTagWithSort ("TITLE", OldTitle, "Title key")));
 		var tag = MatroskaFile.Read (original).File!.Tag;
 		Assert.AreEqual ("Title key", tag.TitleSort);
 		Assert.IsNull (tag.AlbumSort);
@@ -79,7 +80,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task UntargetedTitle_ANewTitleSortReplacesItsNestedSort ()
 	{
-		var original = AlbumLayout (null, Untargeted (SimpleSorted ("TITLE", OldTitle, "Title key")));
+		var original = AlbumLayout (null, Untargeted (SimpleTagWithSort ("TITLE", OldTitle, "Title key")));
 
 		var saved = await EditAndSave (original, "path", t => t.TitleSort = "New key");
 
@@ -104,7 +105,7 @@ public partial class MatroskaFileTests
 	[DynamicData (nameof (SegmentTitleCases))]
 	public async Task SegmentTitleAndUntargetedTitle_ANewTitleLeavesNoOldTitle (string newTitle, string entry)
 	{
-		var original = AlbumLayout ("Song", Untargeted (Simple ("TITLE", "Song")));
+		var original = AlbumLayout ("Song", Untargeted (SimpleTag ("TITLE", "Song")));
 
 		var saved = await EditAndSave (original, entry, tag => tag.Title = newTitle);
 
@@ -143,7 +144,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task TwoUntargetedTitles_ANewTitleLeavesOne ()
 	{
-		var original = AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle)), Untargeted (Simple ("TITLE", OldTitle)));
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle)), Untargeted (SimpleTag ("TITLE", OldTitle)));
 
 		var saved = await EditAndSave (original, "path", tag => tag.Title = NewTitle);
 
@@ -162,7 +163,7 @@ public partial class MatroskaFileTests
 	}
 
 	static byte[] SimpleInBcp47 (string name, string text, string language) =>
-		Master (0x67C8, Concat (Element (0x45A3, System.Text.Encoding.UTF8.GetBytes (name)), Element (MatroskaIds.TagLanguageBcp47, System.Text.Encoding.ASCII.GetBytes (language)),
+		Master (0x67C8, Nesting.Concat (Element (0x45A3, System.Text.Encoding.UTF8.GetBytes (name)), Element (MatroskaIds.TagLanguageBcp47, System.Text.Encoding.ASCII.GetBytes (language)),
 			Element (0x4487, System.Text.Encoding.UTF8.GetBytes (text))));
 
 	static readonly string[] UntargetedAlbumAndTrackTitles = [NewTitle, OldAlbum, NewTitle];
@@ -173,7 +174,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task UntargetedTitleBeforeAnAlbumTitle_ANewTitleIsAlsoTheLastTitle ()
 	{
-		var original = AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle)), Tag (50, Simple ("TITLE", OldAlbum)));
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle)), TagElement (50, SimpleTag ("TITLE", OldAlbum)));
 
 		var saved = await EditAndSave (original, "path", tag => tag.Title = NewTitle);
 
@@ -196,7 +197,7 @@ public partial class MatroskaFileTests
 	{
 		var original = AlbumLayout (null,
 			Untargeted (SimpleInLanguage ("TITLE", OldTitle, "eng"), SimpleInLanguage ("TITLE", "Chanson", "fre")),
-			Tag (50, Simple ("TITLE", OldAlbum)));
+			TagElement (50, SimpleTag ("TITLE", OldAlbum)));
 		var once = await EditAndSave (original, entry, tag => tag.Title = "Newer");
 
 		var twice = await EditAndSave (original, entry, tag => {
@@ -228,7 +229,7 @@ public partial class MatroskaFileTests
 	[DynamicData (nameof (AlbumEditKeepsTitleSortCases))]
 	public async Task AlbumEdit_KeepsTheTitleAndItsSort (string edit, string entry)
 	{
-		var original = AlbumLayout (null, Tag (50, Simple ("TITLE", OldAlbum)), Untargeted (SimpleSorted ("TITLE", "The Song", "Song, The")));
+		var original = AlbumLayout (null, TagElement (50, SimpleTag ("TITLE", OldAlbum)), Untargeted (SimpleTagWithSort ("TITLE", "The Song", "Song, The")));
 		var read = MatroskaFile.Read (original).File!.Tag;
 		Assert.AreEqual ("The Song", read.Title);
 		Assert.AreEqual ("Song, The", read.TitleSort);
@@ -246,16 +247,16 @@ public partial class MatroskaFileTests
 	// Each #221 shape and edit, saved by each of the six saves from a path read: the six files are the same, and read
 	// back with the title and album the edit gives.
 	static readonly Dictionary<string, (Func<byte[]> Build, Action<MatroskaTag> Edit, string Title, string? Album, string? TitleSort)> SixSaveShapes = new () {
-		["untargeted TITLE, new title"] = (() => AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle))), t => t.Title = NewTitle, NewTitle, null, null),
-		["segment title and untargeted TITLE, new title"] = (() => AlbumLayout (OldTitle, Untargeted (Simple ("TITLE", OldTitle))), t => t.Title = NewTitle, NewTitle, null, null),
+		["untargeted TITLE, new title"] = (() => AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle))), t => t.Title = NewTitle, NewTitle, null, null),
+		["segment title and untargeted TITLE, new title"] = (() => AlbumLayout (OldTitle, Untargeted (SimpleTag ("TITLE", OldTitle))), t => t.Title = NewTitle, NewTitle, null, null),
 		["two languages, new title"] = (() => AlbumLayout (null, Untargeted (SimpleInLanguage ("TITLE", OldTitle, "eng"), SimpleInLanguage ("TITLE", "Chanson", "fre"))), t => t.Title = NewTitle, NewTitle, null, null),
-		["album TITLE and sorted untargeted TITLE, new album"] = (() => AlbumLayout (null, Tag (50, Simple ("TITLE", OldAlbum)), Untargeted (SimpleSorted ("TITLE", OldTitle, "Sort key"))), t => t.Album = NewAlbum, OldTitle, NewAlbum, "Sort key"),
-		["album TITLE and sorted untargeted TITLE, new title"] = (() => AlbumLayout (null, Tag (50, Simple ("TITLE", OldAlbum)), Untargeted (SimpleSorted ("TITLE", OldTitle, "Sort key"))), t => t.Title = NewTitle, NewTitle, OldAlbum, "Sort key"),
-		["two languages before an album TITLE, two title edits"] = (() => AlbumLayout (null, Untargeted (SimpleInLanguage ("TITLE", OldTitle, "eng"), SimpleInLanguage ("TITLE", "Chanson", "fre")), Tag (50, Simple ("TITLE", OldAlbum))), t => {
+		["album TITLE and sorted untargeted TITLE, new album"] = (() => AlbumLayout (null, TagElement (50, SimpleTag ("TITLE", OldAlbum)), Untargeted (SimpleTagWithSort ("TITLE", OldTitle, "Sort key"))), t => t.Album = NewAlbum, OldTitle, NewAlbum, "Sort key"),
+		["album TITLE and sorted untargeted TITLE, new title"] = (() => AlbumLayout (null, TagElement (50, SimpleTag ("TITLE", OldAlbum)), Untargeted (SimpleTagWithSort ("TITLE", OldTitle, "Sort key"))), t => t.Title = NewTitle, NewTitle, OldAlbum, "Sort key"),
+		["two languages before an album TITLE, two title edits"] = (() => AlbumLayout (null, Untargeted (SimpleInLanguage ("TITLE", OldTitle, "eng"), SimpleInLanguage ("TITLE", "Chanson", "fre")), TagElement (50, SimpleTag ("TITLE", OldAlbum))), t => {
 			t.Title = NewTitle;
 			t.Title = "Newer";
 		}, "Newer", OldAlbum, null),
-		["sorted untargeted TITLE, new title sort"] = (() => AlbumLayout (null, Untargeted (SimpleSorted ("TITLE", OldTitle, "Sort key"))), t => t.TitleSort = "New key", OldTitle, null, "New key"),
+		["sorted untargeted TITLE, new title sort"] = (() => AlbumLayout (null, Untargeted (SimpleTagWithSort ("TITLE", OldTitle, "Sort key"))), t => t.TitleSort = "New key", OldTitle, null, "New key"),
 	};
 
 	public static IEnumerable<object[]> SixSaveCases () => SixSaveShapes.Keys.Select (shape => new object[] { shape });
@@ -303,8 +304,8 @@ public partial class MatroskaFileTests
 			var titles = new byte[count][];
 			for (var i = 0; i < count; i++)
 				titles[i] = SimpleInLanguage ("TITLE", i == 0 ? OldTitle : $"t{i}", $"l{i}");
-			var bytes = Matroska (WideElement (0x18538067, Concat (
-				WideElement (0x1254C367, Concat (WideElement (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Concat (titles))), Tag (50, Simple ("TITLE", OldAlbum)))),
+			var bytes = Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (
+				Nesting.EbmlElement (0x1254C367, Nesting.Concat (Nesting.EbmlElement (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), Nesting.Concat (titles))), TagElement (50, SimpleTag ("TITLE", OldAlbum)))),
 				Master (0x1F43B675, new byte[] { 1 }))));
 			var tag = MatroskaFile.Read (bytes).File!.Tag;
 			tag.Title = "First";
@@ -323,6 +324,6 @@ public partial class MatroskaFileTests
 	}
 
 	static byte[] SimpleInLanguage (string name, string text, string language) =>
-		Master (0x67C8, Concat (Element (0x45A3, System.Text.Encoding.UTF8.GetBytes (name)), Element (0x447A, System.Text.Encoding.ASCII.GetBytes (language)),
+		Master (0x67C8, Nesting.Concat (Element (0x45A3, System.Text.Encoding.UTF8.GetBytes (name)), Element (0x447A, System.Text.Encoding.ASCII.GetBytes (language)),
 			Element (0x4487, System.Text.Encoding.UTF8.GetBytes (text))));
 }

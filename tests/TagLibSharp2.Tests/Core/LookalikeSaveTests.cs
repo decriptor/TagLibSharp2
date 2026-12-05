@@ -38,7 +38,7 @@ public sealed class LookalikeSaveTests
 			file => { var mp3 = (Mp3File)file; mp3.Id3v2Tag = null; mp3.Id3v1Tag = Id3v1 ("Added"); },
 			file => ((Mp3File)file).Id3v1Tag!.Title = "Next"),
 		["aac: the ID3v1 tag's bytes moved to the tag in front"] = (".aac",
-			() => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8), .. AacTestBuilder.Id3v1Bytes ("Back")],
+			() => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8), .. TestBuilders.Id3v1.CreateTag ("Back")],
 			file => { var aac = (AacFile)file; aac.Id3v1Tag = null; aac.Id3v2Tag!.Title = "Title" + Grown; },
 			file => ((AacFile)file).Id3v2Tag!.Title = "Next"),
 		["aac: an ID3v1 tag in place of a 128-byte tag in front"] = (".aac",
@@ -46,7 +46,7 @@ public sealed class LookalikeSaveTests
 			file => { var aac = (AacFile)file; aac.Id3v2Tag = null; aac.Id3v1Tag = Id3v1 ("Added"); },
 			file => ((AacFile)file).Id3v1Tag!.Title = "Next"),
 		["mpg: the ID3v1 tag's bytes moved to the tag in front"] = (".mpg",
-			() => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. MpegPsTestBuilder.ProgramStream (), .. MpegPsFileTests.Id3v1 ("Back")],
+			() => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. MpegPsTestBuilder.ProgramStream (), .. TestBuilders.Id3v1.CreateTag ("Back")],
 			file => { var mpg = (MpegPsFile)file; mpg.Id3v1Tag = null; mpg.Id3v2Tag!.Title = "Title" + Grown; },
 			file => ((MpegPsFile)file).Id3v2Tag!.Title = "Next"),
 		["mpg: an ID3v1 tag in place of a 128-byte tag in front"] = (".mpg",
@@ -60,7 +60,7 @@ public sealed class LookalikeSaveTests
 		// The appended tag is rewritten, so the tag in front goes (RenderPrependedId3v2); the appended one grows by
 		// the front tag's length.
 		["mpg: an appended tag grown by the length of the tag in front it drops"] = (".mpg",
-			() => [.. FrontTag (), .. MpegPsTestBuilder.ProgramStream (), .. MpegPsAppendedTagTests.Appended ("App"), .. MpegPsFileTests.Id3v1 ("Back")],
+			() => [.. FrontTag (), .. MpegPsTestBuilder.ProgramStream (), .. MpegPsAppendedTagTests.Appended ("App"), .. TestBuilders.Id3v1.CreateTag ("Back")],
 			file => ((MpegPsFile)file).Id3v2Tag!.Title = "App" + new string ('x', FrontTag ().Length),
 			file => ((MpegPsFile)file).Id3v2Tag!.Title = "Next"),
 		// The comment after the image data goes; a title of the same chunk length is written in front of it.

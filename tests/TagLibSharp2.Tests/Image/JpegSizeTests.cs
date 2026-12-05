@@ -70,7 +70,7 @@ public class JpegSizeTests
 	public void Read_Jpeg_ReportsSofSize ()
 	{
 		// APP0 before SOF, so the size is not in the first 32 bytes.
-		var data = Jpeg (width: 320, height: 240, app0: 40);
+		var data = JpegWithApp0AndSof (width: 320, height: 240, app0Length: 40);
 		AssertImage (data, "photo.jpg", MediaFormat.Jpeg, 320, 240, "JPEG");
 		Assert.AreEqual (8, ImageOf (data, "photo.jpg").ImageProperties!.Value.ColorDepth);
 	}
@@ -78,24 +78,9 @@ public class JpegSizeTests
 	[TestMethod]
 	public void Read_Jpeg_ColorDepthIsPrecisionTimesComponents ()
 	{
-		var data = Jpeg (width: 10, height: 4, app0: 0, components: 3);
+		var data = JpegWithApp0AndSof (width: 10, height: 4, app0Length: 0, components: 3);
 		AssertImage (data, "photo.jpg", MediaFormat.Jpeg, 10, 4, "JPEG");
 		Assert.AreEqual (24, ImageOf (data, "photo.jpg").ImageProperties!.Value.ColorDepth);
 	}
 
-	static byte[] Jpeg (int width, int height, int app0, int components = 1)
-	{
-		using var ms = new MemoryStream ();
-		ms.Write ([0xFF, 0xD8, 0xFF, 0xE0]);
-		ushort length = (ushort)(2 + app0);
-		ms.Write ([(byte)(length >> 8), (byte)length]);
-		ms.Write (new byte[app0]);
-		var sofLength = 8 + (components * 3);
-		ms.Write ([0xFF, 0xC0, (byte)(sofLength >> 8), (byte)sofLength, 0x08]);
-		ms.Write ([(byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width]);
-		ms.Write ([(byte)components]);
-		for (var component = 0; component < components; component++)
-			ms.Write ([0x01, 0x11, 0x00]);
-		return ms.ToArray ();
-	}
 }

@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Kit;
 
@@ -17,24 +16,7 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 [TestCategory ("Id3v2")]
 public class Id3v2UnreadFrameTests
 {
-	static byte[] Frame (string id, byte[] body, int version, byte status = 0, byte format = 0)
-	{
-		var size = version == 4
-			? Kit.Syncsafe.Encode (body.Length)
-			: new[] { (byte)(body.Length >> 24), (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length };
-		return [.. System.Text.Encoding.ASCII.GetBytes (id), .. size, status, format, .. body];
-	}
-
-	static byte[] FrameV22 (string id, byte[] body) =>
-		[.. System.Text.Encoding.ASCII.GetBytes (id), (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length, .. body];
-
-	static byte[] Tag (int version, params byte[][] frames)
-	{
-		var body = frames.SelectMany (f => f).ToArray ();
-		return [(byte)'I', (byte)'D', (byte)'3', (byte)version, 0, 0, .. Kit.Syncsafe.Encode (body.Length), .. body];
-	}
-
-	static byte[] Title (int version) => Frame ("TIT2", [0, (byte)'T'], version);
+	static byte[] Title (int version) => TestBuilders.Id3v2.CreateFrame ("TIT2", [0, (byte)'T'], (byte)version);
 
 	// The frames the review found dropped from built/v23many.mp3, with bodies of their own shape.
 	static readonly (string Id, byte[] Body)[] Unread = [
@@ -70,13 +52,13 @@ public class Id3v2UnreadFrameTests
 	[DataRow (4)]
 	public void NoEditSave_KeepsEveryUnreadFrameByteForByte (int version)
 	{
-		var frames = Unread.Select (f => Frame (f.Id, f.Body, version)).ToList ();
+		var frames = Unread.Select (f => TestBuilders.Id3v2.CreateFrame (f.Id, f.Body, (byte)version)).ToList ();
 		// A frame with flags keeps them and the bytes they add: a v2.4 data length indicator (id3v2.4.0-structure
 		// §4.1.2), a v2.3 compressed frame's decompressed size and its file alter preservation flag (id3v2.3.0 §3.3.1).
 		frames.Add (version == 4
-			? Frame ("XFLG", [0, 0, 0, 2, 5, 6], 4, format: 0x01)
-			: Frame ("XFLG", [0, 0, 0, 3, 1, 2, 3], 3, status: 0x40, format: 0x80));
-		var tag = Id3v2Tag.Read (Tag (version, [Title (version), .. frames])).Tag!;
+			? TestBuilders.Id3v2.CreateFrame ("XFLG", [0, 0, 0, 2, 5, 6], 4, formatFlags: 0x01)
+			: TestBuilders.Id3v2.CreateFrame ("XFLG", [0, 0, 0, 3, 1, 2, 3], 3, statusFlags: 0x40, formatFlags: 0x80));
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag ((byte)version, [Title (version), .. frames])).Tag!;
 
 		var saved = Frames (tag.Render ().Span);
 
@@ -87,18 +69,18 @@ public class Id3v2UnreadFrameTests
 	[TestMethod]
 	public void V22Tag_IsSavedWithItsUnreadFramesUnderTheirV23Ids ()
 	{
-		var tag = Id3v2Tag.Read (Tag (2,
-			FrameV22 ("TT2", [0, (byte)'T']),
-			FrameV22 ("CNT", [0, 0, 0, 9]),
-			FrameV22 ("MCI", [1, 2, 3]),
-			FrameV22 ("ETC", [2, 3, 0, 0, 0, 1]),
-			FrameV22 ("LNK", [(byte)'T', (byte)'T', (byte)'2', (byte)'u', 0]))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (2,
+			TestBuilders.Id3v2.CreateFrameV22 ("TT2", [0, (byte)'T']),
+			TestBuilders.Id3v2.CreateFrameV22 ("CNT", [0, 0, 0, 9]),
+			TestBuilders.Id3v2.CreateFrameV22 ("MCI", [1, 2, 3]),
+			TestBuilders.Id3v2.CreateFrameV22 ("ETC", [2, 3, 0, 0, 0, 1]),
+			TestBuilders.Id3v2.CreateFrameV22 ("LNK", [(byte)'T', (byte)'T', (byte)'2', (byte)'u', 0]))).Tag!;
 
 		var saved = Frames (tag.Render ().Span);
 
-		CollectionAssert.AreEqual (Frame ("PCNT", [0, 0, 0, 9], 3), saved["PCNT"]);
-		CollectionAssert.AreEqual (Frame ("MCDI", [1, 2, 3], 3), saved["MCDI"]);
-		CollectionAssert.AreEqual (Frame ("ETCO", [2, 3, 0, 0, 0, 1], 3), saved["ETCO"]);
+		CollectionAssert.AreEqual (TestBuilders.Id3v2.CreateFrame ("PCNT", [0, 0, 0, 9], 3), saved["PCNT"]);
+		CollectionAssert.AreEqual (TestBuilders.Id3v2.CreateFrame ("MCDI", [1, 2, 3], 3), saved["MCDI"]);
+		CollectionAssert.AreEqual (TestBuilders.Id3v2.CreateFrame ("ETCO", [2, 3, 0, 0, 0, 1], 3), saved["ETCO"]);
 		// A v2.2 LNK names a 3-character frame where a v2.3 LINK names a 4-character one: not the same body.
 		Assert.IsFalse (saved.ContainsKey ("LINK"));
 	}
@@ -145,7 +127,7 @@ public class Id3v2UnreadFrameTests
 	static readonly string[] Kept = ["TIT2", "TPE1", "TXXX", "WXXX"];
 
 	static Id3v2Tag WithRejected (int version) =>
-		Id3v2Tag.Read (Tag (version, [Title (version), .. Rejected.Select (f => Frame (f.Id, f.Body, version))])).Tag!;
+		Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag ((byte)version, [Title (version), .. Rejected.Select (f => TestBuilders.Id3v2.CreateFrame (f.Id, f.Body, (byte)version))])).Tag!;
 
 	// A frame a branch reads and rejects is written back as stored, as a frame no branch reads is, on a save with no
 	// edit and on one that edits another field (review 3, N3).
@@ -166,7 +148,7 @@ public class Id3v2UnreadFrameTests
 		var saved = Frames (tag.Render ().Span);
 
 		foreach (var (id, body) in Rejected)
-			CollectionAssert.AreEqual (Frame (id, body, version), saved[id], id);
+			CollectionAssert.AreEqual (TestBuilders.Id3v2.CreateFrame (id, body, (byte)version), saved[id], id);
 	}
 
 	// Writing or removing every frame of an ID takes the rejected frame of that ID with it, so a set leaves one frame
@@ -218,12 +200,12 @@ public class Id3v2UnreadFrameTests
 	}
 
 	// A TXXX whose description is readable but whose body is rejected (no terminator, so no value).
-	static byte[] NamedRejected (string id, int version, int encoding = 0) => Frame (id, encoding switch {
+	static byte[] NamedRejected (string id, int version, int encoding = 0) => TestBuilders.Id3v2.CreateFrame (id, encoding switch {
 		1 => [1, 0xFF, 0xFE, (byte)'M', 0, (byte)'o', 0, (byte)'o', 0, (byte)'d', 0],
 		2 => [2, 0, (byte)'M', 0, (byte)'o', 0, (byte)'o', 0, (byte)'d'],
 		3 => [3, (byte)'M', (byte)'o', (byte)'o', (byte)'d'],
 		_ => [0, (byte)'M', (byte)'o', (byte)'o', (byte)'d'],
-	}, version);
+	}, (byte)version);
 
 	[TestMethod]
 	[DataRow ("TXXX", "custom null", 1)]
@@ -236,10 +218,10 @@ public class Id3v2UnreadFrameTests
 	[DataRow ("TXXX", "remove user text")]
 	public void WritingTheFieldARejectedTxxxNames_RemovesIt (string id, string edit, int encoding = 0)
 	{
-		var tag = Id3v2Tag.Read (Tag (4, Title (4), NamedRejected (id, 4, encoding))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (4, Title (4), NamedRejected (id, 4, encoding))).Tag!;
 		Assert.IsEmpty (tag.UserTextFrames, "the TXXX is rejected");
 		Assert.AreEqual (2, Ids (tag.Render ().Span).Count, "the frame is rejected and kept");
-		var other = Id3v2Tag.Read (Tag (4, Title (4), NamedRejected (id, 4, encoding))).Tag!;
+		var other = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (4, Title (4), NamedRejected (id, 4, encoding))).Tag!;
 		other.SetCustomField ("OTHER", "x");
 		Assert.AreEqual (2, Ids (other.Render ().Span).Count (i => i == id), "a field of another description leaves it");
 
@@ -262,18 +244,21 @@ public class Id3v2UnreadFrameTests
 	[TestMethod]
 	public void RejectedV22Picture_IsNotWrittenAsAnApic ()
 	{
-		var tag = Id3v2Tag.Read (Tag (2, FrameV22 ("TT2", [0, (byte)'T']), FrameV22 ("PIC", [0]), FrameV22 ("TAL", [9, (byte)'A']))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (2,
+			TestBuilders.Id3v2.CreateFrameV22 ("TT2", [0, (byte)'T']),
+			TestBuilders.Id3v2.CreateFrameV22 ("PIC", [0]),
+			TestBuilders.Id3v2.CreateFrameV22 ("TAL", [9, (byte)'A']))).Tag!;
 
 		var saved = Frames (tag.Render ().Span);
 
 		Assert.IsFalse (saved.ContainsKey ("APIC"));
-		CollectionAssert.AreEqual (Frame ("TALB", [9, (byte)'A'], 3), saved["TALB"]);
+		CollectionAssert.AreEqual (TestBuilders.Id3v2.CreateFrame ("TALB", [9, (byte)'A'], 3), saved["TALB"]);
 	}
 
 	[TestMethod]
 	public void UnreadFrames_AreTagContent_AndClearRemovesThem ()
 	{
-		var tag = Id3v2Tag.Read (Tag (3, Frame ("PCNT", [0, 0, 0, 9], 3))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("PCNT", [0, 0, 0, 9], 3))).Tag!;
 		Assert.IsFalse (tag.IsEmpty);
 
 		tag.Clear ();

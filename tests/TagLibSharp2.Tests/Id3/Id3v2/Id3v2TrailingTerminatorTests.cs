@@ -423,8 +423,8 @@ public class Id3v2TrailingTerminatorTests
 	[TestMethod]
 	public void CatalogNumber_EmbeddedNul_ReturnsFirstValue ()
 	{
-		var catalog = UserText ("CATALOGNUMBER", "A\0B");
-		var barcode = UserText ("BARCODE", "A\0B");
+		var catalog = TestBuilders.Id3v2.CreateUserTextBody (TextEncodingType.Utf8, "CATALOGNUMBER", "A\0B");
+		var barcode = TestBuilders.Id3v2.CreateUserTextBody (TextEncodingType.Utf8, "BARCODE", "A\0B");
 		var tag = ReadTag (
 			TestConstants.Id3v2.Version4,
 			TestBuilders.Id3v2.CreateFrame ("TXXX", catalog, TestConstants.Id3v2.Version4),
@@ -632,66 +632,20 @@ public class Id3v2TrailingTerminatorTests
 		Assert.AreEqual ("", empty.Frame!.Text);
 	}
 
-	static byte[] UserText (string description, string value)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add ((byte)TextEncodingType.Utf8);
-		builder.Add (Encoding.UTF8.GetBytes (description));
-		builder.Add (0);
-		builder.Add (Encoding.UTF8.GetBytes (value));
-		return builder.ToBinaryData ().ToArray ();
-	}
+	/// <summary>A COMM body in UTF-16, with its text ended by a terminator when <paramref name="terminated"/>.</summary>
+	static byte[] Utf16Comment (string language, string description, string text, bool terminated) =>
+		[.. TestBuilders.Id3v2.CreateDescribedTextBody (TextEncodingType.Utf16WithBom, language, description, text), .. terminated ? TestBuilders.Id3v2.CreateTerminator (TextEncodingType.Utf16WithBom) : []];
 
-	static byte[] Utf16Comment (string language, string description, string text, bool terminated)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add ((byte)TextEncodingType.Utf16WithBom);
-		builder.Add (Encoding.ASCII.GetBytes (language));
-		builder.Add (0xFF, 0xFE);
-		builder.Add (Encoding.Unicode.GetBytes (description));
-		builder.Add (0, 0);
-		builder.Add (0xFF, 0xFE);
-		builder.Add (Encoding.Unicode.GetBytes (text));
-		if (terminated)
-			builder.Add (0, 0);
-		return builder.ToBinaryData ().ToArray ();
-	}
+	/// <summary>A COMM body in <paramref name="encoding"/>, with its text ended by a terminator when <paramref name="terminated"/>.</summary>
+	static byte[] Latin1DescribedText (TextEncodingType encoding, string language, string description, string text, bool terminated) =>
+		[.. TestBuilders.Id3v2.CreateDescribedTextBody (encoding, language, description, text), .. terminated ? TestBuilders.Id3v2.CreateTerminator (encoding) : []];
 
-	static byte[] Latin1DescribedText (TextEncodingType encoding, string language, string description, string text, bool terminated)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add ((byte)encoding);
-		builder.Add (Encoding.ASCII.GetBytes (language));
-		builder.Add (Encoding.Latin1.GetBytes (description));
-		builder.Add (0);
-		builder.Add (Encoding.Latin1.GetBytes (text));
-		if (terminated)
-			builder.Add (0);
-		return builder.ToBinaryData ().ToArray ();
-	}
-
-	static Id3v2Tag ReadFrame (byte version, string frameId, byte[] content)
-	{
-		var frame = TestBuilders.Id3v2.CreateFrame (frameId, content, version);
-		return ReadTag (version, frame);
-	}
+	static Id3v2Tag ReadFrame (byte version, string frameId, byte[] content) =>
+		ReadTag (version, TestBuilders.Id3v2.CreateFrame (frameId, content, version));
 
 	static Id3v2Tag ReadTag (byte version, params byte[][] frames)
 	{
-		var bodyLength = 0;
-		for (var i = 0; i < frames.Length; i++)
-			bodyLength += frames[i].Length;
-
-		var header = TestBuilders.Id3v2.CreateHeader (version, (uint)bodyLength);
-		var bytes = new byte[header.Length + bodyLength];
-		header.CopyTo (bytes, 0);
-		var offset = header.Length;
-		for (var i = 0; i < frames.Length; i++) {
-			frames[i].CopyTo (bytes, offset);
-			offset += frames[i].Length;
-		}
-
-		var result = Id3v2Tag.Read (bytes);
+		var result = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (version, frames));
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		return result.Tag!;
 	}

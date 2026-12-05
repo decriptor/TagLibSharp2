@@ -124,8 +124,8 @@ public partial class PngTextTests
 	public void Png_CompressedTextOverTheCap_IsLeftUnread ()
 	{
 		var huge = new byte[1024 * 1024 + 1];
-		var ztxt = MinimalPng (CompressedTextChunk ("zTXt", "Title", huge, utf8: false), PngChunk ("IDAT", [0x11]));
-		var itxt = MinimalPng (CompressedTextChunk ("iTXt", "Comment", huge, utf8: true), PngChunk ("IDAT", [0x11]));
+		var ztxt = MinimalPng (CompressedChunk ("Title", huge, CompressionLevel.SmallestSize, itxt: false), PngChunk ("IDAT", [0x11]));
+		var itxt = MinimalPng (CompressedChunk ("Comment", huge, CompressionLevel.SmallestSize, itxt: true), PngChunk ("IDAT", [0x11]));
 		var zTitle = Open (ztxt, "bomb.png").Tag!.Title;
 		var iComment = Open (itxt, "bomb.png").Tag!.Comment;
 		Assert.IsTrue (zTitle is null, $"zTXt inflated to {zTitle?.Length}");
@@ -137,7 +137,7 @@ public partial class PngTextTests
 	[TestMethod]
 	public void Png_SmallCompressedInternationalText_IsRead ()
 	{
-		var data = MinimalPng (CompressedTextChunk ("iTXt", "Title", System.Text.Encoding.UTF8.GetBytes ("門"), utf8: true));
+		var data = MinimalPng (CompressedChunk ("Title", System.Text.Encoding.UTF8.GetBytes ("門"), CompressionLevel.SmallestSize, itxt: true));
 		Assert.AreEqual ("門", Open (data, "photo.png").Tag!.Title);
 	}
 
@@ -180,9 +180,9 @@ public partial class PngTextTests
 		Array.Fill (comment, (byte)'n');
 		var data = MinimalPng (
 			Text ("Title", "one"),
-			CompressedTextChunk ("zTXt", "Author", author, utf8: false),
-			CompressedTextChunk ("zTXt", "Description", description, utf8: false),
-			CompressedTextChunk ("zTXt", "Comment", comment, utf8: false),
+			CompressedChunk ("Author", author, CompressionLevel.SmallestSize, itxt: false),
+			CompressedChunk ("Description", description, CompressionLevel.SmallestSize, itxt: false),
+			CompressedChunk ("Comment", comment, CompressionLevel.SmallestSize, itxt: false),
 			PngChunk ("IDAT", [0x01]));
 
 		var tag = Open (data, "photo.png").Tag!;
@@ -241,24 +241,6 @@ public partial class PngTextTests
 		}
 
 		return -1;
-	}
-
-	static byte[] CompressedTextChunk (string type, string keyword, byte[] raw, bool utf8)
-	{
-		var key = System.Text.Encoding.ASCII.GetBytes (keyword);
-		var zlib = Zlib (raw, CompressionLevel.SmallestSize);
-		if (type == "zTXt") {
-			var payload = new byte[key.Length + 2 + zlib.Length];
-			key.CopyTo (payload, 0);
-			zlib.CopyTo (payload, key.Length + 2);
-			return PngChunk ("zTXt", payload);
-		}
-
-		var text = new byte[key.Length + 5 + zlib.Length];
-		key.CopyTo (text, 0);
-		text[key.Length + 1] = 1;
-		zlib.CopyTo (text, key.Length + 5);
-		return PngChunk (utf8 ? "iTXt" : type, text);
 	}
 
 	[TestMethod]

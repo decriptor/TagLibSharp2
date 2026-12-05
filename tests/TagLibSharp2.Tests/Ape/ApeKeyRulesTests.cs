@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Ape;
 
@@ -92,12 +91,6 @@ public class ApeKeyRulesTests
 		}
 	}
 
-	static byte[] RawItem (byte[] key)
-	{
-		var item = new byte[8 + key.Length + 1 + 1];
-		BinaryPrimitives.WriteUInt32LittleEndian (item, 1);
-		key.CopyTo (item, 8);
-		item[^1] = (byte)'v';
-		return item;
-	}
+	// A text item whose key is these bytes, which need not be a valid key, and whose value is "v".
+	static byte[] RawItem (byte[] key) => TestBuilders.Ape.CreateItem (key, 0, "v"u8.ToArray ());
 }

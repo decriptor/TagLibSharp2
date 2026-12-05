@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -25,7 +27,7 @@ public partial class MatroskaFileTests
 			atoms[i + 1] = 0x80;
 		}
 
-		var data = Matroska (BigElement (0x18538067, BigElement (0x1043A770, BigElement (0x45B9, atoms))));
+		var data = Document (ElementWithFourOctetSize (0x18538067, ElementWithFourOctetSize (0x1043A770, ElementWithFourOctetSize (0x45B9, atoms))));
 		var before = GC.GetAllocatedBytesForCurrentThread ();
 
 		var file = MatroskaFile.Read (data).File!;
@@ -47,7 +49,7 @@ public partial class MatroskaFileTests
 			empty[i + 2] = 0x80;
 		}
 
-		var data = Matroska (BigElement (0x18538067, BigElement (0x1043A770, Concat (EditionEntry (Atom (1, 0, null)), empty))));
+		var data = Document (ElementWithFourOctetSize (0x18538067, ElementWithFourOctetSize (0x1043A770, Nesting.Concat (EditionEntry (ChapterAtom (1, 0, null)), empty))));
 		var before = GC.GetAllocatedBytesForCurrentThread ();
 
 		var file = MatroskaFile.Read (data).File!;
@@ -68,13 +70,13 @@ public partial class MatroskaFileTests
 		var displays = new byte[count][];
 		for (var i = 0; i < count; i++) {
 			var text = Element (0x85, new[] { (byte)('a' + (i % 26)) });
-			displays[i] = Master (0x80, languages ? Concat (text, Element (0x437C, "fre"u8)) : text);
+			displays[i] = Master (0x80, languages ? Nesting.Concat (text, Element (0x437C, "fre"u8)) : text);
 		}
 
 		var last = Master (0x80, Element (0x85, "LAST"u8));
-		var atom = BigElement (0xB6, Concat (UInt (0x73C4, 1), UInt (0x91, 0), Concat (displays), last));
-		var data = Matroska (BigElement (0x18538067, Concat (
-			BigElement (0x1043A770, BigElement (0x45B9, atom)),
+		var atom = ElementWithFourOctetSize (0xB6, Nesting.Concat (UnsignedElement (0x73C4, 1), UnsignedElement (0x91, 0), Nesting.Concat (displays), last));
+		var data = Document (ElementWithFourOctetSize (0x18538067, Nesting.Concat (
+			ElementWithFourOctetSize (0x1043A770, ElementWithFourOctetSize (0x45B9, atom)),
 			Master (0x1F43B675, new byte[] { 1 }))));
 
 		var file = MatroskaFile.Read (data).File!;
@@ -104,10 +106,10 @@ public partial class MatroskaFileTests
 		var count = 70_000;
 		var atoms = new byte[count][];
 		for (var i = 0; i < count; i++)
-			atoms[i] = Master (0xB6, UInt (0x73C4, (ulong)i + 1));
-		var last = Master (0xB6, Concat (UInt (0x73C4, 999_999), Display ("LAST")));
-		var data = Matroska (BigElement (0x18538067, Concat (
-			BigElement (0x1043A770, BigElement (0x45B9, Concat (Concat (atoms), last))),
+			atoms[i] = Master (0xB6, UnsignedElement (0x73C4, (ulong)i + 1));
+		var last = Master (0xB6, Nesting.Concat (UnsignedElement (0x73C4, 999_999), ChapterDisplay ("LAST")));
+		var data = Document (ElementWithFourOctetSize (0x18538067, Nesting.Concat (
+			ElementWithFourOctetSize (0x1043A770, ElementWithFourOctetSize (0x45B9, Nesting.Concat (Nesting.Concat (atoms), last))),
 			Master (0x1F43B675, new byte[] { 1 }))));
 
 		var file = MatroskaFile.Read (data).File!;
@@ -144,9 +146,9 @@ public partial class MatroskaFileTests
 			unknown[i + 2] = 0x80;
 		}
 
-		var kept = EditionEntry (Atom (7, 0, null, Display ("Kept")));
-		var data = Matroska (BigElement (0x18538067, Concat (
-			BigElement (0x1043A770, Concat (BigElement (0x45B9, unknown), kept)),
+		var kept = EditionEntry (ChapterAtom (7, 0, null, ChapterDisplay ("Kept")));
+		var data = Document (ElementWithFourOctetSize (0x18538067, Nesting.Concat (
+			ElementWithFourOctetSize (0x1043A770, Nesting.Concat (ElementWithFourOctetSize (0x45B9, unknown), kept)),
 			Master (0x1F43B675, new byte[] { 1 }))));
 
 		var file = MatroskaFile.Read (data).File!;
@@ -161,21 +163,21 @@ public partial class MatroskaFileTests
 	public void SaveChapters_WebM_WritesOnlyWhatWebMSupports ()
 	{
 		// Unmodelled children WebM marks unsupported are left out too, not only the modelled flags.
-		var untouched = Atom (2, Second, null,
-			UInt (0x98, 1),
-			UInt (0x4598, 0),
+		var untouched = ChapterAtom (2, Second, null,
+			UnsignedElement (0x98, 1),
+			UnsignedElement (0x4598, 0),
 			Element (0x6E67, new byte[16]),
-			UInt (0x63C3, 60),
-			Master (0x8F, UInt (0x89, 1)),
-			Master (0x6944, UInt (0x6955, 0)),
-			Master (0x80, Concat (Element (0x85, "Two"u8), Element (0x437D, "en-US"u8))));
+			UnsignedElement (0x63C3, 60),
+			Master (0x8F, UnsignedElement (0x89, 1)),
+			Master (0x6944, UnsignedElement (0x6955, 0)),
+			Master (0x80, Nesting.Concat (Element (0x85, "Two"u8), Element (0x437D, "en-US"u8))));
 		var edition = EditionEntry (
-			UInt (0x45BC, 5),
-			UInt (0x45DB, 1),
+			UnsignedElement (0x45BC, 5),
+			UnsignedElement (0x45DB, 1),
 			Master (0x4520, Element (0x4521, "Edition name"u8)),
-			Atom (1, 0, null, Display ("One")),
+			ChapterAtom (1, 0, null, ChapterDisplay ("One")),
 			untouched);
-		var original = Matroska (Master (0x18538067, Concat (ChaptersElement (edition), Master (0x1F43B675, new byte[] { 1 }))), "webm");
+		var original = Document (Master (0x18538067, Nesting.Concat (ChaptersElement (edition), Master (0x1F43B675, new byte[] { 1 }))), "webm");
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.Editions[0].Chapters[0].Title = "Edited";
 
@@ -201,7 +203,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SaveChapters_EndBeforeStart_FailsAndLeavesTheFile ()
 	{
-		var original = FileWith (Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.AddChapter (TimeSpan.FromSeconds (10), TimeSpan.FromSeconds (5), "Backwards");
 
@@ -212,7 +214,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task SaveChaptersAsync_EndBeforeStart_Fails ()
 	{
-		var original = FileWith (Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.AddChapter (TimeSpan.FromSeconds (10), TimeSpan.FromSeconds (5), "Backwards");
 		var fs = new MockFileSystem ();
@@ -228,7 +230,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SaveChapters_OrderedEditionWithoutAnEnd_Fails ()
 	{
-		var original = FileWith (Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		var parent = file.Chapters.AddChapter (TimeSpan.Zero, null, "Parent");
 		parent.AddChapter (TimeSpan.FromSeconds (1), TimeSpan.FromSeconds (2), "Leaf with an end");
@@ -245,7 +247,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SaveChapters_NestedOutsideItsParent_Fails ()
 	{
-		var original = FileWith (Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		var parent = file.Chapters.AddChapter (TimeSpan.FromSeconds (10), TimeSpan.FromSeconds (20), "Parent");
 		var early = parent.AddChapter (TimeSpan.FromSeconds (5), null, "Before the parent");
@@ -275,11 +277,11 @@ public partial class MatroskaFileTests
 	{
 		// RFC 8794 section 11.3.1: a CRC-32 is the first child and covers the rest. An edited atom
 		// gets new bytes, so the old CRC-32 and the Void go.
-		var body = Concat (UInt (0x73C4, 1), UInt (0x91, 0), Display ("Old"), Element (0xEC, new byte[] { 0, 0 }));
+		var body = Nesting.Concat (UnsignedElement (0x73C4, 1), UnsignedElement (0x91, 0), ChapterDisplay ("Old"), Element (0xEC, new byte[] { 0, 0 }));
 		var crc = new byte[4];
 		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crc, new BinaryData (body).ComputeCrc32 ());
-		var atom = Master (0xB6, Concat (Element (0xBF, crc), body));
-		var original = FileWith (ChaptersElement (EditionEntry (atom)), Master (0x1F43B675, new byte[] { 1 }));
+		var atom = Master (0xB6, Nesting.Concat (Element (0xBF, crc), body));
+		var original = DocumentWithSegment (ChaptersElement (EditionEntry (atom)), Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.Editions[0].Chapters[0].Title = "New";
 
@@ -302,7 +304,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SaveChapters_NestedDeeperThanTheCapInCode_WritesTheCap ()
 	{
-		var original = FileWith (Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		var chapter = file.Chapters.AddChapter (TimeSpan.Zero, null, "Level 1");
 		for (var level = 2; level <= MatroskaChapters.MaxDepth + 8; level++)
@@ -317,8 +319,8 @@ public partial class MatroskaFileTests
 	public void SaveChapters_Clear_RemovesChaptersWithoutAtoms ()
 	{
 		// Editions without a ChapterAtom, or only a Void, render to nothing. Clear still removes the element.
-		var atomless = FileWith (ChaptersElement (EditionEntry (UInt (0x45BC, 3))), Master (0x1F43B675, new byte[] { 1 }));
-		var voidOnly = FileWith (ChaptersElement (Element (0xEC, new byte[4])), Master (0x1F43B675, new byte[] { 1 }));
+		var atomless = DocumentWithSegment (ChaptersElement (EditionEntry (UnsignedElement (0x45BC, 3))), Master (0x1F43B675, new byte[] { 1 }));
+		var voidOnly = DocumentWithSegment (ChaptersElement (Element (0xEC, new byte[4])), Master (0x1F43B675, new byte[] { 1 }));
 		foreach (var original in new[] { atomless, voidOnly }) {
 			var file = MatroskaFile.Read (original).File!;
 			Assert.IsTrue (file.Chapters.IsEmpty);

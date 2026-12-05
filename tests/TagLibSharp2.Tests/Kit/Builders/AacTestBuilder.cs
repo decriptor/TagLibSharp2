@@ -2,8 +2,8 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using TagLibSharp2.Ape;
-using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Aac;
 
@@ -164,51 +164,16 @@ public static class AacTestBuilder
 	/// <summary>An ID3v2.4 tag with a title.</summary>
 	public static byte[] Id3v2Bytes (string title) => new Id3v2Tag { Title = title }.Render ().ToArray ();
 
-	/// <summary>An ID3v1 tag with a title.</summary>
-	public static byte[] Id3v1Bytes (string title) => new Id3v1Tag { Title = title }.Render ().ToArray ();
-
-	/// <summary>
-	/// A Lyrics3 v2 block: "LYRICSBEGIN", the fields, a 6-digit size of everything before it, and "LYRICS200".
-	/// It sits between an APEv2 tag and ID3v1.
-	/// </summary>
-	public static byte[] Lyrics3V2 ()
-	{
-		var body = Concat ("LYRICSBEGIN"u8.ToArray (), "IND00003110"u8.ToArray (), "LYR00008la la la"u8.ToArray ());
-		var size = System.Text.Encoding.ASCII.GetBytes (body.Length.ToString ("D6", System.Globalization.CultureInfo.InvariantCulture));
-		return Concat (body, size, "LYRICS200"u8.ToArray ());
-	}
-
 	/// <summary>An APEv2 tag with a title.</summary>
 	public static byte[] ApeBytes (string title) => new ApeTag { Title = title }.Render ().ToArray ();
 
 	/// <summary>
 	/// MPEG-1 Layer III frames, 128 kbps, 44.1 kHz, 417 bytes each (ISO/IEC 11172-3 §2.4.2.3).
 	/// </summary>
-	public static byte[] Mp3Frames (int frames)
-	{
-		var all = new byte[417 * frames];
-		for (var f = 0; f < frames; f++) {
-			var o = f * 417;
-			all[o] = 0xFF;
-			all[o + 1] = 0xFB;
-			all[o + 2] = 0x90;
-			all[o + 3] = 0x00;
-		}
-		return all;
-	}
+	public static byte[] Mp3Frames (int frames) =>
+		Nesting.Concat ([.. Enumerable.Range (0, frames).Select (_ => TestBuilders.Mpeg.CreateAudioFrame ())]);
 
 	/// <summary>Concatenates byte arrays.</summary>
-	public static byte[] Concat (params byte[][] parts)
-	{
-		var all = new byte[parts.Sum (p => p.Length)];
-		var at = 0;
-		foreach (var part in parts) {
-			part.CopyTo (all, at);
-			at += part.Length;
-		}
-		return all;
-	}
-
 	/// <summary>Index of <paramref name="needle"/> in <paramref name="haystack"/>, or -1.</summary>
 	public static int IndexOf (byte[] haystack, byte[] needle) =>
 		haystack.AsSpan ().IndexOf (needle);
@@ -246,7 +211,7 @@ public static class AacTestBuilder
 		var mp3 = Mp3Frames (frames);
 		byte[] lookalike = [0xFF, 0xF8, 0x15, 0x07, 0x09, 0xCB, 0x00];
 		lookalike.CopyTo (mp3, 0x93);
-		return Concat (Id3v2Bytes ("Tagged"), mp3);
+		return Nesting.Concat (Id3v2Bytes ("Tagged"), mp3);
 	}
 
 	sealed class BitWriter

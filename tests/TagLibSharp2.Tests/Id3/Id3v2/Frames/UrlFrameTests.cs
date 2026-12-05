@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 
@@ -110,7 +109,7 @@ public class UserUrlFrameTests
 	[TestMethod]
 	public void Read_Latin1_ParsesCorrectly ()
 	{
-		var data = BuildWxxxFrame (TextEncodingType.Latin1, "Homepage", "https://example.com");
+		var data = TestBuilders.Id3v2.CreateUserUrlBody (TextEncodingType.Latin1, "Homepage", "https://example.com");
 
 		var result = UserUrlFrame.Read (data, Id3v2Version.V24);
 
@@ -122,7 +121,7 @@ public class UserUrlFrameTests
 	[TestMethod]
 	public void Read_Utf8_ParsesCorrectly ()
 	{
-		var data = BuildWxxxFrame (TextEncodingType.Utf8, "Hôme Pàge", "https://example.com");
+		var data = TestBuilders.Id3v2.CreateUserUrlBody (TextEncodingType.Utf8, "Hôme Pàge", "https://example.com");
 
 		var result = UserUrlFrame.Read (data, Id3v2Version.V24);
 
@@ -134,7 +133,7 @@ public class UserUrlFrameTests
 	[TestMethod]
 	public void Read_EmptyDescription_ParsesCorrectly ()
 	{
-		var data = BuildWxxxFrame (TextEncodingType.Latin1, "", "https://example.com");
+		var data = TestBuilders.Id3v2.CreateUserUrlBody (TextEncodingType.Latin1, "", "https://example.com");
 
 		var result = UserUrlFrame.Read (data, Id3v2Version.V24);
 
@@ -178,36 +177,5 @@ public class UserUrlFrameTests
 		Assert.IsTrue (parsed.IsSuccess);
 		Assert.AreEqual ("Unicode Description 日本語", parsed.Frame!.Description);
 		Assert.AreEqual ("https://example.com", parsed.Frame.Url);
-	}
-
-	static byte[] BuildWxxxFrame (TextEncodingType encoding, string description, string url)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		builder.Add ((byte)encoding);
-
-		if (encoding == TextEncodingType.Utf16WithBom || encoding == TextEncodingType.Utf16BE) {
-			var enc = encoding == TextEncodingType.Utf16WithBom
-				? System.Text.Encoding.Unicode
-				: System.Text.Encoding.BigEndianUnicode;
-
-			if (encoding == TextEncodingType.Utf16WithBom)
-				builder.Add (new byte[] { 0xFF, 0xFE }); // BOM
-
-			builder.Add (enc.GetBytes (description));
-			builder.Add (new byte[] { 0x00, 0x00 }); // Double null terminator
-		} else {
-			var enc = encoding == TextEncodingType.Latin1
-				? System.Text.Encoding.Latin1
-				: System.Text.Encoding.UTF8;
-
-			builder.Add (enc.GetBytes (description));
-			builder.Add ((byte)0x00); // Single null terminator
-		}
-
-		// URL is always Latin-1
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (url));
-
-		return builder.ToBinaryData ().ToArray ();
 	}
 }

@@ -44,17 +44,17 @@ public sealed class PathSaveChainTests
 		[".tails.aac"] = () => [
 			.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8),
 			.. new ApeTag { Title = "Ape" }.RenderWithOptions (includeHeader: false).Span,
-			.. AacTestBuilder.Lyrics3V2 (), .. AacTestBuilder.Id3v1Bytes ("Back")],
+			.. TestBuilders.Lyrics3.CreateV2WithLyrics ("la la la"), .. TestBuilders.Id3v1.CreateTag ("Back")],
 		// A tag in front far longer than the ones the chain writes, so a tail found from the read's audio start
 		// would start past the trailing tags of a later save.
 		[".big.tails.aac"] = () => [
 			.. AacTestBuilder.Id3v2Bytes ("Big " + new string ('b', 9000)), .. AacTestBuilder.Adts (8),
 			.. new ApeTag { Title = "Ape" }.RenderWithOptions (includeHeader: false).Span,
-			.. AacTestBuilder.Lyrics3V2 (), .. AacTestBuilder.Id3v1Bytes ("Back")],
-		[".ape.aac"] = () => [.. AacTestBuilder.Adts (8), .. AacTestBuilder.ApeBytes ("Ape"), .. AacTestBuilder.Id3v1Bytes ("Back")],
+			.. TestBuilders.Lyrics3.CreateV2WithLyrics ("la la la"), .. TestBuilders.Id3v1.CreateTag ("Back")],
+		[".ape.aac"] = () => [.. AacTestBuilder.Adts (8), .. AacTestBuilder.ApeBytes ("Ape"), .. TestBuilders.Id3v1.CreateTag ("Back")],
 		[".appended.mpg"] = () => [
 			.. MpegPsTestBuilder.ProgramStream (), .. MpegPsAppendedTagTests.Appended ("Appended"),
-			.. TestBuilders.Ape.CreateTag (title: "Ape"), .. MpegPsFileTests.Id3v1 ("Footer")],
+			.. TestBuilders.Ape.CreateTag (title: "Ape"), .. TestBuilders.Id3v1.CreateTag ("Footer")],
 		[".untagged.dff"] = () => TestBuilders.Dff.CreateMinimal (),
 		[".update.mpg"] = () => [
 			.. new Id3v2Tag (Id3v2Version.V24) { Title = "Front", Album = "Front Album" }.Render ().Span,

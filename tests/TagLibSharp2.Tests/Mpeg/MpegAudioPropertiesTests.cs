@@ -327,16 +327,14 @@ public class MpegAudioPropertiesTests
 		builder.Add (new byte[100]);
 
 		// Add valid MPEG frame
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]); // Side info
-		builder.Add (0x58, 0x69, 0x6E, 0x67); // "Xing"
-		builder.AddUInt32BE (0x01);
-		builder.AddUInt32BE (1000);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (1000));
 
 		// Pad and add another frame sync for verification
 		while (builder.Length < 517)
 			builder.Add (0);
-		builder.Add (0xFF, 0xFB, 0x90, 0x00); // Second frame
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ()); // Second frame
 
 		MpegAudioProperties.TryParse (builder.ToBinaryData (), 0, out var props);
 
@@ -367,12 +365,9 @@ public class MpegAudioPropertiesTests
 		// header + side info (36), and the 210-frame count fits the declared byte count.
 		// 210 * 1152 / 48000 = 5.040 s.
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFA, 0x94, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader (sampleRate: 48000, crc: true));
 		builder.Add (new byte[32]);
-		builder.Add (0x58, 0x69, 0x6E, 0x67); // "Xing"
-		builder.AddUInt32BE (0x03);
-		builder.AddUInt32BE (210);
-		builder.AddUInt32BE (384);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (210, 384));
 		while (builder.Length < 384)
 			builder.Add (0);
 
@@ -389,12 +384,9 @@ public class MpegAudioPropertiesTests
 		const int frameSize = 417;
 		const int framesPresent = 3;
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]);
-		builder.Add (0x58, 0x69, 0x6E, 0x67);
-		builder.AddUInt32BE (0x03);
-		builder.AddUInt32BE (8000);
-		builder.AddUInt32BE (5_000_000);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (8000, 5_000_000));
 		while (builder.Length < frameSize * framesPresent)
 			builder.Add (0);
 		StampFrameHeader (builder, frameSize);
@@ -421,12 +413,9 @@ public class MpegAudioPropertiesTests
 		var fileLength = tagBytes + frameSize * framesPresent;
 		var builder = new BinaryDataBuilder ();
 		builder.Add (new byte[tagBytes]);
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]);
-		builder.Add (0x58, 0x69, 0x6E, 0x67); // "Xing"
-		builder.AddUInt32BE (0x03);
-		builder.AddUInt32BE (xingFrames);
-		builder.AddUInt32BE ((uint)fileLength);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (xingFrames, (uint)fileLength));
 		while (builder.Length < fileLength)
 			builder.Add (0);
 		StampFrameHeader (builder, tagBytes + frameSize);
@@ -449,12 +438,9 @@ public class MpegAudioPropertiesTests
 		const int frameSize = 417;
 		const int framesPresent = 6000;
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]);
-		builder.Add (0x58, 0x69, 0x6E, 0x67); // "Xing"
-		builder.AddUInt32BE (0x03);
-		builder.AddUInt32BE (8000);
-		builder.AddUInt32BE (uint.MaxValue);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (8000, uint.MaxValue));
 		while (builder.Length < frameSize * framesPresent)
 			builder.Add (0);
 		for (var n = 1; n < framesPresent; n++)
@@ -478,12 +464,9 @@ public class MpegAudioPropertiesTests
 		const int laterFrames = 4;
 		const int laterStart = 1000;
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]);
-		builder.Add (0x58, 0x69, 0x6E, 0x67);
-		builder.AddUInt32BE (0x03);
-		builder.AddUInt32BE (8000);
-		builder.AddUInt32BE (5_000_000);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (8000, 5_000_000));
 		while (builder.Length < laterStart + frameSize * laterFrames)
 			builder.Add (0);
 		StampFrameHeader (builder, frameSize);
@@ -504,18 +487,9 @@ public class MpegAudioPropertiesTests
 		const int frameSize = 417;
 		const int framesPresent = 2;
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]);
-		builder.Add (0x56, 0x42, 0x52, 0x49); // "VBRI"
-		builder.AddUInt16BE (1);
-		builder.AddUInt16BE (0);
-		builder.AddUInt16BE (75);
-		builder.AddUInt32BE (5_000_000);
-		builder.AddUInt32BE (9000);
-		builder.AddUInt16BE (0);
-		builder.AddUInt16BE (1);
-		builder.AddUInt16BE (2);
-		builder.AddUInt16BE (100);
+		builder.Add (TestBuilders.Mpeg.CreateVbriHeader (9000, 5_000_000));
 		while (builder.Length < frameSize * framesPresent)
 			builder.Add (0);
 		StampFrameHeader (builder, frameSize);
@@ -533,10 +507,10 @@ public class MpegAudioPropertiesTests
 		// A header whose following frame is inside the buffer and is not a frame
 		// must not hide the later 48000 Hz frame.
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		while (builder.Length < 500)
 			builder.Add (0);
-		builder.Add (0xFF, 0xFB, 0x94, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader (sampleRate: 48000));
 		while (builder.Length < 500 + 384)
 			builder.Add (0);
 
@@ -550,10 +524,10 @@ public class MpegAudioPropertiesTests
 	public void TryParse_FreeBitrateHeader_DoesNotHideTheFollowingFrame ()
 	{
 		var builder = new BinaryDataBuilder ();
-		builder.Add (0xFF, 0xFB, 0x00, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader (bitrateKbps: 0));
 		while (builder.Length < 50)
 			builder.Add (0);
-		builder.Add (0xFF, 0xFB, 0x90, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		while (builder.Length < 50 + 417)
 			builder.Add (0);
 
@@ -580,12 +554,12 @@ public class MpegAudioPropertiesTests
 
 	// Helper methods
 
-	static void StampFrameHeader (BinaryDataBuilder builder, int offset, byte rateAndPadding = 0x90, byte channelMode = 0x00)
+	/// <summary>Writes <paramref name="header"/> at <paramref name="offset"/>, the default MPEG-1 layer 3 header when null.</summary>
+	static void StampFrameHeader (BinaryDataBuilder builder, int offset, byte[]? header = null)
 	{
-		builder[offset] = 0xFF;
-		builder[offset + 1] = 0xFB;
-		builder[offset + 2] = rateAndPadding;
-		builder[offset + 3] = channelMode;
+		header ??= TestBuilders.Mpeg.CreateFrameHeader ();
+		for (var i = 0; i < header.Length; i++)
+			builder[offset + i] = header[i];
 	}
 
 	static BinaryData CreateMp3WithInfoHeader (
@@ -595,19 +569,11 @@ public class MpegAudioPropertiesTests
 	{
 		var builder = new BinaryDataBuilder ();
 
-		byte byte2 = sampleRate switch {
-			48000 => 0x94,
-			32000 => 0x98,
-			_ => 0x90
-		};
-
-		builder.Add (0xFF, 0xFB, byte2, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader (sampleRate: sampleRate));
 		builder.Add (new byte[32]); // Side info
 
 		// "Info" header (CBR encoded by LAME)
-		builder.Add (0x49, 0x6E, 0x66, 0x6F); // "Info"
-		builder.AddUInt32BE (0x01); // Flags: frames only
-		builder.AddUInt32BE (frameCount);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (frameCount, info: true));
 
 		while (builder.Length < 417)
 			builder.Add (0);
@@ -620,7 +586,7 @@ public class MpegAudioPropertiesTests
 		var builder = new BinaryDataBuilder ();
 
 		// Free bitrate: bitrate index = 0
-		builder.Add (0xFF, 0xFB, 0x00, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader (bitrateKbps: 0));
 		builder.Add (new byte[32]);
 
 		// No Xing header
@@ -640,19 +606,12 @@ public class MpegAudioPropertiesTests
 			16000 => 16000,
 			_ => 22050
 		};
-		byte byte2 = rateHz switch {
-			24000 => 0x84,
-			16000 => 0x88,
-			_ => 0x80
-		};
 
-		builder.Add (0xFF, 0xF3, byte2, 0x00);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader (mpeg2: true, bitrateKbps: 64, sampleRate: rateHz));
 		builder.Add (new byte[17]); // MPEG2 stereo side info is 17 bytes
 
 		// Xing header
-		builder.Add (0x58, 0x69, 0x6E, 0x67);
-		builder.AddUInt32BE (0x01);
-		builder.AddUInt32BE (frameCount);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (frameCount));
 
 		// Layer III MPEG-2 coefficient is 72. Pad from bitrate, sample rate, and layer.
 		const int bitrateKbps = 64;
@@ -673,33 +632,16 @@ public class MpegAudioPropertiesTests
 	{
 		var builder = new BinaryDataBuilder ();
 
-		// Create MPEG frame header (MPEG1 Layer3)
-		// 0xFF 0xFB = MPEG1 Layer3 no CRC
-		byte byte2 = sampleRate switch {
-			48000 => 0x94, // 128kbps, 48000Hz
-			32000 => 0x98, // 128kbps, 32000Hz
-			_ => 0x90      // 128kbps, 44100Hz
-		};
-		byte byte3 = channelMode switch {
-			ChannelMode.Mono => 0xC0,
-			ChannelMode.JointStereo => 0x40,
-			ChannelMode.DualChannel => 0x80,
-			_ => 0x00
-		};
-
-		builder.Add (0xFF, 0xFB, byte2, byte3);
+		// MPEG1 Layer3 128 kbps, the channel mode as the 2 header bits (ChannelMode has the same values)
+		var header = TestBuilders.Mpeg.CreateFrameHeader (sampleRate: sampleRate, channelMode: (int)channelMode);
+		builder.Add (header);
 
 		// Add padding to reach Xing header position (32 bytes for stereo, 17 for mono)
 		var sideInfoSize = channelMode == ChannelMode.Mono ? 17 : 32;
 		builder.Add (new byte[sideInfoSize]);
 
-		// Xing header
-		builder.Add (0x58, 0x69, 0x6E, 0x67); // "Xing"
-		var flags = (byteCount.HasValue ? 0x03u : 0x01u); // frames + optional bytes
-		builder.AddUInt32BE (flags);
-		builder.AddUInt32BE (frameCount);
-		if (byteCount.HasValue)
-			builder.AddUInt32BE (byteCount.Value);
+		// Xing header: frames + optional bytes
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (frameCount, byteCount));
 
 		if (!MpegFrame.TryParse (builder.ToBinaryData (), 0, out var frame) || frame is null || frame.FrameSize <= 0)
 			return builder.ToBinaryData ();
@@ -711,7 +653,7 @@ public class MpegAudioPropertiesTests
 			builder.Add (0);
 		// A buffer longer than one frame must contain the next header so the search can confirm it.
 		if (target > frame.FrameSize)
-			StampFrameHeader (builder, frame.FrameSize, byte2, byte3);
+			StampFrameHeader (builder, frame.FrameSize, header);
 
 		return builder.ToBinaryData ();
 	}
@@ -725,27 +667,14 @@ public class MpegAudioPropertiesTests
 		var builder = new BinaryDataBuilder ();
 
 		// MPEG frame header
-		byte byte2 = sampleRate switch {
-			48000 => 0x94,
-			32000 => 0x98,
-			_ => 0x90
-		};
-		builder.Add (0xFF, 0xFB, byte2, 0x00);
+		var header = TestBuilders.Mpeg.CreateFrameHeader (sampleRate: sampleRate);
+		builder.Add (header);
 
 		// Pad 32 bytes to VBRI position
 		builder.Add (new byte[32]);
 
 		// VBRI header
-		builder.Add (0x56, 0x42, 0x52, 0x49); // "VBRI"
-		builder.AddUInt16BE (1);               // Version
-		builder.AddUInt16BE (0);               // Delay
-		builder.AddUInt16BE (75);              // Quality
-		builder.AddUInt32BE (byteCount);
-		builder.AddUInt32BE (frameCount);
-		builder.AddUInt16BE (0);               // TOC entries
-		builder.AddUInt16BE (1);
-		builder.AddUInt16BE (2);
-		builder.AddUInt16BE (100);
+		builder.Add (TestBuilders.Mpeg.CreateVbriHeader (frameCount, byteCount));
 
 		if (!MpegFrame.TryParse (builder.ToBinaryData (), 0, out var frame) || frame is null || frame.FrameSize <= 0)
 			return builder.ToBinaryData ();
@@ -754,7 +683,7 @@ public class MpegAudioPropertiesTests
 		while (builder.Length < target)
 			builder.Add (0);
 		if (target > frame.FrameSize)
-			StampFrameHeader (builder, frame.FrameSize, byte2);
+			StampFrameHeader (builder, frame.FrameSize, header);
 
 		return builder.ToBinaryData ();
 	}
@@ -763,32 +692,8 @@ public class MpegAudioPropertiesTests
 	{
 		var builder = new BinaryDataBuilder ();
 
-		// Find bitrate index (for 128kbps, index 9)
-		int bitrateIndex = bitrate switch {
-			32 => 1,
-			40 => 2,
-			48 => 3,
-			56 => 4,
-			64 => 5,
-			80 => 6,
-			96 => 7,
-			112 => 8,
-			128 => 9,
-			160 => 10,
-			192 => 11,
-			224 => 12,
-			256 => 13,
-			320 => 14,
-			_ => 9
-		};
-
-		byte byte2 = (byte)((bitrateIndex << 4) | (sampleRate switch {
-			48000 => 0x04,
-			32000 => 0x08,
-			_ => 0x00
-		}));
-
-		builder.Add (0xFF, 0xFB, byte2, 0x00);
+		var header = TestBuilders.Mpeg.CreateFrameHeader (bitrateKbps: bitrate, sampleRate: sampleRate);
+		builder.Add (header);
 
 		// Pad side info
 		builder.Add (new byte[32]);
@@ -799,30 +704,12 @@ public class MpegAudioPropertiesTests
 
 		if (MpegFrame.TryParse (builder.ToBinaryData (), 0, out var frame) && frame is not null
 			&& frame.FrameSize > 0 && frame.FrameSize + MpegFrame.HeaderSize <= builder.Length)
-			StampFrameHeader (builder, frame.FrameSize, byte2);
+			StampFrameHeader (builder, frame.FrameSize, header);
 
 		return builder.ToBinaryData ();
 	}
 
-	static BinaryData CreateDataWithId3v2Prefix (int id3Size, BinaryData mp3Data)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		// ID3v2 header
-		builder.Add (0x49, 0x44, 0x33);  // "ID3"
-		builder.Add (0x04, 0x00);         // Version 2.4
-		builder.Add (0x00);               // Flags
-										  // Syncsafe size (without header)
-		var payloadSize = id3Size - 10;
-		builder.AddSyncSafeUInt32 ((uint)payloadSize);
-
-		// Pad to id3Size
-		while (builder.Length < id3Size)
-			builder.Add (0);
-
-		// Add MP3 data
-		builder.Add (mp3Data);
-
-		return builder.ToBinaryData ();
-	}
+	static BinaryData CreateDataWithId3v2Prefix (int id3Size, BinaryData mp3Data) =>
+		// A v2.4 tag of id3Size bytes, its body all padding, then the MP3 data
+		new ([.. TestBuilders.Id3v2.CreateTagWithPadding (4, id3Size - 10), .. mp3Data.ToArray ()]);
 }

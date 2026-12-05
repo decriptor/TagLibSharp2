@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 
 using TagLibSharp2.Asf;
 
@@ -129,51 +128,6 @@ public class AsfFilePropertiesTests
 		ulong durationNs = 30_000_000,
 		ulong prerollMs = 0,
 		uint bitrate = 128000,
-		ulong fileSize = 0)
-	{
-		// File Properties Object content is 80 bytes per spec
-		var data = new byte[80];
-		var offset = 0;
-
-		// File ID (GUID) - 16 bytes
-		offset += 16;
-
-		// File size - 8 bytes
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (offset), fileSize);
-		offset += 8;
-
-		// Creation date - 8 bytes
-		offset += 8;
-
-		// Data packets count - 8 bytes
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (offset), 1);
-		offset += 8;
-
-		// Play duration (100-nanosecond units) - 8 bytes
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (offset), durationNs);
-		offset += 8;
-
-		// Send duration - 8 bytes
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (offset), durationNs);
-		offset += 8;
-
-		// Preroll (milliseconds) - 8 bytes
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (offset), prerollMs);
-		offset += 8;
-
-		// Flags - 4 bytes
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (offset), 0x02);
-		offset += 4;
-
-		// Minimum data packet size - 4 bytes
-		offset += 4;
-
-		// Maximum data packet size - 4 bytes
-		offset += 4;
-
-		// Maximum bitrate - 4 bytes
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (offset), bitrate);
-
-		return data;
-	}
+		ulong fileSize = 0) =>
+		AsfTestBuilder.CreateFilePropertiesObject (durationNs, prerollMs, bitrate, fileSize)[24..]; // Skip GUID+size
 }

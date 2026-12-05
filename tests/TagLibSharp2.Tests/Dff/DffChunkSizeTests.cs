@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using System.Globalization;
 using TagLibSharp2.Core;
 using TagLibSharp2.Dff;
@@ -44,9 +43,7 @@ public sealed class DffChunkSizeTests
 	/// <summary>The child side: a span, stream, path and in-memory read of the minimal file with one such chunk.</summary>
 	public static int ReadEveryWay (string id, ulong size)
 	{
-		var chunk = new byte[12];
-		System.Text.Encoding.ASCII.GetBytes (id).CopyTo (chunk, 0);
-		BinaryPrimitives.WriteUInt64BigEndian (chunk.AsSpan (4), size);
+		var chunk = TestBuilders.Dff.Chunk (id, [], size);
 		var bytes = TestBuilders.Dff.CreateMinimal ().Concat (chunk).ToArray ();
 		var files = new MockFileSystem ();
 		files.AddFile ("/huge.dff", bytes);

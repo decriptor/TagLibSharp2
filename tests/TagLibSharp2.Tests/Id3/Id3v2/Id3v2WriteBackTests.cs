@@ -103,46 +103,40 @@ public class Id3v2WriteBackTests
 	/// </summary>
 	static readonly string[] Candidates = ["V1", "2001", "2001-05-03", "http://example.com/feed", "b10b5bd8-0000-4000-8000-000000000001"];
 
-	/// <summary>
-	/// Content in a layout this library's setters never write: UTF-16 with a BOM on every value,
-	/// a second value, a non-default language, a second COMM frame.
-	/// </summary>
-	static byte[] Utf16 (string text) => [0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes (text)];
-
-	static byte[] Join (params byte[][] parts) => parts.SelectMany (p => p).ToArray ();
-
+	/// <summary>The terminator of a UTF-16 string.</summary>
 	static readonly byte[] Nul16 = [0, 0];
 
 	/// <summary>
 	/// Rebuilds every frame the setter wrote for <paramref name="probe"/> in a foreign layout, holding
-	/// <paramref name="value"/>, and parses the result.
+	/// <paramref name="value"/>, and parses the result. The layout is one this library's setters never write:
+	/// UTF-16 with a BOM on every value, a second value, a non-default language, a second COMM frame.
 	/// </summary>
 	static Id3v2Tag BuildForeign (Id3v2Tag probe, byte version, string value)
 	{
 		var frames = new List<byte[]> ();
 		foreach (var f in probe.Frames)
-			frames.Add (TestBuilders.Id3v2.CreateFrame (f.Id, Join ([0x01], Utf16 (value), Nul16, Utf16 ("V2")), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame (f.Id, Kit.Nesting.Concat ([0x01], TestBuilders.Id3v2.CreateUtf16String (value), Nul16, TestBuilders.Id3v2.CreateUtf16String ("V2")), version));
 		foreach (var f in probe.UserTextFrames)
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("TXXX", Join ([0x01], Utf16 (f.Description), Nul16, Utf16 (value), Nul16, Utf16 ("V2")), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("TXXX", Kit.Nesting.Concat ([0x01], TestBuilders.Id3v2.CreateUtf16String (f.Description), Nul16, TestBuilders.Id3v2.CreateUtf16String (value), Nul16, TestBuilders.Id3v2.CreateUtf16String ("V2")), version));
 		if (probe.Comments.Count > 0) {
 			// An empty comment first: the getter shows the first non-empty one, as ffprobe and TagLib# do.
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "eng"u8.ToArray (), [0x00]), version));
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "deu"u8.ToArray (), [0x00], System.Text.Encoding.Latin1.GetBytes (value)), version));
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "eng"u8.ToArray (), "note"u8.ToArray (), [0x00], "other"u8.ToArray ()), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), [0x00]), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "deu"u8.ToArray (), [0x00], System.Text.Encoding.Latin1.GetBytes (value)), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), "note"u8.ToArray (), [0x00], "other"u8.ToArray ()), version));
 		}
 		foreach (var _ in probe.LyricsFrames) {
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x00], "eng"u8.ToArray (), [0x00]), version));
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x01], "deu"u8.ToArray (), Utf16 (""), Nul16, Utf16 (value)), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), [0x00]), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x01], "deu"u8.ToArray (), TestBuilders.Id3v2.CreateUtf16String (""), Nul16, TestBuilders.Id3v2.CreateUtf16String (value)), version));
 		}
 		foreach (var f in probe.UrlFrames)
 			frames.Add (TestBuilders.Id3v2.CreateFrame (f.Id, System.Text.Encoding.Latin1.GetBytes (value), version));
 		foreach (var f in probe.UniqueFileIdFrames)
-			frames.Add (TestBuilders.Id3v2.CreateFrame ("UFID", Join (System.Text.Encoding.Latin1.GetBytes (f.Owner), [0x00], System.Text.Encoding.ASCII.GetBytes (value)), version));
+			frames.Add (TestBuilders.Id3v2.CreateFrame ("UFID", Kit.Nesting.Concat (System.Text.Encoding.Latin1.GetBytes (f.Owner), [0x00], System.Text.Encoding.ASCII.GetBytes (value)), version));
 		// A frame after the property's frames, so a setter that rewrites them moves them.
-		frames.Add (TestBuilders.Id3v2.CreateFrame (probe.Frames.Any (f => f.Id == "TALB") ? "TIT2" : "TALB", Join ([0x01], Utf16 ("after")), version));
+		frames.Add (TestBuilders.Id3v2.CreateFrame (probe.Frames.Any (f => f.Id == "TALB") ? "TIT2" : "TALB", Kit.Nesting.Concat ([0x01], TestBuilders.Id3v2.CreateUtf16String ("after")), version));
 
-		var body = Join ([.. frames]);
-		var result = Id3v2Tag.Read (Join (TestBuilders.Id3v2.CreateHeader (version, (uint)body.Length), body));
+		var body = Kit.Nesting.Concat ([.. frames]);
+		var result = Id3v2Tag.Read (Kit.Nesting.Concat (TestBuilders.Id3v2.CreateHeader (version, (uint)body.Length), body));
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		return result.Tag!;
 	}
@@ -187,12 +181,12 @@ public class Id3v2WriteBackTests
 	[DataRow (TestConstants.Id3v2.Version4)]
 	public void CommentAndLyrics_EmptyFirstFrame_ReadTheNextAndEmptyStringClears (byte version)
 	{
-		var body = Join (
-			TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "eng"u8.ToArray (), [0x00]), version),
-			TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "deu"u8.ToArray (), [0x00], "Hallo"u8.ToArray ()), version),
-			TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x00], "eng"u8.ToArray (), [0x00]), version),
-			TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x00], "deu"u8.ToArray (), [0x00], "Lied"u8.ToArray ()), version));
-		var tag = Id3v2Tag.Read (Join (TestBuilders.Id3v2.CreateHeader (version, (uint)body.Length), body)).Tag!;
+		var body = Kit.Nesting.Concat (
+			TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), [0x00]), version),
+			TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "deu"u8.ToArray (), [0x00], "Hallo"u8.ToArray ()), version),
+			TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), [0x00]), version),
+			TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x00], "deu"u8.ToArray (), [0x00], "Lied"u8.ToArray ()), version));
+		var tag = Id3v2Tag.Read (Kit.Nesting.Concat (TestBuilders.Id3v2.CreateHeader (version, (uint)body.Length), body)).Tag!;
 		Assert.AreEqual ("Hallo", tag.Comment);
 		Assert.AreEqual ("Lied", tag.Lyrics);
 
@@ -216,11 +210,11 @@ public class Id3v2WriteBackTests
 	{
 		// With no frame lacking a description, the getter shows the first non-empty described one,
 		// and writing it back changes nothing.
-		var body = Join (
-			TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "eng"u8.ToArray (), "notes"u8.ToArray (), [0x00], "Liner"u8.ToArray ()), version),
-			TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x00], "eng"u8.ToArray (), "verse"u8.ToArray (), [0x00]), version),
-			TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x00], "eng"u8.ToArray (), "notes"u8.ToArray (), [0x00], "Liner"u8.ToArray ()), version));
-		var tag = Id3v2Tag.Read (Join (TestBuilders.Id3v2.CreateHeader (version, (uint)body.Length), body)).Tag!;
+		var body = Kit.Nesting.Concat (
+			TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), "notes"u8.ToArray (), [0x00], "Liner"u8.ToArray ()), version),
+			TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), "verse"u8.ToArray (), [0x00]), version),
+			TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), "notes"u8.ToArray (), [0x00], "Liner"u8.ToArray ()), version));
+		var tag = Id3v2Tag.Read (Kit.Nesting.Concat (TestBuilders.Id3v2.CreateHeader (version, (uint)body.Length), body)).Tag!;
 		Assert.AreEqual ("Liner", tag.Comment);
 		Assert.AreEqual ("Liner", tag.Lyrics);
 
@@ -233,10 +227,10 @@ public class Id3v2WriteBackTests
 	[TestMethod]
 	public void CommentAndLyrics_EveryFrameEmpty_ReadEmpty ()
 	{
-		var body = Join (
-			TestBuilders.Id3v2.CreateFrame ("COMM", Join ([0x00], "eng"u8.ToArray (), [0x00]), 4),
-			TestBuilders.Id3v2.CreateFrame ("USLT", Join ([0x00], "eng"u8.ToArray (), [0x00]), 4));
-		var tag = Id3v2Tag.Read (Join (TestBuilders.Id3v2.CreateHeader (4, (uint)body.Length), body)).Tag!;
+		var body = Kit.Nesting.Concat (
+			TestBuilders.Id3v2.CreateFrame ("COMM", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), [0x00]), 4),
+			TestBuilders.Id3v2.CreateFrame ("USLT", Kit.Nesting.Concat ([0x00], "eng"u8.ToArray (), [0x00]), 4));
+		var tag = Id3v2Tag.Read (Kit.Nesting.Concat (TestBuilders.Id3v2.CreateHeader (4, (uint)body.Length), body)).Tag!;
 
 		Assert.AreEqual ("", tag.Comment);
 		Assert.AreEqual ("", tag.Lyrics);

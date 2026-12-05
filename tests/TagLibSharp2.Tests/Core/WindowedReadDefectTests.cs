@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
@@ -108,53 +109,14 @@ public class WindowedReadDefectTests
 	static TimeSpan Duration (MediaFileResult result) =>
 		((IMediaFile)result.File!).AudioProperties!.Duration;
 
-	static byte[] TwoDataChunks (byte[] first, byte[] second, string title)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddStringLatin1 ("WAVE");
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (8000);
-		body.AddUInt32LE (8000);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (8);
-		AddData (body, first);
-		AddData (body, second);
-		var info = InfoList (title);
-		body.AddStringLatin1 ("LIST");
-		body.AddUInt32LE ((uint)info.Length);
-		body.Add (info);
+	static byte[] TwoDataChunks (byte[] first, byte[] second, string title) => TestBuilders.Riff.Form ("WAVE",
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1, sampleRate: 8000, bitsPerSample: 8)),
+		TestBuilders.Riff.Chunk ("data", first),
+		TestBuilders.Riff.Chunk ("data", second),
+		InfoChunk (title));
 
-		var payload = body.ToBinaryData ();
-		using var file = new BinaryDataBuilder ();
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE ((uint)payload.Length);
-		file.Add (payload);
-		return file.ToBinaryData ().ToArray ();
-	}
-
-	static void AddData (BinaryDataBuilder body, byte[] samples)
-	{
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE ((uint)samples.Length);
-		if (samples.Length > 0)
-			body.Add (samples);
-		if ((samples.Length & 1) == 1)
-			body.Add (0);
-	}
-
-	static byte[] InfoList (string title)
-	{
-		var text = Encoding.ASCII.GetBytes (title + "\0");
-		using var builder = new BinaryDataBuilder ();
-		builder.AddStringLatin1 ("INFO");
-		builder.AddStringLatin1 ("INAM");
-		builder.AddUInt32LE ((uint)text.Length);
-		builder.Add (text);
-		return builder.ToBinaryData ().ToArray ();
-	}
+	// A LIST of an INFO list holding the title, with no pad after an odd INAM or after the LIST.
+	static byte[] InfoChunk (string title) => TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (null, ("INAM", title)), padByte: null);
 
 	static List<byte[]> DataPayloads (byte[] wav)
 	{
@@ -182,34 +144,13 @@ public class WindowedReadDefectTests
 
 	static SparseLayout PastTwoGigabytes ()
 	{
-		using var head = new BinaryDataBuilder ();
-		head.AddStringLatin1 ("RIFF");
-		head.AddUInt32LE (0);
-		head.AddStringLatin1 ("WAVE");
-		head.AddStringLatin1 ("fmt ");
-		head.AddUInt32LE (16);
-		head.AddUInt16LE (1);
-		head.AddUInt16LE (1);
-		head.AddUInt32LE (8000);
-		head.AddUInt32LE (8000);
-		head.AddUInt16LE (1);
-		head.AddUInt16LE (8);
-		head.AddStringLatin1 ("data");
-		head.AddUInt32LE (0x80000000);
-		var info = InfoList ("Window");
-		using var tail = new BinaryDataBuilder ();
-		tail.AddStringLatin1 ("LIST");
-		tail.AddUInt32LE ((uint)info.Length);
-		tail.Add (info);
-		var headBytes = head.ToBinaryData ().ToArray ();
-		var tailBytes = tail.ToBinaryData ().ToArray ();
-		var total = headBytes.Length + 0x80000000L + tailBytes.Length;
-		var size = (uint)(total - 8);
-		headBytes[4] = (byte)size;
-		headBytes[5] = (byte)(size >> 8);
-		headBytes[6] = (byte)(size >> 16);
-		headBytes[7] = (byte)(size >> 24);
-		return new SparseLayout (headBytes, 0x80000000L, tailBytes);
+		var tail = InfoChunk ("Window");
+		var head = TestBuilders.Riff.FormDeclaring ("WAVE", 0,
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1, sampleRate: 8000, bitsPerSample: 8)),
+			TestBuilders.Riff.Chunk ("data", [], declaredSize: 0x80000000));
+		var total = head.Length + 0x80000000L + tail.Length;
+		BinaryPrimitives.WriteUInt32LittleEndian (head.AsSpan (4), (uint)(total - 8));
+		return new SparseLayout (head, 0x80000000L, tail);
 	}
 
 	static SparseLayout XingPastFourGigabytes ()

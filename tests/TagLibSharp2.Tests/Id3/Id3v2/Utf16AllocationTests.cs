@@ -24,8 +24,6 @@ public class Utf16AllocationTests
 	// What a read may spend beyond the frame and its strings: none of the frame's text, per string, is copied.
 	const long SlackPerRead = 8;
 
-	static byte[] Utf16 (string text) => [0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes (text)];
-
 	public static IEnumerable<object[]> Values => [
 		["a"],
 		["eighteen characters"],
@@ -47,7 +45,7 @@ public class Utf16AllocationTests
 		for (var i = 0; i < parts.Length; i++) {
 			if (i > 0)
 				bytes.AddRange (new byte[] { 0, 0 });
-			bytes.AddRange (Utf16 (parts[i]));
+			bytes.AddRange (TestBuilders.Id3v2.CreateUtf16String (parts[i]));
 		}
 		return [.. bytes];
 	}
@@ -81,7 +79,7 @@ public class Utf16AllocationTests
 	public void UserTextFrameRead_AllocatesOnlyTheFrameAndItsStrings (string name)
 	{
 		var value = Expand (name);
-		byte[] content = [0x01, .. Utf16 ("MyField"), 0, 0, .. Encode (value)];
+		byte[] content = [0x01, .. TestBuilders.Id3v2.CreateUtf16String ("MyField"), 0, 0, .. Encode (value)];
 		Assert.AreEqual (value, UserTextFrame.Read (content, Id3v2Version.V24).Frame!.Value);
 
 		var read = PerCall (() => UserTextFrame.Read (content, Id3v2Version.V24));

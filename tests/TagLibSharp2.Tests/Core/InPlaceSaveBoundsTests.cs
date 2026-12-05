@@ -30,7 +30,7 @@ public sealed class InPlaceSaveBoundsTests
 	static readonly Dictionary<string, Func<int, byte[]>> Audio = new () {
 		[".mp3"] = n => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. Mp3Frames (n / 417), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
 		[".flac"] = n => [.. TestBuilders.Flac.CreateWithVorbisComment (title: "Title"), .. Sound (n)],
-		[".aac"] = n => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (n / 1024, length: 1024), .. AacTestBuilder.Id3v1Bytes ("Back")],
+		[".aac"] = n => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (n / 1024, length: 1024), .. TestBuilders.Id3v1.CreateTag ("Back")],
 		[".mpg"] = n => [
 			.. new Id3v2Tag { Title = "Title" }.Render ().Span,
 			.. MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options {

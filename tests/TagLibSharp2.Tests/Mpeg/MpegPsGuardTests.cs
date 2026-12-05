@@ -5,6 +5,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Mpeg.MpegPsAppendedTagTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
@@ -27,7 +28,7 @@ public sealed class MpegPsGuardTests
 		// A last packet stamped 10 ms before the first one (a reordered or spliced frame). Taken
 		// modulo 2^33 it would be 26.5 hours after the start. The stream is longer than the head
 		// window, so only the tail sees that packet.
-		var data = Concat (
+		var data = Nesting.Concat (
 			ProgramStream (new Options { EndCode = false, VideoFrameBytes = 12_000 }),
 			PackHeader1 (200_000),
 			Pes (0xE0, Start - 900, Picture (32), mpeg2: false),
@@ -44,7 +45,7 @@ public sealed class MpegPsGuardTests
 		// PTS_DTS_flags say a PTS follows, but its prefix is '1010', not '0010' (13818-1 2.4.3.7).
 		var stamp = Timestamp (0x2, Start + (100 * TicksPerSecond));
 		stamp[0] |= 0x80;
-		var data = Concat (
+		var data = Nesting.Concat (
 			ProgramStream (new Options { Mpeg2 = true, EndCode = false }),
 			PackHeader2 (200_000),
 			[0x00, 0x00, 0x01, 0xE0, 0x00, (byte)(8 + 32), 0x81, 0x80, 0x05],
@@ -63,7 +64,7 @@ public sealed class MpegPsGuardTests
 		// 59.94 Hz drop-frame time code skips ;00 to ;03 at each minute except every tenth, so
 		// 00:01:00;04 is picture 60 * 60 + 4 - 4 = 3600. Ten pictures follow that GOP header.
 		var o = new Options { Mpeg2 = true, FrameRateCode = 7, Width = 1280, Height = 720 };
-		var data = Concat (
+		var data = Nesting.Concat (
 			SequenceHeader (o),
 			GopHeader (0, 0, 0, 0, dropFrame: true),
 			Picture (16),
@@ -81,11 +82,11 @@ public sealed class MpegPsGuardTests
 	public void Render_SameLengthOriginalWithAnotherTagSize_ReturnsEmpty ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (Id3v2 ("Front"), stream);
+		var data = Nesting.Concat (Id3v2 ("Front"), stream);
 		var file = MpegPsFile.Read (data).File!;
 		// Forty more title bytes push the stream back by forty bytes, all of them tag padding
 		// where the stream used to start. The length is kept by cutting the end.
-		var other = Concat (Id3v2 ("Front" + new string ('x', 40)), stream).AsSpan (0, data.Length).ToArray ();
+		var other = Nesting.Concat (Id3v2 ("Front" + new string ('x', 40)), stream).AsSpan (0, data.Length).ToArray ();
 
 		Assert.IsTrue (file.Render (other).IsEmpty);
 		Assert.IsFalse (file.SaveToFile ("/x.mpg", other, new Tests.Core.MockFileSystem ()).IsSuccess);
@@ -116,7 +117,7 @@ public sealed class MpegPsGuardTests
 		// ID3v2.4 structure 3.1: "$49 44 33 yy yy xx zz zz zz zz", where yy is below $FF.
 		byte[] tag = [0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 		tag[offset] = 0xFF;
-		var data = Concat (tag, ProgramStream ());
+		var data = Nesting.Concat (tag, ProgramStream ());
 
 		Assert.IsFalse (MpegPsFile.IsValidFormat (data));
 		Assert.IsFalse (MpegPsFile.Read (data).IsSuccess);
@@ -128,7 +129,7 @@ public sealed class MpegPsGuardTests
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Footed" }.Render (0, withFooter: true).ToArray ();
 		var stream = ProgramStream ();
-		var data = Concat (tag, stream);
+		var data = Nesting.Concat (tag, stream);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -162,8 +163,8 @@ public sealed class MpegPsGuardTests
 		void Write (byte[] bytes) => output.Write (bytes, 0, bytes.Length);
 		Write (PackHeader2 (0));
 		for (var sub = 0; sub < 100; sub++)
-			Write (Pes (0xBD, Start, Concat ([(byte)sub], new byte[16]), mpeg2: true));
-		Write (Pes (0xC0, Start, Concat (Mp2Frame (), Mp2Frame ()), mpeg2: true));
+			Write (Pes (0xBD, Start, Nesting.Concat ([(byte)sub], new byte[16]), mpeg2: true));
+		Write (Pes (0xC0, Start, Nesting.Concat (Mp2Frame (), Mp2Frame ()), mpeg2: true));
 		Write ([0x00, 0x00, 0x01, 0xB9]);
 
 		var file = MpegPsFile.Read (output.ToArray ()).File!;
@@ -176,7 +177,7 @@ public sealed class MpegPsGuardTests
 	{
 		var front = new Id3v2Tag (Id3v2Version.V24) { Title = "Front", Album = "Front Album" }.Render ().ToArray ();
 		var stream = ProgramStream ();
-		var data = Concat (front, stream, UpdateTag ("Back"));
+		var data = Nesting.Concat (front, stream, UpdateTag ("Back"));
 		var file = MpegPsFile.Read (data).File!;
 		Assert.AreEqual ("Front Album", file.Tag!.Album);
 
@@ -199,13 +200,13 @@ public sealed class MpegPsGuardTests
 		// A v2.5 header is skipped, not parsed (ID3v2.4 3.1), so its bytes are kept as they are.
 		byte[] odd = [0x49, 0x44, 0x33, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x01, 0x02, 0x03, 0x04];
 		var stream = ProgramStream ();
-		var data = Concat (odd, stream, Appended ("Back"));
+		var data = Nesting.Concat (odd, stream, Appended ("Back"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Tag!.Title = "Changed";
 		var rendered = file.Render (data).ToArray ();
 
-		CollectionAssert.AreEqual (Concat (odd, stream), rendered.AsSpan (0, odd.Length + stream.Length).ToArray ());
+		CollectionAssert.AreEqual (Nesting.Concat (odd, stream), rendered.AsSpan (0, odd.Length + stream.Length).ToArray ());
 		Assert.AreEqual ("Changed", MpegPsFile.Read (rendered).File!.Tag!.Title);
 	}
 
@@ -216,7 +217,7 @@ public sealed class MpegPsGuardTests
 	{
 		// 3.2: "Number of flag bytes $01". Any other count does not put the flags in the next byte.
 		var front = new Id3v2Tag (Id3v2Version.V24) { Title = "Front", Album = "Front Album" }.Render ().ToArray ();
-		var data = Concat (front, ProgramStream (), UpdateTag ("Back", flagBytes));
+		var data = Nesting.Concat (front, ProgramStream (), UpdateTag ("Back", flagBytes));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -234,7 +235,7 @@ public sealed class MpegPsGuardTests
 		// alone leave the appended tag replacing the prepended one (section 5).
 		var front = new Id3v2Tag (Id3v2Version.V24) { Title = "Front", Artist = "Front Artist", Album = "Front Album" }.Render ().ToArray ();
 		var stream = ProgramStream ();
-		var data = Concat (front, stream, UpdateTag ("Back", flags: (byte)flags));
+		var data = Nesting.Concat (front, stream, UpdateTag ("Back", flags: (byte)flags));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -254,7 +255,7 @@ public sealed class MpegPsGuardTests
 		var tag = Appended ("Revision");
 		tag[4] = 0xFF;
 		tag[^6] = 0xFF;
-		var data = Concat (ProgramStream (), tag);
+		var data = Nesting.Concat (ProgramStream (), tag);
 
 		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
@@ -279,7 +280,7 @@ public sealed class MpegPsGuardTests
 		footer[0] = (byte)'3';
 		footer[1] = (byte)'D';
 		footer[2] = (byte)'I';
-		var data = Concat (withMarker, footer);
+		var data = Nesting.Concat (withMarker, footer);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -297,22 +298,11 @@ public sealed class MpegPsGuardTests
 		return -1;
 	}
 
-	static byte[] Timestamp (int prefix, long value)
-	{
-		var b = new byte[5];
-		b[0] = (byte)((prefix << 4) | (int)((value >> 29) & 0x0E) | 0x01);
-		b[1] = (byte)(value >> 22);
-		b[2] = (byte)((int)((value >> 14) & 0xFE) | 0x01);
-		b[3] = (byte)(value >> 7);
-		b[4] = (byte)((int)((value << 1) & 0xFE) | 0x01);
-		return b;
-	}
-
 	static byte[] Repeat (byte[] part, int count)
 	{
 		var parts = new byte[count][];
 		for (var i = 0; i < count; i++)
 			parts[i] = part;
-		return Concat (parts);
+		return Nesting.Concat (parts);
 	}
 }

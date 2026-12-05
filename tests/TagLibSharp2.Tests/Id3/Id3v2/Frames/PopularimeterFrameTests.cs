@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 
@@ -42,7 +41,7 @@ public class PopularimeterFrameTests
 	public void Read_SimpleFrame_ParsesCorrectly ()
 	{
 		// POPM: email(null-term) + rating(1) + counter(variable)
-		var data = BuildPopmFrame ("user@example.com", 128, 100);
+		var data = TestBuilders.Id3v2.CreatePopularimeterBody ("user@example.com", 128, 100);
 
 		var result = PopularimeterFrame.Read (data, Id3v2Version.V24);
 
@@ -56,7 +55,7 @@ public class PopularimeterFrameTests
 	public void Read_FiveStarRating_ParsesCorrectly ()
 	{
 		// 255 = 5 stars (max rating)
-		var data = BuildPopmFrame ("foobar@example.com", 255, 9999);
+		var data = TestBuilders.Id3v2.CreatePopularimeterBody ("foobar@example.com", 255, 9999);
 
 		var result = PopularimeterFrame.Read (data, Id3v2Version.V24);
 
@@ -69,7 +68,7 @@ public class PopularimeterFrameTests
 	public void Read_ZeroRating_ParsesCorrectly ()
 	{
 		// 0 = unknown/not rated
-		var data = BuildPopmFrame ("nobody@nobody.com", 0, 0);
+		var data = TestBuilders.Id3v2.CreatePopularimeterBody ("nobody@nobody.com", 0, 0);
 
 		var result = PopularimeterFrame.Read (data, Id3v2Version.V24);
 
@@ -82,7 +81,7 @@ public class PopularimeterFrameTests
 	public void Read_LargePlayCount_ParsesCorrectly ()
 	{
 		// Counter can be 4+ bytes - test large value
-		var data = BuildPopmFrame ("test@test.com", 200, 0x01020304);
+		var data = TestBuilders.Id3v2.CreatePopularimeterBody ("test@test.com", 200, 0x01020304);
 
 		var result = PopularimeterFrame.Read (data, Id3v2Version.V24);
 
@@ -94,7 +93,7 @@ public class PopularimeterFrameTests
 	public void Read_NoPlayCount_ParsesCorrectly ()
 	{
 		// Just email + rating, no counter bytes
-		byte[] data = BuildPopmFrameNoCounter ("wmp@microsoft.com", 192);
+		byte[] data = TestBuilders.Id3v2.CreatePopularimeterBody ("wmp@microsoft.com", 192, 0);
 
 		var result = PopularimeterFrame.Read (data, Id3v2Version.V24);
 
@@ -184,41 +183,5 @@ public class PopularimeterFrameTests
 		Assert.AreEqual ((byte)128, PopularimeterFrame.StarsToRating (3));   // 3 stars
 		Assert.AreEqual ((byte)196, PopularimeterFrame.StarsToRating (4));   // 4 stars
 		Assert.AreEqual ((byte)255, PopularimeterFrame.StarsToRating (5));   // 5 stars
-	}
-
-	static byte[] BuildPopmFrame (string email, byte rating, ulong playCount)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Email (Latin-1, null-terminated)
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (email));
-		builder.Add ((byte)0x00);
-
-		// Rating (1 byte)
-		builder.Add (rating);
-
-		// Play counter (big-endian, variable length)
-		if (playCount > 0) {
-			// Determine minimum bytes needed
-			int byteCount = playCount <= 0xFF ? 1 :
-							playCount <= 0xFFFF ? 2 :
-							playCount <= 0xFFFFFF ? 3 :
-							playCount <= 0xFFFFFFFF ? 4 : 8;
-
-			for (int i = byteCount - 1; i >= 0; i--) {
-				builder.Add ((byte)((playCount >> (i * 8)) & 0xFF));
-			}
-		}
-
-		return builder.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] BuildPopmFrameNoCounter (string email, byte rating)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (email));
-		builder.Add ((byte)0x00);
-		builder.Add (rating);
-		return builder.ToBinaryData ().ToArray ();
 	}
 }

@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
-using System.Text;
 using TagLibSharp2.Aac;
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Ape;
@@ -20,6 +19,7 @@ using TagLibSharp2.Ogg;
 using TagLibSharp2.Tests;
 using TagLibSharp2.Tests.Asf;
 using TagLibSharp2.Tests.Audible;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Mpeg;
 using TagLibSharp2.WavPack;
 using TagLibSharp2.Xiph;
@@ -280,20 +280,8 @@ public class ScanWithoutAudioTests
 		var small = builder.Build ();
 		var movi = small.AsSpan ().IndexOf ("movi"u8) - 8;
 		var head = small.AsSpan (0, movi).ToArray ();
-		var list = Concat ("LIST"u8.ToArray (), new byte[4], "movi"u8.ToArray (), RiffChunk ("01wb", Payload ()));
-		BinaryPrimitives.WriteUInt32LittleEndian (list.AsSpan (4), (uint)(list.Length - 8));
-		var file = Concat (head, list);
-		BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (4), (uint)(file.Length - 8));
-		return file;
-	}
-
-	static byte[] RiffChunk (string id, byte[] data)
-	{
-		var chunk = new byte[8 + data.Length + (data.Length & 1)];
-		Encoding.ASCII.GetBytes (id).CopyTo (chunk, 0);
-		BinaryPrimitives.WriteUInt32LittleEndian (chunk.AsSpan (4), (uint)data.Length);
-		data.CopyTo (chunk, 8);
-		return chunk;
+		var list = TestBuilders.Riff.Chunk ("LIST", [.. "movi"u8, .. TestBuilders.Riff.Chunk ("01wb", Payload ())]);
+		return TestBuilders.Riff.AppendChunk (head, list);
 	}
 
 	static IMediaProperties? Properties (MediaFileResult result) =>
@@ -354,7 +342,7 @@ public class ScanWithoutAudioTests
 	static byte[] Marker () => [0xFE, 0xED, 0xA5, 0x5A, 0x3C, 0xC3, 0x11, 0x22, 0x33, 0x44, 0xBE, 0xEF];
 
 	// 1 MiB of 4 KiB ADTS frames. Duration needs every frame header, so a scan reads 7 bytes a frame.
-	static byte[] AacWithFrames () => Concat (
+	static byte[] AacWithFrames () => Nesting.Concat (
 		new Id3v2Tag { Title = "Window" }.Render ().ToArray (),
 		TagLibSharp2.Tests.Aac.AacTestBuilder.Adts (PayloadBytes / 4096, length: 4096, payload: Marker ()),
 		new ApeTag { Album = "Tail" }.Render ().ToArray ());
@@ -366,20 +354,11 @@ public class ScanWithoutAudioTests
 		var ftyp = small.AsSpan (0, ftypSize).ToArray ();
 		var moovSize = BinaryPrimitives.ReadInt32BigEndian (small.AsSpan (ftypSize));
 		var moov = small.AsSpan (ftypSize, moovSize).ToArray ();
-		return Concat (ftyp, Box ("mdat", Payload ()), moov);
-	}
-
-	static byte[] Box (string type, byte[] data)
-	{
-		var box = new byte[8 + data.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (box, (uint)box.Length);
-		Encoding.ASCII.GetBytes (type).CopyTo (box, 4);
-		data.CopyTo (box, 8);
-		return box;
+		return Nesting.Concat (ftyp, TestBuilders.Mp4.CreateBox ("mdat", Payload ()), moov);
 	}
 
 	// An ID3v2 tag, then a program stream with a padding stream of PayloadBytes after its first packs.
-	static byte[] ProgramStreamWithPadding () => MpegPsTestBuilder.Concat (
+	static byte[] ProgramStreamWithPadding () => Nesting.Concat (
 		new Id3v2Tag { Title = "Window" }.Render ().ToArray (),
 		MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options {
 			PaddingBytes = PayloadBytes,
@@ -393,18 +372,18 @@ public class ScanWithoutAudioTests
 		var rate = new byte[4];
 		BinaryPrimitives.WriteSingleBigEndian (rate, 44100f);
 		var info = Master (0x1549A966, Element (0x4489, duration));
-		var track = Master (0x1654AE6B, Master (0xAE, Concat (
+		var track = Master (0x1654AE6B, Master (0xAE, Nesting.Concat (
 			Element (0x83, [2]),
 			Element (0x86, "A_VORBIS"u8),
-			Master (0xE1, Concat (Element (0xB5, rate), Element (0x9F, [2]))))));
-		var tags = Master (0x1254C367, Master (0x7373, Concat (
+			Master (0xE1, Nesting.Concat (Element (0xB5, rate), Element (0x9F, [2]))))));
+		var tags = Master (0x1254C367, Master (0x7373, Nesting.Concat (
 			Master (0x63C0, Element (0x68CA, [30])),
-			Master (0x67C8, Concat (
+			Master (0x67C8, Nesting.Concat (
 				Element (0x45A3, "TITLE"u8),
 				Element (0x4487, "Window"u8))))));
 		var cluster = Element (0x1F43B675, Payload ());
 		var ebml = Master (0x1A45DFA3, Element (0x4282, "matroska"u8));
-		return Concat (ebml, Element (0x18538067, Concat (info, track, tags, cluster)));
+		return Nesting.Concat (ebml, Element (0x18538067, Nesting.Concat (info, track, tags, cluster)));
 	}
 
 	static byte[] VorbisWithAudioPages ()
@@ -416,7 +395,7 @@ public class ScanWithoutAudioTests
 			TestBuilders.Ogg.CreateCommentPacket (comment), 1, OggPageFlags.None);
 		var setup = TestBuilders.Ogg.CreatePage (
 			TestBuilders.Ogg.CreateSetupPacket (), 2, OggPageFlags.None);
-		return Concat (head, tags, setup, AudioPages (3, 44100));
+		return Nesting.Concat (head, tags, setup, AudioPages (3, 44100));
 	}
 
 	static byte[] OpusWithAudioPages ()
@@ -426,14 +405,14 @@ public class ScanWithoutAudioTests
 			TestBuilders.Opus.CreateOpusHeadPacket (), 0, OggPageFlags.BeginOfStream);
 		var tags = TestBuilders.Ogg.CreatePage (
 			TestBuilders.Opus.CreateOpusTagsPacket (comment), 1, OggPageFlags.None);
-		return Concat (head, tags, AudioPages (2, 48000 + 312));
+		return Nesting.Concat (head, tags, AudioPages (2, 48000 + 312));
 	}
 
 	static byte[] OggFlacWithAudioPages ()
 	{
 		var comment = TestBuilders.OggFlac.CreateWithMetadata ("Window");
 		// The builder's last page is EOS. Audio pages follow it; duration comes from STREAMINFO.
-		return Concat (comment, AudioPages (2, 0, firstByte: 0xFF));
+		return Nesting.Concat (comment, AudioPages (2, 0, firstByte: 0xFF));
 	}
 
 	static byte[] AudioPages (uint sequence, ulong granule, byte firstByte = 0x11)
@@ -455,34 +434,10 @@ public class ScanWithoutAudioTests
 		return pages.ToArray ();
 	}
 
-	static byte[] AiffWithSound ()
-	{
-		var id3 = new Id3v2Tag { Title = "Window" }.Render ().ToArray ();
-		using var body = new BinaryDataBuilder ();
-		body.AddStringLatin1 ("COMM");
-		body.AddUInt32BE (18);
-		body.AddUInt16BE (1);
-		body.AddUInt32BE (44100);
-		body.AddUInt16BE (16);
-		body.Add (new byte[] { 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0 });
-		body.AddStringLatin1 ("SSND");
-		body.AddUInt32BE ((uint)(8 + PayloadBytes));
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (0);
-		body.Add (Payload ());
-		body.AddStringLatin1 ("ID3 ");
-		body.AddUInt32BE ((uint)id3.Length);
-		body.Add (id3);
-		if ((id3.Length & 1) == 1)
-			body.Add (0);
-		var chunks = body.ToBinaryData ();
-		using var file = new BinaryDataBuilder ();
-		file.AddStringLatin1 ("FORM");
-		file.AddUInt32BE ((uint)(4 + chunks.Length));
-		file.AddStringLatin1 ("AIFF");
-		file.Add (chunks);
-		return file.ToBinaryData ().ToArray ();
-	}
+	static byte[] AiffWithSound () => TestBuilders.Aiff.Form ("AIFF",
+		TestBuilders.Aiff.CommChunk (1, 44100, 16, 44100),
+		TestBuilders.Aiff.Chunk ("SSND", [.. new byte[8], .. Payload ()]),
+		TestBuilders.Aiff.Chunk ("ID3 ", new Id3v2Tag { Title = "Window" }.Render ().ToArray ()));
 
 	static byte[] InsertBeforeApe (byte[] file)
 	{
@@ -555,7 +510,7 @@ public class ScanWithoutAudioTests
 		return result;
 	}
 
-	static byte[] Master (ulong id, params byte[][] children) => Element (id, Concat (children));
+	static byte[] Master (ulong id, params byte[][] children) => Element (id, Nesting.Concat (children));
 
 	static byte[] EbmlSize (int length)
 	{
@@ -578,21 +533,6 @@ public class ScanWithoutAudioTests
 		}
 
 		return bytes;
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		foreach (var part in parts)
-			length += part.Length;
-		var result = new byte[length];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
 	}
 
 	static int LastIndexOf (byte[] haystack, ReadOnlySpan<byte> needle)

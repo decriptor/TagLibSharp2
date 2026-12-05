@@ -186,20 +186,16 @@ public partial class ImageSaveContractTests
 		StringAssert.Contains (result.Error, format.ToUpperInvariant ());
 	}
 
-	static byte[] IdotPng (params byte[][] between) =>
-		Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]), Text ("Title", "Old"),
-			PngChunk ("iDOT", new byte[28]), Concat (between), PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]), PngChunk ("IEND", []));
-
 	[TestMethod]
 	public void Png_AppleIdot_IsKeptOnlyWhileItStillPointsAtTheImageData ()
 	{
 		// New text goes before iDOT, so the distance from iDOT to IDAT is unchanged and iDOT stays.
-		var file = Open (IdotPng (), "a.png");
+		var file = Open (PngWithIdot (), "a.png");
 		file.Tag!.Title = "New";
 		Assert.IsTrue (PngChunks (file.Render ().ToArray ()).Exists (c => c.Type == "iDOT"));
 
 		// A changed chunk between iDOT and IDAT would leave iDOT pointing at the wrong place, so iDOT goes.
-		var between = Open (IdotPng (Text ("Comment", "Old")), "a.png");
+		var between = Open (PngWithIdot (Text ("Comment", "Old")), "a.png");
 		between.Tag!.Comment = "A longer comment";
 		var output = between.Render ().ToArray ();
 		Assert.IsFalse (PngChunks (output).Exists (c => c.Type == "iDOT"));

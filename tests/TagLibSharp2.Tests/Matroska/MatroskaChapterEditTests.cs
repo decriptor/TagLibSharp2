@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -14,9 +16,9 @@ public partial class MatroskaFileTests
 	{
 		// Another tool wrote chapter 2 with its end before its start. Editing chapter 1, or adding one,
 		// still saves, and chapter 2 goes back byte for byte.
-		var bad = Atom (2, 5 * Second, 2 * Second, Display ("Backwards"));
-		var original = FileWith (
-			ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("One")), bad)),
+		var bad = ChapterAtom (2, 5 * Second, 2 * Second, ChapterDisplay ("Backwards"));
+		var original = DocumentWithSegment (
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("One")), bad)),
 			Master (0x1F43B675, new byte[] { 1 }));
 
 		var renamed = MatroskaFile.Read (original).File!;
@@ -35,8 +37,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SaveChapters_EditedInvalidChapter_FailsAndNamesIt ()
 	{
-		var original = FileWith (
-			ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("One")), Atom (77, 5 * Second, 2 * Second, Display ("Backwards")))),
+		var original = DocumentWithSegment (
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("One")), ChapterAtom (77, 5 * Second, 2 * Second, ChapterDisplay ("Backwards")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.Editions[0].Chapters[1].Title = "Still backwards";
@@ -48,8 +50,8 @@ public partial class MatroskaFileTests
 	public void SaveChapters_EditionMadeOrdered_ChecksItsUntouchedChapters ()
 	{
 		// Making an edition ordered is an edit to it, so every lowest-level chapter in it needs an end.
-		var original = FileWith (
-			ChaptersElement (EditionEntry (Atom (1, 0, Second), Atom (2, Second, null, Display ("No end")))),
+		var original = DocumentWithSegment (
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second), ChapterAtom (2, Second, null, ChapterDisplay ("No end")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.Editions[0].IsOrdered = true;
@@ -61,12 +63,12 @@ public partial class MatroskaFileTests
 	public void SaveChapters_UntouchedChapters_KeepTheirBytes ()
 	{
 		// A CRC-32, a Void and padded integers in an untouched chapter would not survive a rewrite.
-		var body = Concat (Element (0x73C4, new byte[] { 0, 0, 0, 0, 0, 0, 0, 9 }), Element (0x91, new byte[] { 0, 0 }), Display ("Keep"), Element (0xEC, new byte[] { 0 }));
+		var body = Nesting.Concat (Element (0x73C4, new byte[] { 0, 0, 0, 0, 0, 0, 0, 9 }), Element (0x91, new byte[] { 0, 0 }), ChapterDisplay ("Keep"), Element (0xEC, new byte[] { 0 }));
 		var crc = new byte[4];
 		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crc, new BinaryData (body).ComputeCrc32 ());
-		var untouched = Master (0xB6, Concat (Element (0xBF, crc), body));
-		var original = FileWith (
-			ChaptersElement (EditionEntry (Atom (1, 0, null, Display ("Edit me")), untouched)),
+		var untouched = Master (0xB6, Nesting.Concat (Element (0xBF, crc), body));
+		var original = DocumentWithSegment (
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, null, ChapterDisplay ("Edit me")), untouched)),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Chapters.Editions[0].Chapters[0].Title = "Edited";
@@ -82,10 +84,10 @@ public partial class MatroskaFileTests
 	{
 		// Only the leaf, 33 levels down, has an end. It is past the depth limit, so the chapter at
 		// level 32 holds it as bytes and is still a parent (RFC 9559 section 20.2.4).
-		var atom = Atom (33, 0, 10 * Second);
+		var atom = ChapterAtom (33, 0, 10 * Second);
 		for (var level = 32; level >= 1; level--)
-			atom = Atom ((ulong)level, 0, null, atom);
-		var original = FileWith (ChaptersElement (EditionEntry (UInt (0x45DD, 1), atom)), Master (0x1F43B675, new byte[] { 1 }));
+			atom = ChapterAtom ((ulong)level, 0, null, atom);
+		var original = DocumentWithSegment (ChaptersElement (EditionEntry (UnsignedElement (0x45DD, 1), atom)), Master (0x1F43B675, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		var deepest = file.Chapters.Editions[0].Chapters[0];
 		while (deepest.Chapters.Count > 0)
@@ -95,7 +97,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (file, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Atom (33, 0, 10 * Second)) >= 0);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf (ChapterAtom (33, 0, 10 * Second)) >= 0);
 		Assert.AreEqual (MatroskaChapters.MaxDepth + 1, MaxAtomDepth (bytes));
 	}
 
@@ -105,10 +107,10 @@ public partial class MatroskaFileTests
 		var count = 30_000;
 		var editions = new byte[count][];
 		for (var i = 0; i < count; i++)
-			editions[i] = EditionEntry (Master (0xB6, UInt (0x73C4, (ulong)i + 1)));
+			editions[i] = EditionEntry (Master (0xB6, UnsignedElement (0x73C4, (ulong)i + 1)));
 		var last = editions[count - 1];
-		var data = Matroska (BigElement (0x18538067, Concat (
-			BigElement (0x1043A770, Concat (editions)),
+		var data = Document (ElementWithFourOctetSize (0x18538067, Nesting.Concat (
+			ElementWithFourOctetSize (0x1043A770, Nesting.Concat (editions)),
 			Master (0x1F43B675, new byte[] { 1 }))));
 		var file = MatroskaFile.Read (data).File!;
 		Assert.IsTrue (file.Chapters.Editions.Count < count);
@@ -127,7 +129,7 @@ public partial class MatroskaFileTests
 	public void SaveChapters_RemoveEditionWithoutAtoms_RemovesTheElement ()
 	{
 		// RemoveEdition and a removal through the list behave like Clear for an edition without chapters.
-		var original = FileWith (ChaptersElement (EditionEntry (UInt (0x45BC, 3))), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (ChaptersElement (EditionEntry (UnsignedElement (0x45BC, 3))), Master (0x1F43B675, new byte[] { 1 }));
 
 		var removed = MatroskaFile.Read (original).File!;
 		Assert.IsTrue (removed.Chapters.RemoveEdition (removed.Chapters.Editions[0]));
@@ -146,8 +148,8 @@ public partial class MatroskaFileTests
 	{
 		// WebM has no chapter flags, edition flags, EditionUID or ChapLanguageBCP47, so setting them
 		// changes nothing in the file, and an ordered flag does not bring in the ordered-edition rule.
-		var original = Matroska (Master (0x18538067, Concat (
-			ChaptersElement (EditionEntry (Atom (1, 0, null, Display ("Web")))),
+		var original = Document (Master (0x18538067, Nesting.Concat (
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, null, ChapterDisplay ("Web")))),
 			Master (0x1F43B675, new byte[] { 1 }))), "webm");
 		var file = MatroskaFile.Read (original).File!;
 		var chapter = file.Chapters.Editions[0].Chapters[0];
@@ -166,13 +168,13 @@ public partial class MatroskaFileTests
 		// One save inserts FlagEnabled into Tracks, which moves what follows, and grows Chapters, which
 		// moves again. The SeekHead, the Cues, and Cluster Position follow both moves (RFC 9559 section 16).
 		var original = Layout (new[] { MatroskaIds.Info, MatroskaIds.Tracks, MatroskaIds.Chapters, MatroskaIds.Cues, MatroskaIds.Cluster },
-			(seekHead, positions) => Concat (
+			(seekHead, positions) => Nesting.Concat (
 				seekHead,
-				Master (0x1549A966, Element (0x7BA9, "Both"u8)),
-				Master (0x1654AE6B, AudioEntry (1, 22050)),
-				ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("Old")))),
-				CueElement (positions[4]),
-				Master (0x1F43B675, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA7, new byte[] { 0, (byte)positions[4] }), Element (0xA3, ClusterMarker)))));
+				SegmentInfo ("Both"),
+				TracksElement (AudioTrackEntry (1, 22050)),
+				ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("Old")))),
+				CuesWithCrc (CuePoint (0, UIntPayload (positions[4]))),
+				Master (0x1F43B675, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA7, new byte[] { 0, (byte)positions[4] }), Element (0xA3, ClusterMarker)))));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
 		parsed.Chapters.Editions[0].Chapters[0].Title = "A chapter title long enough not to fit where the old one was";
@@ -196,12 +198,12 @@ public partial class MatroskaFileTests
 		// RFC 9559 section 6.6: ordered chapters SHOULD come after the first Info and before the first
 		// Tracks. Plain chapters keep the other placement, right after the SeekHead.
 		var original = Layout (new[] { MatroskaIds.Info, MatroskaIds.Tracks, MatroskaIds.Cues, MatroskaIds.Cluster },
-			(seekHead, positions) => Concat (
+			(seekHead, positions) => Nesting.Concat (
 				seekHead,
-				Master (0x1549A966, Element (0x7BA9, "Ordered"u8)),
-				Master (0x1654AE6B, AudioEntry (1, 22050)),
-				CueElement (positions[3]),
-				Master (0x1F43B675, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA7, new byte[] { 0, (byte)positions[3] }), Element (0xA3, ClusterMarker)))));
+				SegmentInfo ("Ordered"),
+				TracksElement (AudioTrackEntry (1, 22050)),
+				CuesWithCrc (CuePoint (0, UIntPayload (positions[3]))),
+				Master (0x1F43B675, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA7, new byte[] { 0, (byte)positions[3] }), Element (0xA3, ClusterMarker)))));
 
 		var ordered = MatroskaFile.Read (original).File!;
 		var edition = ordered.Chapters.AddEdition ();
@@ -228,9 +230,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SaveChapters_OrderedEditionWithoutASeekHead_GoesAfterInfo ()
 	{
-		var original = FileWith (
-			Master (0x1549A966, Element (0x7BA9, "NoSeek"u8)),
-			Master (0x1654AE6B, AudioEntry (1, 22050)),
+		var original = DocumentWithSegment (
+			SegmentInfo ("NoSeek"),
+			TracksElement (AudioTrackEntry (1, 22050)),
 			Master (0x1F43B675, Element (0xA3, ClusterMarker)));
 		var file = MatroskaFile.Read (original).File!;
 		var edition = file.Chapters.AddEdition ();
@@ -239,9 +241,9 @@ public partial class MatroskaFileTests
 
 		var saved = Save (file, original);
 
-		var info = MarkerOffsetOf (saved, Id (MatroskaIds.Info));
-		var chapters = MarkerOffsetOf (saved, Id (MatroskaIds.Chapters));
-		var tracks = MarkerOffsetOf (saved, Id (MatroskaIds.Tracks));
+		var info = MarkerOffsetOf (saved, Nesting.EbmlId (MatroskaIds.Info));
+		var chapters = MarkerOffsetOf (saved, Nesting.EbmlId (MatroskaIds.Chapters));
+		var tracks = MarkerOffsetOf (saved, Nesting.EbmlId (MatroskaIds.Tracks));
 		Assert.IsTrue (info < chapters && chapters < tracks, $"Info {info}, Chapters {chapters}, Tracks {tracks}");
 		Assert.AreEqual (1, CountOf (saved, ClusterMarker));
 	}
@@ -250,10 +252,10 @@ public partial class MatroskaFileTests
 	public void SaveChapters_WithATrackFlagAtItsStoredValue_SavesTheChapters ()
 	{
 		// Setting IsEnabled to the value already stored writes no flag, but the chapter edit still goes in.
-		var original = FileWith (
-			Master (0x1549A966, Element (0x7BA9, "Same"u8)),
-			Master (0x1654AE6B, AudioEntry (1, 22050)),
-			ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("Old")))),
+		var original = DocumentWithSegment (
+			SegmentInfo ("Same"),
+			TracksElement (AudioTrackEntry (1, 22050)),
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("Old")))),
 			Master (0x1F43B675, Element (0xA3, ClusterMarker)));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tracks[0].IsEnabled = file.Tracks[0].IsEnabled;
@@ -272,10 +274,10 @@ public partial class MatroskaFileTests
 		// After Info would also be after Tracks here, so "before the first Tracks" wins and the
 		// chapters go right after the SeekHead.
 		var original = Layout (new[] { MatroskaIds.Tracks, MatroskaIds.Info, MatroskaIds.Cluster },
-			(seekHead, positions) => Concat (
+			(seekHead, positions) => Nesting.Concat (
 				seekHead,
-				Master (0x1654AE6B, AudioEntry (1, 22050)),
-				Master (0x1549A966, Element (0x7BA9, "Late info"u8)),
+				TracksElement (AudioTrackEntry (1, 22050)),
+				SegmentInfo ("Late info"),
 				Master (0x1F43B675, Element (0xA3, ClusterMarker))));
 		var file = MatroskaFile.Read (original).File!;
 		var edition = file.Chapters.AddEdition ();

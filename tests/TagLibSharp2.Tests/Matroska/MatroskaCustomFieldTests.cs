@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -30,8 +31,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void CustomField_WritesAtTheItemLevel ()
 	{
-		var original = FileWith (
-			Tags (Tag (50, Simple ("TITLE", "Album")), Tag (30, Simple ("TITLE", "Track"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "Album")), TagElement (30, SimpleTag ("TITLE", "Track"))),
 			Cluster);
 		var file = MatroskaFile.Read (original).File!;
 
@@ -47,8 +48,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void CustomField_BroaderLevelShowsThroughUntilSetAndRemoveClearsBoth ()
 	{
-		var original = FileWith (
-			Tags (Tag (50, Simple ("LABEL", "Album label")), Tag (30, Simple ("TITLE", "Track"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("LABEL", "Album label")), TagElement (30, SimpleTag ("TITLE", "Track"))),
 			Cluster);
 		var file = MatroskaFile.Read (original).File!;
 
@@ -67,10 +68,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void CustomField_ChapterTag_IsNotTheFile ()
 	{
-		var original = FileWith (
-			Tags (
-				Tag (50, Simple ("TITLE", "Movie")),
-				ChapterTag (30, Chapter (7), Simple ("LABEL", "Chapter label"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (50, SimpleTag ("TITLE", "Movie")),
+				ChapterTagElement (30, TagChapterUid (7), SimpleTag ("LABEL", "Chapter label"))),
 			Cluster);
 		var file = MatroskaFile.Read (original).File!;
 
@@ -87,7 +88,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void CustomField_FileWithoutTags_GetsATagsElement ()
 	{
-		var original = FileWith (Cluster);
+		var original = DocumentWithSegment (Cluster);
 		var file = MatroskaFile.Read (original).File!;
 
 		Assert.IsTrue (file.Tag.SetCustomField ("MY_FIELD", "x"));
@@ -101,8 +102,8 @@ public partial class MatroskaFileTests
 	{
 		// A segment title and only album-level (50) tags: the item level is 50, so TITLE is the album title,
 		// and Title still reads the segment title (RFC 9559 §5.1.2.4, Info\Title).
-		var info = Master (0x1549A966, Element (0x7BA9, "SegTitle"u8));
-		var original = FileWith (info, Tags (Tag (50, Simple ("ARTIST", "A"))), Cluster);
+		var info = SegmentInfo ("SegTitle");
+		var original = DocumentWithSegment (info, TagsElement (TagElement (50, SimpleTag ("ARTIST", "A"))), Cluster);
 		var file = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("SegTitle", file.Tag.Title);
 

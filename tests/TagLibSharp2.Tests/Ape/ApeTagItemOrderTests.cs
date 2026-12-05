@@ -135,7 +135,7 @@ public class ApeTagItemOrderTests
 	public void WriteBack_KeepsTheBytes ()
 	{
 		byte[] picture = [.. "cover.jpg"u8, 0, .. Jpeg.ToArray ()];
-		var stored = Tag (true, [
+		var stored = TestBuilders.Ape.CreateItemTag (true, [
 			("Title", 0, "A"u8.ToArray ()),
 			("Cover Art (Front)", 2, picture),
 			("MYFIELD", 0, "x\0y"u8.ToArray ()),
@@ -234,42 +234,7 @@ public class ApeTagItemOrderTests
 
 	/// <summary>An APEv2 tag holding text items "Key=value", in this order, with or without a header.</summary>
 	internal static byte[] Tag (bool header, string[] items) =>
-		Tag (header, [.. items.Select (item => (item[..item.IndexOf ('=')], 0u, Encoding.UTF8.GetBytes (item[(item.IndexOf ('=') + 1)..])))]);
-
-	/// <summary>An APEv2 tag holding these items (key, item flags, value), in this order, with or without a header.</summary>
-	static byte[] Tag (bool header, (string Key, uint Flags, byte[] Value)[] items)
-	{
-		var body = new List<byte> ();
-		foreach (var (key, itemFlags, value) in items) {
-			var field = new byte[8];
-			BinaryPrimitives.WriteInt32LittleEndian (field, value.Length);
-			BinaryPrimitives.WriteUInt32LittleEndian (field.AsSpan (4), itemFlags);
-			body.AddRange (field);
-			body.AddRange (Encoding.ASCII.GetBytes (key));
-			body.Add (0);
-			body.AddRange (value);
-		}
-
-		var tagSize = (uint)(body.Count + 32);
-		var result = new List<byte> ();
-		if (header)
-			result.AddRange (Frame (tagSize, (uint)items.Length, isHeader: true));
-		result.AddRange (body);
-		result.AddRange (Frame (tagSize, (uint)items.Length, isHeader: false));
-		return [.. result];
-
-		byte[] Frame (uint size, uint count, bool isHeader)
-		{
-			var frame = new byte[32];
-			"APETAGEX"u8.CopyTo (frame);
-			BinaryPrimitives.WriteUInt32LittleEndian (frame.AsSpan (8), 2000);
-			BinaryPrimitives.WriteUInt32LittleEndian (frame.AsSpan (12), size);
-			BinaryPrimitives.WriteUInt32LittleEndian (frame.AsSpan (16), count);
-			var flags = (header ? 0x80000000u : 0) | (isHeader ? 0x20000000u : 0);
-			BinaryPrimitives.WriteUInt32LittleEndian (frame.AsSpan (20), flags);
-			return frame;
-		}
-	}
+		TestBuilders.Ape.CreateItemTag (header, [.. items.Select (item => (item[..item.IndexOf ('=')], 0u, Encoding.UTF8.GetBytes (item[(item.IndexOf ('=') + 1)..])))]);
 
 	/// <summary>The items of a rendered tag as "Key=value", in the order they are stored.</summary>
 	static string[] Keys (byte[] tag)

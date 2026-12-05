@@ -3,7 +3,6 @@
 
 using System.Buffers.Binary;
 using System.IO.Compression;
-using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Tests.Core;
@@ -20,7 +19,7 @@ public class JpegCommentTests
 	public void Jpeg_RoundTripsComment_AndLeavesTheScan ()
 	{
 		var scan = new byte[] { 0xFF, 0xFE, 0x00, 0x03, 0x99, 0x88, 0xFF, 0xD9, 0xAA, 0xBB };
-		var data = Jpeg ("old", scan);
+		var data = JpegWithCommentAndSof ("old", scan);
 		var file = Open (data, "photo.jpg");
 		Assert.AreEqual ("old", file.Tag!.Comment);
 		Assert.AreEqual (8, file.ImageProperties!.Value.Width);
@@ -40,36 +39,4 @@ public class JpegCommentTests
 		Assert.AreEqual (longComment, Open (split, "photo.jpg").Tag!.Comment);
 	}
 
-	static byte[] Jpeg (string comment, byte[] scan)
-	{
-		var text = Encoding.UTF8.GetBytes (comment);
-		var data = new byte[2 + 4 + text.Length + 2 + 11 + 4 + scan.Length];
-		data[0] = 0xFF;
-		data[1] = 0xD8;
-		data[2] = 0xFF;
-		data[3] = 0xFE;
-		data[4] = (byte)((text.Length + 2) >> 8);
-		data[5] = (byte)(text.Length + 2);
-		text.CopyTo (data, 6);
-		var i = 6 + text.Length;
-		data[i++] = 0xFF;
-		data[i++] = 0xC0;
-		data[i++] = 0x00;
-		data[i++] = 0x0B;
-		data[i++] = 0x08;
-		data[i++] = 0x00;
-		data[i++] = 0x01;
-		data[i++] = 0x00;
-		data[i++] = 0x08;
-		data[i++] = 0x01;
-		data[i++] = 0x01;
-		data[i++] = 0x11;
-		data[i++] = 0x00;
-		data[i++] = 0xFF;
-		data[i++] = 0xDA;
-		data[i++] = 0x00;
-		data[i++] = 0x02;
-		scan.CopyTo (data, i);
-		return data;
-	}
 }

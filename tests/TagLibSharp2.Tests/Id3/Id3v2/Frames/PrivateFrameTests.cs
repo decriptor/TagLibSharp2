@@ -31,7 +31,7 @@ public class PrivateFrameTests
 	[TestMethod]
 	public void Read_SimpleFrame_ParsesCorrectly ()
 	{
-		var data = BuildPrivFrame ("com.example.app", [1, 2, 3, 4, 5]);
+		var data = TestBuilders.Id3v2.CreateOwnedDataBody ("com.example.app", [1, 2, 3, 4, 5]);
 
 		var result = PrivateFrame.Read (data, Id3v2Version.V24);
 
@@ -43,7 +43,7 @@ public class PrivateFrameTests
 	[TestMethod]
 	public void Read_EmptyData_ParsesCorrectly ()
 	{
-		var data = BuildPrivFrame ("empty.owner", []);
+		var data = TestBuilders.Id3v2.CreateOwnedDataBody ("empty.owner", []);
 
 		var result = PrivateFrame.Read (data, Id3v2Version.V24);
 
@@ -99,19 +99,5 @@ public class PrivateFrameTests
 
 		Assert.IsTrue (parsed.IsSuccess);
 		Assert.AreEqual (longOwnerId, parsed.Frame!.OwnerId);
-	}
-
-	static byte[] BuildPrivFrame (string ownerId, byte[] privateData)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Owner identifier (null-terminated Latin-1)
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (ownerId));
-		builder.Add ((byte)0x00);
-
-		// Private data
-		builder.Add (privateData);
-
-		return builder.ToBinaryData ().ToArray ();
 	}
 }

@@ -4,7 +4,9 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
+using TagLibSharp2.Ogg;
 using TagLibSharp2.Tests.Audible;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Mpeg;
 
 namespace TagLibSharp2.Tests.Core;
@@ -310,56 +312,16 @@ public class MediaFileFormatDetectionTests
 		Assert.AreEqual (MediaFormat.Mp4, result.Format);
 	}
 
-	static byte[] CreateOggWithCodec (string codecMagic)
-	{
-		// Build minimal Ogg page with codec magic in first packet
-		var data = new byte[100];
-		// OggS magic
-		data[0] = (byte)'O';
-		data[1] = (byte)'g';
-		data[2] = (byte)'g';
-		data[3] = (byte)'S';
-		data[4] = 0; // version
-		data[5] = 0x02; // BOS flag
-						// granule position (8 bytes) - zeros
-						// serial number (4 bytes) - zeros
-						// page sequence (4 bytes) - zeros
-						// CRC (4 bytes) - zeros
-		data[26] = 1; // segment count
-		data[27] = (byte)codecMagic.Length; // segment size
+	// A BOS page of 100 bytes with no CRC and serial 0: one packet of the codec's magic, then zeros.
+	static byte[] CreateOggWithCodec (string codecMagic) => Padded (TestBuilders.Ogg.CreatePage (
+		System.Text.Encoding.ASCII.GetBytes (codecMagic), 0, OggPageFlags.BeginOfStream, serialNumber: 0, calculateCrc: false));
 
-		// Copy codec magic at data start
-		for (var i = 0; i < codecMagic.Length && i < 8; i++)
-			data[28 + i] = (byte)codecMagic[i];
+	// The same page whose one packet is a Vorbis identification header's start (packet type 1 and "vorbis"),
+	// its lacing value declaring 30 bytes.
+	static byte[] CreateOggWithVorbisId () => Padded (TestBuilders.Ogg.CreatePage (
+		[1, .. "vorbis"u8], 0, OggPageFlags.BeginOfStream, serialNumber: 0, calculateCrc: false, segmentTable: [30]));
 
-		return data;
-	}
-
-	static byte[] CreateOggWithVorbisId ()
-	{
-		// Build minimal Ogg page with Vorbis identification header
-		var data = new byte[100];
-		// OggS magic
-		data[0] = (byte)'O';
-		data[1] = (byte)'g';
-		data[2] = (byte)'g';
-		data[3] = (byte)'S';
-		data[4] = 0; // version
-		data[5] = 0x02; // BOS flag
-		data[26] = 1; // segment count
-		data[27] = 30; // segment size (Vorbis ID header)
-
-		// Vorbis identification header: packet type 1 + "vorbis"
-		data[28] = 1; // packet type
-		data[29] = (byte)'v';
-		data[30] = (byte)'o';
-		data[31] = (byte)'r';
-		data[32] = (byte)'b';
-		data[33] = (byte)'i';
-		data[34] = (byte)'s';
-
-		return data;
-	}
+	static byte[] Padded (byte[] page) => [.. page, .. new byte[100 - page.Length]];
 
 	// Audible and MPEG program streams are both detected from magic and from the extension.
 	// An .aa file is Audible whatever its name; an MPEG program stream, bare or behind an ID3v2
@@ -374,7 +336,7 @@ public class MediaFileFormatDetectionTests
 	{
 		var audible = AudibleTestBuilder.Create ();
 		var program = MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options { VideoFrames = 4, VideoFrameBytes = 20 });
-		var tagged = MpegPsTestBuilder.Concat (new Id3v2Tag { Title = "t" }.Render ().ToArray (), program);
+		var tagged = Nesting.Concat (new Id3v2Tag { Title = "t" }.Render ().ToArray (), program);
 
 		Assert.AreEqual (MediaFormat.Audible, MediaFile.ReadFromData (audible, pathHint).Format);
 		Assert.AreEqual (MediaFormat.Audible, MediaFile.Read (new MemoryStream (audible), pathHint).Format);

@@ -13,32 +13,11 @@ namespace TagLibSharp2.Tests.Aiff;
 [TestCategory ("Aiff")]
 public class AiffFilePictureTests
 {
-	static BinaryData CreateMinimalAiff ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		// FORM header
-		builder.AddStringLatin1 ("FORM");
-		builder.AddUInt32BE (30);
-		builder.AddStringLatin1 ("AIFF");
-
-		// COMM chunk
-		builder.AddStringLatin1 ("COMM");
-		builder.AddUInt32BE (18);
-		builder.AddUInt16BE (2);      // channels
-		builder.AddUInt32BE (0);      // sample frames
-		builder.AddUInt16BE (16);     // bits per sample
-									  // 80-bit extended sample rate (44100 Hz)
-		builder.Add (new byte[] { 0x40, 0x0E, 0xAC, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 });
-
-		// SSND chunk (empty)
-		builder.AddStringLatin1 ("SSND");
-		builder.AddUInt32BE (8);
-		builder.AddUInt32BE (0);  // offset
-		builder.AddUInt32BE (0);  // block size
-
-		return builder.ToBinaryData ();
-	}
+	// The FORM declares 30 bytes of form data where the file holds 46.
+	static BinaryData CreateMinimalAiff () =>
+		TestBuilders.Aiff.FormDeclaring ("AIFF", 30,
+			TestBuilders.Aiff.CommChunk (2, 0, 16, 44100),
+			TestBuilders.Aiff.SsndChunk (0));
 
 	[TestMethod]
 	public void Pictures_ReturnsEmptyWhenNoId3Tag ()

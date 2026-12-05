@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 
@@ -44,7 +43,7 @@ public class CommentFrameTests
 	public void Read_Utf8Comment_ParsesCorrectly ()
 	{
 		// Build COMM frame: encoding(1) + lang(3) + description(n) + null + text(m)
-		var data = BuildCommFrame (
+		var data = TestBuilders.Id3v2.CreateDescribedTextBody (
 			TextEncodingType.Utf8,
 			"eng",
 			"",
@@ -61,7 +60,7 @@ public class CommentFrameTests
 	[TestMethod]
 	public void Read_WithDescription_ParsesCorrectly ()
 	{
-		var data = BuildCommFrame (
+		var data = TestBuilders.Id3v2.CreateDescribedTextBody (
 			TextEncodingType.Utf8,
 			"deu",
 			"iTunes",
@@ -78,7 +77,7 @@ public class CommentFrameTests
 	[TestMethod]
 	public void Read_Latin1Encoding_ParsesCorrectly ()
 	{
-		var data = BuildCommFrame (
+		var data = TestBuilders.Id3v2.CreateDescribedTextBody (
 			TextEncodingType.Latin1,
 			"eng",
 			"",
@@ -154,49 +153,5 @@ public class CommentFrameTests
 	{
 		var frame = new CommentFrame ("Test", "");
 		Assert.AreEqual ("eng", frame.Language);
-	}
-
-	static byte[] BuildCommFrame (TextEncodingType encoding, string language, string description, string text)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Encoding byte
-		builder.Add ((byte)encoding);
-
-		// Language (3 bytes ASCII)
-		var langBytes = System.Text.Encoding.ASCII.GetBytes (language.PadRight (3).Substring (0, 3));
-		builder.Add (langBytes);
-
-		// Description + terminator + text
-		if (encoding == TextEncodingType.Utf16WithBom || encoding == TextEncodingType.Utf16BE) {
-			// UTF-16 encoding
-			var enc = encoding == TextEncodingType.Utf16WithBom
-				? System.Text.Encoding.Unicode
-				: System.Text.Encoding.BigEndianUnicode;
-
-			if (encoding == TextEncodingType.Utf16WithBom) {
-				// BOM for description
-				builder.Add (new byte[] { 0xFF, 0xFE });
-			}
-			builder.Add (enc.GetBytes (description));
-			builder.Add (new byte[] { 0x00, 0x00 }); // Double null terminator
-
-			if (encoding == TextEncodingType.Utf16WithBom) {
-				// BOM for text
-				builder.Add (new byte[] { 0xFF, 0xFE });
-			}
-			builder.Add (enc.GetBytes (text));
-		} else {
-			// Latin-1 or UTF-8
-			var enc = encoding == TextEncodingType.Latin1
-				? System.Text.Encoding.Latin1
-				: System.Text.Encoding.UTF8;
-
-			builder.Add (enc.GetBytes (description));
-			builder.Add ((byte)0x00); // Single null terminator
-			builder.Add (enc.GetBytes (text));
-		}
-
-		return builder.ToBinaryData ().ToArray ();
 	}
 }

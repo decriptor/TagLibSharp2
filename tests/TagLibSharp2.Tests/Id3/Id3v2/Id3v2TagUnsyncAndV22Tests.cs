@@ -218,13 +218,7 @@ public class Id3v2TagUnsyncAndV22Tests
 		// counts the stored bytes, including the 00 inserted after FF.
 		var textWithFF = "Value\xFFHere";
 		var frame = TestBuilders.Id3v2.CreateTextFrame (TestConstants.FrameIds.Title, textWithFF, TestConstants.Id3v2.Version4);
-		var unsyncPayload = TestBuilders.Id3v2.ApplyUnsynchronization (frame[10..]);
-		var sized = new byte[10 + unsyncPayload.Length];
-		frame.AsSpan (0, 10).CopyTo (sized);
-		unsyncPayload.CopyTo (sized.AsSpan (10));
-		var len = unsyncPayload.Length;
-		Kit.Syncsafe.Write (sized.AsSpan (4), len);
-		sized[9] = 0x02;
+		var sized = TestBuilders.Id3v2.CreateFrame (TestConstants.FrameIds.Title, TestBuilders.Id3v2.ApplyUnsynchronization (frame[10..]), TestConstants.Id3v2.Version4, 0, 0x02);
 
 		var header = TestBuilders.Id3v2.CreateHeaderWithFlags (
 			TestConstants.Id3v2.Version4, (uint)sized.Length, TestConstants.Id3v2.FlagUnsynchronization);

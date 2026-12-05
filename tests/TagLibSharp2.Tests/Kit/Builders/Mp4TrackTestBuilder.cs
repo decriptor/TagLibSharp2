@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Text;
 using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Tests.Mp4;
@@ -41,7 +40,7 @@ internal static class Mp4TrackTestBuilder
 		byte[]? tref = null,
 		int? tkhdLength = null) =>
 		Trak (Tkhd (trackId, tkhdVersion, matrix ?? Matrix.Identity, width, height, tkhdLength), tref, handler, MovieTimescale,
-			VisualSampleEntry (sampleType, width, height, sampleChildren ?? []));
+			TestBuilders.Mp4.CreateVisualSampleEntry (sampleType, width, height, sampleChildren ?? []));
 
 	/// <summary>An AAC sound track: mp4a with <paramref name="esds"/>, by default an esds of object type 0x40.</summary>
 	/// <paramref name="soundVersion"/> 1 or 2 writes a QuickTime sound description of that version, whose 16 or 36
@@ -51,19 +50,14 @@ internal static class Mp4TrackTestBuilder
 	internal static byte[] AudioTrak (uint trackId, uint sampleRate = 44100, ushort channels = 2, byte[]? tref = null, byte[]? esds = null,
 		ushort soundVersion = 0, string sampleType = "mp4a", uint? chunkOffset = null, string handler = "soun", bool co64 = false) =>
 		Trak (Tkhd (trackId, 0, Matrix.Identity, 0, 0), tref, handler, sampleRate,
-			AudioSampleEntry (sampleType, sampleRate, channels, esds ?? (sampleType == "mp4a" ? Esds (0x40) : []), soundVersion),
+			TestBuilders.Mp4.CreateAudioSampleEntry (sampleType, sampleRate, channels, esds ?? (sampleType == "mp4a" ? Esds (0x40) : []), soundVersion: soundVersion),
 			chunkOffset is not uint at ? [] : co64
-				? Mp4TestBuilder.CreateFullBox ("co64", 0, 0, [0, 0, 0, 1, 0, 0, 0, 0, (byte)(at >> 24), (byte)(at >> 16), (byte)(at >> 8), (byte)at])
-				: Mp4TestBuilder.CreateFullBox ("stco", 0, 0, [0, 0, 0, 1, (byte)(at >> 24), (byte)(at >> 16), (byte)(at >> 8), (byte)at]));
+				? TestBuilders.Mp4.CreateChunkOffset64Box (at)
+				: TestBuilders.Mp4.CreateChunkOffsetBox (at));
 
 	/// <summary>A tref box with one chap reference naming <paramref name="trackIds"/> (§8.3.3).</summary>
-	internal static byte[] ChapterReference (params uint[] trackIds)
-	{
-		using var ids = new BinaryDataBuilder ();
-		foreach (var id in trackIds)
-			ids.AddUInt32BE (id);
-		return Mp4TestBuilder.CreateBox ("tref", Mp4TestBuilder.CreateBox ("chap", ids.ToArray ()));
-	}
+	internal static byte[] ChapterReference (params uint[] trackIds) =>
+		TestBuilders.Mp4.CreateTrackReferenceBox ("chap", trackIds);
 
 	/// <summary>
 	/// An esds box: ES_Descriptor (tag 3) holding a DecoderConfigDescriptor (tag 4) with
@@ -90,10 +84,10 @@ internal static class Mp4TrackTestBuilder
 
 	static byte[] Trak (byte[] tkhd, byte[]? tref, string handler, uint mediaTimescale, byte[] sampleEntry, byte[]? stblTail = null)
 	{
-		var stsd = Mp4TestBuilder.CreateFullBox ("stsd", 0, 0, [0, 0, 0, 1, .. sampleEntry]);
-		var minf = Mp4TestBuilder.CreateBox ("minf", Mp4TestBuilder.CreateBox ("stbl", [.. stsd, .. stblTail ?? []]));
-		var mdia = Mp4TestBuilder.CreateBox ("mdia", [.. Mdhd (mediaTimescale), .. Hdlr (handler), .. minf]);
-		return Mp4TestBuilder.CreateBox ("trak", [.. tkhd, .. tref ?? [], .. mdia]);
+		var stsd = TestBuilders.Mp4.CreateEntryListBox ("stsd", sampleEntry);
+		var minf = TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateContainerBox ("stbl", stsd, stblTail ?? []));
+		var mdia = TestBuilders.Mp4.CreateContainerBox ("mdia", TestBuilders.Mp4.CreateMdhd (mediaTimescale, mediaTimescale * 2), TestBuilders.Mp4.CreateHdlr (handler), minf);
+		return TestBuilders.Mp4.CreateContainerBox ("trak", tkhd, tref ?? [], mdia);
 	}
 
 	/// <summary>
@@ -102,75 +96,7 @@ internal static class Mp4TrackTestBuilder
 	/// </summary>
 	static byte[] Tkhd (uint trackId, byte version, Matrix matrix, ushort width, ushort height, int? length = null)
 	{
-		using var body = new BinaryDataBuilder ();
-		var timeSize = version == 1 ? 8 : 4;
-		body.AddZeros (timeSize * 2);
-		body.AddUInt32BE (trackId);
-		body.AddZeros (4);
-		body.AddZeros (timeSize - 4);
-		body.AddUInt32BE (MovieDuration);
-		body.AddZeros (16);
-		body.AddInt32BE (matrix.A);
-		body.AddInt32BE (matrix.B);
-		body.AddZeros (4);
-		body.AddInt32BE (matrix.C);
-		body.AddInt32BE (matrix.D);
-		body.AddZeros (12);
-		body.AddInt32BE (0x40000000);
-		body.AddUInt32BE ((uint)width << 16);
-		body.AddUInt32BE ((uint)height << 16);
-		var full = Mp4TestBuilder.CreateFullBox ("tkhd", version, 3, body.ToArray ());
-		return length is int cut ? Mp4TestBuilder.CreateBox ("tkhd", full[8..(8 + cut)]) : full;
-	}
-
-	static byte[] Mdhd (uint timescale)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddZeros (8);
-		body.AddUInt32BE (timescale);
-		body.AddUInt32BE (timescale * 2);
-		body.AddUInt16BE (0x55C4);
-		body.AddZeros (2);
-		return Mp4TestBuilder.CreateFullBox ("mdhd", 0, 0, body.ToArray ());
-	}
-
-	static byte[] Hdlr (string handler) =>
-		Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. Encoding.ASCII.GetBytes (handler), .. new byte[12], 0]);
-
-	/// <summary>VisualSampleEntry: 8 bytes of SampleEntry, then 70 bytes with width and height at 24 and 26, then boxes.</summary>
-	static byte[] VisualSampleEntry (string type, ushort width, ushort height, byte[] children)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddZeros (6);
-		body.AddUInt16BE (1);
-		body.AddZeros (16);
-		body.AddUInt16BE (width);
-		body.AddUInt16BE (height);
-		body.AddUInt32BE (0x00480000);
-		body.AddUInt32BE (0x00480000);
-		body.AddZeros (4);
-		body.AddUInt16BE (1);
-		body.AddZeros (32);
-		body.AddUInt16BE (0x0018);
-		body.AddUInt16BE (0xFFFF);
-		body.Add (children);
-		return Mp4TestBuilder.CreateBox (type, body.ToArray ());
-	}
-
-	/// <summary>AudioSampleEntry: 8 bytes of SampleEntry, then channelcount, samplesize and samplerate (16.16), then boxes.</summary>
-	static byte[] AudioSampleEntry (string type, uint sampleRate, ushort channels, byte[] children, ushort soundVersion = 0)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddZeros (6);
-		body.AddUInt16BE (1);
-		body.AddUInt16BE (soundVersion);
-		body.AddZeros (6);
-		body.AddUInt16BE (channels);
-		body.AddUInt16BE (16);
-		body.AddZeros (4);
-		body.AddUInt32BE (sampleRate << 16);
-		body.AddZeros (soundVersion switch { 1 => 16, 2 => 36, _ => 0 });
-		body.Add (children);
-		return Mp4TestBuilder.CreateBox (type, body.ToArray ());
+		var full = TestBuilders.Mp4.CreateTkhd (trackId, MovieDuration, version, 3, 0, width, height, (matrix.A, matrix.B, matrix.C, matrix.D));
+		return length is int cut ? TestBuilders.Mp4.CreateBox ("tkhd", full[8..(8 + cut)]) : full;
 	}
 }

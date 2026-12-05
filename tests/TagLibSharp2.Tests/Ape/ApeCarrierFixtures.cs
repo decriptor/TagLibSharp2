@@ -6,6 +6,7 @@ using TagLibSharp2.Ape;
 using TagLibSharp2.Core;
 using TagLibSharp2.Musepack;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.WavPack;
 
 namespace TagLibSharp2.Tests.Ape;
@@ -44,25 +45,11 @@ public static class ApeCarrierFixtures
 	/// </summary>
 	public static byte[] RiffWavPack (byte[] junk, int audio)
 	{
-		var fmt = new byte[16];
-		BinaryPrimitives.WriteUInt16LittleEndian (fmt, 1);
-		BinaryPrimitives.WriteUInt16LittleEndian (fmt.AsSpan (2), 2);
-		BinaryPrimitives.WriteUInt32LittleEndian (fmt.AsSpan (4), 44100);
-		BinaryPrimitives.WriteUInt32LittleEndian (fmt.AsSpan (8), 44100 * 4);
-		BinaryPrimitives.WriteUInt16LittleEndian (fmt.AsSpan (12), 4);
-		BinaryPrimitives.WriteUInt16LittleEndian (fmt.AsSpan (14), 16);
-		var body = Concat (TestBuilders.WavPack.CreateMinimal (), new byte[audio]);
-		var file = Concat ("RIFF"u8.ToArray (), new byte[4], "WAVE"u8.ToArray (), Chunk ("fmt ", fmt), Chunk ("junk", junk), Chunk ("data", body));
-		BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (4), (uint)(file.Length - 8));
-		return file;
-	}
-
-	static byte[] Chunk (string id, byte[] payload)
-	{
-		var header = new byte[8];
-		System.Text.Encoding.ASCII.GetBytes (id).CopyTo (header, 0);
-		BinaryPrimitives.WriteUInt32LittleEndian (header.AsSpan (4), (uint)payload.Length);
-		return Concat (header, payload, new byte[payload.Length % 2]);
+		var body = Nesting.Concat (TestBuilders.WavPack.CreateMinimal (), new byte[audio]);
+		return TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload ()),
+			TestBuilders.Riff.Chunk ("junk", junk),
+			TestBuilders.Riff.Chunk ("data", body));
 	}
 
 	/// <summary>
@@ -96,9 +83,8 @@ public static class ApeCarrierFixtures
 
 	static (byte[] Prefix, int Kept) WavPack (int room)
 	{
-		var subBlock = new byte[2 + room + (room % 2)];
-		subBlock[1] = (byte)((subBlock.Length - 2) / 2);
-		var prefix = Concat (TestBuilders.WavPack.CreateMinimal (), subBlock);
+		var subBlock = TestBuilders.WavPack.CreateSubBlock (0, new byte[room + (room % 2)]);
+		var prefix = Nesting.Concat (TestBuilders.WavPack.CreateMinimal (), subBlock);
 		BinaryPrimitives.WriteUInt32LittleEndian (prefix.AsSpan (4), (uint)(prefix.Length - 8));
 		return (prefix, prefix.Length);
 	}
@@ -110,9 +96,9 @@ public static class ApeCarrierFixtures
 		var minimal = TestBuilders.Musepack.CreateMinimal ();
 		var fieldsEnd = 7 + minimal[6] - 2;
 		var fields = minimal[7..fieldsEnd];
-		var payload = Concat (fields, new byte[room]);
-		var sh = Concat ("SH"u8.ToArray (), [(byte)(3 + payload.Length)], payload);
-		var prefix = Concat (minimal[..4], sh, minimal[fieldsEnd..]);
+		var payload = Nesting.Concat (fields, new byte[room]);
+		var sh = TestBuilders.Musepack.CreateSv8Packet ("SH", payload);
+		var prefix = Nesting.Concat (minimal[..4], sh, minimal[fieldsEnd..]);
 		return (prefix, 4 + sh.Length);
 	}
 
@@ -146,16 +132,5 @@ public static class ApeCarrierFixtures
 		var saved = (FileWriteResult)save.Invoke (file, ["/out" + ext, fs])!;
 		Assert.IsTrue (saved.IsSuccess, saved.Error);
 		return fs.ReadAllBytes ("/out" + ext);
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var result = new byte[parts.Sum (p => p.Length)];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-		return result;
 	}
 }

@@ -6,6 +6,8 @@ using System.Diagnostics;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Mp4;
 
 namespace TagLibSharp2.Tests.Mp4;
 
@@ -37,7 +39,7 @@ public class Mp4SaveLayoutTests
 	public void Render_IsoMetaInTrak_KeepsVersionAndFlags ()
 	{
 		// ISO 14496-12 meta is a FullBox. The four bytes are not a child box.
-		var trak = TrakWithMeta (new byte[] { 0x00, 0x00, 0x01, 0x23 }, Box ("hdlr", HdlrBody ()));
+		var trak = TrakWithMeta (new byte[] { 0x00, 0x00, 0x01, 0x23 }, CreateMetaHdlr ());
 		var file = FileWithMoov (trak);
 
 		var rendered = RenderWithTitle (file);
@@ -49,7 +51,7 @@ public class Mp4SaveLayoutTests
 	public void Render_QuickTimeMetaInTrak_StaysByteIdentical ()
 	{
 		// A meta whose first bytes are already a child box has no version/flags prefix.
-		var trak = TrakWithMeta (Box ("hdlr", HdlrBody ()));
+		var trak = TrakWithMeta (CreateMetaHdlr ());
 		var file = FileWithMoov (trak);
 
 		var rendered = RenderWithTitle (file);
@@ -60,9 +62,9 @@ public class Mp4SaveLayoutTests
 	[TestMethod]
 	public void Render_UdtaChapter_SurvivesTitleChange ()
 	{
-		var chpl = Box ("chpl", "CHAP"u8.ToArray ());
-		var meta = Box ("meta", Concat (new byte[] { 0x00, 0x00, 0x00, 0x05 }, Box ("hdlr", HdlrBody ()), Box ("ilst", Array.Empty<byte> ())));
-		var udta = Box ("udta", Concat (meta, chpl));
+		var chpl = CreateBox ("chpl", "CHAP"u8.ToArray ());
+		var meta = CreateBox ("meta", Nesting.Concat (new byte[] { 0x00, 0x00, 0x00, 0x05 }, CreateMetaHdlr (), CreateBox ("ilst", Array.Empty<byte> ())));
+		var udta = CreateBox ("udta", Nesting.Concat (meta, chpl));
 		var file = FileWithMoov (udta);
 
 		var rendered = RenderWithTitle (file);
@@ -74,8 +76,8 @@ public class Mp4SaveLayoutTests
 	[TestMethod]
 	public void Render_ClearTag_KeepsChapterBox ()
 	{
-		var chpl = Box ("chpl", "CHAP"u8.ToArray ());
-		var file = FileWithMoov (Box ("udta", Concat (UdtaMeta ("Old"), chpl)));
+		var chpl = CreateBox ("chpl", "CHAP"u8.ToArray ());
+		var file = FileWithMoov (CreateBox ("udta", Nesting.Concat (UdtaMeta ("Old"), chpl)));
 		var read = Mp4File.Read (file);
 		Assert.IsTrue (read.IsSuccess, read.Error);
 		Assert.AreEqual ("Old", read.File!.Title);
@@ -94,23 +96,23 @@ public class Mp4SaveLayoutTests
 	{
 		// tfhd base_data_offset, tfra moof_offset, and saio follow the same rule as stco:
 		// add the moov delta when the stored offset is at or after the old end of moov.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var stco = Box ("stco", StcoBody (0));
-		var saio = Saio (0, auxInfo: true);
-		var saio64 = Saio64 (0);
-		var moov = Box ("moov", Concat (stco, saio, saio64));
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var stco = CreateChunkOffsetBox (0);
+		var saio = CreateSaioBox (0, auxInfo: true);
+		var saio64 = CreateSaio64Box (0);
+		var moov = CreateBox ("moov", Nesting.Concat (stco, saio, saio64));
+		var mdat = CreateBox ("mdat", Marker);
 		var payload = (uint)(ftyp.Length + moov.Length + 8);
-		stco = Box ("stco", StcoBody (payload));
-		saio = Saio (payload, auxInfo: true);
-		saio64 = Saio64 (payload);
-		moov = Box ("moov", Concat (stco, saio, saio64));
-		var early = Tfhd (8);
-		var late = Tfhd (payload);
-		var moof = Box ("moof", Concat (Box ("mfhd", new byte[8]), Box ("traf", early), Box ("traf", late)));
-		var tfra = Tfra (payload);
-		var mfra = Box ("mfra", tfra);
-		var file = Concat (ftyp, moov, mdat, moof, mfra);
+		stco = CreateChunkOffsetBox (payload);
+		saio = CreateSaioBox (payload, auxInfo: true);
+		saio64 = CreateSaio64Box (payload);
+		moov = CreateBox ("moov", Nesting.Concat (stco, saio, saio64));
+		var early = CreateTfhdBox (8);
+		var late = CreateTfhdBox (payload);
+		var moof = CreateBox ("moof", Nesting.Concat (CreateBox ("mfhd", new byte[8]), CreateBox ("traf", early), CreateBox ("traf", late)));
+		var tfra = CreateTfraBox (payload);
+		var mfra = CreateBox ("mfra", tfra);
+		var file = Nesting.Concat (ftyp, moov, mdat, moof, mfra);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = (uint)MarkerAt (rendered.Span);
@@ -127,18 +129,18 @@ public class Mp4SaveLayoutTests
 	[TestMethod]
 	public void Render_IlocInThisFile_MovesExtentAndBaseOffset ()
 	{
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var stco = Box ("stco", StcoBody (0));
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var stco = CreateChunkOffsetBox (0);
 		var iloc = Iloc (0, 0, 0);
-		var meta = Box ("meta", Concat (new byte[4], Box ("hdlr", HdlrBody ()), iloc));
-		var moov = Box ("moov", Concat (stco, Box ("udta", meta)));
-		var mdat = Box ("mdat", Marker);
+		var meta = CreateMetaBox (CreateMetaHdlr (), iloc);
+		var moov = CreateBox ("moov", Nesting.Concat (stco, CreateBox ("udta", meta)));
+		var mdat = CreateBox ("mdat", Marker);
 		var payload = (uint)(ftyp.Length + moov.Length + 8);
-		stco = Box ("stco", StcoBody (payload));
+		stco = CreateChunkOffsetBox (payload);
 		iloc = Iloc (payload, payload, payload);
-		meta = Box ("meta", Concat (new byte[4], Box ("hdlr", HdlrBody ()), iloc));
-		moov = Box ("moov", Concat (stco, Box ("udta", meta)));
-		var file = Concat (ftyp, moov, mdat);
+		meta = CreateMetaBox (CreateMetaHdlr (), iloc);
+		moov = CreateBox ("moov", Nesting.Concat (stco, CreateBox ("udta", meta)));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = (uint)MarkerAt (rendered.Span);
@@ -155,19 +157,19 @@ public class Mp4SaveLayoutTests
 	{
 		// The file position is base_offset + extent_offset. A non-zero base makes the
 		// extent relative, so the delta is added once.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var stco = Box ("stco", StcoBody (0));
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var stco = CreateChunkOffsetBox (0);
 		var iloc = IlocSums (0, 0, 0, 0);
-		var meta = Box ("meta", Concat (new byte[4], Box ("hdlr", HdlrBody ()), iloc));
-		var moov = Box ("moov", Concat (stco, Box ("udta", meta)));
-		var mdat = Box ("mdat", Marker);
+		var meta = CreateMetaBox (CreateMetaHdlr (), iloc);
+		var moov = CreateBox ("moov", Nesting.Concat (stco, CreateBox ("udta", meta)));
+		var mdat = CreateBox ("mdat", Marker);
 		var payload = (uint)(ftyp.Length + moov.Length + 8);
 		var half = payload / 2;
-		stco = Box ("stco", StcoBody (payload));
+		stco = CreateChunkOffsetBox (payload);
 		iloc = IlocSums (payload, payload, half, payload - half);
-		meta = Box ("meta", Concat (new byte[4], Box ("hdlr", HdlrBody ()), iloc));
-		moov = Box ("moov", Concat (stco, Box ("udta", meta)));
-		var file = Concat (ftyp, moov, mdat);
+		meta = CreateMetaBox (CreateMetaHdlr (), iloc);
+		moov = CreateBox ("moov", Nesting.Concat (stco, CreateBox ("udta", meta)));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = (uint)MarkerAt (rendered.Span);
@@ -186,9 +188,9 @@ public class Mp4SaveLayoutTests
 	[TestMethod]
 	public void Render_MetaAfterShortBoxInUdta_KeepsTheNewTitle ()
 	{
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var udta = Box ("udta", Concat (BadBox (), UdtaMeta ("Old")));
-		var file = Concat (ftyp, Box ("moov", udta), Box ("mdat", Marker));
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var udta = CreateBox ("udta", Nesting.Concat (BadBox (), UdtaMeta ("Old")));
+		var file = Nesting.Concat (ftyp, CreateBox ("moov", udta), CreateBox ("mdat", Marker));
 
 		var read = Mp4File.Read (file);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -203,16 +205,13 @@ public class Mp4SaveLayoutTests
 	public void Render_UnparsedBoxBeforeMdat_KeepsTheMedia ()
 	{
 		// The only mdat follows the size-7 box. A copy of the 8-byte "junk" header is not enough.
-		var stcoBody = StcoBody (0);
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var moov = Box ("moov", Box ("stco", stcoBody));
-		var bad = new byte[8];
-		BinaryPrimitives.WriteUInt32BigEndian (bad, 7);
-		"junk"u8.CopyTo (bad.AsSpan (4));
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var moov = CreateBox ("moov", CreateChunkOffsetBox (0));
+		var bad = CreateBoxWithDeclaredSize (7, "junk", []);
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = ftyp.Length + moov.Length + bad.Length + 8;
-		moov = Box ("moov", Box ("stco", StcoBody ((uint)payloadOffset)));
-		var file = Concat (ftyp, moov, bad, mdat);
+		moov = CreateBox ("moov", CreateChunkOffsetBox ((uint)payloadOffset));
+		var file = Nesting.Concat (ftyp, moov, bad, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var mdatType = IndexOf (rendered.Span, "mdat"u8);
@@ -228,17 +227,17 @@ public class Mp4SaveLayoutTests
 	[TestMethod]
 	public void Render_LargeSizeMvhd_MovesNestedStcoByMoovDelta ()
 	{
-		var stco = Box ("stco", StcoBody (0));
+		var stco = CreateChunkOffsetBox (0);
 		var trak = Wrap (stco, "stbl", "minf", "mdia", "trak");
-		var mvhd = LargeBox ("mvhd", []);
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var moov = Box ("moov", Concat (mvhd, trak));
-		var mdat = Box ("mdat", Marker);
+		var mvhd = CreateExtendedSizeBox ("mvhd", []);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var moov = CreateBox ("moov", Nesting.Concat (mvhd, trak));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = ftyp.Length + moov.Length + 8;
-		stco = Box ("stco", StcoBody ((uint)payloadOffset));
+		stco = CreateChunkOffsetBox ((uint)payloadOffset);
 		trak = Wrap (stco, "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", Concat (mvhd, trak));
-		var file = Concat (ftyp, moov, mdat);
+		moov = CreateBox ("moov", Nesting.Concat (mvhd, trak));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var oldMoov = BoxLength (file, "moov"u8);
@@ -256,17 +255,17 @@ public class Mp4SaveLayoutTests
 	public void Render_UnparsedChildInMoov_KeepsTrakAndChunkOffset ()
 	{
 		// Size 7 is shorter than a header, so parsing stops. trak starts on the next byte.
-		var trak = Wrap (Box ("stco", StcoBody (0)), "stbl", "minf", "mdia", "trak");
-		var mvhd = Box ("mvhd", new byte[4]);
+		var trak = Wrap (CreateChunkOffsetBox (0), "stbl", "minf", "mdia", "trak");
+		var mvhd = CreateBox ("mvhd", new byte[4]);
 		var bad = new byte[7];
 		BinaryPrimitives.WriteUInt32BigEndian (bad, 7);
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var moov = Box ("moov", Concat (mvhd, bad, trak));
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var moov = CreateBox ("moov", Nesting.Concat (mvhd, bad, trak));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = ftyp.Length + moov.Length + 8;
-		trak = Wrap (Box ("stco", StcoBody ((uint)payloadOffset)), "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", Concat (mvhd, bad, trak));
-		var file = Concat (ftyp, moov, mdat);
+		trak = Wrap (CreateChunkOffsetBox ((uint)payloadOffset), "stbl", "minf", "mdia", "trak");
+		moov = CreateBox ("moov", Nesting.Concat (mvhd, bad, trak));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		Assert.IsTrue (Count (rendered.Span, "trak"u8) > 0);
@@ -279,20 +278,20 @@ public class Mp4SaveLayoutTests
 	public void Render_NestedStcoAndCo64_MovesOnlyOffsetsAtOrAfterMoovEnd ()
 	{
 		const uint early = 8;
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var trak1 = Wrap (Box ("stco", StcoBody (early, 0)), "stbl", "minf", "mdia", "trak");
-		var trak2 = Wrap (Box ("co64", Co64Body (0)), "stbl", "minf", "mdia", "trak");
-		var moov = Box ("moov", Concat (trak1, trak2));
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var trak1 = Wrap (CreateChunkOffsetBox (early, 0), "stbl", "minf", "mdia", "trak");
+		var trak2 = Wrap (CreateChunkOffset64Box (0), "stbl", "minf", "mdia", "trak");
+		var moov = CreateBox ("moov", Nesting.Concat (trak1, trak2));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
 		var oldMoovEnd = ftyp.Length + moov.Length;
 		Assert.IsTrue (early < oldMoovEnd);
 		Assert.IsTrue (payloadOffset >= oldMoovEnd);
 
-		trak1 = Wrap (Box ("stco", StcoBody (early, payloadOffset)), "stbl", "minf", "mdia", "trak");
-		trak2 = Wrap (Box ("co64", Co64Body (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", Concat (trak1, trak2));
-		var file = Concat (ftyp, moov, mdat);
+		trak1 = Wrap (CreateChunkOffsetBox (early, payloadOffset), "stbl", "minf", "mdia", "trak");
+		trak2 = Wrap (CreateChunkOffset64Box (payloadOffset), "stbl", "minf", "mdia", "trak");
+		moov = CreateBox ("moov", Nesting.Concat (trak1, trak2));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = MarkerAt (rendered.Span);
@@ -306,13 +305,13 @@ public class Mp4SaveLayoutTests
 	[TestMethod]
 	public void Render_MoovAfterMdat_DoesNotMoveChunkOffsets ()
 	{
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = (uint)(ftyp.Length + 8);
-		var trak1 = Wrap (Box ("stco", StcoBody (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		var trak2 = Wrap (Box ("co64", Co64Body (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		var moov = Box ("moov", Concat (trak1, trak2));
-		var file = Concat (ftyp, mdat, moov);
+		var trak1 = Wrap (CreateChunkOffsetBox (payloadOffset), "stbl", "minf", "mdia", "trak");
+		var trak2 = Wrap (CreateChunkOffset64Box (payloadOffset), "stbl", "minf", "mdia", "trak");
+		var moov = CreateBox ("moov", Nesting.Concat (trak1, trak2));
+		var file = Nesting.Concat (ftyp, mdat, moov);
 		var oldMoovEnd = ftyp.Length + mdat.Length + moov.Length;
 		Assert.IsTrue (payloadOffset < oldMoovEnd);
 
@@ -328,17 +327,17 @@ public class Mp4SaveLayoutTests
 	public void Render_UdtaAfterBadBoxInMoov_KeepsOneNewTitleAndChunkOffset ()
 	{
 		// ISO 14496-12: moov holds at most one udta. The size-7 box stops parsing, so the old udta is unread tail.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var mvhd = Box ("mvhd", new byte[4]);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var mvhd = CreateBox ("mvhd", new byte[4]);
 		var bad = BadBox ();
 		var udta = Udta ("Old");
-		var trak = Wrap (Box ("stco", StcoBody (0)), "stbl", "minf", "mdia", "trak");
-		var moov = Box ("moov", Concat (mvhd, bad, udta, trak));
-		var mdat = Box ("mdat", Marker);
+		var trak = Wrap (CreateChunkOffsetBox (0), "stbl", "minf", "mdia", "trak");
+		var moov = CreateBox ("moov", Nesting.Concat (mvhd, bad, udta, trak));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
-		trak = Wrap (Box ("stco", StcoBody (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", Concat (mvhd, bad, udta, trak));
-		var file = Concat (ftyp, moov, mdat);
+		trak = Wrap (CreateChunkOffsetBox (payloadOffset), "stbl", "minf", "mdia", "trak");
+		moov = CreateBox ("moov", Nesting.Concat (mvhd, bad, udta, trak));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var read = Mp4File.Read (file);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -361,11 +360,11 @@ public class Mp4SaveLayoutTests
 	public void Render_BadChildInsideTrak_KeepsFollowingQqqqBox ()
 	{
 		// trak = [tkhd, size-7 box, QQQQ]. The size-7 box stops child parsing; QQQQ is that trak's unread tail.
-		var qqqq = Box ("QQQQ", [0xAB, 0xCD, 0xEF, 0x01]);
-		var trak = Box ("trak", Concat (Box ("tkhd", new byte[4]), BadBox (), qqqq));
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var moov = Box ("moov", Concat (Box ("mvhd", new byte[4]), trak));
-		var file = Concat (ftyp, moov, Box ("mdat", Marker));
+		var qqqq = CreateBox ("QQQQ", [0xAB, 0xCD, 0xEF, 0x01]);
+		var trak = CreateBox ("trak", Nesting.Concat (CreateBox ("tkhd", new byte[4]), BadBox (), qqqq));
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var moov = CreateBox ("moov", Nesting.Concat (CreateBox ("mvhd", new byte[4]), trak));
+		var file = Nesting.Concat (ftyp, moov, CreateBox ("mdat", Marker));
 
 		var rendered = RenderWithTitle (file);
 		var at = IndexOf (rendered.Span, "QQQQ"u8);
@@ -377,14 +376,14 @@ public class Mp4SaveLayoutTests
 	public void Render_MediaBoxNotNamedMdat_MovesChunkOffset ()
 	{
 		// The bytes after moov are in 'free', not 'mdat'. They still move when moov grows.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var trak = Wrap (Box ("stco", StcoBody (0)), "stbl", "minf", "mdia", "trak");
-		var moov = Box ("moov", trak);
-		var media = Box ("free", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var trak = Wrap (CreateChunkOffsetBox (0), "stbl", "minf", "mdia", "trak");
+		var moov = CreateBox ("moov", trak);
+		var media = CreateBox ("free", Marker);
 		var payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
-		trak = Wrap (Box ("stco", StcoBody (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", trak);
-		var file = Concat (ftyp, moov, media);
+		trak = Wrap (CreateChunkOffsetBox (payloadOffset), "stbl", "minf", "mdia", "trak");
+		moov = CreateBox ("moov", trak);
+		var file = Nesting.Concat (ftyp, moov, media);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = (uint)MarkerAt (rendered.Span);
@@ -396,19 +395,19 @@ public class Mp4SaveLayoutTests
 	public void Render_ExternalDataReference_DoesNotMoveChunkOffsets ()
 	{
 		// A dref entry with the self-contained flag clear addresses another file. ISO 14496-12 §8.7.2 / §8.7.5.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
 		var external = TrakWithDref (0, selfContained: false, useCo64: true);
 		var contained = TrakWithDref (0, selfContained: true, useCo64: false);
-		var absent = Wrap (Box ("stco", StcoBody (0)), "stbl", "minf", "mdia", "trak");
-		var moov = Box ("moov", Concat (external, contained, absent));
-		var mdat = Box ("mdat", Marker);
+		var absent = Wrap (CreateChunkOffsetBox (0), "stbl", "minf", "mdia", "trak");
+		var moov = CreateBox ("moov", Nesting.Concat (external, contained, absent));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
 		Assert.IsTrue (payloadOffset >= ftyp.Length + moov.Length);
 		external = TrakWithDref (payloadOffset, selfContained: false, useCo64: true);
 		contained = TrakWithDref (payloadOffset, selfContained: true, useCo64: false);
-		absent = Wrap (Box ("stco", StcoBody (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", Concat (external, contained, absent));
-		var file = Concat (ftyp, moov, mdat);
+		absent = Wrap (CreateChunkOffsetBox (payloadOffset), "stbl", "minf", "mdia", "trak");
+		moov = CreateBox ("moov", Nesting.Concat (external, contained, absent));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = (uint)MarkerAt (rendered.Span);
@@ -423,11 +422,11 @@ public class Mp4SaveLayoutTests
 	{
 		// Each entry is the 8-byte header only. A flags read past that header consumes the next entry's size,
 		// which is 0x00000008, so the self-contained bit looks clear. ISO 14496-12 §8.7.2: no flags means unknown.
-		var entry1 = Box ("url ", []);
-		var entry2 = Box ("urn ", []);
+		var entry1 = CreateBox ("url ", []);
+		var entry2 = CreateBox ("urn ", []);
 		Assert.AreEqual (8, entry1.Length);
 		Assert.AreEqual (8, entry2.Length);
-		var dref = DrefBox (entry1, entry2);
+		var dref = CreateEntryListBox ("dref", entry1, entry2);
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, null), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -444,8 +443,8 @@ public class Mp4SaveLayoutTests
 		BinaryPrimitives.WriteUInt32BigEndian (entry1, 1);
 		Encoding.ASCII.GetBytes ("url ").CopyTo (entry1, 4);
 		BinaryPrimitives.WriteUInt64BigEndian (entry1.AsSpan (8), 16);
-		var entry2 = Box ("urn ", []);
-		var dref = DrefBox (entry1, entry2);
+		var entry2 = CreateBox ("urn ", []);
+		var dref = CreateEntryListBox ("dref", entry1, entry2);
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, null), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -459,8 +458,8 @@ public class Mp4SaveLayoutTests
 	{
 		// One chunk and no stsc. stsd references dref entry 1 (self-contained) and entry 2 (external).
 		// Without stsc the trak is still one decision, so this offset moves.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), SampleEntry (2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), CreateBareSampleEntry ("mp4a", 2));
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, stsd), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -474,8 +473,8 @@ public class Mp4SaveLayoutTests
 	{
 		// stsc assigns chunk 1 to the self-contained sample entry and chunk 2 to the external one.
 		// ISO 14496-12 §8.7.4 / §8.7.5: only the in-file chunk moves by the moov delta.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), SampleEntry (2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), CreateBareSampleEntry ("mp4a", 2));
 		var file = FileWithChunkTrak (
 			offset => TrakWithTwoChunks (offset, offset + 4, dref, stsd, StscBox ()),
 			out var payloadOffset);
@@ -491,8 +490,8 @@ public class Mp4SaveLayoutTests
 	public void Render_MixedDataReference_TwoCo64Chunks_MovesOnlySelfContainedOffset ()
 	{
 		// Same stsc split as the stco case. co64 entries follow the same per-chunk rule.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), SampleEntry (2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), CreateBareSampleEntry ("mp4a", 2));
 		var file = FileWithChunkTrak (
 			offset => TrakWithTwoChunks (offset, offset + 4, dref, stsd, StscBox (), useCo64: true),
 			out var payloadOffset);
@@ -510,9 +509,9 @@ public class Mp4SaveLayoutTests
 		// Row at chunk 1 is external. Row at chunk 3 is self-contained.
 		// Chunk 2 has no row; §8.7.4 uses the greatest first_chunk that is <= 2.
 		// Chunk 4 is self-contained but points before moov, so it still does not move.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), SampleEntry (2));
-		var stsc = StscRows ((1, 2), (3, 1));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), CreateBareSampleEntry ("mp4a", 2));
+		var stsc = CreateSampleToChunkBox ((1, 2), (3, 1));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, 8, offset, offset + 4, 8),
 			out var payloadOffset);
@@ -531,8 +530,8 @@ public class Mp4SaveLayoutTests
 	{
 		// dref order is [external, self-contained]. stsd selects entry 2.
 		// The external entry being first must not freeze this trak. ISO 14496-12 §8.5.2.
-		var dref = DrefBox (DataEntryUrl (false), DataEntryUrl (true));
-		var stsd = StsdBox (SampleEntry (2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"), CreateDataEntryUrlBox (null));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 2));
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, stsd), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -545,8 +544,8 @@ public class Mp4SaveLayoutTests
 	public void Render_OnlyExternalDataReferenceIndex_DoesNotMoveChunkOffset ()
 	{
 		// The same dref has a self-contained entry, but stsd uses only the external index.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 2));
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, stsd), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -558,8 +557,8 @@ public class Mp4SaveLayoutTests
 	public void Render_OutOfRangeDataReferenceIndex_MovesChunkOffset ()
 	{
 		// Index 2 does not exist. Treat it as self-contained so the offset fix still runs.
-		var dref = DrefBox (DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 2));
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, stsd), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -572,7 +571,7 @@ public class Mp4SaveLayoutTests
 	public void Render_SampleEntryMissingDataReferenceIndex_MovesChunkOffset ()
 	{
 		// The sample entry is only its 8-byte header. Bytes at entry offset 14 are 0x0001 and must not be read.
-		var dref = DrefBox (DataEntryUrl (false));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"));
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, StsdWithShortSampleEntry ()), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -586,8 +585,8 @@ public class Mp4SaveLayoutTests
 	{
 		// stsd is present with entry_count 0, so it yields no data_reference_index.
 		// An external dref entry still means this trak is not self-contained. ISO 14496-12 §8.7.2.
-		var dref = DrefBox (DataEntryUrl (false));
-		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, StsdBox ()), out var payloadOffset);
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"));
+		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, CreateEntryListBox ("stsd")), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
 		Assert.AreEqual (payloadOffset, ReadStco (rendered.Span), "empty stsd plus an external dref must not move offsets");
@@ -601,7 +600,7 @@ public class Mp4SaveLayoutTests
 		// data_reference_index position are 1. Entry 1 is self-contained, so reading them would
 		// move this chunk. Entry 2 is external. An entry that cannot be read, when any dref entry
 		// is external, stays. ISO 14496-12 §8.5.2 / §8.7.2.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, TruncatedStsd ()), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -617,9 +616,9 @@ public class Mp4SaveLayoutTests
 		// stsc maps chunk 1 to description 1. ISO 14496-12 §8.5.2: that index was read, so
 		// the chunk moves by the moov delta. Description 2 is past the last complete entry.
 		// Any external dref means that chunk stays. Do not read the truncated entry as index 1.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), TruncatedSampleEntry ());
-		var stsc = StscRows ((1, 1), (2, 2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), TruncatedSampleEntry ());
+		var stsc = CreateSampleToChunkBox ((1, 1), (2, 2));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, offset, offset + 4),
 			out var payloadOffset);
@@ -639,9 +638,9 @@ public class Mp4SaveLayoutTests
 	{
 		// stsd has one entry. The stsc row asks for sample description 3, which is not there.
 		// The only dref entry is external, so the chunk stays. ISO 14496-12 §8.7.4.
-		var dref = DrefBox (DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1));
-		var stsc = StscRows ((1, 3));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1));
+		var stsc = CreateSampleToChunkBox ((1, 3));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, offset),
 			out var payloadOffset);
@@ -656,9 +655,9 @@ public class Mp4SaveLayoutTests
 	{
 		// first_chunk is 2, so chunk 1 has no row. §8.7.4 uses no description for it.
 		// External-only: that chunk stays. Chunk 2 resolves to the external entry and stays.
-		var dref = DrefBox (DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1));
-		var stsc = StscRows ((2, 1));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1));
+		var stsc = CreateSampleToChunkBox ((2, 1));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, offset, offset + 4),
 			out var payloadOffset);
@@ -673,9 +672,9 @@ public class Mp4SaveLayoutTests
 	public void Render_ChunkBeforeFirstStscRow_MixedTrack_MovesThatChunk ()
 	{
 		// Not external-only. Chunk 1 has no row and moves. Chunk 2 uses the external description and stays.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), SampleEntry (2));
-		var stsc = StscRows ((2, 2));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), CreateBareSampleEntry ("mp4a", 2));
+		var stsc = CreateSampleToChunkBox ((2, 2));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, offset, offset + 4),
 			out var payloadOffset);
@@ -691,9 +690,9 @@ public class Mp4SaveLayoutTests
 	public void Render_StscDescriptionIndexZero_ExternalOnly_DoesNotMoveChunkOffset ()
 	{
 		// sample_description_index is 1-based. Zero selects no entry. External-only: the offset stays.
-		var dref = DrefBox (DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1));
-		var stsc = StscRows ((1, 0));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1));
+		var stsc = CreateSampleToChunkBox ((1, 0));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, offset),
 			out var payloadOffset);
@@ -707,9 +706,9 @@ public class Mp4SaveLayoutTests
 	public void Render_StscDescriptionIndexZero_MixedTrack_MovesChunkOffset ()
 	{
 		// Zero selects no entry. This trak is not external-only, so the chunk still moves.
-		var dref = DrefBox (DataEntryUrl (true), DataEntryUrl (false));
-		var stsd = StsdBox (SampleEntry (1), SampleEntry (2));
-		var stsc = StscRows ((1, 0));
+		var dref = CreateEntryListBox ("dref", CreateDataEntryUrlBox (null), CreateDataEntryUrlBox ("ext.bin"));
+		var stsd = CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1), CreateBareSampleEntry ("mp4a", 2));
+		var stsc = CreateSampleToChunkBox ((1, 0));
 		var file = FileWithChunkTrak (
 			offset => TrakWithChunkOffsets (dref, stsd, stsc, false, offset),
 			out var payloadOffset);
@@ -735,14 +734,14 @@ public class Mp4SaveLayoutTests
 		}
 
 		var trak = TrakWithChunkOffsets (
-			DrefBox (DataEntryUrl (true)),
-			StsdBox (SampleEntry (1)),
-			StscRows (rows),
+			CreateEntryListBox ("dref", CreateDataEntryUrlBox (null)),
+			CreateEntryListBox ("stsd", CreateBareSampleEntry ("mp4a", 1)),
+			CreateSampleToChunkBox (rows),
 			false,
 			offsets);
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var moov = Box ("moov", trak);
-		var file = Concat (ftyp, moov, Box ("mdat", Marker));
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var moov = CreateBox ("moov", trak);
+		var file = Nesting.Concat (ftyp, moov, CreateBox ("mdat", Marker));
 
 		var read = Mp4File.Read (file);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -769,7 +768,7 @@ public class Mp4SaveLayoutTests
 		Encoding.ASCII.GetBytes ("url ").CopyTo (entry, 4);
 		BinaryPrimitives.WriteUInt32BigEndian (entry.AsSpan (8), 0);
 		Encoding.ASCII.GetBytes ("nxtb").CopyTo (entry, 12);
-		var dref = DrefBox (entry);
+		var dref = CreateEntryListBox ("dref", entry);
 		var file = FileWithChunkTrak (offset => TrakWithDinfAndStbl (offset, dref, null), out var payloadOffset);
 
 		var rendered = RenderWithTitle (file);
@@ -782,14 +781,14 @@ public class Mp4SaveLayoutTests
 	public void Render_IllegalLargesize_DoesNotHideLaterStco ()
 	{
 		// size==1 with largesize 12 is below the 16-byte extended header, but 12 fits in the parent.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
 		var blob = IllegalLargesizeThenStco (0);
-		var moov = Box ("moov", Concat (Box ("mvhd", new byte[4]), blob));
-		var mdat = Box ("mdat", Marker);
+		var moov = CreateBox ("moov", Nesting.Concat (CreateBox ("mvhd", new byte[4]), blob));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
 		blob = IllegalLargesizeThenStco (payloadOffset);
-		moov = Box ("moov", Concat (Box ("mvhd", new byte[4]), blob));
-		var file = Concat (ftyp, moov, mdat);
+		moov = CreateBox ("moov", Nesting.Concat (CreateBox ("mvhd", new byte[4]), blob));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var rendered = RenderWithTitle (file);
 		var markerAt = (uint)MarkerAt (rendered.Span);
@@ -801,14 +800,14 @@ public class Mp4SaveLayoutTests
 	public void Render_BadFirstMoovChild_PutsUdtaAfterMvhd ()
 	{
 		// The first child is not a box, so mvhd and the old udta are both unread. udta must not be emitted first.
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var trak = Wrap (Box ("stco", StcoBody (0)), "stbl", "minf", "mdia", "trak");
-		var moov = Box ("moov", Concat (BadBox (), Box ("mvhd", new byte[4]), trak, Udta ("Old")));
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var trak = Wrap (CreateChunkOffsetBox (0), "stbl", "minf", "mdia", "trak");
+		var moov = CreateBox ("moov", Nesting.Concat (BadBox (), CreateBox ("mvhd", new byte[4]), trak, Udta ("Old")));
+		var mdat = CreateBox ("mdat", Marker);
 		var payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
-		trak = Wrap (Box ("stco", StcoBody (payloadOffset)), "stbl", "minf", "mdia", "trak");
-		moov = Box ("moov", Concat (BadBox (), Box ("mvhd", new byte[4]), trak, Udta ("Old")));
-		var file = Concat (ftyp, moov, mdat);
+		trak = Wrap (CreateChunkOffsetBox (payloadOffset), "stbl", "minf", "mdia", "trak");
+		moov = CreateBox ("moov", Nesting.Concat (BadBox (), CreateBox ("mvhd", new byte[4]), trak, Udta ("Old")));
+		var file = Nesting.Concat (ftyp, moov, mdat);
 
 		var read = Mp4File.Read (file);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -839,81 +838,20 @@ public class Mp4SaveLayoutTests
 
 	static byte[] BuildFastStart (out int payloadOffset)
 	{
-		var stcoBody = new byte[12];
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		var stco = Box ("stco", stcoBody);
-		var moov = Box ("moov", stco);
-		var mdat = Box ("mdat", Marker);
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		var moov = CreateBox ("moov", CreateChunkOffsetBox (0));
+		var mdat = CreateBox ("mdat", Marker);
 		payloadOffset = ftyp.Length + moov.Length + 8;
-		BinaryPrimitives.WriteUInt32BigEndian (stcoBody.AsSpan (4), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (stcoBody.AsSpan (8), (uint)payloadOffset);
-		stco = Box ("stco", stcoBody);
-		moov = Box ("moov", stco);
-
-		var file = new byte[ftyp.Length + moov.Length + mdat.Length];
-		ftyp.CopyTo (file);
-		moov.CopyTo (file.AsSpan (ftyp.Length));
-		mdat.CopyTo (file.AsSpan (ftyp.Length + moov.Length));
-		return file;
-	}
-
-	static byte[] StcoBody (params uint[] entries)
-	{
-		var body = new byte[8 + (entries.Length * 4)];
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4), (uint)entries.Length);
-		for (var i = 0; i < entries.Length; i++)
-			BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (8 + (i * 4)), entries[i]);
-		return body;
-	}
-
-	static byte[] Co64Body (params ulong[] entries)
-	{
-		var body = new byte[8 + (entries.Length * 8)];
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4), (uint)entries.Length);
-		for (var i = 0; i < entries.Length; i++)
-			BinaryPrimitives.WriteUInt64BigEndian (body.AsSpan (8 + (i * 8)), entries[i]);
-		return body;
-	}
-
-	static byte[] LargeBox (string type, byte[] body)
-	{
-		var box = new byte[16 + body.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (box, 1);
-		Encoding.ASCII.GetBytes (type).CopyTo (box.AsSpan (4));
-		BinaryPrimitives.WriteUInt64BigEndian (box.AsSpan (8), (ulong)box.Length);
-		body.CopyTo (box.AsSpan (16));
-		return box;
+		moov = CreateBox ("moov", CreateChunkOffsetBox ((uint)payloadOffset));
+		return Nesting.Concat (ftyp, moov, mdat);
 	}
 
 	static byte[] Wrap (byte[] inner, params string[] parentsInnerFirst)
 	{
 		var current = inner;
 		foreach (var type in parentsInnerFirst)
-			current = Box (type, current);
+			current = CreateBox (type, current);
 		return current;
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		foreach (var part in parts)
-			length += part.Length;
-		var result = new byte[length];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result.AsSpan (offset));
-			offset += part.Length;
-		}
-		return result;
-	}
-
-	static byte[] Box (string type, byte[] body)
-	{
-		var box = new byte[8 + body.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (box, (uint)box.Length);
-		Encoding.ASCII.GetBytes (type).CopyTo (box, 4);
-		body.CopyTo (box.AsSpan (8));
-		return box;
 	}
 
 	static int MarkerAt (ReadOnlySpan<byte> data)
@@ -971,132 +909,44 @@ public class Mp4SaveLayoutTests
 		return -1;
 	}
 
-	static byte[] BadBox ()
-	{
-		var bad = new byte[7];
-		BinaryPrimitives.WriteUInt32BigEndian (bad, 7);
-		return bad;
-	}
+	static byte[] BadBox () => CreateBoxWithDeclaredSize (7, "\0\0\0\0", [])[..7];
 
-	static byte[] Udta (string title)
-	{
-		var text = Encoding.UTF8.GetBytes (title);
-		var dataBody = new byte[8 + text.Length];
-		dataBody[3] = 1;
-		text.CopyTo (dataBody.AsSpan (8));
-		var nam = BoxBytes ([0xA9, (byte)'n', (byte)'a', (byte)'m'], Box ("data", dataBody));
-		var hdlr = new byte[25];
-		"mdir"u8.CopyTo (hdlr.AsSpan (8));
-		"appl"u8.CopyTo (hdlr.AsSpan (12));
-		var meta = Box ("meta", Concat (new byte[4], Box ("hdlr", hdlr), Box ("ilst", nam)));
-		// Padding makes this udta a different size from the rebuilt one, so moov (and stco) must move.
-		return Box ("udta", Concat (meta, Box ("free", new byte[32])));
-	}
-
-	static byte[] BoxBytes (byte[] type, byte[] body)
-	{
-		var box = new byte[8 + body.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (box, (uint)box.Length);
-		type.CopyTo (box, 4);
-		body.CopyTo (box.AsSpan (8));
-		return box;
-	}
-
-	static byte[] FullBox (string type, uint flags, byte[] data)
-	{
-		var body = new byte[4 + data.Length];
-		body[1] = (byte)((flags >> 16) & 0xFF);
-		body[2] = (byte)((flags >> 8) & 0xFF);
-		body[3] = (byte)(flags & 0xFF);
-		data.CopyTo (body.AsSpan (4));
-		return Box (type, body);
-	}
+	// Padding makes this udta a different size from the rebuilt one, so moov (and stco) must move.
+	static byte[] Udta (string title) =>
+		CreateBox ("udta", Nesting.Concat (UdtaMeta (title), CreateBox ("free", new byte[32])));
 
 	static byte[] FileWithChunkTrak (Func<uint, byte[]> buildTrak, out uint payloadOffset)
 	{
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
 		var trak = buildTrak (0);
-		var moov = Box ("moov", trak);
-		var mdat = Box ("mdat", Marker);
+		var moov = CreateBox ("moov", trak);
+		var mdat = CreateBox ("mdat", Marker);
 		payloadOffset = (uint)(ftyp.Length + moov.Length + 8);
 		trak = buildTrak (payloadOffset);
-		moov = Box ("moov", trak);
-		return Concat (ftyp, moov, mdat);
-	}
-
-	static byte[] DrefBox (params byte[][] entries) => FullBox ("dref", 0, CountedEntries (entries));
-
-	static byte[] StsdBox (params byte[][] entries) => FullBox ("stsd", 0, CountedEntries (entries));
-
-	static byte[] DataEntryUrl (bool selfContained) =>
-		selfContained
-			? FullBox ("url ", 1, [])
-			: FullBox ("url ", 0, "ext.bin\0"u8.ToArray ());
-
-	static byte[] SampleEntry (ushort dataReferenceIndex)
-	{
-		var body = new byte[8];
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (6), dataReferenceIndex);
-		return Box ("mp4a", body);
+		moov = CreateBox ("moov", trak);
+		return Nesting.Concat (ftyp, moov, mdat);
 	}
 
 	static byte[] StsdWithShortSampleEntry ()
 	{
-		var entry = Box ("mp4a", []);
-		var bait = new byte[8];
-		BinaryPrimitives.WriteUInt16BigEndian (bait.AsSpan (6), 1);
-		var data = new byte[4 + entry.Length + bait.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (data, 1);
-		entry.CopyTo (data.AsSpan (4));
-		bait.CopyTo (data.AsSpan (4 + entry.Length));
-		return FullBox ("stsd", 0, data);
+		var entry = CreateBox ("mp4a", []);
+		var bait = CreateBareSampleEntry ("mp4a", 1)[8..];
+		return CreateFullBox ("stsd", 0, 0, Nesting.Concat ([0, 0, 0, 1], entry, bait));
 	}
 
-	static byte[] TruncatedSampleEntry ()
-	{
-		// Declared sample-entry size is 64. Only these 16 bytes are present.
-		// Bytes 8..15 look like the next box, and 0x0001 sits where data_reference_index would be.
-		var entry = new byte[16];
-		BinaryPrimitives.WriteUInt32BigEndian (entry, 64);
-		Encoding.ASCII.GetBytes ("mp4a").CopyTo (entry, 4);
-		BinaryPrimitives.WriteUInt32BigEndian (entry.AsSpan (8), 8);
-		entry[12] = (byte)'n';
-		entry[13] = (byte)'x';
-		entry[14] = 0x00;
-		entry[15] = 0x01;
-		return entry;
-	}
+	// Declared sample-entry size is 64. Only these 16 bytes are present.
+	// Bytes 8..15 look like the next box, and 0x0001 sits where data_reference_index would be.
+	static byte[] TruncatedSampleEntry () =>
+		CreateBoxWithDeclaredSize (64, "mp4a", [0, 0, 0, 8, (byte)'n', (byte)'x', 0x00, 0x01]);
 
-	static byte[] TruncatedStsd ()
-	{
-		var entry = TruncatedSampleEntry ();
-		var data = new byte[4 + entry.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (data, 1);
-		entry.CopyTo (data.AsSpan (4));
-		return FullBox ("stsd", 0, data);
-	}
-
-	static byte[] CountedEntries (byte[][] entries)
-	{
-		var length = 4;
-		foreach (var entry in entries)
-			length += entry.Length;
-		var data = new byte[length];
-		BinaryPrimitives.WriteUInt32BigEndian (data, (uint)entries.Length);
-		var pos = 4;
-		foreach (var entry in entries) {
-			entry.CopyTo (data.AsSpan (pos));
-			pos += entry.Length;
-		}
-		return data;
-	}
+	static byte[] TruncatedStsd () => CreateEntryListBox ("stsd", TruncatedSampleEntry ());
 
 	static byte[] TrakWithDinfAndStbl (uint chunkOffset, byte[] dref, byte[]? stsd, bool useCo64 = false)
 	{
-		var chunks = useCo64 ? Box ("co64", Co64Body (chunkOffset)) : Box ("stco", StcoBody (chunkOffset));
-		var stbl = Box ("stbl", stsd is null ? chunks : Concat (stsd, chunks));
-		var minf = Box ("minf", Concat (Box ("dinf", dref), stbl));
-		return Box ("trak", Concat (Box ("tkhd", new byte[4]), Box ("mdia", minf)));
+		var chunks = useCo64 ? CreateChunkOffset64Box (chunkOffset) : CreateChunkOffsetBox (chunkOffset);
+		var stbl = CreateBox ("stbl", stsd is null ? chunks : Nesting.Concat (stsd, chunks));
+		var minf = CreateBox ("minf", Nesting.Concat (CreateBox ("dinf", dref), stbl));
+		return CreateBox ("trak", Nesting.Concat (CreateBox ("tkhd", new byte[4]), CreateBox ("mdia", minf)));
 	}
 
 	static byte[] TrakWithTwoChunks (uint firstOffset, uint secondOffset, byte[] dref, byte[] stsd, byte[] stsc, bool useCo64 = false) =>
@@ -1109,57 +959,32 @@ public class Mp4SaveLayoutTests
 			var wide = new ulong[offsets.Length];
 			for (var i = 0; i < offsets.Length; i++)
 				wide[i] = offsets[i];
-			chunks = Box ("co64", Co64Body (wide));
+			chunks = CreateChunkOffset64Box (wide);
 		} else {
-			chunks = Box ("stco", StcoBody (offsets));
+			chunks = CreateChunkOffsetBox (offsets);
 		}
 
-		var stbl = Box ("stbl", Concat (stsd, stsc, chunks));
-		var minf = Box ("minf", Concat (Box ("dinf", dref), stbl));
-		return Box ("trak", Concat (Box ("tkhd", new byte[4]), Box ("mdia", minf)));
+		var stbl = CreateBox ("stbl", Nesting.Concat (stsd, stsc, chunks));
+		var minf = CreateBox ("minf", Nesting.Concat (CreateBox ("dinf", dref), stbl));
+		return CreateBox ("trak", Nesting.Concat (CreateBox ("tkhd", new byte[4]), CreateBox ("mdia", minf)));
 	}
 
-	static byte[] StscBox () => StscRows ((1, 1), (2, 2));
-
-	static byte[] StscRows (params (uint FirstChunk, uint SampleDescription)[] rows)
-	{
-		// ISO 14496-12 §8.7.4: first_chunk, samples_per_chunk, sample_description_index. 1-based.
-		var body = new byte[4 + (rows.Length * 12)];
-		BinaryPrimitives.WriteUInt32BigEndian (body, (uint)rows.Length);
-		for (var i = 0; i < rows.Length; i++) {
-			var at = 4 + (i * 12);
-			BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at), rows[i].FirstChunk);
-			BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at + 4), 1);
-			BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at + 8), rows[i].SampleDescription);
-		}
-
-		return FullBox ("stsc", 0, body);
-	}
+	static byte[] StscBox () => CreateSampleToChunkBox ((1, 1), (2, 2));
 
 	static byte[] TrakWithDref (uint offset, bool selfContained, bool useCo64)
 	{
-		var url = selfContained
-			? FullBox ("url ", 1, [])
-			: FullBox ("url ", 0, "ext.bin\0"u8.ToArray ());
-		var drefBody = new byte[4 + url.Length];
-		BinaryPrimitives.WriteUInt32BigEndian (drefBody, 1);
-		url.CopyTo (drefBody.AsSpan (4));
-		var dinf = Box ("dinf", FullBox ("dref", 0, drefBody));
-		var chunks = useCo64 ? Box ("co64", Co64Body (offset)) : Box ("stco", StcoBody (offset));
-		var minf = Box ("minf", Concat (dinf, Box ("stbl", chunks)));
-		return Box ("trak", Concat (Box ("tkhd", new byte[4]), Box ("mdia", minf)));
+		var dinf = CreateBox ("dinf", CreateEntryListBox ("dref", CreateDataEntryUrlBox (selfContained ? null : "ext.bin")));
+		var chunks = useCo64 ? CreateChunkOffset64Box (offset) : CreateChunkOffsetBox (offset);
+		var minf = CreateBox ("minf", Nesting.Concat (dinf, CreateBox ("stbl", chunks)));
+		return CreateBox ("trak", Nesting.Concat (CreateBox ("tkhd", new byte[4]), CreateBox ("mdia", minf)));
 	}
 
 	static byte[] IllegalLargesizeThenStco (uint chunkOffset)
 	{
-		var stco = Box ("stco", StcoBody (chunkOffset));
+		var stco = CreateChunkOffsetBox (chunkOffset);
 		// 16-byte size==1 header whose largesize is 12, overlapping a 12-byte free box, then stco.
-		var head = new byte[24];
-		BinaryPrimitives.WriteUInt32BigEndian (head, 1);
-		Encoding.ASCII.GetBytes ("XXXX").CopyTo (head, 4);
-		BinaryPrimitives.WriteUInt64BigEndian (head.AsSpan (8), 12);
-		Encoding.ASCII.GetBytes ("free").CopyTo (head, 16);
-		return Concat (head, stco);
+		var head = CreateExtendedSizeBox ("XXXX", 12, [.. "free"u8, 0, 0, 0, 0]);
+		return Nesting.Concat (head, stco);
 	}
 
 	static uint ReadStcoOccurrence (ReadOnlySpan<byte> data, int occurrence, int entry = 0)
@@ -1183,34 +1008,19 @@ public class Mp4SaveLayoutTests
 		return 0;
 	}
 
-	static byte[] HdlrBody ()
-	{
-		var hdlr = new byte[25];
-		"mdir"u8.CopyTo (hdlr.AsSpan (8));
-		"appl"u8.CopyTo (hdlr.AsSpan (12));
-		return hdlr;
-	}
-
-	static byte[] UdtaMeta (string title)
-	{
-		var text = Encoding.UTF8.GetBytes (title);
-		var dataBody = new byte[8 + text.Length];
-		dataBody[3] = 1;
-		text.CopyTo (dataBody.AsSpan (8));
-		var nam = BoxBytes ([0xA9, (byte)'n', (byte)'a', (byte)'m'], Box ("data", dataBody));
-		return Box ("meta", Concat (new byte[4], Box ("hdlr", HdlrBody ()), Box ("ilst", nam)));
-	}
+	static byte[] UdtaMeta (string title) =>
+		CreateIlstMetaBox (CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes (title)));
 
 	static byte[] TrakWithMeta (params byte[][] metaBody)
 	{
-		var meta = Box ("meta", Concat (metaBody));
-		return Box ("trak", Concat (Box ("tkhd", new byte[4]), Box ("udta", meta)));
+		var meta = CreateBox ("meta", Nesting.Concat (metaBody));
+		return CreateBox ("trak", Nesting.Concat (CreateBox ("tkhd", new byte[4]), CreateBox ("udta", meta)));
 	}
 
 	static byte[] FileWithMoov (params byte[][] children)
 	{
-		var ftyp = Box ("ftyp", "M4A "u8.ToArray ());
-		return Concat (ftyp, Box ("moov", Concat (children)), Box ("mdat", Marker));
+		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
+		return Nesting.Concat (ftyp, CreateBox ("moov", Nesting.Concat (children)), CreateBox ("mdat", Marker));
 	}
 
 	static ReadOnlySpan<byte> TrakBytes (ReadOnlySpan<byte> file)
@@ -1221,94 +1031,13 @@ public class Mp4SaveLayoutTests
 		return file.Slice (typeAt - 4, (int)length);
 	}
 
-	static byte[] Tfhd (ulong baseDataOffset)
-	{
-		var body = new byte[16];
-		body[3] = 1;
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4), 1);
-		BinaryPrimitives.WriteUInt64BigEndian (body.AsSpan (8), baseDataOffset);
-		return Box ("tfhd", body);
-	}
+	/// <summary>Three items whose offsets are both the base and the extent: in this file, external, and in idat.</summary>
+	static byte[] Iloc (uint fileOffset, uint externalOffset, uint idatOffset) =>
+		CreateIlocBox ((1, 0, 0, fileOffset, fileOffset), (1, 0, 1, externalOffset, externalOffset), (1, 1, 0, idatOffset, idatOffset));
 
-	static byte[] Tfra (uint moofOffset)
-	{
-		var body = new byte[27];
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (12), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (20), moofOffset);
-		body[24] = 1;
-		body[25] = 1;
-		body[26] = 1;
-		return Box ("tfra", body);
-	}
-
-	static byte[] Saio (uint offset, bool auxInfo)
-	{
-		var extra = auxInfo ? 8 : 0;
-		var body = new byte[12 + extra];
-		if (auxInfo)
-			body[3] = 1;
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4 + extra), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (8 + extra), offset);
-		return Box ("saio", body);
-	}
-
-	static byte[] Saio64 (uint offset)
-	{
-		var body = new byte[16];
-		body[0] = 1;
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (4), 1);
-		BinaryPrimitives.WriteUInt64BigEndian (body.AsSpan (8), offset);
-		return Box ("saio", body);
-	}
-
-	static byte[] IlocSums (uint both, uint extentOnly, uint splitBase, uint splitExtent)
-	{
-		var body = new byte[8 + (16 * 3)];
-		body[0] = 1;
-		body[4] = 0x40;
-		body[5] = 0x40;
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (6), 3);
-		WriteIlocPair (body, 0, construction: 0, dataReference: 0, both, both);
-		WriteIlocPair (body, 1, construction: 0, dataReference: 0, 0, extentOnly);
-		WriteIlocPair (body, 2, construction: 0, dataReference: 0, splitBase, splitExtent);
-		return Box ("iloc", body);
-	}
-
-	static void WriteIlocPair (byte[] body, int item, ushort construction, ushort dataReference, uint baseOffset, uint extent)
-	{
-		var at = 8 + (item * 16);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at), (ushort)(item + 1));
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at + 2), construction);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at + 4), dataReference);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at + 6), baseOffset);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at + 10), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at + 12), extent);
-	}
-
-	static byte[] Iloc (uint fileOffset, uint externalOffset, uint idatOffset)
-	{
-		var body = new byte[8 + (16 * 3)];
-		body[0] = 1;
-		body[4] = 0x40;
-		body[5] = 0x40;
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (6), 3);
-		WriteIlocItem (body, 0, construction: 0, dataReference: 0, fileOffset);
-		WriteIlocItem (body, 1, construction: 0, dataReference: 1, externalOffset);
-		WriteIlocItem (body, 2, construction: 1, dataReference: 0, idatOffset);
-		return Box ("iloc", body);
-	}
-
-	static void WriteIlocItem (byte[] body, int item, ushort construction, ushort dataReference, uint offset)
-	{
-		var at = 8 + (item * 16);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at), 1);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at + 2), construction);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at + 4), dataReference);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at + 6), offset);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (at + 10), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (at + 12), offset);
-	}
+	/// <summary>Three items: a base and extent that are the same, an extent alone, and a base and extent that differ.</summary>
+	static byte[] IlocSums (uint both, uint extentOnly, uint splitBase, uint splitExtent) =>
+		CreateIlocBox ((1, 0, 0, both, both), (2, 0, 0, 0, extentOnly), (3, 0, 0, splitBase, splitExtent));
 
 	static ReadOnlySpan<byte> IlocBody (ReadOnlySpan<byte> file)
 	{

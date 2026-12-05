@@ -3,6 +3,8 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -134,24 +136,21 @@ public partial class MatroskaFileTests
 
 	static byte[] LargeFile (bool withPosition, bool withSeek)
 	{
-		var tags = Tags (Tag (50, Simple ("TITLE", "Movie")));
+		var tags = TagsElement (TagElement (50, SimpleTag ("TITLE", "Movie")));
 		var clusterAt = tags.Length;
 		byte[]? seek = null;
 		if (withSeek) {
 			// Two-octet positions, so the head's length does not depend on the value.
-			var probe = Master (MatroskaIds.SeekHead, SeekWide (MatroskaIds.Cluster, 0));
+			var probe = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Cluster, 0, 2));
 			clusterAt = probe.Length + tags.Length;
-			seek = Master (MatroskaIds.SeekHead, SeekWide (MatroskaIds.Cluster, (ulong)clusterAt));
+			seek = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Cluster, (ulong)clusterAt, 2));
 			Assert.AreEqual (probe.Length, seek.Length, "the seek head length changed with its position");
 		}
 
 		var cluster = LargeCluster (withPosition ? (ulong)clusterAt : null);
-		var body = seek is null ? Concat (tags, cluster) : Concat (seek, tags, cluster);
-		return Matroska (Unknown (0x18538067, body));
+		var body = seek is null ? Nesting.Concat (tags, cluster) : Nesting.Concat (seek, tags, cluster);
+		return Document (ElementOfUnknownSize (0x18538067, body));
 	}
-
-	static byte[] SeekWide (ulong id, ulong position) =>
-		Master (0x4DBB, Concat (Element (0x53AB, Id (id)), Element (0x53AC, new byte[] { (byte)(position >> 8), (byte)position })));
 
 	static byte[] LargeCluster (ulong? position)
 	{
@@ -160,12 +159,12 @@ public partial class MatroskaFileTests
 			samples[i] = (byte)(i * 31);
 		var covered = new List<byte[]> { Element (0xE7, new byte[] { 0 }) };
 		if (position is ulong at)
-			covered.Add (Element (0xA7, UIntBytes (at)));
+			covered.Add (Element (0xA7, UIntPayload (at)));
 		covered.Add (samples);
-		var afterCrc = Concat (covered.ToArray ());
+		var afterCrc = Nesting.Concat (covered.ToArray ());
 		var crc = new BinaryData (afterCrc).ComputeCrc32 ();
 		var crcBytes = new byte[4];
 		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crcBytes, crc);
-		return WideElement (MatroskaIds.Cluster, Concat (Element (0xBF, crcBytes), afterCrc));
+		return Nesting.EbmlElement (MatroskaIds.Cluster, Nesting.Concat (Element (0xBF, crcBytes), afterCrc));
 	}
 }

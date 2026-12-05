@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -51,22 +53,16 @@ public partial class MatroskaFileTests
 	public void Save_InsertWithoutAVoid_MovesCueCodecStateAndCueRefCluster ()
 	{
 		// CueCodecState (RFC 9559 §5.1.5.1.2.6) and CueRefCluster (§A.37) are Segment Positions.
-		var info = Master (0x1549A966, Element (0x7BA9, "Codec"u8));
-		var tracks = Master (0x1654AE6B, AudioEntry (1, 22050));
-		var headLength = Master (MatroskaIds.SeekHead, Concat (Seek2 (MatroskaIds.Info, 0), Seek2 (MatroskaIds.Tracks, 0), Seek2 (MatroskaIds.Cues, 0))).Length;
-		var first = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x01 })));
-		var second = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 1 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x02 })));
+		var info = SegmentInfo ("Codec");
+		var tracks = TracksElement (AudioTrackEntry (1, 22050));
+		var headLength = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0, 2), SeekEntry (MatroskaIds.Tracks, 0, 2), SeekEntry (MatroskaIds.Cues, 0, 2))).Length;
+		var first = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x01 })));
+		var second = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 1 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x02 })));
 		var firstAt = headLength + info.Length + tracks.Length;
 		var secondAt = firstAt + first.Length;
 		var cuesAt = secondAt + second.Length;
-		var cues = Master (MatroskaIds.Cues, Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 1 }),
-			Master (0xB7, Concat (
-				Element (0xF7, new byte[] { 1 }),
-				Element (0xF1, Two (secondAt)),
-				Element (0xEA, Two (secondAt)),
-				Master (0xDB, Concat (Element (0x96, new byte[] { 0 }), Element (0x97, Two (firstAt)))))))));
-		var head = Master (MatroskaIds.SeekHead, Concat (Seek2 (MatroskaIds.Info, (ulong)headLength), Seek2 (MatroskaIds.Tracks, (ulong)(headLength + info.Length)), Seek2 (MatroskaIds.Cues, (ulong)cuesAt)));
+		var cues = Cues (CuePoint (1, FixedWidth ((ulong)(secondAt), 2), Element (0xEA, FixedWidth ((ulong)(secondAt), 2)), Master (0xDB, Nesting.Concat (Element (0x96, new byte[] { 0 }), Element (0x97, FixedWidth ((ulong)(firstAt), 2))))));
+		var head = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, (ulong)headLength, 2), SeekEntry (MatroskaIds.Tracks, (ulong)(headLength + info.Length), 2), SeekEntry (MatroskaIds.Cues, (ulong)cuesAt, 2)));
 		var original = TrackFile (head, info, tracks, first, second, cues);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
@@ -85,8 +81,8 @@ public partial class MatroskaFileTests
 	public void Save_UnknownSizeTracksWithoutRoom_SaysWhy ()
 	{
 		// The only Tracks has an unknown size, so it cannot be grown.
-		var info = Master (0x1549A966, Element (0x7BA9, "U"u8));
-		var original = TrackFile (info, Unknown (0x1654AE6B, AudioEntry (1, 22050)), Master (0x1F43B675, ClusterMarker));
+		var info = SegmentInfo ("U");
+		var original = TrackFile (info, ElementOfUnknownSize (0x1654AE6B, AudioTrackEntry (1, 22050)), Master (0x1F43B675, ClusterMarker));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (1, parsed.Tracks.Count);
 		parsed.Tracks[0].IsEnabled = false;
@@ -100,8 +96,8 @@ public partial class MatroskaFileTests
 		// An omitted DocTypeVersion is 1 (RFC 8794 §11.2.7). FlagEnabled has minver 2, and RFC 9559
 		// section 7 requires DocTypeVersion to be at least the highest version of any element present.
 		// The EBML header is outside the Segment, so growing it moves no Segment Position.
-		var header = WithCrc (0x1A45DFA3, Concat (Element (0x4282, "matroska"u8), Element (0x4285, new byte[] { 1 })));
-		var original = Concat (header, Master (0x18538067, Master (0x1654AE6B, AudioEntry (1, 22050)), MakeVoid (3), Master (0x1F43B675, ClusterMarker)));
+		var header = WithCrc (0x1A45DFA3, Nesting.Concat (Element (0x4282, "matroska"u8), Element (0x4285, new byte[] { 1 })));
+		var original = Nesting.Concat (header, Master (0x18538067, TracksElement (AudioTrackEntry (1, 22050)), Void (3), Master (0x1F43B675, ClusterMarker)));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
 
@@ -117,8 +113,8 @@ public partial class MatroskaFileTests
 	public void Save_InsertedFlag_ReplacesAnEmptyDocTypeVersion ()
 	{
 		// An empty DocTypeVersion takes its default of 1 (RFC 8794 §6.1).
-		var header = Master (0x1A45DFA3, Concat (Element (0x4282, "matroska"u8), Element (0x4287, Array.Empty<byte> ())));
-		var original = Concat (header, Master (0x18538067, Master (0x1654AE6B, AudioEntry (1, 22050)), MakeVoid (3), Master (0x1F43B675, ClusterMarker)));
+		var header = Master (0x1A45DFA3, Nesting.Concat (Element (0x4282, "matroska"u8), Element (0x4287, Array.Empty<byte> ())));
+		var original = Nesting.Concat (header, Master (0x18538067, TracksElement (AudioTrackEntry (1, 22050)), Void (3), Master (0x1F43B675, ClusterMarker)));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
 
@@ -136,9 +132,9 @@ public partial class MatroskaFileTests
 		// (RFC 8794 section 6.1: all ones is reserved). The file grows by 5 and the size reads 40 7F.
 		var docType = Element (0x4282, "matroska"u8);
 		var filler = Element (0xEC, new byte[123 - docType.Length - 2]);
-		var header = Master (0x1A45DFA3, Concat (docType, filler));
+		var header = Master (0x1A45DFA3, Nesting.Concat (docType, filler));
 		Assert.AreEqual (4 + 1 + 123, header.Length);
-		var original = Concat (header, Master (0x18538067, Master (0x1654AE6B, AudioEntry (1, 22050)), MakeVoid (3), Master (0x1F43B675, ClusterMarker)));
+		var original = Nesting.Concat (header, Master (0x18538067, TracksElement (AudioTrackEntry (1, 22050)), Void (3), Master (0x1F43B675, ClusterMarker)));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
 
@@ -156,8 +152,8 @@ public partial class MatroskaFileTests
 		// An empty DocTypeVersion with an eight-octet size (10 octets) becomes 42 87 81 02, so the
 		// header shrinks by 6.
 		var wideEmpty = new byte[] { 0x42, 0x87, 0x01, 0, 0, 0, 0, 0, 0, 0 };
-		var header = Master (0x1A45DFA3, Concat (Element (0x4282, "matroska"u8), wideEmpty));
-		var original = Concat (header, Master (0x18538067, Master (0x1654AE6B, AudioEntry (1, 22050)), MakeVoid (3), Master (0x1F43B675, ClusterMarker)));
+		var header = Master (0x1A45DFA3, Nesting.Concat (Element (0x4282, "matroska"u8), wideEmpty));
+		var original = Nesting.Concat (header, Master (0x18538067, TracksElement (AudioTrackEntry (1, 22050)), Void (3), Master (0x1F43B675, ClusterMarker)));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
 
@@ -173,7 +169,7 @@ public partial class MatroskaFileTests
 	{
 		// The flag was already stored, so the file already declared what it needed.
 		var header = Master (0x1A45DFA3, Element (0x4282, "matroska"u8));
-		var original = Concat (header, Master (0x18538067, Master (0x1654AE6B, AudioEntry (1, 22050, Enabled (1)))));
+		var original = Nesting.Concat (header, Master (0x18538067, TracksElement (AudioTrackEntry (1, 22050, TrackFlagEnabled (1)))));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tracks[0].IsEnabled = false;
 
@@ -195,8 +191,8 @@ public partial class MatroskaFileTests
 			(one, four, 2ul, 4ul),
 			(one, empty, 2ul, 2ul),
 			(empty, empty, 2ul, 2ul) }) {
-			var header = Master (0x1A45DFA3, Concat (Element (0x4282, "matroska"u8), first, second));
-			var original = Concat (header, Master (0x18538067, Master (0x1654AE6B, AudioEntry (1, 22050)), MakeVoid (3), Master (0x1F43B675, ClusterMarker)));
+			var header = Master (0x1A45DFA3, Nesting.Concat (Element (0x4282, "matroska"u8), first, second));
+			var original = Nesting.Concat (header, Master (0x18538067, TracksElement (AudioTrackEntry (1, 22050)), Void (3), Master (0x1F43B675, ClusterMarker)));
 			var parsed = MatroskaFile.Read (original).File!;
 			parsed.Tracks[0].IsEnabled = false;
 
@@ -216,14 +212,14 @@ public partial class MatroskaFileTests
 		// Three Clusters each store their own Segment Position (RFC 9559 section 5.1.3.2); the second
 		// has a CRC-32. A missing FlagEnabled with no Void after Tracks moves all three. Each Position
 		// must equal the Cluster's new offset, the blocks stay as they were, and the Cues follow.
-		var info = Master (0x1549A966, Element (0x7BA9, "Clusters"u8));
-		var tracks = Master (0x1654AE6B, AudioEntry (1, 22050));
+		var info = SegmentInfo ("Clusters");
+		var tracks = TracksElement (AudioTrackEntry (1, 22050));
 		byte[][] Clusters (ulong[] at) => [
-			Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (MatroskaIds.Position, Two ((int)at[0])), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x01 }))),
-			WithCrc (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 1 }), Element (MatroskaIds.Position, Two ((int)at[1])), Element (0xA3, new byte[] { 0x81, 0, 1, 0x80, 0x02 }))),
-			Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 2 }), Element (MatroskaIds.Position, Two ((int)at[2])), Element (0xA3, new byte[] { 0x81, 0, 2, 0x80, 0x03 }))),
+			Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (MatroskaIds.Position, FixedWidth ((ulong)((int)at[0]), 2)), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x01 }))),
+			WithCrc (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 1 }), Element (MatroskaIds.Position, FixedWidth ((ulong)((int)at[1]), 2)), Element (0xA3, new byte[] { 0x81, 0, 1, 0x80, 0x02 }))),
+			Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 2 }), Element (MatroskaIds.Position, FixedWidth ((ulong)((int)at[2]), 2)), Element (0xA3, new byte[] { 0x81, 0, 2, 0x80, 0x03 }))),
 		];
-		byte[] Cues (ulong[] at) => Master (MatroskaIds.Cues, Concat (CuePoint (0, Two ((int)at[0])), CuePoint (1, Two ((int)at[1])), CuePoint (2, Two ((int)at[2]))));
+		byte[] Cues (ulong[] at) => Master (MatroskaIds.Cues, Nesting.Concat (CuePoint (0, FixedWidth ((ulong)((int)at[0]), 2)), CuePoint (1, FixedWidth ((ulong)((int)at[1]), 2)), CuePoint (2, FixedWidth ((ulong)((int)at[2]), 2))));
 		var zero = new ulong[3];
 		var at = new ulong[3];
 		var offset = (ulong)(info.Length + tracks.Length + Cues (zero).Length);
@@ -233,7 +229,7 @@ public partial class MatroskaFileTests
 			offset += (ulong)probe[i].Length;
 		}
 
-		var original = TrackFile (Concat (info, tracks, Cues (at)), Concat (Clusters (at)));
+		var original = TrackFile (Nesting.Concat (info, tracks, Cues (at)), Nesting.Concat (Clusters (at)));
 		var before = ClusterStates (original);
 		CollectionAssert.AreEqual (at, before.Select (c => c.At).ToArray ());
 		CollectionAssert.AreEqual (at, before.Select (c => c.Stored).ToArray ());
@@ -261,11 +257,10 @@ public partial class MatroskaFileTests
 		// No Void after Tracks, so adding FlagEnabled grows Tracks and moves everything after it. The
 		// Cues hold a nine-octet CueClusterPosition, which cannot be moved, so the save must fail
 		// rather than drop the flag, and the file must stay as it was.
-		var info = Master (0x1549A966, Element (0x7BA9, "Flag"u8));
-		var tracks = Master (0x1654AE6B, AudioEntry (1, 22050));
-		var cues = Master (MatroskaIds.Cues, Master (0xBB, Concat (Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, new byte[9]))))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x88 })));
+		var info = SegmentInfo ("Flag");
+		var tracks = TracksElement (AudioTrackEntry (1, 22050));
+		var cues = Cues (CuePoint (0, new byte[9]));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x88 })));
 		var original = TrackFile (info, tracks, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.IsTrue (parsed.Tracks[0].IsEnabled);

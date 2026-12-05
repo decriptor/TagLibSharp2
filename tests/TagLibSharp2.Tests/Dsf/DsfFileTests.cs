@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using TagLibSharp2.Core;
 using TagLibSharp2.Dsf;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Dsf;
 
@@ -20,7 +21,7 @@ public class DsfFileTests
 	public void ParseDsdChunk_ValidData_ParsesCorrectly ()
 	{
 		// Arrange - DSD chunk: "DSD " + chunk_size(8) + file_size(8) + metadata_offset(8)
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: 28,
 			fileSize: 1000,
 			metadataOffset: 800);
@@ -75,7 +76,7 @@ public class DsfFileTests
 	public void ParseDsdChunk_ZeroMetadataOffset_MeansNoMetadata ()
 	{
 		// Arrange - metadata offset of 0 means no ID3v2 tag
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: 28,
 			fileSize: 500,
 			metadataOffset: 0);
@@ -97,7 +98,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_Dsd64Stereo_ParsesCorrectly ()
 	{
 		// Arrange - DSD64 stereo (2.8224 MHz sample rate)
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0, // DSD raw
 			channelType: 2, // Stereo
@@ -123,7 +124,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_Dsd128_ParsesCorrectly ()
 	{
 		// Arrange - DSD128 (5.6448 MHz)
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -146,7 +147,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_Dsd256_ParsesCorrectly ()
 	{
 		// Arrange - DSD256 (11.2896 MHz)
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -169,7 +170,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_Dsd512_ParsesCorrectly ()
 	{
 		// Arrange - DSD512 (22.5792 MHz) - highest standard rate
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -192,7 +193,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_MultiChannel51_ParsesCorrectly ()
 	{
 		// Arrange - 5.1 surround
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 6, // 5.1
@@ -246,7 +247,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_CalculatesDuration_Correctly ()
 	{
 		// Arrange - 2.8224 MHz, 2,822,400 samples = 1 second
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -268,7 +269,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_Dsd1024_ParsesCorrectly ()
 	{
 		// Arrange - DSD1024 (45.1584 MHz) - ultra-high sample rate
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -291,7 +292,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_UnknownSampleRate_ReturnsUnknownRate ()
 	{
 		// Arrange - non-standard sample rate
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -314,7 +315,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_ZeroSampleRate_DurationIsZero ()
 	{
 		// Arrange - edge case: zero sample rate
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -336,7 +337,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_Mono_ParsesCorrectly ()
 	{
 		// Arrange - mono channel
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 1,
@@ -436,7 +437,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_NonDsdBitsPerSample_ReturnsFailure ()
 	{
 		// Arrange - DSD requires 1 bit per sample, other values are invalid
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -458,7 +459,7 @@ public class DsfFileTests
 	public void ParseFmtChunk_NonZeroFormatId_ReturnsFailure ()
 	{
 		// Arrange - only format ID 0 (DSD raw) is supported
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 1, // Unknown format
 			channelType: 2,
@@ -484,7 +485,7 @@ public class DsfFileTests
 	public void ParseDataChunk_ValidHeader_ParsesCorrectly ()
 	{
 		// Arrange - "data" + chunk_size(8) + data
-		var data = CreateDataChunkHeader (chunkSize: 1000);
+		var data = TestBuilders.Dsf.DataChunkHeader (chunkSize: 1000);
 
 		// Act
 		var result = DsfDataChunk.Parse (data);
@@ -719,9 +720,9 @@ public class DsfFileTests
 	public void RoundTrip_ModifyMetadata_PreservesAudioBytesExactly ()
 	{
 		// Arrange - create DSF with known audio pattern
-		var dsd = CreateDsdChunk (28, 0, 0);
-		var fmt = CreateFmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
-		var dataHeader = CreateDataChunkHeader (100);
+		var dsd = TestBuilders.Dsf.DsdChunk (28, 0, 0);
+		var fmt = TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
+		var dataHeader = TestBuilders.Dsf.DataChunkHeader (100);
 
 		// Create recognizable audio pattern: 0xAA, 0xBB, 0xCC repeating
 		var audioData = new byte[88];
@@ -741,7 +742,7 @@ public class DsfFileTests
 		BinaryPrimitives.WriteUInt64LittleEndian (baseFile.AsSpan (12), (ulong)baseSize);
 
 		// Add ID3v2 tag
-		var id3 = CreateSimpleId3v2Tag ("Original", "Artist");
+		var id3 = SimpleId3v2Tag ("Original", "Artist");
 		var fullFile = new byte[baseSize + id3.Length];
 		baseFile.CopyTo (fullFile, 0);
 		id3.CopyTo (fullFile, baseSize);
@@ -802,9 +803,9 @@ public class DsfFileTests
 	public void Parse_MetadataOffsetBeyondFile_ReturnsFailure ()
 	{
 		// Arrange - metadata offset points beyond file size
-		var dsd = CreateDsdChunk (28, 100, 200); // offset 200, file size 100
-		var fmt = CreateFmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
-		var dataChunk = CreateDataChunkHeader (100);
+		var dsd = TestBuilders.Dsf.DsdChunk (28, 100, 200); // offset 200, file size 100
+		var fmt = TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
+		var dataChunk = TestBuilders.Dsf.DataChunkHeader (100);
 
 		var combined = new byte[dsd.Length + fmt.Length + dataChunk.Length];
 		dsd.CopyTo (combined, 0);
@@ -823,7 +824,7 @@ public class DsfFileTests
 	public void Parse_ChunkSizeOverflow_HandlesGracefully ()
 	{
 		// Arrange - chunk claims to be larger than int.MaxValue
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: (ulong)int.MaxValue + 100,
 			fileSize: 1000,
 			metadataOffset: 0);
@@ -839,9 +840,9 @@ public class DsfFileTests
 	public void Parse_DataChunkSizeExceedsAvailableData_ReturnsFailure ()
 	{
 		// Arrange - data chunk claims 1000 bytes but file only has 100 bytes of audio
-		var dsd = CreateDsdChunk (28, 192, 0); // file size = DSD + fmt + data header + audio
-		var fmt = CreateFmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
-		var dataChunk = CreateDataChunkHeader (1000); // claims 1000 bytes of data
+		var dsd = TestBuilders.Dsf.DsdChunk (28, 192, 0); // file size = DSD + fmt + data header + audio
+		var fmt = TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
+		var dataChunk = TestBuilders.Dsf.DataChunkHeader (1000); // claims 1000 bytes of data
 		var audioData = new byte[100]; // but only 100 bytes available
 
 		var combined = new byte[dsd.Length + fmt.Length + dataChunk.Length + audioData.Length];
@@ -867,9 +868,9 @@ public class DsfFileTests
 	public void Parse_DataChunkExtendsIntoMetadata_ReturnsFailure ()
 	{
 		// Arrange - data chunk size overlaps with metadata offset
-		var dsd = CreateDsdChunk (28, 500, 200); // metadata at offset 200
-		var fmt = CreateFmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
-		var dataChunk = CreateDataChunkHeader (300); // claims 300 bytes, but metadata starts at 200
+		var dsd = TestBuilders.Dsf.DsdChunk (28, 500, 200); // metadata at offset 200
+		var fmt = TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 1000, 4096);
+		var dataChunk = TestBuilders.Dsf.DataChunkHeader (300); // claims 300 bytes, but metadata starts at 200
 		var audioData = new byte[300];
 
 		// DSD(28) + fmt(52) + data header(12) = 92 bytes
@@ -903,7 +904,7 @@ public class DsfFileTests
 	{
 		// Arrange - 5GB file size (exceeds 32-bit limit)
 		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: 28,
 			fileSize: fiveGigabytes,
 			metadataOffset: 0);
@@ -921,7 +922,7 @@ public class DsfFileTests
 	{
 		// Arrange - 10GB file size
 		const ulong tenGigabytes = 10UL * 1024 * 1024 * 1024;
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: 28,
 			fileSize: tenGigabytes,
 			metadataOffset: 0);
@@ -939,7 +940,7 @@ public class DsfFileTests
 	{
 		// Arrange - metadata located after 5GB of audio data
 		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: 28,
 			fileSize: fiveGigabytes + 1024, // file larger than offset
 			metadataOffset: fiveGigabytes);
@@ -958,7 +959,7 @@ public class DsfFileTests
 	{
 		// Arrange - exactly at 4GB boundary (uint.MaxValue + 1)
 		const ulong fourGBPlusOne = (ulong)uint.MaxValue + 1;
-		var data = CreateDsdChunk (
+		var data = TestBuilders.Dsf.DsdChunk (
 			chunkSize: 28,
 			fileSize: fourGBPlusOne,
 			metadataOffset: 0);
@@ -1011,7 +1012,7 @@ public class DsfFileTests
 		// Arrange - large sample count for long DSD recordings
 		// DSD64 at 2.8 MHz, 5 hour recording = ~50 billion samples
 		const ulong largeSampleCount = 50_000_000_000UL;
-		var data = CreateFmtChunk (
+		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
 			channelType: 2,
@@ -1034,7 +1035,7 @@ public class DsfFileTests
 	{
 		// Arrange - data chunk for 5GB of audio
 		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-		var data = CreateDataChunkHeader (fiveGigabytes);
+		var data = TestBuilders.Dsf.DataChunkHeader (fiveGigabytes);
 
 		// Act
 		var result = DsfDataChunk.Parse (data);
@@ -1293,184 +1294,30 @@ public class DsfFileTests
 
 	#region Helper Methods
 
-	private static byte[] CreateDsdChunk (ulong chunkSize, ulong fileSize, ulong metadataOffset)
-	{
-		var data = new byte[28];
-		data[0] = (byte)'D';
-		data[1] = (byte)'S';
-		data[2] = (byte)'D';
-		data[3] = (byte)' ';
-
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (4), chunkSize);
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (12), fileSize);
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (20), metadataOffset);
-
-		return data;
-	}
-
-	private static byte[] CreateFmtChunk (
-		uint formatVersion,
-		uint formatId,
-		uint channelType,
-		uint channelCount,
-		uint sampleRate,
-		uint bitsPerSample,
-		ulong sampleCount,
-		uint blockSizePerChannel)
-	{
-		// fmt chunk: "fmt " + chunk_size(8) + format_version(4) + format_id(4) +
-		// channel_type(4) + channel_count(4) + sample_rate(4) + bits_per_sample(4) +
-		// sample_count(8) + block_size(4) + reserved(4)
-		var data = new byte[52];
-		data[0] = (byte)'f';
-		data[1] = (byte)'m';
-		data[2] = (byte)'t';
-		data[3] = (byte)' ';
-
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (4), 52UL); // chunk size
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (12), formatVersion);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (16), formatId);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (20), channelType);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (24), channelCount);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (28), sampleRate);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (32), bitsPerSample);
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (36), sampleCount);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (44), blockSizePerChannel);
-		// reserved 4 bytes at end are already 0
-
-		return data;
-	}
-
-	private static byte[] CreateDataChunkHeader (ulong chunkSize)
-	{
-		var data = new byte[12];
-		data[0] = (byte)'d';
-		data[1] = (byte)'a';
-		data[2] = (byte)'t';
-		data[3] = (byte)'a';
-		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (4), chunkSize);
-		return data;
-	}
-
 	private static byte[] CreateMinimalDsfFile (
 		uint sampleRate,
 		uint channelCount,
 		ulong sampleCount,
-		bool hasMetadata)
-	{
-		var dsd = CreateDsdChunk (28, 0, 0); // file size updated later
-		var fmt = CreateFmtChunk (1, 0, channelCount, channelCount, sampleRate, 1, sampleCount, 4096);
-
-		// Minimal data chunk - just header plus a few bytes of padding
-		var dataHeader = CreateDataChunkHeader (100);
-		var audioData = new byte[88]; // padding to make chunk size 100
-
-		var totalSize = dsd.Length + fmt.Length + dataHeader.Length + audioData.Length;
-
-		// Update DSD chunk with correct file size
-		BinaryPrimitives.WriteUInt64LittleEndian (dsd.AsSpan (12), (ulong)totalSize);
-
-		var result = new byte[totalSize];
-		var offset = 0;
-
-		dsd.CopyTo (result, offset);
-		offset += dsd.Length;
-
-		fmt.CopyTo (result, offset);
-		offset += fmt.Length;
-
-		dataHeader.CopyTo (result, offset);
-		offset += dataHeader.Length;
-
-		audioData.CopyTo (result, offset);
-
-		return result;
-	}
+		bool hasMetadata) =>
+		TestBuilders.Dsf.File (
+			TestBuilders.Dsf.FmtChunk (1, 0, channelCount, channelCount, sampleRate, 1, sampleCount, 4096),
+			[.. TestBuilders.Dsf.DataChunkHeader (100), .. new byte[88]]); // a data chunk of 100 bytes
 
 	private static byte[] CreateDsfWithId3v2 (
 		uint sampleRate,
 		uint channelCount,
 		string title,
-		string artist)
-	{
-		// Create base file first
-		var baseFile = CreateMinimalDsfFile (sampleRate, channelCount, sampleRate, false);
+		string artist) =>
+		TestBuilders.Dsf.File (
+			TestBuilders.Dsf.FmtChunk (1, 0, channelCount, channelCount, sampleRate, 1, sampleRate, 4096),
+			[.. TestBuilders.Dsf.DataChunkHeader (100), .. new byte[88]],
+			SimpleId3v2Tag (title, artist));
 
-		// Create a simple ID3v2.4 tag
-		var id3Data = CreateSimpleId3v2Tag (title, artist);
-
-		// Calculate new file size and metadata offset
-		var newFileSize = baseFile.Length + id3Data.Length;
-		var metadataOffset = baseFile.Length;
-
-		// Update DSD chunk header with metadata offset
-		BinaryPrimitives.WriteUInt64LittleEndian (baseFile.AsSpan (12), (ulong)newFileSize);
-		BinaryPrimitives.WriteUInt64LittleEndian (baseFile.AsSpan (20), (ulong)metadataOffset);
-
-		// Combine
-		var result = new byte[newFileSize];
-		baseFile.CopyTo (result, 0);
-		id3Data.CopyTo (result, baseFile.Length);
-
-		return result;
-	}
-
-	private static byte[] CreateSimpleId3v2Tag (string title, string artist)
-	{
-		// Create minimal ID3v2.4 tag with title and artist
-		using var builder = new System.IO.MemoryStream ();
-
-		// ID3v2 header
-		builder.Write (new byte[] { (byte)'I', (byte)'D', (byte)'3' }, 0, 3);
-		builder.WriteByte (4); // version 2.4
-		builder.WriteByte (0); // revision
-		builder.WriteByte (0); // flags
-
-		// We'll come back to write the syncsafe size
-		var sizePos = builder.Position;
-		builder.Write (new byte[4], 0, 4); // placeholder
-
-		// TIT2 frame (title)
-		var titleBytes = System.Text.Encoding.UTF8.GetBytes (title);
-		WriteId3v2Frame (builder, "TIT2", titleBytes);
-
-		// TPE1 frame (artist)
-		var artistBytes = System.Text.Encoding.UTF8.GetBytes (artist);
-		WriteId3v2Frame (builder, "TPE1", artistBytes);
-
-		// Calculate and write syncsafe size
-		var tagSize = (int)(builder.Length - 10);
-		var syncsafe = new byte[4];
-		Kit.Syncsafe.Write (syncsafe, tagSize);
-
-		builder.Position = sizePos;
-		builder.Write (syncsafe, 0, 4);
-
-		return builder.ToArray ();
-	}
-
-	private static void WriteId3v2Frame (System.IO.MemoryStream stream, string frameId, byte[] content)
-	{
-		// Frame ID (4 bytes)
-		var idBytes = System.Text.Encoding.ASCII.GetBytes (frameId);
-		stream.Write (idBytes, 0, 4);
-
-		// Frame size - syncsafe for 2.4
-		var size = content.Length + 1; // +1 for encoding byte
-		var syncsafe = new byte[4];
-		Kit.Syncsafe.Write (syncsafe, size);
-		stream.Write (syncsafe, 0, 4);
-
-		// Flags (2 bytes)
-		stream.WriteByte (0);
-		stream.WriteByte (0);
-
-		// Encoding byte (UTF-8 = 3)
-		stream.WriteByte (3);
-
-		// Content
-		stream.Write (content, 0, content.Length);
-	}
+	// An ID3v2.4 tag with a UTF-8 title and artist.
+	private static byte[] SimpleId3v2Tag (string title, string artist) =>
+		Nesting.Id3v2Tag (Nesting.Concat (
+			Nesting.Id3v2TextFrame ("TIT2", title),
+			Nesting.Id3v2TextFrame ("TPE1", artist)));
 
 	#endregion
 
@@ -1627,7 +1474,7 @@ public class DsfFileTests
 	public void DsfDsdChunkParseResult_Equality_WorksCorrectly ()
 	{
 		// Arrange
-		var data = CreateDsdChunk (28, 1000, 0);
+		var data = TestBuilders.Dsf.DsdChunk (28, 1000, 0);
 		var result1 = DsfDsdChunk.Parse (data);
 		var result2 = DsfDsdChunk.Parse (data);
 		var failure = DsfDsdChunkParseResult.Failure ("Error");
@@ -1643,7 +1490,7 @@ public class DsfFileTests
 	public void DsfFmtChunkParseResult_Equality_WorksCorrectly ()
 	{
 		// Arrange - full CreateFmtChunk signature
-		var data = CreateFmtChunk (1, 0, 2, 2, 2822400, 1, 2822400, 4096);
+		var data = TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 2822400, 4096);
 		var result = DsfFmtChunk.Parse (data);
 		var failure = DsfFmtChunkParseResult.Failure ("Error");
 
@@ -1658,7 +1505,7 @@ public class DsfFileTests
 	public void DsfDataChunkParseResult_Equality_WorksCorrectly ()
 	{
 		// Arrange - use CreateDataChunkHeader
-		var headerData = CreateDataChunkHeader (4096 * 2 + 12);
+		var headerData = TestBuilders.Dsf.DataChunkHeader (4096 * 2 + 12);
 		var fullData = new byte[4096 * 2 + 12];
 		headerData.CopyTo (fullData, 0);
 		var result = DsfDataChunk.Parse (fullData);

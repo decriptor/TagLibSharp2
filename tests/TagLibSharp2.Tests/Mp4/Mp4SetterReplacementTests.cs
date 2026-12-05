@@ -157,13 +157,13 @@ public class Mp4SetterReplacementTests
 		Set (file.Tag!, property, "New");
 		var rendered = file.Render (data).ToArray ();
 		Assert.AreEqual (-1, rendered.AsSpan ().IndexOf ("Old-"u8));
-		Assert.AreEqual (0, Count (rendered, Type (alias)));
+		Assert.AreEqual (0, Count (rendered, TestBuilders.Mp4.CreateFourCc (alias)));
 		Assert.AreEqual ("New", Get (Mp4File.Read (rendered).File!.Tag!, property));
 
 		Set (file.Tag!, property, null);
 		var cleared = file.Render (data).ToArray ();
-		Assert.AreEqual (0, Count (cleared, Type (alias)));
-		Assert.AreEqual (0, Count (cleared, Type (atom)));
+		Assert.AreEqual (0, Count (cleared, TestBuilders.Mp4.CreateFourCc (alias)));
+		Assert.AreEqual (0, Count (cleared, TestBuilders.Mp4.CreateFourCc (atom)));
 	}
 
 	[TestMethod]
@@ -175,7 +175,7 @@ public class Mp4SetterReplacementTests
 
 		file.Tag.Subtitle = "New";
 		var rendered = file.Render (data).ToArray ();
-		Assert.AreEqual (0, Count (rendered, Type ("©st3")));
+		Assert.AreEqual (0, Count (rendered, TestBuilders.Mp4.CreateFourCc ("©st3")));
 		Assert.AreEqual ("New", Mp4File.Read (rendered).File!.Tag!.Subtitle);
 	}
 
@@ -228,12 +228,12 @@ public class Mp4SetterReplacementTests
 
 		Set (file.Tag!, property, "New");
 		var rendered = file.Render (data).ToArray ();
-		Assert.AreEqual (1, Count (rendered, Type (atom)));
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFourCc (atom)));
 		Assert.AreEqual (-1, rendered.AsSpan ().IndexOf ("Old-"u8));
 		Assert.AreEqual ("New", Get (Mp4File.Read (rendered).File!.Tag!, property));
 
 		Set (file.Tag!, property, null);
-		Assert.AreEqual (0, Count (file.Render (data).ToArray (), Type (atom)));
+		Assert.AreEqual (0, Count (file.Render (data).ToArray (), TestBuilders.Mp4.CreateFourCc (atom)));
 	}
 
 	[TestMethod]
@@ -274,7 +274,7 @@ public class Mp4SetterReplacementTests
 	{
 		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
 			TestBuilders.Mp4.CreateFreeformAtom (mean, name, "Old-value"),
-			FreeformWithoutData (mean, name));
+			TestBuilders.Mp4.CreateFreeformAtomWithoutData (mean, name));
 
 		var file = Mp4File.Read (data).File!;
 		Assert.AreEqual ("Old-value", Get (file.Tag!, property));
@@ -303,11 +303,11 @@ public class Mp4SetterReplacementTests
 		var file = Mp4File.Read (data).File!;
 		Set (file.Tag!, property, value);
 		var rendered = file.Render (data).ToArray ();
-		Assert.AreEqual (1, Count (rendered, Type (atom)));
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFourCc (atom)));
 		Assert.AreEqual (value, Get (Mp4File.Read (rendered).File!.Tag!, property));
 
 		Set (file.Tag!, property, null);
-		Assert.AreEqual (0, Count (file.Render (data).ToArray (), Type (atom)));
+		Assert.AreEqual (0, Count (file.Render (data).ToArray (), TestBuilders.Mp4.CreateFourCc (atom)));
 	}
 
 	[TestMethod]
@@ -322,11 +322,11 @@ public class Mp4SetterReplacementTests
 		var file = Mp4File.Read (data).File!;
 		Set (file.Tag!, property, true);
 		var rendered = file.Render (data).ToArray ();
-		Assert.AreEqual (1, Count (rendered, Type (atom)));
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFourCc (atom)));
 		Assert.AreEqual (true, Get (Mp4File.Read (rendered).File!.Tag!, property));
 
 		Set (file.Tag!, property, false);
-		Assert.AreEqual (0, Count (file.Render (data).ToArray (), Type (atom)));
+		Assert.AreEqual (0, Count (file.Render (data).ToArray (), TestBuilders.Mp4.CreateFourCc (atom)));
 	}
 
 	[TestMethod]
@@ -376,7 +376,7 @@ public class Mp4SetterReplacementTests
 			property.SetValue (file.Tag, second);
 			var rendered = file.Render (data).ToArray ();
 			var expected = second is false || second is Mp4ContentRating.None ? 0 : 1;
-			Assert.AreEqual (expected, Count (rendered, Type (code)), $"{property.Name} leaves {code} beside the new value");
+			Assert.AreEqual (expected, Count (rendered, TestBuilders.Mp4.CreateFourCc (code)), $"{property.Name} leaves {code} beside the new value");
 			var reread = Mp4File.Read (rendered).File!.Tag;
 			if (expected == 1)
 				Assert.AreEqual (second, property.GetValue (reread), property.Name);
@@ -463,16 +463,6 @@ public class Mp4SetterReplacementTests
 	static void Set (Mp4Tag tag, string property, object? value) => typeof (Mp4Tag).GetProperty (property)!.SetValue (tag, value);
 
 	static byte[] Text (string atom, string value) => TestBuilders.Mp4.CreateIlstChild (atom, 1, Encoding.UTF8.GetBytes (value));
-
-	static byte[] Type (string atom) => Encoding.Latin1.GetBytes (atom);
-
-	static byte[] FreeformWithoutData (string mean, string name)
-	{
-		static byte[] Named (string type, string value) =>
-			TestBuilders.Mp4.CreateBox (type, [0, 0, 0, 0, .. Encoding.UTF8.GetBytes (value)]);
-
-		return TestBuilders.Mp4.CreateBox ("----", [.. Named ("mean", mean), .. Named ("name", name)]);
-	}
 
 	static int Count (ReadOnlySpan<byte> data, ReadOnlySpan<byte> pattern)
 	{

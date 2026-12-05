@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Riff;
 
 namespace TagLibSharp2.Tests.Riff;
@@ -31,7 +30,7 @@ public class HighResolutionAudioTests
 			WavChannelMask.BackLeft |
 			WavChannelMask.BackRight;
 
-		var fmtData = CreateWaveFormatExtensible (
+		var fmtData = TestBuilders.Wav.ExtensiblePayload (
 			channels: 6,
 			sampleRate: 48000,
 			bitsPerSample: 24,
@@ -65,7 +64,7 @@ public class HighResolutionAudioTests
 			WavChannelMask.SideLeft |
 			WavChannelMask.SideRight;
 
-		var fmtData = CreateWaveFormatExtensible (
+		var fmtData = TestBuilders.Wav.ExtensiblePayload (
 			channels: 8,
 			sampleRate: 48000,
 			bitsPerSample: 24,
@@ -86,7 +85,7 @@ public class HighResolutionAudioTests
 	public void Wav_24bit192kHz_ParsesCorrectly ()
 	{
 		// Arrange - 24-bit/192kHz stereo WAV (high-res PCM)
-		var fmtData = CreateWaveFormatExtensible (
+		var fmtData = TestBuilders.Wav.ExtensiblePayload (
 			channels: 2,
 			sampleRate: 192000,
 			bitsPerSample: 24,
@@ -108,7 +107,7 @@ public class HighResolutionAudioTests
 	public void Wav_32bitFloat_ParsesCorrectly ()
 	{
 		// Arrange - 32-bit IEEE float (common in DAWs)
-		var fmtData = CreateWaveFormatExtensible (
+		var fmtData = TestBuilders.Wav.ExtensiblePayload (
 			channels: 2,
 			sampleRate: 96000,
 			bitsPerSample: 32,
@@ -123,54 +122,5 @@ public class HighResolutionAudioTests
 		Assert.IsNotNull (extended);
 		Assert.AreEqual (32, extended.Value.BitsPerSample);
 		Assert.AreEqual (WavSubFormat.IeeeFloat, extended.Value.SubFormat);
-	}
-
-	/// <summary>
-	/// Creates a WAVEFORMATEXTENSIBLE fmt chunk for testing.
-	/// </summary>
-	static BinaryData CreateWaveFormatExtensible (
-		int channels,
-		int sampleRate,
-		int bitsPerSample,
-		int validBitsPerSample,
-		uint channelMask,
-		WavSubFormat subFormat)
-	{
-		using var builder = new BinaryDataBuilder (40);
-
-		var blockAlign = channels * bitsPerSample / 8;
-		var byteRate = sampleRate * blockAlign;
-
-		// WAVEFORMAT (16 bytes)
-		builder.AddUInt16LE (WavAudioPropertiesParser.FormatExtensible); // 0xFFFE
-		builder.AddUInt16LE ((ushort)channels);
-		builder.AddUInt32LE ((uint)sampleRate);
-		builder.AddUInt32LE ((uint)byteRate);
-		builder.AddUInt16LE ((ushort)blockAlign);
-		builder.AddUInt16LE ((ushort)bitsPerSample);
-
-		// WAVEFORMATEX extension (2 bytes)
-		builder.AddUInt16LE (22); // cbSize
-
-		// WAVEFORMATEXTENSIBLE extension (22 bytes)
-		builder.AddUInt16LE ((ushort)validBitsPerSample);
-		builder.AddUInt32LE (channelMask);
-
-		// SubFormat GUID (16 bytes) - PCM or Float GUID
-		if (subFormat == WavSubFormat.Pcm) {
-			// KSDATAFORMAT_SUBTYPE_PCM: 00000001-0000-0010-8000-00aa00389b71
-			ReadOnlySpan<byte> pcmGuid = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-										  0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
-			builder.Add (pcmGuid);
-		} else if (subFormat == WavSubFormat.IeeeFloat) {
-			// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: 00000003-0000-0010-8000-00aa00389b71
-			ReadOnlySpan<byte> floatGuid = [0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-											0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
-			builder.Add (floatGuid);
-		} else {
-			builder.AddZeros (16);
-		}
-
-		return builder.ToBinaryData ();
 	}
 }

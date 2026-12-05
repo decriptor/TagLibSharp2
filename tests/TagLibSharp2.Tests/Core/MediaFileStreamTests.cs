@@ -136,93 +136,24 @@ public class MediaFileStreamTests
 	static TimeSpan Duration (MediaFileResult result) =>
 		((IMediaFile)result.File!).AudioProperties!.Duration;
 
-	static byte[] Mp3WithALargeGap ()
-	{
-		var id3v2 = new Id3v2Tag { Title = "Window" }.Render ().ToArray ();
-		var header = new byte[] { 0xFF, 0xFB, 0x90, 0x00 };
-		Assert.IsTrue (MpegFrame.TryParse (new BinaryData (header), 0, out var frame));
-		var audio = new byte[frame!.FrameSize + MpegFrame.HeaderSize];
-		header.CopyTo (audio, 0);
-		header.CopyTo (audio, frame.FrameSize);
-		var gap = new byte[1024 * 1024];
-		var id3v1 = new Id3v1Tag { Title = "Tail" }.Render ().ToArray ();
+	static byte[] Mp3WithALargeGap () => [
+		.. new Id3v2Tag { Title = "Window" }.Render ().Span,
+		.. TestBuilders.Mpeg.CreateAudioFrame (),
+		.. TestBuilders.Mpeg.CreateFrameHeader (),
+		.. new byte[1024 * 1024],
+		.. new Id3v1Tag { Title = "Tail" }.Render ().Span];
 
-		var file = new byte[id3v2.Length + audio.Length + gap.Length + id3v1.Length];
-		var offset = 0;
-		id3v2.CopyTo (file, offset);
-		offset += id3v2.Length;
-		audio.CopyTo (file, offset);
-		offset += audio.Length;
-		gap.CopyTo (file, offset);
-		offset += gap.Length;
-		id3v1.CopyTo (file, offset);
-		return file;
-	}
-
-	static byte[] WavWithALargeDataChunk ()
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddStringLatin1 ("WAVE");
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (44100);
-		body.AddUInt32LE (88200);
-		body.AddUInt16LE (2);
-		body.AddUInt16LE (16);
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (1024 * 1024);
-		body.Add (new byte[1024 * 1024]);
-		var info = InfoList ("Window");
-		body.AddStringLatin1 ("LIST");
-		body.AddUInt32LE ((uint)info.Length);
-		body.Add (info);
-
-		var payload = body.ToBinaryData ();
-		using var file = new BinaryDataBuilder ();
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE ((uint)payload.Length);
-		file.Add (payload);
-		return file.ToBinaryData ().ToArray ();
-	}
+	static byte[] WavWithALargeDataChunk () => TestBuilders.Riff.Form ("WAVE",
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1)),
+		TestBuilders.Riff.Chunk ("data", new byte[1024 * 1024]),
+		TestBuilders.Riff.Chunk ("LIST", InfoList ("Window"), padByte: null));
 
 	// fmt then wvpk at the data payload, the layout of a legacy RIFF WavPack file.
-	static byte[] RiffWavPackAt44 ()
-	{
-		var block = TestBuilders.WavPack.CreateMinimal ();
-		using var body = new BinaryDataBuilder ();
-		body.AddStringLatin1 ("WAVE");
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (2);
-		body.AddUInt32LE (44100);
-		body.AddUInt32LE (44100 * 4);
-		body.AddUInt16LE (4);
-		body.AddUInt16LE (16);
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE ((uint)block.Length);
-		body.Add (block);
+	static byte[] RiffWavPackAt44 () => TestBuilders.Riff.Form ("WAVE",
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload ()),
+		TestBuilders.Riff.Chunk ("data", TestBuilders.WavPack.CreateMinimal (), padByte: null));
 
-		var payload = body.ToBinaryData ();
-		using var file = new BinaryDataBuilder ();
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE ((uint)payload.Length);
-		file.Add (payload);
-		return file.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] InfoList (string title)
-	{
-		var text = System.Text.Encoding.ASCII.GetBytes (title + "\0");
-		using var builder = new BinaryDataBuilder ();
-		builder.AddStringLatin1 ("INFO");
-		builder.AddStringLatin1 ("INAM");
-		builder.AddUInt32LE ((uint)text.Length);
-		builder.Add (text);
-		return builder.ToBinaryData ().ToArray ();
-	}
+	static byte[] InfoList (string title) => TestBuilders.Riff.InfoData (null, ("INAM", title));
 
 	sealed class CountingStream : Stream
 	{

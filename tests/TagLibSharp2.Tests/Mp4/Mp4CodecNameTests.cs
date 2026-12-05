@@ -40,7 +40,7 @@ public class Mp4CodecNameTests
 		byte[] Build (uint offset) => Mp4TrackTestBuilder.Movie (Mp4TrackTestBuilder.AudioTrak (1,
 			esds: objectType is byte type ? Mp4TrackTestBuilder.Esds (type) : null, sampleType: sampleType, chunkOffset: offset, co64: co64));
 		var moovEnd = Build (0).Length;
-		return [.. Build ((uint)moovEnd + 8), .. Mp4TestBuilder.CreateBox ("mdat", [.. header, .. new byte[64]])];
+		return [.. Build ((uint)moovEnd + 8), .. TestBuilders.Mp4.CreateBox ("mdat", [.. header, .. new byte[64]])];
 	}
 
 	// Object types 0x6B and 0x69 are MPEG audio of any layer (ISO/IEC 11172-3, 13818-3); the layer is in the first

@@ -109,9 +109,8 @@ public class PictureTests
 	}
 
 	/// <summary>A RIFF header with <paramref name="form"/> as its form type, followed by a chunk.</summary>
-	static byte[] Riff (string form) =>
-		[.. "RIFF"u8, 0x1C, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (form), .. "VP8L"u8, 0x0A, 0x00, 0x00, 0x00,
-			0x2F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+	static byte[] Riff (string form) => TestBuilders.Riff.FormDeclaring (form, 0x1C,
+		TestBuilders.Riff.Chunk ("VP8L", [0x2F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], declaredSize: 0x0A));
 
 	[TestMethod]
 	public void DetectMimeType_Unknown_ReturnsOctetStream ()

@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using TagLibSharp2.Aiff;
-using TagLibSharp2.Core;
 using TagLibSharp2.Dff;
 using TagLibSharp2.Dsf;
 using TagLibSharp2.Id3.Id3v2;
@@ -272,54 +271,9 @@ public class SaveThroughReadFileSystemTests
 		return tag;
 	}
 
-	static byte[] TinyMp3 ()
-	{
-		Assert.IsTrue (MpegFrame.TryParse (new BinaryData (new byte[] { 0xFF, 0xFB, 0x90, 0x00 }), 0, out var frame));
-		var audio = new byte[frame!.FrameSize];
-		new byte[] { 0xFF, 0xFB, 0x90, 0x00 }.CopyTo (audio, 0);
-		return audio;
-	}
+	static byte[] TinyMp3 () => TestBuilders.Mpeg.CreateAudioFrame ();
 
-	static byte[] AlbumOnly ()
-	{
-		var title = Element (0x67C8, Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Album"u8)));
-		var targets = Element (0x63C0, Element (0x68CA, new byte[] { 50 }));
-		var tag = Element (0x7373, Concat (targets, title));
-		var tags = Element (0x1254C367, tag);
-		var segment = Element (0x18538067, tags);
-		var ebml = Element (0x1A45DFA3, Element (0x4282, "matroska"u8));
-		return Concat (ebml, segment);
-	}
-
-	static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
-	{
-		var size = new[] { (byte)(0x80 | payload.Length) };
-		var idBytes = new byte[4];
-		for (var i = 3; i >= 0; i--) {
-			idBytes[i] = (byte)id;
-			id >>= 8;
-		}
-
-		var width = idBytes[0] == 0 ? idBytes[1] == 0 ? idBytes[2] == 0 ? 1 : 2 : 3 : 4;
-		var result = new byte[width + size.Length + payload.Length];
-		idBytes.AsSpan (4 - width).CopyTo (result);
-		size.CopyTo (result, width);
-		payload.CopyTo (result.AsSpan (width + size.Length));
-		return result;
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		foreach (var part in parts)
-			length += part.Length;
-		var result = new byte[length];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
-	}
+	static byte[] AlbumOnly () =>
+		TestBuilders.Matroska.DocumentWithSegment (
+		TestBuilders.Matroska.TagsElement (TestBuilders.Matroska.TagElement (50, TestBuilders.Matroska.SimpleTag ("TITLE", "Album"))));
 }

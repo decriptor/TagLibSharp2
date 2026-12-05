@@ -3,7 +3,6 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
-using TagLibSharp2.Id3.Id3v2.Frames;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -97,7 +96,7 @@ public class Id3v2TagPopularimeterTests
 	[TestMethod]
 	public void Read_ParsesPopmFrame ()
 	{
-		var tagData = BuildTagWithPopmFrame ("player@media.com", 128, 999);
+		var tagData = TestBuilders.Id3v2.CreateTag (4, TestBuilders.Id3v2.CreateFrame ("POPM", TestBuilders.Id3v2.CreatePopularimeterBody ("player@media.com", 128, 999), 4));
 
 		var result = Id3v2Tag.Read (tagData);
 
@@ -156,45 +155,5 @@ public class Id3v2TagPopularimeterTests
 		builder.Add (header.Render ());
 		var result = Id3v2Tag.Read (builder.ToBinaryData ().Span);
 		return result.Tag!;
-	}
-
-	static byte[] BuildTagWithPopmFrame (string email, byte rating, ulong playCount)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Build POPM frame content
-		var emailBytes = System.Text.Encoding.Latin1.GetBytes (email);
-		using var contentBuilder = new BinaryDataBuilder ();
-		contentBuilder.Add (emailBytes);
-		contentBuilder.Add ((byte)0x00);
-		contentBuilder.Add (rating);
-
-		if (playCount > 0) {
-			int byteCount = playCount <= 0xFF ? 1 :
-							playCount <= 0xFFFF ? 2 :
-							playCount <= 0xFFFFFF ? 3 : 4;
-			for (int i = byteCount - 1; i >= 0; i--) {
-				contentBuilder.Add ((byte)((playCount >> (i * 8)) & 0xFF));
-			}
-		}
-
-		var frameContent = contentBuilder.ToBinaryData ();
-
-		// Frame header (10 bytes): ID(4) + syncsafe size(4) + flags(2)
-		builder.Add (System.Text.Encoding.ASCII.GetBytes ("POPM"));
-		builder.AddSyncSafeUInt32 ((uint)frameContent.Length);
-		builder.Add ((byte)0x00); // Flags
-		builder.Add ((byte)0x00);
-		builder.Add (frameContent);
-
-		var framesData = builder.ToBinaryData ();
-
-		// Build complete tag
-		using var tagBuilder = new BinaryDataBuilder ();
-		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.None, (uint)framesData.Length);
-		tagBuilder.Add (header.Render ());
-		tagBuilder.Add (framesData);
-
-		return tagBuilder.ToBinaryData ().ToArray ();
 	}
 }

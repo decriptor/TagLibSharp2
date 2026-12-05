@@ -1,12 +1,9 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.IO.Compression;
-
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
-using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -25,32 +22,24 @@ public class Id3v2SaveSizeGuardTests
 {
 	static readonly string Text = new string ('a', 3000) + "日";
 
-	static byte[] Frame (string id, byte[] body, byte version, byte format = 0)
-	{
-		var frame = TestBuilders.Id3v2.CreateFrame (id, body, version);
-		frame[9] = format;
-		return frame;
-	}
-
-	static byte[] Deflate (byte[] data)
-	{
-		using var output = new MemoryStream ();
-		using (var zlib = new ZLibStream (output, CompressionLevel.Optimal))
-			zlib.Write (data);
-		return output.ToArray ();
-	}
-
 	/// <summary>Tags that re-render larger than they are stored.</summary>
 	static byte[] OriginalTag (string kind)
 	{
 		var utf8 = System.Text.Encoding.UTF8.GetBytes (Text);
 		var (version, frames) = kind switch {
-			"utf8-title" => ((byte)3, Frame ("TIT2", [3, .. utf8], 3)),
-			"utf8-comment" => ((byte)3, Frame ("COMM", [3, .. "eng"u8, 0, .. utf8], 3)),
-			"embedded-utf8-subtitle" => ((byte)3, Frame ("CHAP", [.. "ch1"u8, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. Frame ("TIT3", [3, .. utf8], 3)], 3)),
-			_ => ((byte)4, Frame ("TIT2", [0, 0, 0x17, 0x38, .. Deflate ([0, .. System.Text.Encoding.ASCII.GetBytes (new string ('a', 2999))])], 4, 0x09)),
+			"utf8-title" => ((byte)3, TestBuilders.Id3v2.CreateFrame ("TIT2", [3, .. utf8], 3)),
+			"utf8-comment" => ((byte)3, TestBuilders.Id3v2.CreateFrame ("COMM", [3, .. "eng"u8, 0, .. utf8], 3)),
+			"embedded-utf8-subtitle" => ((byte)3, TestBuilders.Id3v2.CreateFrame ("CHAP", TestBuilders.Id3v2.CreateChapterBody ("ch1", 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, TestBuilders.Id3v2.CreateFrame ("TIT3", [3, .. utf8], 3)), 3)),
+			_ => ((byte)4, CompressedTitle ()),
 		};
 		return [.. TestBuilders.Id3v2.CreateHeader (version, (uint)frames.Length), .. frames];
+	}
+
+	/// <summary>A v2.4 TIT2 of 3000 bytes, compressed, with its data length indicator (3000 is syncsafe 0x17 0x38).</summary>
+	static byte[] CompressedTitle ()
+	{
+		byte[] content = [0, .. System.Text.Encoding.ASCII.GetBytes (new string ('a', 2999))];
+		return TestBuilders.Id3v2.CreateCompressedFrame ("TIT2", TestBuilders.Id3v2.Deflate (content), content.Length, 4);
 	}
 
 	static readonly string[] Kinds = ["utf8-title", "utf8-comment", "embedded-utf8-subtitle", "compressed-v24-title"];
@@ -73,12 +62,8 @@ public class Id3v2SaveSizeGuardTests
 	/// <summary>A small tag in a chunk after the form: "id3 " with a little-endian size in WAV, "ID3 " big-endian in AIFF.</summary>
 	static byte[] TrailingChunk (string format)
 	{
-		byte[] tag = [.. TestBuilders.Id3v2.CreateHeader (3, 15), .. Frame ("TIT2", [0, .. "tail"u8], 3)];
-		var size = tag.Length;
-		byte[] header = format == "wav"
-			? [.. "id3 "u8, (byte)size, (byte)(size >> 8), (byte)(size >> 16), (byte)(size >> 24)]
-			: [.. "ID3 "u8, (byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size];
-		return (size & 1) == 1 ? [.. header, .. tag, 0] : [.. header, .. tag];
+		var tag = TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "tail"u8], 3));
+		return format == "wav" ? TestBuilders.Riff.Chunk ("id3 ", tag) : TestBuilders.Aiff.Chunk ("ID3 ", tag);
 	}
 
 	[TestMethod]
@@ -141,10 +126,8 @@ public class Id3v2SaveSizeGuardTests
 	/// <summary>A v2.4 tag with a footer, as appended to an MPEG program stream, holding a compressed TIT2 of 3000 bytes.</summary>
 	static byte[] AppendedCompressedTag ()
 	{
-		var frame = Frame ("TIT2", [0, 0, 0x17, 0x38, .. Deflate ([0, .. System.Text.Encoding.ASCII.GetBytes (new string ('a', 2999))])], 4, 0x09);
-		var size = frame.Length;
-		var size4 = Syncsafe.Encode (size);
-		return [.. "ID3"u8, 4, 0, 0x10, .. size4, .. frame, .. "3DI"u8, 4, 0, 0x10, .. size4];
+		var frame = CompressedTitle ();
+		return [.. TestBuilders.Id3v2.CreateHeader (4, 0, 0x10, (uint)frame.Length), .. frame, .. TestBuilders.Id3v2.CreateFooter (4, 0, 0x10, (uint)frame.Length)];
 	}
 
 	public static IEnumerable<object[]> MpegPsSaves =>

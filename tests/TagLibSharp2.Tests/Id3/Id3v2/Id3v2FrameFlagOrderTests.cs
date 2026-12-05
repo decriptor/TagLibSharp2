@@ -1,10 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.IO.Compression;
-
 using TagLibSharp2.Id3.Id3v2;
-using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -25,29 +22,13 @@ public class Id3v2FrameFlagOrderTests
 	static readonly string Title = new ('a', 4000);
 	static readonly byte[] TitleBody = [0, .. System.Text.Encoding.ASCII.GetBytes (Title)];
 
-	static byte[] Size (int size, bool syncSafe) => syncSafe
-		? Syncsafe.Encode (size)
-		: [(byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size];
-
-	static byte[] Deflate (byte[] data)
-	{
-		using var output = new MemoryStream ();
-		using (var zlib = new ZLibStream (output, CompressionLevel.Optimal))
-			zlib.Write (data);
-		return output.ToArray ();
-	}
-
-	static byte[] Tag (byte version, byte format, byte[] body)
-	{
-		var frame = TestBuilders.Id3v2.CreateFrame ("TIT2", body, version);
-		frame[9] = format;
-		return [.. TestBuilders.Id3v2.CreateHeader (version, (uint)frame.Length), .. frame];
-	}
+	static byte[] Tag (byte version, byte format, byte[] body) =>
+		TestBuilders.Id3v2.CreateTag (version, TestBuilders.Id3v2.CreateFrame ("TIT2", body, version, formatFlags: format));
 
 	[TestMethod]
 	public void Read_V23CompressedAndGroupedFrame_ReadsSizeThenGroupByte ()
 	{
-		byte[] body = [.. Size (TitleBody.Length, false), 0x07, .. Deflate (TitleBody)];
+		byte[] body = [.. TestBuilders.Id3v2.CreateSize (TitleBody.Length, 3), 0x07, .. TestBuilders.Id3v2.Deflate (TitleBody)];
 
 		Assert.AreEqual (Title, Id3v2Tag.Read (Tag (3, 0xA0, body)).Tag!.Title);
 	}
@@ -55,7 +36,7 @@ public class Id3v2FrameFlagOrderTests
 	[TestMethod]
 	public void Read_V24CompressedAndGroupedFrame_ReadsGroupByteThenSize ()
 	{
-		byte[] body = [0x07, .. Size (TitleBody.Length, true), .. Deflate (TitleBody)];
+		byte[] body = [0x07, .. TestBuilders.Id3v2.CreateSize (TitleBody.Length, 4), .. TestBuilders.Id3v2.Deflate (TitleBody)];
 
 		Assert.AreEqual (Title, Id3v2Tag.Read (Tag (4, 0x49, body)).Tag!.Title);
 	}

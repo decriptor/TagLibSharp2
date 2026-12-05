@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Xiph;
@@ -14,108 +13,28 @@ namespace TagLibSharp2.Tests.Core;
 public class SaveToFileConvenienceTests
 {
 	/// <summary>
-	/// Creates minimal MP3 test data with ID3v2 header.
+	/// Creates minimal MP3 test data: an empty ID3v2.4 tag, then one MPEG-1 Layer 3 frame header.
 	/// </summary>
-	static byte[] CreateMinimalMp3 ()
-	{
-		using var builder = new BinaryDataBuilder (256);
-
-		// ID3v2 header (10 bytes)
-		builder.AddStringLatin1 ("ID3");
-		builder.Add (new byte[] { 0x04, 0x00 }); // v2.4.0
-		builder.Add (0x00); // flags
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // size (0)
-
-		// Minimal MPEG frame header (sync + some audio)
-		builder.Add (new byte[] { 0xFF, 0xFB, 0x90, 0x00 }); // MPEG1 Layer 3
-
-		return builder.ToBinaryData ().ToArray ();
-	}
+	static byte[] CreateMinimalMp3 () =>
+		[.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version4, 0), .. TestBuilders.Mpeg.CreateFrameHeader ()];
 
 	/// <summary>
 	/// Creates minimal FLAC test data.
 	/// </summary>
-	static byte[] CreateMinimalFlac ()
-	{
-		using var builder = new BinaryDataBuilder (256);
-
-		// Magic
-		builder.AddStringLatin1 ("fLaC");
-
-		// STREAMINFO block (required, 34 bytes of data)
-		builder.Add (0x80); // isLast=true, type=0 (STREAMINFO)
-		builder.Add (new byte[] { 0x00, 0x00, 0x22 }); // length = 34
-
-		// STREAMINFO data
-		builder.Add (new byte[] { 0x10, 0x00 }); // min block size
-		builder.Add (new byte[] { 0x10, 0x00 }); // max block size
-		builder.Add (new byte[] { 0x00, 0x00, 0x00 }); // min frame size
-		builder.Add (new byte[] { 0x00, 0x00, 0x00 }); // max frame size
-													   // sample rate (20 bits) = 44100, channels (3 bits) = 2-1, bps (5 bits) = 16-1, samples (36 bits)
-		builder.Add (new byte[] { 0x0A, 0xC4, 0x42, 0xF0, 0x00, 0x00, 0x00, 0x00 });
-		builder.AddZeros (16); // MD5
-
-		return builder.ToBinaryData ().ToArray ();
-	}
+	static byte[] CreateMinimalFlac () => TestBuilders.Flac.CreateMinimal ();
 
 	/// <summary>
-	/// Creates minimal Ogg Vorbis test data.
+	/// Creates minimal Ogg Vorbis test data: the identification page, the comment page and an empty end-of-stream page,
+	/// none with a CRC. The first two pages' lacing values are one byte longer than their packets, as the old fixture wrote them.
 	/// </summary>
 	static byte[] CreateMinimalOggVorbis ()
 	{
-		using var builder = new BinaryDataBuilder (512);
-
-		// Page 1: Identification header
-		builder.AddStringLatin1 ("OggS");
-		builder.Add (0x00); // version
-		builder.Add (0x02); // BOS flag
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }); // granule
-		builder.Add (new byte[] { 0x01, 0x00, 0x00, 0x00 }); // serial
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // page seq
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // CRC (we'll fix later or use validateCrc=false)
-		builder.Add (0x01); // 1 segment
-		builder.Add (0x1E); // segment size = 30
-
-		// Identification header packet (30 bytes)
-		builder.Add (0x01); // packet type = identification
-		builder.AddStringLatin1 ("vorbis");
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // version = 0
-		builder.Add (0x02); // channels = 2
-		builder.Add (new byte[] { 0x44, 0xAC, 0x00, 0x00 }); // sample rate = 44100
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // bitrate max
-		builder.Add (new byte[] { 0x80, 0xBB, 0x00, 0x00 }); // bitrate nominal = 48000
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // bitrate min
-		builder.Add (0x00); // blocksize (padding)
-
-		// Page 2: Comment header
-		builder.AddStringLatin1 ("OggS");
-		builder.Add (0x00); // version
-		builder.Add (0x00); // no flags
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }); // granule
-		builder.Add (new byte[] { 0x01, 0x00, 0x00, 0x00 }); // serial
-		builder.Add (new byte[] { 0x01, 0x00, 0x00, 0x00 }); // page seq
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // CRC
-		builder.Add (0x01); // 1 segment
-		builder.Add (0x1D); // segment size = 29
-
-		// Comment header packet (minimal)
-		builder.Add (0x03); // packet type = comment
-		builder.AddStringLatin1 ("vorbis");
-		builder.Add (new byte[] { 0x0A, 0x00, 0x00, 0x00 }); // vendor length = 10
-		builder.AddStringLatin1 ("TestVendor");
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // comment count = 0
-
-		// Page 3: EOS page
-		builder.AddStringLatin1 ("OggS");
-		builder.Add (0x00); // version
-		builder.Add (0x04); // EOS flag
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }); // granule
-		builder.Add (new byte[] { 0x01, 0x00, 0x00, 0x00 }); // serial
-		builder.Add (new byte[] { 0x02, 0x00, 0x00, 0x00 }); // page seq
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // CRC
-		builder.Add (0x00); // 0 segments
-
-		return builder.ToBinaryData ().ToArray ();
+		byte[] identification = [0x01, .. "vorbis"u8, 0, 0, 0, 0, 0x02, 0x44, 0xAC, 0, 0, 0, 0, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0, 0, 0x00];
+		byte[] comment = [0x03, .. "vorbis"u8, 0x0A, 0, 0, 0, .. "TestVendor"u8, 0, 0, 0, 0];
+		return [
+			.. TestBuilders.Ogg.CreatePage (identification, 0, OggPageFlags.BeginOfStream, calculateCrc: false, segmentTable: [0x1E]),
+			.. TestBuilders.Ogg.CreatePage (comment, 1, OggPageFlags.None, calculateCrc: false, segmentTable: [0x1D]),
+			.. TestBuilders.Ogg.CreatePage ([], 2, OggPageFlags.EndOfStream, calculateCrc: false, segmentTable: [])];
 	}
 
 	// ===== Mp3File Tests =====

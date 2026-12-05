@@ -5,6 +5,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
 
@@ -37,7 +38,7 @@ public sealed class MpegPsSaveTests
 	[TestMethod]
 	public void Render_Unchanged_IsByteIdentical ()
 	{
-		var data = Concat (Id3v2 ("Head"), ProgramStream (), Id3v1 ("Foot"));
+		var data = Nesting.Concat (Id3v2 ("Head"), ProgramStream (), TestBuilders.Id3v1.CreateTag ("Foot"));
 		var file = MpegPsFile.Read (data).File!;
 
 		CollectionAssert.AreEqual (data, file.Render (data).ToArray ());
@@ -52,10 +53,10 @@ public sealed class MpegPsSaveTests
 			0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F,
 			0x54, 0x49, 0x54, 0x32, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x46, 0x6F, 0x72, 0x65
 		];
-		var v1 = Id3v1 ("Fore");
+		var v1 = TestBuilders.Id3v1.CreateTag ("Fore");
 		for (var i = 3 + 4; i < 33; i++)
 			v1[i] = 0x20;
-		var data = Concat (v23, ProgramStream (), v1);
+		var data = Nesting.Concat (v23, ProgramStream (), v1);
 		var file = MpegPsFile.Read (data).File!;
 		Assert.AreEqual ("Fore", file.Id3v2Tag!.Title);
 		Assert.AreNotEqual (v23.Length, file.Id3v2Tag.Render ().Length);
@@ -68,7 +69,7 @@ public sealed class MpegPsSaveTests
 	{
 		// A valid header around a body that is not frames: the tag does not parse, its bytes stay.
 		byte[] odd = [0x49, 0x44, 0x33, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x01, 0x02, 0x03, 0x04];
-		var data = Concat (odd, ProgramStream ());
+		var data = Nesting.Concat (odd, ProgramStream ());
 		var file = MpegPsFile.Read (data).File!;
 
 		CollectionAssert.AreEqual (data, file.Render (data).ToArray ());
@@ -79,7 +80,7 @@ public sealed class MpegPsSaveTests
 	{
 		byte[] odd = [0x49, 0x44, 0x33, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x01, 0x02, 0x03, 0x04];
 		var stream = ProgramStream ();
-		var data = Concat (odd, stream);
+		var data = Nesting.Concat (odd, stream);
 		var file = MpegPsFile.Read (data).File!;
 
 		file.EnsureId3v2Tag ().Title = "Readable";
@@ -103,7 +104,7 @@ public sealed class MpegPsSaveTests
 	public void Render_ChangedTags_KeepTheStreamBetweenThem ()
 	{
 		var stream = ProgramStream (new Options { Mpeg2 = true, AudioKind = Audio.Ac3 });
-		var data = Concat (Id3v2 ("Old"), stream, Id3v1 ("Old"));
+		var data = Nesting.Concat (Id3v2 ("Old"), stream, TestBuilders.Id3v1.CreateTag ("Old"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Tag!.Title = "A much longer title than before";
@@ -120,7 +121,7 @@ public sealed class MpegPsSaveTests
 	public void Render_RemovedTags_DropsTheirBytes ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (Id3v2 ("Head"), stream, Id3v1 ("Foot"));
+		var data = Nesting.Concat (Id3v2 ("Head"), stream, TestBuilders.Id3v1.CreateTag ("Foot"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Id3v2Tag = null;
@@ -148,14 +149,14 @@ public sealed class MpegPsSaveTests
 	{
 		var stream = ProgramStream ();
 		var ape = TestBuilders.Ape.CreateTag (title: "Ape");
-		var data = Concat (stream, ape, Id3v1 ("Foot"));
+		var data = Nesting.Concat (stream, ape, TestBuilders.Id3v1.CreateTag ("Foot"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Tag!.Title = "New";
 		var rendered = file.Render (data).ToArray ();
 
 		var reread = MpegPsFile.Read (rendered).File!;
-		CollectionAssert.AreEqual (Concat (stream, ape), rendered.AsSpan (reread.Id3v2Size, stream.Length + ape.Length).ToArray ());
+		CollectionAssert.AreEqual (Nesting.Concat (stream, ape), rendered.AsSpan (reread.Id3v2Size, stream.Length + ape.Length).ToArray ());
 		Assert.AreEqual ("New", reread.Id3v1Tag!.Title);
 	}
 

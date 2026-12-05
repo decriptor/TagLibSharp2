@@ -54,13 +54,11 @@ public class AsfClearTests
 			: AsfDescriptor.CreateWord (attribute, 5);
 
 	static byte[] File (AsfDescriptor? stored, string attribute, string? contentTitle = null) =>
-		[.. AsfTestBuilder.CreateHeaderObject ([
-			AsfTestBuilder.CreateFilePropertiesObject (1000, 128000),
-			AsfTestBuilder.CreateAudioStreamPropertiesObject (),
+		AsfTestBuilder.CreateWmaFile ([
 			AsfTestBuilder.CreateContentDescriptionObject (contentTitle, null),
-			AsfMetadataLibraryTests.HeaderExtension (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.Record (attribute, "second"))),
+			AsfTestBuilder.CreateHeaderExtensionObject (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateMetadataRecord (attribute, "second"))),
 			.. stored is null ? Array.Empty<byte[]> () : [AsfTestBuilder.CreateExtendedContentDescriptionObject (stored)],
-		]), .. AsfTestBuilder.CreateDataObject (0)];
+		]);
 
 	static AsfFile Read (byte[] data)
 	{
@@ -181,14 +179,14 @@ public class AsfClearTests
 	public void ArraySetter_UnreadableLibrary_WritesTheFirstValueAndKeepsTheLibraryBytes (string arrayProperty, string scalarProperty)
 	{
 		// Count says two records, the object holds one and a half, so the tag cannot see every value there.
-		var library = AsfMetadataLibraryTests.Library (
-			AsfMetadataLibraryTests.Record ("Other", "x"), AsfMetadataLibraryTests.Record ("Cut", "off"));
+		var library = AsfTestBuilder.CreateMetadataLibraryObject (
+			AsfTestBuilder.CreateMetadataRecord ("Other", "x"), AsfTestBuilder.CreateMetadataRecord ("Cut", "off"));
 		BinaryPrimitives.WriteUInt64LittleEndian (library.AsSpan (16), (ulong)(library.Length - 6));
 		var truncated = library.AsSpan (0, library.Length - 6).ToArray ();
 		byte[] original = [.. AsfTestBuilder.CreateHeaderObject (
 			AsfTestBuilder.CreateFilePropertiesObject (1000, 128000),
 			AsfTestBuilder.CreateAudioStreamPropertiesObject (),
-			AsfMetadataLibraryTests.HeaderExtension (truncated)), .. AsfTestBuilder.CreateDataObject (0)];
+			AsfTestBuilder.CreateHeaderExtensionObject (truncated)), .. AsfTestBuilder.CreateDataObject (0)];
 		var file = Read (original);
 
 		// The first non-empty entry (Tag.FirstNonEmpty), as every list-to-single setter stores.

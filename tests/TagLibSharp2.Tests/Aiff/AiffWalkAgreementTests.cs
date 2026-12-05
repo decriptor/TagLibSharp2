@@ -79,47 +79,27 @@ public sealed class AiffWalkAgreementTests
 		else
 			order.Insert (1, target);
 
-		using var body = new MemoryStream ();
-		body.Write ("AIFF"u8);
-		var sizeAt = -1;
-		var trueSize = 0;
-		foreach (var id in order) {
-			var payload = Payload (id);
-			if (id == target) {
-				sizeAt = (int)body.Position + 4;
-				trueSize = payload.Length;
-			}
-
-			var header = new byte[8];
-			System.Text.Encoding.ASCII.GetBytes (id).CopyTo (header, 0);
-			BinaryPrimitives.WriteUInt32BigEndian (header.AsSpan (4), (uint)payload.Length);
-			body.Write (header);
-			body.Write (payload);
-			if ((payload.Length & 1) != 0)
-				body.WriteByte (0);
-		}
-
-		var formBytes = body.ToArray ();
+		var trueSize = Payload (target).Length;
 		var declared = size switch {
 			"below" => (uint)(trueSize - 1),
 			"+1" => (uint)(trueSize + 1),
 			"+1000" => (uint)(trueSize + 1000),
 			_ => Convert.ToUInt32 (size, 16),
 		};
-		BinaryPrimitives.WriteUInt32BigEndian (formBytes.AsSpan (sizeAt), declared);
+		var chunks = order.Select (id => TestBuilders.Aiff.Chunk (id, Payload (id), id == target ? declared : null)).ToArray ();
 
-		byte[] aiff = [.. "FORM"u8, .. new byte[4], .. formBytes, .. trailing ? Enumerable.Repeat ((byte)0x33, 128) : []];
+		var formLength = 4 + chunks.Sum (chunk => chunk.Length);
 		var formSize = form switch {
 			"placeholder" => uint.MaxValue,
 			"0" => 0u,
 			"4" => 4u,
 			"12" => 12u,
-			"half" => (uint)(formBytes.Length / 2),
-			"larger" => (uint)(formBytes.Length + 1000),
-			_ => (uint)formBytes.Length,
+			"half" => (uint)(formLength / 2),
+			"larger" => (uint)(formLength + 1000),
+			_ => (uint)formLength,
 		};
-		BinaryPrimitives.WriteUInt32BigEndian (aiff.AsSpan (4), formSize);
-		return aiff;
+		byte[] aiff = TestBuilders.Aiff.FormDeclaring ("AIFF", formSize, chunks);
+		return trailing ? [.. aiff, .. Enumerable.Repeat ((byte)0x33, 128)] : aiff;
 	}
 
 	static byte[] Payload (string id) => id switch {

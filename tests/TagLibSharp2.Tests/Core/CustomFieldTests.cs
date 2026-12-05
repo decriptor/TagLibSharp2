@@ -13,6 +13,7 @@ using TagLibSharp2.Matroska;
 using TagLibSharp2.Mp4;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Asf;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Core;
@@ -100,8 +101,8 @@ public class CustomFieldTests
 	static MatroskaTag ReparseMatroska (MatroskaTag tag)
 	{
 		// The Tags element is the whole tag. Wrap it in a segment and read it back.
-		var ebml = MatroskaBytes.Master (0x1A45DFA3, MatroskaBytes.Element (0x4282, "matroska"u8));
-		var segment = MatroskaBytes.Master (0x18538067, tag.Render ().ToArray ());
+		var ebml = Nesting.EbmlElement (0x1A45DFA3, Nesting.EbmlElement (0x4282, "matroska"u8));
+		var segment = Nesting.EbmlElement (0x18538067, tag.Render ().ToArray ());
 		var again = MatroskaFile.Read ([.. ebml, .. segment]);
 		Assert.IsTrue (again.IsSuccess, again.Error);
 		return again.File!.Tag;
@@ -762,35 +763,6 @@ public class CustomFieldTests
 		Assert.ThrowsExactly<ArgumentNullException> (() => combined.SetCustomField (null!, "x"));
 		Assert.ThrowsExactly<ArgumentNullException> (() => combined.GetCustomField (null!));
 		Assert.ThrowsExactly<ArgumentNullException> (() => combined.RemoveCustomField (null!));
-	}
-}
-
-/// <summary>
-/// Minimal EBML element writer for wrapping a rendered <c>Tags</c> element in a file.
-/// </summary>
-static class MatroskaBytes
-{
-	public static byte[] Master (ulong id, byte[] payload) => Element (id, payload);
-
-	public static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
-	{
-		var idBytes = new List<byte> ();
-		for (var shift = 24; shift >= 0; shift -= 8) {
-			var b = (byte)(id >> shift);
-			if (b != 0 || idBytes.Count > 0)
-				idBytes.Add (b);
-		}
-
-		// An 8-byte size (0x01 marker) holds any test payload.
-		var size = new byte[8];
-		size[0] = 0x01;
-		var length = (ulong)payload.Length;
-		for (var i = 7; i >= 1; i--) {
-			size[i] = (byte)length;
-			length >>= 8;
-		}
-
-		return [.. idBytes, .. size, .. payload];
 	}
 }
 

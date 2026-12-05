@@ -190,6 +190,118 @@ static class ImageTestBuilder
 		return Concat (header, Concat (blocks), image, [0x3B]);
 	}
 
+	/// <summary>
+	/// A GIF89a header and logical screen descriptor (1 x 1, no color table), <paramref name="blocks"/>, then the
+	/// trailer, with no image (GIF89a section 17).
+	/// </summary>
+	public static byte[] GifWithBlocks (params byte[][] blocks)
+	{
+		var header = new byte[13];
+		"GIF89a"u8.CopyTo (header);
+		header[6] = 1;
+		header[8] = 1;
+		return Concat (header, Concat (blocks), [0x3B]);
+	}
+
+	/// <summary>
+	/// A GIF extension block: the introducer 0x21, <paramref name="label"/>, one sub-block of
+	/// <paramref name="size"/> bytes that begins with <paramref name="payload"/> in ASCII, then the zero terminator
+	/// (GIF89a section 23, for the application extension 0xFF with size 11).
+	/// </summary>
+	public static byte[] GifExtensionBlock (byte label, int size, string payload)
+	{
+		var block = new byte[3 + size + 1];
+		block[0] = 0x21;
+		block[1] = label;
+		block[2] = (byte)size;
+		Encoding.ASCII.GetBytes (payload).CopyTo (block, 3);
+		return block;
+	}
+
+	/// <summary>
+	/// A 1 x 1 GIF89a whose logical screen descriptor announces a global color table, with six table bytes and no
+	/// image (GIF89a sections 18 and 19).
+	/// </summary>
+	public static byte[] GifWithGlobalColorTable ()
+	{
+		var header = new byte[19];
+		"GIF89a"u8.CopyTo (header);
+		header[6] = 1;
+		header[8] = 1;
+		header[10] = 0x80;
+		for (var i = 0; i < 6; i++)
+			header[13 + i] = (byte)(10 + i);
+		return Concat (header, [0x3B]);
+	}
+
+	/// <summary>
+	/// A 1 x 1 GIF89a with an image descriptor that has a local color table of six bytes, then one image data
+	/// sub-block and the trailer (GIF89a sections 20 and 21).
+	/// </summary>
+	public static byte[] GifWithLocalColorTable ()
+	{
+		var data = new byte[32];
+		"GIF89a"u8.CopyTo (data);
+		data[6] = 1;
+		data[8] = 1;
+		data[13] = 0x2C;
+		data[18] = 1;
+		data[20] = 1;
+		data[22] = 0x80;
+		for (var i = 0; i < 6; i++)
+			data[23 + i] = (byte)(0xA0 + i);
+		data[29] = 2;
+		data[31] = 0x3B;
+		return data;
+	}
+
+	/// <summary>
+	/// A PNG with a tEXt "Title" of "Old", an Apple iDOT chunk (28 bytes), then <paramref name="between"/>, before the
+	/// image data (PNG specification section 11).
+	/// </summary>
+	public static byte[] PngWithIdot (params byte[][] between) =>
+		Concat (
+			PngSignature,
+			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
+			Text ("Title", "Old"),
+			PngChunk ("iDOT", new byte[28]),
+			Concat (between),
+			PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]),
+			PngChunk ("IEND", []));
+
+	/// <summary>
+	/// A JPEG of SOI, an APP0 segment of <paramref name="app0Length"/> zero bytes, and a baseline SOF0 segment of
+	/// <paramref name="width"/> x <paramref name="height"/> with <paramref name="components"/> components, and no
+	/// scan (ITU-T T.81 annex B.2).
+	/// </summary>
+	public static byte[] JpegWithApp0AndSof (int width, int height, int app0Length, int components = 1)
+	{
+		using var ms = new MemoryStream ();
+		ms.Write ([0xFF, 0xD8, 0xFF, 0xE0]);
+		ushort length = (ushort)(2 + app0Length);
+		ms.Write ([(byte)(length >> 8), (byte)length]);
+		ms.Write (new byte[app0Length]);
+		var sofLength = 8 + (components * 3);
+		ms.Write ([0xFF, 0xC0, (byte)(sofLength >> 8), (byte)sofLength, 0x08]);
+		ms.Write ([(byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width]);
+		ms.Write ([(byte)components]);
+		for (var component = 0; component < components; component++)
+			ms.Write ([0x01, 0x11, 0x00]);
+		return ms.ToArray ();
+	}
+
+	/// <summary>
+	/// A JPEG of SOI, a COM segment holding <paramref name="comment"/>, a 1 x 8 baseline SOF0 segment, an empty SOS
+	/// segment header, then <paramref name="scan"/> (ITU-T T.81 annex B.2).
+	/// </summary>
+	public static byte[] JpegWithCommentAndSof (string comment, byte[] scan) =>
+		Concat (
+			[0xFF, 0xD8],
+			JpegSegment (0xFE, Encoding.UTF8.GetBytes (comment)),
+			JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x08, 0x01, 0x01, 0x11, 0x00]),
+			JpegSegment (0xDA, []),
+			scan);
+
 	public static byte[] GifComment (string text)
 	{
 		var bytes = Encoding.UTF8.GetBytes (text);

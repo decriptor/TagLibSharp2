@@ -5,8 +5,8 @@ using TagLibSharp2.Aac;
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3;
 using TagLibSharp2.Tests.Core;
-
 using static TagLibSharp2.Tests.Aac.AacTestBuilder;
+using Nesting = TagLibSharp2.Tests.Kit.Nesting;
 
 namespace TagLibSharp2.Tests.Aac;
 
@@ -20,7 +20,7 @@ namespace TagLibSharp2.Tests.Aac;
 public class AacFileRoundTripTests
 {
 	static byte[] Frames () =>
-		Concat (Adts (30, length: 90), Adts (20, length: 130, rawBlocks: 2));
+		Nesting.Concat (Adts (30, length: 90), Adts (20, length: 130, rawBlocks: 2));
 
 	static AacFile Open (byte[] data)
 	{
@@ -42,7 +42,7 @@ public class AacFileRoundTripTests
 	public void Save_Id3v2Title_KeepsTheFrames ()
 	{
 		var frames = Frames ();
-		var original = Concat (Id3v2Bytes ("Old"), frames);
+		var original = Nesting.Concat (Id3v2Bytes ("Old"), frames);
 		var file = Open (original);
 
 		file.Tag!.Title = "A much longer title than before";
@@ -74,7 +74,7 @@ public class AacFileRoundTripTests
 	public void Save_AllTags_WritesEveryTagThroughTheView ()
 	{
 		var frames = Frames ();
-		var original = Concat (Id3v2Bytes ("Front"), frames, ApeBytes ("Ape"), Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (Id3v2Bytes ("Front"), frames, ApeBytes ("Ape"), TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Tag!.Title = "Same";
@@ -94,7 +94,7 @@ public class AacFileRoundTripTests
 	public void Save_RemovedTags_AreGoneAndTheFramesStay ()
 	{
 		var frames = Frames ();
-		var original = Concat (Id3v2Bytes ("Front"), frames, ApeBytes ("Ape"), Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (Id3v2Bytes ("Front"), frames, ApeBytes ("Ape"), TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Id3v2Tag = null;
@@ -110,8 +110,8 @@ public class AacFileRoundTripTests
 	{
 		var frames = Frames ();
 		var ape = ApeBytes ("Ape");
-		var id3v1 = Id3v1Bytes ("Back");
-		var original = Concat (frames, ape, id3v1);
+		var id3v1 = TestBuilders.Id3v1.CreateTag ("Back");
+		var original = Nesting.Concat (frames, ape, id3v1);
 
 		var saved = Open (original).Render (original).ToArray ();
 
@@ -134,7 +134,7 @@ public class AacFileRoundTripTests
 		// ffmpeg -write_apetag 1 writes a header and a footer. Some readers need the header.
 		var frames = Frames ();
 		var ape = new TagLibSharp2.Ape.ApeTag { Title = "Ape" }.RenderWithOptions (includeHeader: true).ToArray ();
-		var original = Concat (frames, ape);
+		var original = Nesting.Concat (frames, ape);
 		Assert.IsTrue (HasApeHeader (original));
 		var file = Open (original);
 
@@ -164,7 +164,7 @@ public class AacFileRoundTripTests
 	public void Save_ApeTagReplacingAFooterOnlyTag_WritesAHeader ()
 	{
 		var frames = Frames ();
-		var original = Concat (frames, ApeBytes ("Old"));
+		var original = Nesting.Concat (frames, ApeBytes ("Old"));
 		var file = Open (original);
 
 		file.ApeTag = new TagLibSharp2.Ape.ApeTag { Title = "Brand new" };
@@ -178,7 +178,7 @@ public class AacFileRoundTripTests
 	public void Save_FooterOnlyApeTag_StaysFooterOnly ()
 	{
 		var frames = Frames ();
-		var original = Concat (frames, ApeBytes ("Ape"));
+		var original = Nesting.Concat (frames, ApeBytes ("Ape"));
 		var file = Open (original);
 
 		file.Tag!.Title = "Edited";
@@ -195,7 +195,7 @@ public class AacFileRoundTripTests
 		var broken = Id3v2Bytes ("Front");
 		broken[3] = 9; // unsupported major version
 		var frames = Frames ();
-		var original = Concat (broken, frames);
+		var original = Nesting.Concat (broken, frames);
 		var file = Open (original);
 
 		Assert.IsNull (file.Id3v2Tag);
@@ -208,9 +208,9 @@ public class AacFileRoundTripTests
 	public void Save_Lyrics3InFrontOfId3v1_IsKept ()
 	{
 		var body = "LYRICSBEGININD00002 10"u8.ToArray ();
-		var block = Concat (body, "000022"u8.ToArray (), "LYRICS200"u8.ToArray ());
+		var block = Nesting.Concat (body, "000022"u8.ToArray (), "LYRICS200"u8.ToArray ());
 		var frames = Frames ();
-		var original = Concat (frames, ApeBytes ("Ape"), block, Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (frames, ApeBytes ("Ape"), block, TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Tag!.Title = "Edited";
@@ -225,9 +225,9 @@ public class AacFileRoundTripTests
 	public void Save_Lyrics3GoesWithTheId3v1Tag ()
 	{
 		var body = "LYRICSBEGININD00002 10"u8.ToArray ();
-		var block = Concat (body, "000022"u8.ToArray (), "LYRICS200"u8.ToArray ());
+		var block = Nesting.Concat (body, "000022"u8.ToArray (), "LYRICS200"u8.ToArray ());
 		var frames = Frames ();
-		var original = Concat (frames, block, Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (frames, block, TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Id3v1Tag = null;
@@ -240,7 +240,7 @@ public class AacFileRoundTripTests
 	public void Save_Adif_KeepsTheHeaderAndPayload ()
 	{
 		var adif = Adif (64_000, payloadBytes: 5000);
-		var original = Concat (Id3v2Bytes ("Front"), adif, Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (Id3v2Bytes ("Front"), adif, TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Tag!.Title = "Edited";
@@ -258,7 +258,7 @@ public class AacFileRoundTripTests
 	{
 		var frames = Frames ();
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/a.aac", Concat (Id3v2Bytes ("Old"), frames));
+		fs.AddFile ("/a.aac", Nesting.Concat (Id3v2Bytes ("Old"), frames));
 		var file = AacFile.ReadFromFile ("/a.aac", fs).File!;
 
 		file.Tag!.Title = "New";
@@ -275,7 +275,7 @@ public class AacFileRoundTripTests
 	{
 		var frames = Frames ();
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/a.aac", Concat (frames, Id3v1Bytes ("Old")));
+		fs.AddFile ("/a.aac", Nesting.Concat (frames, TestBuilders.Id3v1.CreateTag ("Old")));
 		var file = (await AacFile.ReadFromFileAsync ("/a.aac", fs)).File!;
 
 		file.Tag!.Title = "New";
@@ -291,7 +291,7 @@ public class AacFileRoundTripTests
 	public void SaveToFile_ToAnotherPath_WithOriginalBytes ()
 	{
 		var frames = Frames ();
-		var original = Concat (Id3v2Bytes ("Old"), frames);
+		var original = Nesting.Concat (Id3v2Bytes ("Old"), frames);
 		var fs = new MockFileSystem ();
 		var file = Open (original);
 
@@ -306,7 +306,7 @@ public class AacFileRoundTripTests
 	public async Task SaveToFileAsync_ToAnotherPath_WithOriginalBytes ()
 	{
 		var frames = Frames ();
-		var original = Concat (Id3v2Bytes ("Old"), frames);
+		var original = Nesting.Concat (Id3v2Bytes ("Old"), frames);
 		var fs = new MockFileSystem ();
 		var file = Open (original);
 
@@ -362,7 +362,7 @@ public class AacFileRoundTripTests
 	{
 		var frames = Frames ();
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/a.aac", Concat (Id3v2Bytes ("Old"), frames, ApeBytes ("Ape")));
+		fs.AddFile ("/a.aac", Nesting.Concat (Id3v2Bytes ("Old"), frames, ApeBytes ("Ape")));
 		var result = MediaFile.Read ("/a.aac", fs);
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		var file = result.GetFileAs<AacFile> ()!;
@@ -381,7 +381,7 @@ public class AacFileRoundTripTests
 	public void Id3v1Only_TagWritesStayInId3v1 ()
 	{
 		var frames = Frames ();
-		var original = Concat (frames, Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (frames, TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Tag!.Title = "V1";
@@ -396,7 +396,7 @@ public class AacFileRoundTripTests
 	[TestMethod]
 	public void Clear_ThroughTheView_ClearsEveryTag ()
 	{
-		var original = Concat (Id3v2Bytes ("Front"), Frames (), ApeBytes ("Ape"), Id3v1Bytes ("Back"));
+		var original = Nesting.Concat (Id3v2Bytes ("Front"), Frames (), ApeBytes ("Ape"), TestBuilders.Id3v1.CreateTag ("Back"));
 		var file = Open (original);
 
 		file.Tag!.Clear ();

@@ -541,14 +541,7 @@ public sealed class AviTestBuilder
 
 		public void EndList (long at) => Patch32 (at + 4, (uint)(Position - at - 8));
 
-		public void Chunk (string id, byte[] data)
-		{
-			FourCC (id);
-			U32 ((uint)data.Length);
-			_stream.Write (data);
-			if ((data.Length & 1) != 0)
-				U8 (0);
-		}
+		public void Chunk (string id, byte[] data) => _stream.Write (TestBuilders.Riff.Chunk (id, data));
 
 		public byte[] ToArray () => _stream.ToArray ();
 

@@ -18,7 +18,7 @@ public class BextTagTests
 	[TestMethod]
 	public void Parse_ValidBextChunk_ReturnsTag ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 
 		var tag = BextTag.Parse (new BinaryData (data));
 
@@ -38,7 +38,7 @@ public class BextTagTests
 	[TestMethod]
 	public void Description_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// Write "Test Description" at offset 0
 		var desc = "Test Description"u8;
 		desc.CopyTo (data.AsSpan (0, desc.Length));
@@ -51,7 +51,7 @@ public class BextTagTests
 	[TestMethod]
 	public void Originator_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// Originator at offset 256, 32 bytes
 		var orig = "MyRecorder"u8;
 		orig.CopyTo (data.AsSpan (256, orig.Length));
@@ -64,7 +64,7 @@ public class BextTagTests
 	[TestMethod]
 	public void OriginatorReference_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// OriginatorReference at offset 288, 32 bytes
 		var origRef = "REF123456"u8;
 		origRef.CopyTo (data.AsSpan (288, origRef.Length));
@@ -77,7 +77,7 @@ public class BextTagTests
 	[TestMethod]
 	public void OriginationDate_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// OriginationDate at offset 320, 10 bytes (YYYY-MM-DD)
 		var date = "2025-12-28"u8;
 		date.CopyTo (data.AsSpan (320, date.Length));
@@ -90,7 +90,7 @@ public class BextTagTests
 	[TestMethod]
 	public void OriginationTime_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// OriginationTime at offset 330, 8 bytes (HH:MM:SS)
 		var time = "14:30:00"u8;
 		time.CopyTo (data.AsSpan (330, time.Length));
@@ -103,7 +103,7 @@ public class BextTagTests
 	[TestMethod]
 	public void TimeReference_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// TimeReference at offset 338, 8 bytes (64-bit LE value as low/high DWORDs)
 		// Sample count of 44100 (1 second at 44.1kHz)
 		var sampleCount = 44100UL;
@@ -118,7 +118,7 @@ public class BextTagTests
 	[TestMethod]
 	public void TimeReference_LargeValue_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// Large sample count that uses high DWORD
 		var sampleCount = 0x1_0000_0000UL; // 4 billion+
 		BitConverter.TryWriteBytes (data.AsSpan (338), (uint)(sampleCount & 0xFFFFFFFF));
@@ -132,7 +132,7 @@ public class BextTagTests
 	[TestMethod]
 	public void Version_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		// Version at offset 346, 2 bytes (LE)
 		data[346] = 0x02; // Version 2
 		data[347] = 0x00;
@@ -145,7 +145,7 @@ public class BextTagTests
 	[TestMethod]
 	public void Umid_Version1_ParsedCorrectly ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		data[346] = 0x01; // Version 1
 						  // UMID at offset 348, 64 bytes
 		for (int i = 0; i < 64; i++)
@@ -162,7 +162,7 @@ public class BextTagTests
 	[TestMethod]
 	public void Umid_Version0_IsNull ()
 	{
-		var data = CreateMinimalBextChunk ();
+		var data = TestBuilders.Wav.BextPayload ();
 		data[346] = 0x00; // Version 0
 
 		var tag = BextTag.Parse (new BinaryData (data));
@@ -231,10 +231,4 @@ public class BextTagTests
 		Assert.AreEqual (original.CodingHistory, parsed.CodingHistory);
 	}
 
-	static byte[] CreateMinimalBextChunk ()
-	{
-		var data = new byte[MinBextSize];
-		Array.Fill<byte> (data, 0);
-		return data;
-	}
 }

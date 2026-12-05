@@ -33,7 +33,7 @@ public class GeneralObjectFrameTests
 	[TestMethod]
 	public void Read_SimpleFrame_ParsesCorrectly ()
 	{
-		var data = BuildGeobFrame (
+		var data = TestBuilders.Id3v2.CreateGeneralObjectBody (
 			TextEncodingType.Latin1,
 			"text/plain",
 			"test.txt",
@@ -52,7 +52,7 @@ public class GeneralObjectFrameTests
 	[TestMethod]
 	public void Read_EmptyFileName_ParsesCorrectly ()
 	{
-		var data = BuildGeobFrame (
+		var data = TestBuilders.Id3v2.CreateGeneralObjectBody (
 			TextEncodingType.Utf8,
 			"application/octet-stream",
 			"",
@@ -139,7 +139,7 @@ public class GeneralObjectFrameTests
 	[TestMethod]
 	public void Read_Utf16BE_ParsesCorrectly ()
 	{
-		var data = BuildGeobFrame (
+		var data = TestBuilders.Id3v2.CreateGeneralObjectBody (
 			TextEncodingType.Utf16BE,
 			"text/plain",
 			"test.txt",
@@ -255,53 +255,5 @@ public class GeneralObjectFrameTests
 
 		// Should still parse (falls back to little-endian interpretation)
 		Assert.IsTrue (result.IsSuccess);
-	}
-
-	static byte[] BuildGeobFrame (
-		TextEncodingType encoding,
-		string mimeType,
-		string fileName,
-		string description,
-		byte[] objectData)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Encoding
-		builder.Add ((byte)encoding);
-
-		// MIME type (always Latin-1, null-terminated)
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (mimeType));
-		builder.Add ((byte)0x00);
-
-		// File name and description use specified encoding
-		if (encoding is TextEncodingType.Latin1 or TextEncodingType.Utf8) {
-			var enc = encoding == TextEncodingType.Latin1
-				? System.Text.Encoding.Latin1
-				: System.Text.Encoding.UTF8;
-
-			builder.Add (enc.GetBytes (fileName));
-			builder.Add ((byte)0x00);
-			builder.Add (enc.GetBytes (description));
-			builder.Add ((byte)0x00);
-		} else {
-			var enc = encoding == TextEncodingType.Utf16WithBom
-				? System.Text.Encoding.Unicode
-				: System.Text.Encoding.BigEndianUnicode;
-
-			if (encoding == TextEncodingType.Utf16WithBom)
-				builder.Add (new byte[] { 0xFF, 0xFE });
-			builder.Add (enc.GetBytes (fileName));
-			builder.Add (new byte[] { 0x00, 0x00 });
-
-			if (encoding == TextEncodingType.Utf16WithBom)
-				builder.Add (new byte[] { 0xFF, 0xFE });
-			builder.Add (enc.GetBytes (description));
-			builder.Add (new byte[] { 0x00, 0x00 });
-		}
-
-		// Object data
-		builder.Add (objectData);
-
-		return builder.ToBinaryData ().ToArray ();
 	}
 }

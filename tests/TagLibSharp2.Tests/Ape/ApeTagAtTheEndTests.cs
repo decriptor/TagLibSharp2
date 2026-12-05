@@ -4,6 +4,7 @@
 using TagLibSharp2.Ape;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 using static TagLibSharp2.Tests.Ape.ApeCarrierFixtures;
 
@@ -28,7 +29,7 @@ public sealed class ApeTagAtTheEndTests
 	public async Task Read_HeaderBytesEndWithATag_FindsNoTagWhereTheSpanReadFindsNone (string ext, bool skip, Entry entry)
 	{
 		var phantom = new ApeTag { Title = "Phantom" }.RenderWithOptions (includeHeader: false).ToArray ();
-		var data = Concat (HeaderBytesEndingWith (ext, phantom, phantom.Length), new byte[4096]);
+		var data = Nesting.Concat (HeaderBytesEndingWith (ext, phantom, phantom.Length), new byte[4096]);
 
 		await AssertNoTagWhereTheSpanReadFindsNone (data, ext, skip, entry);
 	}
@@ -44,8 +45,8 @@ public sealed class ApeTagAtTheEndTests
 	{
 		const int dataAndBlockHeaders = 8 + 32;
 		var phantom = new ApeTag { Title = "Phantom!" }.RenderWithOptions (includeHeader: false).ToArray ();
-		var id3 = Concat ("TAG"u8.ToArray (), new byte[128 - 3 - dataAndBlockHeaders]);
-		var junk = Concat (phantom, id3);
+		var id3 = Nesting.Concat ("TAG"u8.ToArray (), new byte[128 - 3 - dataAndBlockHeaders]);
+		var junk = Nesting.Concat (phantom, id3);
 		Assert.AreEqual (0, junk.Length % 2, "fixture: no pad byte after the junk chunk");
 
 		await AssertNoTagWhereTheSpanReadFindsNone (RiffWavPack (junk, audio: 4096), ".wv", skip, entry);
@@ -65,16 +66,5 @@ public sealed class ApeTagAtTheEndTests
 		if (skip || entry == Entry.Stream)
 			return;
 		CollectionAssert.AreEqual (SpanSave (span.File!, data), PathSave (read.File!, ext, fs), "a save with no edit");
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var result = new byte[parts.Sum (p => p.Length)];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-		return result;
 	}
 }

@@ -7,7 +7,6 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Image;
 using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Kit.Contracts;
-using TagLibSharp2.Tests.Matroska;
 
 namespace TagLibSharp2.Tests.Core;
 
@@ -41,9 +40,9 @@ public sealed class SaveNeverThrowsTests
 		[".png"] = FormatRegistry.Copy ("png"),
 		[".gif"] = FormatRegistry.Copy ("gif"),
 		[".jpg"] = FormatRegistry.Copy ("jpg"),
-		[".mkv"] = () => MatroskaFileTests.Matroska (MatroskaFileTests.Master (0x18538067,
-			MatroskaFileTests.Master (0x1549A966, MatroskaFileTests.Element (0x4489, MatroskaFileTests.Float32 (1000f))),
-			MatroskaFileTests.Master (0x1F43B675, MatroskaFileTests.Element (0xA3, SpanSaveKit.Sound (256))))),
+		[".mkv"] = () => TestBuilders.Matroska.Document (TestBuilders.Matroska.Master (0x18538067,
+			TestBuilders.Matroska.Master (0x1549A966, TestBuilders.Matroska.Element (0x4489, TestBuilders.Matroska.FloatData4 (1000f))),
+			TestBuilders.Matroska.Master (0x1F43B675, TestBuilders.Matroska.Element (0xA3, SpanSaveKit.Sound (256))))),
 		// Review 4's six formats with no fixture here; each carries pixels, or bytes after the image, past the mutated span.
 		[".bmp"] = FormatRegistry.Copy ("bmp"),
 		[".pcx"] = FormatRegistry.Copy ("pcx"),
