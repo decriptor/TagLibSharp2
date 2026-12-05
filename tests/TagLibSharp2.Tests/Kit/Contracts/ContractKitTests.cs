@@ -177,7 +177,9 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void FailedSave_AnInjectedFaultFromAnotherMethod_IsNotTheSourceRead ()
 	{
-		var entry = Entries (nameof (FailedSaveContract.FailedSave_LeavesTheFilesAndTheObjectAsTheyWere)).First (known => known.Issue == 270);
+		var entry = new KnownFailureAttribute (270, "aac|aac.*", "*", "*") {
+			Expect = "threw IOException from AacTailSource.Read|threw IOException from AacTail.Locate|threw IOException from AsfFile.SaveFromSource",
+		};
 
 		Assert.IsFalse (entry.Explains ("fault at 1: threw IOException from Mp4File.SaveToFile: injected fault"));
 		Assert.IsFalse (entry.Explains ("fault at 1: threw NullReferenceException from AsfFile.SaveFromSource: Object reference not set"));
