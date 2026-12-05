@@ -207,8 +207,6 @@ public class Mp4BoxTests
 		Assert.AreEqual (24, result.Box.TotalSize); // 8 + 16
 	}
 
-	#region Large File Tests (>4GB Boundary)
-
 	/// <summary>
 	/// Tests that MP4 correctly handles extended size boxes.
 	/// When actual data matches the claimed size, parsing succeeds.
@@ -314,6 +312,4 @@ public class Mp4BoxTests
 		Assert.AreEqual (0x06, data[14]);
 		Assert.AreEqual (0x07, data[15]);
 	}
-
-	#endregion
 }

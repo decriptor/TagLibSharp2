@@ -18,8 +18,6 @@ public class MusepackFileTests
 	// Musepack sample rate table (SV7)
 	private static readonly int[] SampleRateTable = [44100, 48000, 37800, 32000];
 
-	#region Magic and File Recognition
-
 	[TestMethod]
 	public void Parse_SV7Magic_ReturnsSuccess ()
 	{
@@ -57,10 +55,6 @@ public class MusepackFileTests
 		var result = MusepackFile.Read (data);
 		Assert.IsFalse (result.IsSuccess);
 	}
-
-	#endregion
-
-	#region SV7 Header Parsing
 
 	[TestMethod]
 	public void Parse_SV7_ExtractsVersion ()
@@ -132,10 +126,6 @@ public class MusepackFileTests
 		Assert.AreEqual (1000u, result.File!.FrameCount);
 	}
 
-	#endregion
-
-	#region SV8 Header Parsing
-
 	[TestMethod]
 	public void Parse_SV8_ExtractsVersion ()
 	{
@@ -176,10 +166,6 @@ public class MusepackFileTests
 		Assert.AreEqual (441000UL, result.File!.TotalSamples);
 	}
 
-	#endregion
-
-	#region AudioProperties
-
 	[TestMethod]
 	public void Parse_SV7_CalculatesDuration ()
 	{
@@ -219,10 +205,6 @@ public class MusepackFileTests
 		Assert.AreEqual (file.SampleRate, props.SampleRate);
 		Assert.AreEqual (file.Channels, props.Channels);
 	}
-
-	#endregion
-
-	#region APE Tag Support
 
 	[TestMethod]
 	public void Parse_NoTag_ApeTagIsNull ()
@@ -285,10 +267,6 @@ public class MusepackFileTests
 		Assert.IsNull (file.ApeTag);
 	}
 
-	#endregion
-
-	#region File I/O
-
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
 	{
@@ -333,10 +311,6 @@ public class MusepackFileTests
 		Assert.IsTrue (verifyResult.IsSuccess);
 		Assert.AreEqual ("New Title", verifyResult.File!.ApeTag!.Title);
 	}
-
-	#endregion
-
-	#region Render
 
 	[TestMethod]
 	public void Render_WithNewTag_AppendsTagToAudioData ()
@@ -385,10 +359,6 @@ public class MusepackFileTests
 			ApeTagTestData.OpenMusepack);
 	}
 
-	#endregion
-
-	#region Edge Cases
-
 	[TestMethod]
 	public void Parse_AllSV7SampleRates ()
 	{
@@ -413,10 +383,6 @@ public class MusepackFileTests
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (2, result.File!.Channels);
 	}
-
-	#endregion
-
-	#region Async File I/O
 
 	[TestMethod]
 	public async Task SaveToFileAsync_PreservesAudioData ()
@@ -461,10 +427,6 @@ public class MusepackFileTests
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
 	}
 
-	#endregion
-
-	#region Dispose Tests
-
 	[TestMethod]
 	public void Dispose_WithoutTag_DoesNotThrow ()
 	{
@@ -499,10 +461,6 @@ public class MusepackFileTests
 		Assert.IsFalse (result.File.Properties.IsValid);
 		Assert.IsNull (result.File.ApeTag);
 	}
-
-	#endregion
-
-	#region Coverage Edge Cases
 
 	[TestMethod]
 	public void MusepackFile_Parse_SV7_Version4_Succeeds ()
@@ -675,10 +633,6 @@ public class MusepackFileTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-	#endregion
-
-	#region Result Type Tests
-
 	[TestMethod]
 	public void MusepackFileReadResult_Equals_SameError_ReturnsTrue ()
 	{
@@ -720,10 +674,6 @@ public class MusepackFileTests
 		Assert.IsTrue (result1 != result2);
 	}
 
-	#endregion
-
-	#region Helper Methods
-
 	/// <summary>
 	/// Creates Musepack file with APEv2 tag.
 	/// </summary>
@@ -731,6 +681,4 @@ public class MusepackFileTests
 		string? title = null,
 		string? artist = null) =>
 		[.. TestBuilders.Musepack.CreateSv7 (), .. TestBuilders.Ape.CreateTitleArtistTag (title, artist)];
-
-	#endregion
 }

@@ -22,8 +22,6 @@ public class WavPackFileTests
 		32000, 44100, 48000, 64000, 88200, 96000, 192000
 	];
 
-	#region Magic and File Recognition
-
 	[TestMethod]
 	public void Parse_ValidMagic_ReturnsSuccess ()
 	{
@@ -54,10 +52,6 @@ public class WavPackFileTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-	#endregion
-
-	#region Header Parsing
-
 	[TestMethod]
 	public void Parse_ExtractsVersion ()
 	{
@@ -77,10 +71,6 @@ public class WavPackFileTests
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (1000u, result.File!.BlockSize);
 	}
-
-	#endregion
-
-	#region Audio Properties from Flags
 
 	[TestMethod]
 	public void Parse_ExtractsSampleRate_44100 ()
@@ -170,10 +160,6 @@ public class WavPackFileTests
 		Assert.AreEqual (441000u, result.File!.TotalSamples);
 	}
 
-	#endregion
-
-	#region AudioProperties
-
 	[TestMethod]
 	public void Parse_CalculatesDuration ()
 	{
@@ -219,10 +205,6 @@ public class WavPackFileTests
 		Assert.AreEqual (file.Channels, props.Channels);
 		Assert.AreEqual (file.BitsPerSample, props.BitsPerSample);
 	}
-
-	#endregion
-
-	#region APE Tag Support
 
 	[TestMethod]
 	public void Parse_NoTag_ApeTagIsNull ()
@@ -284,10 +266,6 @@ public class WavPackFileTests
 		file.RemoveApeTag ();
 		Assert.IsNull (file.ApeTag);
 	}
-
-	#endregion
-
-	#region File I/O
 
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
@@ -354,10 +332,6 @@ public class WavPackFileTests
 		var verifyResult = WavPackFile.ReadFromFile ("/music/song.wv", mockFs);
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
 	}
-
-	#endregion
-
-	#region Render
 
 	[TestMethod]
 	public void Render_WithNewTag_AppendsTagToAudioData ()
@@ -459,10 +433,6 @@ public class WavPackFileTests
 		Assert.IsNull (result.File!.ApeTag);
 	}
 
-	#endregion
-
-	#region Async File I/O
-
 	[TestMethod]
 	public async Task SaveToFileAsync_PreservesAudioData ()
 	{
@@ -506,10 +476,6 @@ public class WavPackFileTests
 		Assert.AreEqual ("Updated Async", verifyResult.File!.ApeTag!.Title);
 	}
 
-	#endregion
-
-	#region Dispose Tests
-
 	[TestMethod]
 	public void Dispose_WithTag_ClearsTag ()
 	{
@@ -544,10 +510,6 @@ public class WavPackFileTests
 		result.File!.Dispose ();
 		result.File.Dispose (); // Should not throw
 	}
-
-	#endregion
-
-	#region Result Type Tests
 
 	[TestMethod]
 	public void WavPackFileReadResult_Equals_SameFile_ReturnsTrue ()
@@ -600,10 +562,6 @@ public class WavPackFileTests
 		Assert.IsFalse (result1.Equals (result2));
 		Assert.IsTrue (result1 != result2);
 	}
-
-	#endregion
-
-	#region Edge Cases
 
 	[TestMethod]
 	public void Parse_AllSampleRates ()
@@ -806,10 +764,6 @@ public class WavPackFileTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsFalse (result.File!.Properties.IsValid); // No valid properties when totalSamples is 0
 	}
-
-	#endregion
-
-	#region Legacy RIFF wrapper
 
 	[TestMethod]
 	public async Task Read_LegacyRiffVersion3_DurationUsesSamplesAtOffset16 ()
@@ -1181,10 +1135,6 @@ public class WavPackFileTests
 		Assert.AreEqual (1255050 / 44100.0, file.Properties.Duration.TotalSeconds, 0.005);
 	}
 
-	#endregion
-
-	#region Helper Methods
-
 	/// <summary>
 	/// Creates WavPack file with APEv2 tag
 	/// </summary>
@@ -1208,6 +1158,4 @@ public class WavPackFileTests
 		data[offset + 2] = (byte)(v >> 16);
 		data[offset + 3] = (byte)(v >> 24);
 	}
-
-	#endregion
 }

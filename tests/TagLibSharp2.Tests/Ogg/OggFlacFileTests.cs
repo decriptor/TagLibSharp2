@@ -13,8 +13,6 @@ namespace TagLibSharp2.Tests.Ogg;
 [TestCategory ("OggFlac")]
 public class OggFlacFileTests
 {
-	#region Magic and File Recognition
-
 	[TestMethod]
 	public void Parse_ValidOggFlac_ReturnsSuccess ()
 	{
@@ -48,10 +46,6 @@ public class OggFlacFileTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsTrue (result.Error!.Contains ("FLAC") || result.Error.Contains ("stream"));
 	}
-
-	#endregion
-
-	#region Stream Info Parsing
 
 	[TestMethod]
 	public void Parse_ExtractsSampleRate ()
@@ -93,10 +87,6 @@ public class OggFlacFileTests
 		Assert.AreEqual (441000UL, result.File!.TotalSamples);
 	}
 
-	#endregion
-
-	#region Audio Properties
-
 	[TestMethod]
 	public void Parse_CalculatesDuration ()
 	{
@@ -124,10 +114,6 @@ public class OggFlacFileTests
 		Assert.AreEqual (file.Channels, props.Channels);
 		Assert.AreEqual (file.BitsPerSample, props.BitsPerSample);
 	}
-
-	#endregion
-
-	#region Vorbis Comment Support
 
 	[TestMethod]
 	public void Parse_NoComment_VorbisCommentIsNull ()
@@ -189,10 +175,6 @@ public class OggFlacFileTests
 		file.RemoveVorbisComment ();
 		Assert.IsNull (file.VorbisComment);
 	}
-
-	#endregion
-
-	#region File I/O
 
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
@@ -260,10 +242,6 @@ public class OggFlacFileTests
 		Assert.AreEqual ("Updated", verifyResult.File!.VorbisComment!.Title);
 	}
 
-	#endregion
-
-	#region Edge Cases
-
 	[TestMethod]
 	public void Parse_HighRes_96kHz24bit ()
 	{
@@ -294,10 +272,6 @@ public class OggFlacFileTests
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (6, result.File!.Channels);
 	}
-
-	#endregion
-
-	#region Coverage Edge Cases
 
 	[TestMethod]
 	public void OggFlacFileReadResult_OperatorEquals_Works ()
@@ -415,10 +389,6 @@ public class OggFlacFileTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-	#endregion
-
-	#region Helper Methods
-
 	/// <summary>
 	/// Creates a minimal Ogg FLAC file
 	/// </summary>
@@ -492,6 +462,4 @@ public class OggFlacFileTests
 			granulePosition: (ulong)granulePosition,
 			segmentTable: TestBuilders.Ogg.CreateSegmentTable (data.Length, packetEnds: false)));
 	}
-
-	#endregion
 }

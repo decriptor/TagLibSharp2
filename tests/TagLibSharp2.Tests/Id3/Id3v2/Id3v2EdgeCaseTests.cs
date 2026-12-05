@@ -18,8 +18,6 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 [TestClass]
 public class Id3v2EdgeCaseTests
 {
-	#region Syncsafe Fallback Tests
-
 	[TestMethod]
 	public void Read_V23WithSyncsafeFrameSize_ParsesCorrectly ()
 	{
@@ -84,10 +82,6 @@ public class Id3v2EdgeCaseTests
 		Assert.IsTrue (result.IsSuccess, $"Failed to parse: {result.Error}");
 		Assert.IsNotNull (result.Tag?.Title);
 	}
-
-	#endregion
-
-	#region UTF-16 BOM Fallback Tests
 
 	[TestMethod]
 	public void TextFrame_Utf16WithoutBom_FallsBackToLittleEndian ()
@@ -167,10 +161,6 @@ public class Id3v2EdgeCaseTests
 		Assert.AreEqual ("Hello Lyrics", result.Frame?.Text);
 	}
 
-	#endregion
-
-	#region Helper Methods
-
 	static byte[] CreateV23TagWithSyncsafeFrameSize (string frameId, byte[] frameContent)
 	{
 		// Encode frame size as syncsafe (like v2.4) but in a v2.3 tag
@@ -192,6 +182,4 @@ public class Id3v2EdgeCaseTests
 			.. TestBuilders.Id3v2.CreateUtf16String (description, bom: false),
 			.. TestBuilders.Id3v2.CreateTerminator (TextEncodingType.Utf16WithBom),
 			.. TestBuilders.Id3v2.CreateUtf16String (lyrics, bom: false)];
-
-	#endregion
 }

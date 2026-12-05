@@ -16,8 +16,6 @@ namespace TagLibSharp2.Tests.Dsf;
 [TestCategory ("Dsf")]
 public class DsfFileTests
 {
-	#region DSD Chunk Header Tests
-
 	[TestMethod]
 	public void ParseDsdChunk_ValidData_ParsesCorrectly ()
 	{
@@ -90,10 +88,6 @@ public class DsfFileTests
 		Assert.AreEqual (0UL, result.Chunk!.MetadataOffset);
 		Assert.IsFalse (result.Chunk.HasMetadata);
 	}
-
-	#endregion
-
-	#region Format Chunk Tests
 
 	[TestMethod]
 	public void ParseFmtChunk_Dsd64Stereo_ParsesCorrectly ()
@@ -478,10 +472,6 @@ public class DsfFileTests
 		Assert.IsTrue (result.Error!.Contains ("format"));
 	}
 
-	#endregion
-
-	#region Data Chunk Tests
-
 	[TestMethod]
 	public void ParseDataChunk_ValidHeader_ParsesCorrectly ()
 	{
@@ -582,10 +572,6 @@ public class DsfFileTests
 		Assert.IsTrue (failure1 != failure2);
 	}
 
-	#endregion
-
-	#region Full DSF File Parsing Tests
-
 	[TestMethod]
 	public void Parse_ValidDsfWithoutMetadata_ParsesCorrectly ()
 	{
@@ -659,10 +645,6 @@ public class DsfFileTests
 		Assert.AreEqual (2, result.File.Channels);
 		Assert.AreEqual (1, result.File.BitsPerSample);
 	}
-
-	#endregion
-
-	#region Round-Trip Tests
 
 	[TestMethod]
 	public void RoundTrip_ModifyAndSave_PreservesAudioData ()
@@ -778,10 +760,6 @@ public class DsfFileTests
 		}
 	}
 
-	#endregion
-
-	#region Security and Edge Case Tests
-
 	[TestMethod]
 	public void Parse_OverflowingSampleCount_HandlesGracefully ()
 	{
@@ -891,10 +869,6 @@ public class DsfFileTests
 			result.Error.Contains ("overlap") || result.Error.Contains ("extends"),
 			$"Expected error about data/metadata overlap, got: {result.Error}");
 	}
-
-	#endregion
-
-	#region Large File Tests (>4GB Boundary)
 
 	/// <summary>
 	/// Tests that DSF correctly handles file sizes greater than 4GB (uint.MaxValue).
@@ -1045,10 +1019,6 @@ public class DsfFileTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (fiveGigabytes, result.Chunk!.ChunkSize);
 	}
-
-	#endregion
-
-	#region SaveToFile Tests
 
 	[TestMethod]
 	public void SaveToFile_WithPath_WritesFile ()
@@ -1291,10 +1261,6 @@ public class DsfFileTests
 			file.SaveToFile ("/test/disposed.dsf", original, mockFs));
 	}
 
-	#endregion
-
-	#region Helper Methods
-
 	private static byte[] CreateMinimalDsfFile (
 		uint sampleRate,
 		uint channelCount,
@@ -1317,10 +1283,6 @@ public class DsfFileTests
 	// An ID3v2.4 tag with a UTF-8 title and artist.
 	private static byte[] SimpleId3v2Tag (string title, string artist) =>
 		TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4, TextEncodingType.Utf8, ("TIT2", title), ("TPE1", artist));
-
-	#endregion
-
-	#region DsfAudioProperties Tests
 
 	[TestMethod]
 	public void Properties_AllProperties_ReturnCorrectValues ()
@@ -1386,10 +1348,6 @@ public class DsfFileTests
 		Assert.AreEqual (6, result.File.Properties.Channels);
 	}
 
-	#endregion
-
-	#region Async Tests
-
 	[TestMethod]
 	public async Task SaveToFileAsync_WritesAndReads_Correctly ()
 	{
@@ -1438,10 +1396,6 @@ public class DsfFileTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsTrue (result.Error!.Contains ("source path"));
 	}
-
-	#endregion
-
-	#region Result Type Tests
 
 	[TestMethod]
 	public void DsfFileReadResult_Equality_WorksCorrectly ()
@@ -1516,10 +1470,6 @@ public class DsfFileTests
 		_ = result.GetHashCode ();
 	}
 
-	#endregion
-
-	#region Disposal Tests
-
 	[TestMethod]
 	public void Dispose_ClearsPropertiesConsistently ()
 	{
@@ -1573,6 +1523,4 @@ public class DsfFileTests
 		}
 		Assert.IsTrue (threw, "Expected ObjectDisposedException");
 	}
-
-	#endregion
 }

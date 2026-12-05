@@ -13,8 +13,6 @@ namespace TagLibSharp2.Tests.Ape;
 [TestCategory ("MonkeysAudio")]
 public class MonkeysAudioFileTests
 {
-	#region Magic and File Recognition
-
 	[TestMethod]
 	public void Parse_ValidMagic_ReturnsSuccess ()
 	{
@@ -44,10 +42,6 @@ public class MonkeysAudioFileTests
 		var result = MonkeysAudioFile.Read (data);
 		Assert.IsFalse (result.IsSuccess);
 	}
-
-	#endregion
-
-	#region Version Handling
 
 	[TestMethod]
 	public void Parse_Version3990_ParsesCorrectly ()
@@ -81,10 +75,6 @@ public class MonkeysAudioFileTests
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (3980, result.File!.Version);
 	}
-
-	#endregion
-
-	#region Audio Properties
 
 	[TestMethod]
 	public void Parse_ExtractsSampleRate ()
@@ -149,10 +139,6 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual (2000, result.File!.CompressionLevel);
 	}
 
-	#endregion
-
-	#region AudioProperties Consistency
-
 	[TestMethod]
 	public void Properties_MatchesFileProperties ()
 	{
@@ -167,10 +153,6 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual (file.Channels, props.Channels);
 		Assert.AreEqual (file.BitsPerSample, props.BitsPerSample);
 	}
-
-	#endregion
-
-	#region APE Tag Support
 
 	[TestMethod]
 	public void Parse_NoTag_ApeTagIsNull ()
@@ -232,10 +214,6 @@ public class MonkeysAudioFileTests
 		file.RemoveApeTag ();
 		Assert.IsNull (file.ApeTag);
 	}
-
-	#endregion
-
-	#region File I/O
 
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
@@ -303,10 +281,6 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
 	}
 
-	#endregion
-
-	#region Render
-
 	[TestMethod]
 	public void Render_WithNewTag_AppendsTagToAudioData ()
 	{
@@ -353,10 +327,6 @@ public class MonkeysAudioFileTests
 			TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990),
 			ApeTagTestData.OpenMonkeysAudio);
 	}
-
-	#endregion
-
-	#region Old Format Tests (≤3.97)
 
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsSampleRate ()
@@ -417,10 +387,6 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual ((uint)blocksPerFrame, result.File.BlocksPerFrame);
 	}
 
-	#endregion
-
-	#region Edge Cases
-
 	[TestMethod]
 	public void Parse_HighResAudio_96kHz24bit ()
 	{
@@ -452,10 +418,6 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual (6, result.File!.Channels);
 	}
 
-	#endregion
-
-	#region Helper Methods
-
 	/// <summary>
 	/// Creates APE file with APEv2 tag
 	/// </summary>
@@ -464,6 +426,4 @@ public class MonkeysAudioFileTests
 		string? title = null,
 		string? artist = null) =>
 		[.. TestBuilders.MonkeysAudio.CreateNewFormat (version), .. TestBuilders.Ape.CreateTitleArtistTag (title, artist)];
-
-	#endregion
 }

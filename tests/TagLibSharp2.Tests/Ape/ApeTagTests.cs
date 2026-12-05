@@ -15,8 +15,6 @@ namespace TagLibSharp2.Tests.Ape;
 [TestCategory ("Ape")]
 public class ApeTagTests
 {
-	#region Header/Footer Structure Tests
-
 	[TestMethod]
 	public void ParseFooter_ValidFooter_ReturnsSuccess ()
 	{
@@ -120,10 +118,6 @@ public class ApeTagTests
 		Assert.IsTrue (result.Footer!.IsReadOnly);
 	}
 
-	#endregion
-
-	#region Item Parsing Tests
-
 	[TestMethod]
 	public void ParseItem_ValidTextItem_ReturnsSuccess ()
 	{
@@ -226,10 +220,6 @@ public class ApeTagTests
 		Assert.AreEqual (ApeItemType.ExternalLocator, result.Item!.ItemType);
 		Assert.AreEqual ("http://example.com/lyrics.txt", result.Item.ValueAsString);
 	}
-
-	#endregion
-
-	#region Full Tag Parsing Tests
 
 	[TestMethod]
 	public void Parse_EmptyTag_ReturnsEmptyTag ()
@@ -338,10 +328,6 @@ public class ApeTagTests
 		Assert.AreEqual (2u, result.Tag.TotalDiscs);
 	}
 
-	#endregion
-
-	#region Tag Rendering Tests
-
 	[TestMethod]
 	public void Render_EmptyTag_ProducesValidFooter ()
 	{
@@ -420,10 +406,6 @@ public class ApeTagTests
 		Assert.AreEqual ((byte)'T', rendered[3]);
 	}
 
-	#endregion
-
-	#region Round-Trip Tests (Critical for data integrity)
-
 	[TestMethod]
 	public void RoundTrip_AllStandardFields_PreservesData ()
 	{
@@ -500,10 +482,6 @@ public class ApeTagTests
 			parseResult.Tag!.GetValue ("MUSICBRAINZ_TRACKID"));
 		Assert.AreEqual ("-6.5 dB", parseResult.Tag.GetValue ("REPLAYGAIN_TRACK_GAIN"));
 	}
-
-	#endregion
-
-	#region Edge Cases and Security Tests
 
 	[TestMethod]
 	public void Parse_TruncatedData_ReturnsFailure ()
@@ -1073,10 +1051,6 @@ public class ApeTagTests
 		Assert.IsTrue (saved.AsSpan (saved.Length - ApeTagLocation.Id3v1Size - lyrics.Length, lyrics.Length).SequenceEqual (lyrics));
 	}
 
-	#endregion
-
-	#region TagTypes Integration Tests
-
 	[TestMethod]
 	public void TagType_ReturnsApe ()
 	{
@@ -1086,10 +1060,6 @@ public class ApeTagTests
 		// Act & Assert
 		Assert.AreEqual (TagTypes.Ape, tag.TagType);
 	}
-
-	#endregion
-
-	#region Test Helpers
 
 	private static byte[] CreateTagWithValueSize (uint valueSize) =>
 		TestBuilders.Ape.CreateFramedTag (
@@ -1133,10 +1103,6 @@ public class ApeTagTests
 			[.. items.Select (kvp => TestBuilders.Ape.CreateItem (kvp.Key, kvp.Value))],
 			headerFlags: null,
 			footerFlags: 0);
-
-	#endregion
-
-	#region ApeTagItem Coverage Tests
 
 	[TestMethod]
 	public void ApeTagItem_CreateText_WithReadOnly_SetsFlag ()
@@ -1360,10 +1326,6 @@ public class ApeTagTests
 		Assert.IsTrue (result.Error!.Contains ("null"));
 	}
 
-	#endregion
-
-	#region ApeTagHeader Coverage Tests
-
 	[TestMethod]
 	public void ApeTagHeader_Create_ReadOnly_SetsFlag ()
 	{
@@ -1415,10 +1377,6 @@ public class ApeTagTests
 
 		Assert.IsTrue (failure1 != failure2);
 	}
-
-	#endregion
-
-	#region Result Type Equality Tests
 
 	[TestMethod]
 	public void ApeTagParseResult_Equality_WorksCorrectly ()
@@ -1834,6 +1792,4 @@ public class ApeTagTests
 		_ = failure.GetHashCode ();
 		Assert.IsFalse (result.Equals ((object?)null));
 	}
-
-	#endregion
 }

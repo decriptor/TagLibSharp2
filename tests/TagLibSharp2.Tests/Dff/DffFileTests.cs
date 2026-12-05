@@ -19,8 +19,6 @@ namespace TagLibSharp2.Tests.Dff;
 [TestCategory ("Dff")]
 public class DffFileTests
 {
-	#region FRM8 Container Tests
-
 	[TestMethod]
 	public void Parse_ValidFrm8Header_ReturnsSuccess ()
 	{
@@ -85,10 +83,6 @@ public class DffFileTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-	#endregion
-
-	#region FVER Chunk Tests
-
 	[TestMethod]
 	public void Parse_ValidFverChunk_ParsesVersion ()
 	{
@@ -118,10 +112,6 @@ public class DffFileTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsTrue (result.Error!.Contains ("FVER"));
 	}
-
-	#endregion
-
-	#region Audio Properties Tests
 
 	[TestMethod]
 	public void Parse_DSD64_ExtractsSampleRate ()
@@ -233,10 +223,6 @@ public class DffFileTests
 		Assert.AreEqual (TimeSpan.FromMinutes (1), result.File!.Duration);
 	}
 
-	#endregion
-
-	#region Properties Object Tests
-
 	[TestMethod]
 	public void Properties_AllProperties_ReturnCorrectValues ()
 	{
@@ -259,10 +245,6 @@ public class DffFileTests
 		Assert.AreEqual (1, props.BitsPerSample);
 		Assert.AreEqual (DsfSampleRate.DSD128, props.DsdRate);
 	}
-
-	#endregion
-
-	#region ID3v2 Metadata Tests
 
 	[TestMethod]
 	public void Parse_WithId3v2Chunk_ExtractsMetadata ()
@@ -298,10 +280,6 @@ public class DffFileTests
 		Assert.IsNull (result.File!.Id3v2Tag);
 	}
 
-	#endregion
-
-	#region Compression Type Tests
-
 	[TestMethod]
 	public void Parse_UncompressedDsd_IdentifiesCorrectly ()
 	{
@@ -331,10 +309,6 @@ public class DffFileTests
 		Assert.AreEqual (DffCompressionType.Dst, result.File!.CompressionType);
 		Assert.IsTrue (result.File.IsCompressed);
 	}
-
-	#endregion
-
-	#region File I/O Tests
 
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
@@ -386,10 +360,6 @@ public class DffFileTests
 		// Assert
 		Assert.IsFalse (result.IsSuccess);
 	}
-
-	#endregion
-
-	#region Round-Trip Tests
 
 	[TestMethod]
 	public void RoundTrip_AddId3v2_PreservesAudioData ()
@@ -1298,10 +1268,6 @@ public class DffFileTests
 		throw new InvalidOperationException ("DSD chunk not found");
 	}
 
-	#endregion
-
-	#region Result Type Tests
-
 	[TestMethod]
 	public void DffFileReadResult_Equality_SameSuccess_AreEqual ()
 	{
@@ -1346,10 +1312,6 @@ public class DffFileTests
 		Assert.IsFalse (result1.Equals (null));
 	}
 
-	#endregion
-
-	#region SaveToFile Tests
-
 	[TestMethod]
 	public void SaveToFile_ValidFile_ReturnsSuccess ()
 	{
@@ -1378,10 +1340,6 @@ public class DffFileTests
 
 		Assert.ThrowsExactly<ObjectDisposedException> (() => file.SaveToFile ("/tmp/test.dff"));
 	}
-
-	#endregion
-
-	#region SaveToFileAsync Tests
 
 	[TestMethod]
 	public async Task SaveToFileAsync_ValidFile_ReturnsSuccess ()
@@ -1454,10 +1412,6 @@ public class DffFileTests
 		}
 	}
 
-	#endregion
-
-	#region Dispose Tests
-
 	[TestMethod]
 	public void Dispose_CalledTwice_NoException ()
 	{
@@ -1493,10 +1447,6 @@ public class DffFileTests
 
 		Assert.ThrowsExactly<ObjectDisposedException> (() => file.Render ());
 	}
-
-	#endregion
-
-	#region Audio Properties Edge Cases
 
 	[TestMethod]
 	public void Properties_DSD512_IdentifiedCorrectly ()
@@ -1550,10 +1500,6 @@ public class DffFileTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (1, result.File!.Properties!.BitsPerSample);
 	}
-
-	#endregion
-
-	#region Format Compliance Tests
 
 	[TestMethod]
 	public void Parse_MissingFsSampleRateInProp_ReturnsFailure ()
@@ -1660,10 +1606,6 @@ public class DffFileTests
 		Assert.IsTrue (result.IsSuccess, $"Failed to parse: {result.Error}");
 	}
 
-	#endregion
-
-	#region Disposal Tests
-
 	[TestMethod]
 	public void Dispose_ClearsPropertiesConsistentWithDsf ()
 	{
@@ -1698,10 +1640,6 @@ public class DffFileTests
 		file.Dispose ();
 		file.Dispose ();
 	}
-
-	#endregion
-
-	#region Large File Tests (>4GB Boundary)
 
 	/// <summary>
 	/// Tests that DFF correctly handles chunk sizes greater than 4GB (uint.MaxValue).
@@ -1855,10 +1793,6 @@ public class DffFileTests
 		return (true, size);
 	}
 
-	#endregion
-
-	#region DST Compression Tests
-
 	[TestMethod]
 	public void Parse_DstCompressedFile_IndicatesIncompleteProperties ()
 	{
@@ -1898,10 +1832,6 @@ public class DffFileTests
 		// DST chunks don't allow sample count calculation from size alone
 		// The duration may be zero or require frame parsing
 	}
-
-	#endregion
-
-	#region Helper Methods
 
 	private static void WriteUInt64BE (Stream stream, ulong value)
 	{
@@ -2068,6 +1998,4 @@ public class DffFileTests
 
 		throw new InvalidOperationException ($"Chunk {chunkId} not found");
 	}
-
-	#endregion
 }
