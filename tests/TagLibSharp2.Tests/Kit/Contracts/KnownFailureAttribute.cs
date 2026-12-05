@@ -43,20 +43,11 @@ public sealed class KnownFailureAttribute (int issue, params string[] row) : Att
 	/// <summary>Whether <paramref name="message"/>, a failure of a matched row, is the failure this entry is for.</summary>
 	public bool Explains (string? message) =>
 		!string.IsNullOrEmpty (message) && Expect.Length > 0
-		&& ProblemLines (message) is var lines && lines.All (line => ExplainsIn (line, lines));
+		&& ProblemLines (message) is var lines && lines.All (ExplainsLine);
 
 	/// <summary>Whether one problem line, or a whole message that lists none, says what <see cref="Expect"/> says.</summary>
 	public bool ExplainsLine (string text) =>
 		Expect.Length > 0 && Expect.Split ('|', StringSplitOptions.RemoveEmptyEntries).Any (alternative => text.Contains (alternative, StringComparison.Ordinal));
-
-	/// <summary>
-	/// Whether <paramref name="line"/> is this failure, given every line of the same failure. A longer fresh read is the
-	/// emptied tag only when a line also says the tag holds no frame.
-	/// </summary>
-	internal bool ExplainsIn (string line, IReadOnlyList<string> lines) =>
-		ExplainsLine (line)
-		&& (!line.Contains ("a fresh read is longer", StringComparison.Ordinal) || !Expect.Contains (KnownIssues.Frameless, StringComparison.Ordinal)
-			|| lines.Any (other => other.Contains ("the tag holds no frame", StringComparison.Ordinal)));
 
 	/// <summary>
 	/// The problems <paramref name="message"/> lists (<see cref="ContractRows.AssertNone"/>: a count of problem(s), then one
@@ -164,8 +155,8 @@ public sealed class ContractTestMethodAttribute ([CallerFilePath] string callerF
 			// A row two issues reach lists a problem of each: every line must be one an entry explains. On a built row every
 			// entry that covers it must still explain one of them, so the fix of either issue fails the row.
 			var lines = KnownFailureAttribute.ProblemLines (message);
-			var explaining = known.Where (entry => lines.Any (line => entry.ExplainsIn (line, lines))).ToList ();
-			if (lines.Count > 0 && explaining.Count > 0 && lines.All (line => known.Any (entry => entry.ExplainsIn (line, lines)))) {
+			var explaining = known.Where (entry => lines.Any (entry.ExplainsLine)).ToList ();
+			if (lines.Count > 0 && explaining.Count > 0 && lines.All (line => known.Any (entry => entry.ExplainsLine (line)))) {
 				if (!corpus && known.Except (explaining).FirstOrDefault () is { } gone)
 					return (UnitTestOutcome.Failed, WithWhatFailed ($"{Label (gone)} covers this row, but its failure is gone: remove the row from its entry", message));
 				return (UnitTestOutcome.Inconclusive, string.Join (", ", (corpus ? explaining.Take (1) : explaining).Select (Label)));

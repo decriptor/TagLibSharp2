@@ -334,6 +334,24 @@ public sealed class MpegPsAppendedTagTests
 		Assert.AreEqual ("Both", reread.Tag.Artist);
 	}
 
+	// The prepended tag holds only the title the edit clears, the appended update tag (ID3v2.4 structure §3.2) only an
+	// album. The emptied prepended tag is left out (#269), and with no tag before it the appended one is no update:
+	// the file starts with the program stream, and its one tag still reads the album.
+	[TestMethod]
+	public void Render_EmptiedPrependedTagBeforeAnUpdateTag_IsLeftOut ()
+	{
+		var front = new Id3v2Tag (Id3v2Version.V24) { Title = "Front" }.Render ().ToArray ();
+		var data = Nesting.Concat (front, ProgramStream (), UpdateTagOf (new Id3v2Tag (Id3v2Version.V24) { Album = "Back" }));
+		var file = MpegPsFile.Read (data).File!;
+
+		file.Tag!.Title = null;
+
+		var rendered = file.Render (data).ToArray ();
+		CollectionAssert.AreEqual (ProgramStream ().AsSpan (0, 4).ToArray (), rendered.AsSpan (0, 4).ToArray (), "a tag is still in front");
+		Assert.AreEqual (1, Count (rendered, "ID3"u8) + Count (rendered, "3DI"u8) - 1, "one tag, header and footer");
+		Assert.AreEqual ("Back", MpegPsFile.Read (rendered).File!.Tag!.Album);
+	}
+
 	[TestMethod]
 	public void Render_AppendedTagReplacedByV23_MovesToTheFront ()
 	{
@@ -366,6 +384,47 @@ public sealed class MpegPsAppendedTagTests
 		CollectionAssert.AreEqual (Nesting.Concat (stream, TestBuilders.Id3v1.CreateTag ("F")), rendered);
 	}
 
+	// An edit that empties the update tag leaves the tag it updated (ID3v2.4 §5): the save drops the empty update tag
+	// (#269) and writes the tag in front as it was, as main did; exiftool reads that tag's title from the input.
+	[TestMethod]
+	public void SaveToFile_EmptiedUpdateTag_KeepsTheTagInFront ()
+	{
+		var fs = new MockFileSystem ();
+		var front = new Id3v2Tag (Id3v2Version.V24) { Title = "Front" }.Render ().ToArray ();
+		fs.AddFile ("/clip.mpg", Nesting.Concat (front, ProgramStream (), UpdateTagOf (new Id3v2Tag (Id3v2Version.V24) { Album = "Back" })));
+		var file = MpegPsFile.ReadFromFile ("/clip.mpg", fs).File!;
+
+		file.Tag!.Album = null;
+		Assert.IsTrue (file.SaveToFile ().IsSuccess);
+		var first = fs.ReadAllBytes ("/clip.mpg");
+		Assert.IsTrue (file.SaveToFile ().IsSuccess);
+		var second = fs.ReadAllBytes ("/clip.mpg");
+
+		CollectionAssert.AreEqual (Nesting.Concat (front, ProgramStream ()), first, "the tag in front as it was, then the stream");
+		Assert.AreEqual ("Front", file.Id3v2Tag?.Title, "the object holds the tag a fresh read of the saved file holds");
+		CollectionAssert.AreEqual (first, second, "a second save with no edit writes what the first wrote");
+	}
+
+	// A tag read empty in front of an update tag is written back (#269), on every save: after a save over the source the
+	// object reads the tag in front as a fresh read of the saved file does, empty as read, not emptied by an edit.
+	[TestMethod]
+	public void SaveToFile_TwiceWithNoEdit_KeepsAnEmptyTagInFrontOfAnUpdateTag ()
+	{
+		var fs = new MockFileSystem ();
+		byte[] emptyFront = [.. "ID3"u8, 4, 0, 0, 0, 0, 0, 0, 0];
+		fs.AddFile ("/clip.mpg", Nesting.Concat (emptyFront, ProgramStream (), UpdateTag ("Back")));
+		var file = MpegPsFile.ReadFromFile ("/clip.mpg", fs).File!;
+
+		Assert.IsTrue (file.SaveToFile ().IsSuccess);
+		var first = fs.ReadAllBytes ("/clip.mpg");
+		Assert.IsTrue (file.SaveToFile ().IsSuccess);
+		var second = fs.ReadAllBytes ("/clip.mpg");
+
+		CollectionAssert.AreEqual ("ID3"u8.ToArray (), first.AsSpan (0, 3).ToArray (), "the first save keeps the tag in front");
+		CollectionAssert.AreEqual (first, second, "a second save with no edit writes what the first wrote");
+		Assert.AreEqual ("Back", MpegPsFile.Read (second).File!.Tag!.Title);
+	}
+
 	[TestMethod]
 	public void SaveToFile_AppendedTag_WritesOneTag ()
 	{
@@ -394,9 +453,12 @@ public sealed class MpegPsAppendedTagTests
 
 	// A v2.4 tag with a footer and an extended header whose "tag is an update" flag is set
 	// (ID3v2.4 structure 3.2: size 7 including itself, one flag byte %0b000000, flag data length $00).
-	internal static byte[] UpdateTag (string title, int flagBytes = 1, byte flags = 0x40)
+	internal static byte[] UpdateTag (string title, int flagBytes = 1, byte flags = 0x40) =>
+		UpdateTagOf (new Id3v2Tag (Id3v2Version.V24) { Title = title }, flagBytes, flags);
+
+	internal static byte[] UpdateTagOf (Id3v2Tag tag, int flagBytes = 1, byte flags = 0x40)
 	{
-		var plain = Appended (title);
+		var plain = tag.Render (0, withFooter: true).ToArray ();
 		var body = plain.AsSpan (10, plain.Length - 20).ToArray ();
 		var extended = TestBuilders.Id3v2.CreateExtendedHeader ((byte)flagBytes, flags);
 		var size = (uint)(extended.Length + body.Length);

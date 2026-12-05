@@ -118,8 +118,8 @@ internal static class SavedOverSource
 	/// a save elsewhere, which leaves the source as it was, unless the source already held those bytes, when a fresh read
 	/// of either file is the same. A carrier asks it before it drops a tag a save emptied and did not write: after a save
 	/// elsewhere the object still describes its source, which holds that tag (contract suite round 3). A source or a
-	/// written file that cannot be read answers false. Both files are read in chunks, and only when the save could have
-	/// gone to an alias of the source: a save to the same full path on the same file system wrote over the source, and
+	/// written file that cannot be read answers false. Both files are read in chunks, the two ends first, and only when the
+	/// save could have gone to an alias of the source: a save to the same full path on the same file system wrote over the source, and
 	/// answers true without a read (review 3). Another process that rewrites the source between the save and the compare
 	/// gets whatever answer its bytes give; a wrong false only keeps the object's earlier bookkeeping, as a save elsewhere
 	/// does.
@@ -141,16 +141,15 @@ internal static class SavedOverSource
 
 			left = StreamCopy.Rent ();
 			right = StreamCopy.Rent ();
-			var remaining = source.Length;
-			while (remaining > 0) {
-				var count = (int)Math.Min (left.Length, remaining);
-				if (!ReadAll (source, left, count) || !ReadAll (written, right, count)
-					|| !left.AsSpan (0, count).SequenceEqual (right.AsSpan (0, count)))
-					return false;
-				remaining -= count;
-			}
-
-			return true;
+			var length = source.Length;
+			var chunk = Math.Min (left.Length, right.Length);
+			// A save writes its tags at the start of a file or at its end, so a file it wrote elsewhere differs from the
+			// source at one end or the other: the last chunk is compared right after the first, and the middle last.
+			if (length <= 2L * chunk || !source.CanSeek || !written.CanSeek)
+				return SameRange (source, written, 0, length, left, right);
+			return SameRange (source, written, 0, chunk, left, right)
+				&& SameRange (source, written, length - chunk, chunk, left, right)
+				&& SameRange (source, written, chunk, length - 2L * chunk, left, right);
 		} catch (Exception ex) when (IsReadBackFailure (ex)) {
 			return false;
 		} finally {
@@ -172,6 +171,26 @@ internal static class SavedOverSource
 		} catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) {
 			return false;
 		}
+	}
+
+	// Whether the two streams hold the same bytes from offset on for count bytes, read in chunks of the buffers' size.
+	static bool SameRange (Stream source, Stream written, long offset, long count, byte[] left, byte[] right)
+	{
+		if (source.CanSeek && written.CanSeek) {
+			source.Position = offset;
+			written.Position = offset;
+		}
+
+		var remaining = count;
+		while (remaining > 0) {
+			var length = (int)Math.Min (Math.Min (left.Length, right.Length), remaining);
+			if (!ReadAll (source, left, length) || !ReadAll (written, right, length)
+				|| !left.AsSpan (0, length).SequenceEqual (right.AsSpan (0, length)))
+				return false;
+			remaining -= length;
+		}
+
+		return true;
 	}
 
 	static bool ReadAll (Stream stream, byte[] buffer, int count)

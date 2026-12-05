@@ -1768,7 +1768,13 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// Rendering fails when <see cref="Chapters"/> was changed and the chapter track has samples in movie
 	/// fragments (see <see cref="Chapters"/>); <see cref="SaveToFile(string, ReadOnlySpan{byte}, IFileSystem?)"/> reports why.
 	/// </remarks>
-	public BinaryData Render (ReadOnlySpan<byte> originalData) => Render (originalData, out _);
+	public BinaryData Render (ReadOnlySpan<byte> originalData)
+	{
+		var rendered = Render (originalData, out _);
+		if (!rendered.IsEmpty)
+			_creation?.Settle ([Tag]);
+		return rendered;
+	}
 
 	BinaryData Render (ReadOnlySpan<byte> originalData, out string? error)
 	{
@@ -2552,21 +2558,22 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	// Null removes all metadata of every meta, the same as Clear on the tag read.
 	Mp4Tag? TagToSave (Mp4Box originalMoov)
 	{
-		_creation?.Settle ([Tag]);
-		if (Tag is not null && ReferenceEquals (Tag, _readTag))
-			return Tag;
+		// Omit a view-created tag that stores nothing without mutating Tag before the save clears refusal/cancellation (#281).
+		var tag = _creation?.Holds (Tag) == true && Tag is { StoresNothing: true } ? null : Tag;
+		if (tag is not null && ReferenceEquals (tag, _readTag))
+			return tag;
 
 		var (fileTag, _) = ExtractMetadata (originalMoov);
 		if (fileTag is null)
-			return Tag?.Detached ();
+			return tag?.Detached ();
 
-		if (Tag is null) {
+		if (tag is null) {
 			fileTag.Clear ();
 			return fileTag;
 		}
 
 		fileTag.ClearMappedFields ();
-		fileTag.TakeValuesFrom (Tag);
+		fileTag.TakeValuesFrom (tag);
 		return fileTag;
 	}
 
@@ -3023,6 +3030,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure (error ?? "Failed to render MP4 file"));
 
+		if (cancellationToken.IsCancellationRequested)
+			return Task.FromResult (FileWriteResult.Failure ("Operation was cancelled"));
+
 		fileSystem ??= _sourceFileSystem;
 		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
 		return AdoptAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), source, fileSystem, rendered);
@@ -3052,7 +3062,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// </summary>
 	FileWriteResult Adopt (FileWriteResult result, string? source, IFileSystem? fileSystem, long length, long moovOffset, ReadOnlyMemory<byte> moov)
 	{
-		if (!result.IsSuccess || !SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (moovOffset, moov)))
+		if (!result.IsSuccess)
+			return result;
+		_creation?.Settle ([Tag]);
+		if (!SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (moovOffset, moov)))
 			return result;
 
 		var parsed = Mp4Box.Parse (moov.Span);
@@ -3061,7 +3074,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		var (readBack, placement) = ExtractMetadata (parsed.Box);
 		MetaPlacement = placement;
-		_creation = null;
+		_creation?.Written ();
 		if (Tag is not null)
 			Tag.AdoptStateOf (readBack ?? new Mp4Tag ());
 		else

@@ -162,21 +162,6 @@ public sealed class ContractKitTests
 	}
 
 	[TestMethod]
-	public void SaveAfterSave_AnId3ByteMismatch_IsTheEmptiedTag ()
-	{
-		var matched = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["mp3.bare", "custom", "clear", "path", "format-async-path"])).ToList ();
-
-		Assert.IsNotEmpty (matched);
-		Assert.IsTrue (matched.Any (entry => entry.Entry.Explains ("1 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("1 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is shorter: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("the first save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("set Title: the object reported")));
-		Assert.IsTrue (matched.Any (entry => entry.Entry.Explains ("the tag holds no frame")));
-	}
-
-	[TestMethod]
 	public void FailedSave_AnInjectedFaultFromAnotherMethod_IsNotTheSourceRead ()
 	{
 		var entry = new KnownFailureAttribute (270, "aac|aac.*", "*", "*") {
@@ -187,41 +172,6 @@ public sealed class ContractKitTests
 		Assert.IsFalse (entry.Explains ("fault at 1: threw NullReferenceException from AsfFile.SaveFromSource: Object reference not set"));
 		Assert.IsTrue (entry.Explains ("fault at 1: threw IOException from AacTailSource.Read: injected fault"));
 		Assert.IsTrue (entry.Explains ("fault at 1: threw IOException from AacTail.Locate: injected fault"));
-	}
-
-	static IEnumerable<KnownFailureAttribute> Entries (string method) =>
-		typeof (ReadBackContract).Assembly.GetTypes ().SelectMany (type => type.GetMethods ()).First (candidate => candidate.Name == method)
-			.GetCustomAttributes<KnownFailureAttribute> ();
-
-	[TestMethod]
-	public void SaveAfterSave_ACorpusByteMismatch_IsNotExplainedByTheEmptiedTag ()
-	{
-		var nonEmptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.mp3", "title", "artist", "path", "data"])).ToList ();
-		var emptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.mp3", "title", "clear", "path", "data"])).ToList ();
-
-		Assert.IsNotEmpty (nonEmptying);
-		Assert.IsFalse (nonEmptying.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (nonEmptying.Any (entry => entry.Entry.Explains ("2 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsTrue (nonEmptying.Any (entry => entry.Entry.Explains ("the tag holds no frame")));
-
-		Assert.IsNotEmpty (emptying);
-		Assert.IsFalse (emptying.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsTrue (emptying.Any (entry => entry.Entry.Explains ("2 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB")));
-	}
-
-	[TestMethod]
-	public void SaveAfterSave_ACorpusFlacEmptiedTag_ExplainsOnlyAnEmptyingSecondEdit ()
-	{
-		var emptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.flac", "title", "clear", "path", "path"])).ToList ();
-		var nonEmptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.flac", "title", "artist", "path", "path"])).ToList ();
-
-		Assert.IsNotEmpty (emptying);
-		Assert.IsTrue (emptying.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsEmpty (nonEmptying);
 	}
 
 	static readonly KnownFailureAttribute Wrote = new (1, "*") { Expect = "the second save wrote", Why = "w" };

@@ -96,8 +96,6 @@ public sealed class ReadBackContract
 	/// </summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (ClearRows))]
-	[KnownFailure (269, "aac|dff|dsf|mp3.v23|mp3.v24|mp3.v24+v1|mpg", "*", "async-path|async-stream|data|format-async-path|format-path|noseek|path|stream",
-		Listed = "Clear.269", Expect = KnownIssues.Frameless, Why = KnownIssues.FramelessWhy)]
 	[KnownFailure (263, "mp3.v23|wav.id3v23", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
 	[KnownFailure (271, "mp3.v23|wav.id3v23", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
 	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]

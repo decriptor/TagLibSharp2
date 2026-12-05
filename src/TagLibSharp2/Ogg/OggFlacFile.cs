@@ -933,14 +933,25 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
 	}
 
-	// An object that holds the bytes it read keeps the bytes it wrote over its source in their place, as the other formats
-	// that hold their bytes do after a read with no source: its next save then renders from the file as it is, and counts
-	// the header packets that file declares (#284), as a fresh read's save does.
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[] written)
+	// After a save over its source the object describes the file it wrote, as a fresh read of it would (#280). An object
+	// that holds the bytes it read keeps the bytes it wrote in their place, so its next save renders from the file as it
+	// is and counts the header packets that file declares (#284); a save that wrote the bytes it holds (a copy with no
+	// edit) has nothing to take, and reads nothing back. A file saved with no picture holds no PICTURE packet, so no
+	// place for one a later save adds.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[]? written = null)
 	{
-		if (result.IsSuccess && _originalData.Length > 0
-			&& SavedOverSource.WroteOver (_sourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
-			_originalData = written;
+		var holdsBytes = written is not null && _originalData.Length > 0 && !written.AsSpan ().SequenceEqual (_originalData);
+		var pictureSlotGone = _pictures.Count == 0 && _metadataBlocks.Exists (block => block.Picture is not null);
+		if (!result.IsSuccess || (_tag?.HasCreated != true && !holdsBytes && !pictureSlotGone)
+			|| !SavedOverSource.WroteOver (_sourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
+			return Source.Saved (result);
+
+		if (pictureSlotGone)
+			_metadataBlocks.RemoveAll (block => block.Picture is not null);
+		if (_tag?.HasCreated == true)
+			_tag.Written ();
+		if (holdsBytes) {
+			_originalData = written!;
 			_cachedWalk = null;
 		}
 		return Source.Saved (result);
@@ -958,7 +969,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
 
-		return Source.Saved (SaveStreaming (path, fs, default));
+		return Saved (SaveStreaming (path, fs, default), path, fs, _sourcePath);
 	}
 
 	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
@@ -1036,7 +1047,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
 
-		return Task.FromResult (Source.Saved (SaveStreaming (path, fs, cancellationToken)));
+		return Task.FromResult (Saved (SaveStreaming (path, fs, cancellationToken), path, fs, _sourcePath));
 	}
 
 	/// <summary>

@@ -8,7 +8,7 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 [TestCategory ("Kit")]
 public sealed class KnownSequenceFailureTests
 {
-	static readonly KnownSequenceFailure Emptied = SaveSequenceTests.Known.Single (known => known.Issue == 269 && known.Property == SequenceProperty.BytesFreshLonger);
+	static readonly KnownSequenceFailure Emptied = new (269, "flac.bare|flac.picture|corpus:*.flac", "*", SaveSequenceTests.Emptying, SequenceProperty.BytesFreshLonger, "emptied") { UntaggedOnly = true, AfterASaveOnly = true, Expect = "a fresh read is longer" };
 
 	static readonly KnownSequenceFailure RoleFrames = new (1, "*", "*", "*", SequenceProperty.SavedOutput, "roles") { Expect = "frame TMCL" };
 
@@ -40,15 +40,6 @@ public sealed class KnownSequenceFailureTests
 	}
 
 	[TestMethod]
-	public void Emptied_RecognisesTheBugUnderASeedOtherThanTheOneThatFoundIt ()
-	{
-		// Seed 6 empties flac.bare's view-created tag at step 2 (an entry keyed on seed 3 missed it).
-		var report = SaveSequence.Run (FormatRegistry.Named ("flac.bare"), 6, 8);
-
-		Assert.IsTrue (Emptied.Explains (report), report.ToString ());
-	}
-
-	[TestMethod]
 	[DataRow ("flac.bare", SequenceProperty.BytesFreshLonger, "title", DisplayName = "no emptying edit")]
 	[DataRow ("flac.bare", SequenceProperty.BytesSameLength, "clear", DisplayName = "other bytes, same length")]
 	[DataRow ("flac.bare", SequenceProperty.BytesFreshShorter, "clear", DisplayName = "the fresh read writes less")]
@@ -67,25 +58,6 @@ public sealed class KnownSequenceFailureTests
 	{
 		Assert.IsTrue (Emptied.Explains (Report ("corpus:dir/untagged.flac", 11, SequenceProperty.BytesFreshLonger, "title", edit)));
 		Assert.IsFalse (Emptied.Explains (Report ("corpus:dir/untagged.mp3", 11, SequenceProperty.BytesFreshLonger, "title", edit)));
-	}
-
-	// The fresh read keeps a frameless tag and the save wrote fewer bytes. Both lines are the emptied tag.
-	[TestMethod]
-	public void Emptied_AFramelessFileThatIsAlsoShorter_IsTheSameBug ()
-	{
-		var frameless = SaveSequenceTests.Known.Single (known => known.Issue == 269 && known.Property == SequenceProperty.SavedOutput && known.UntaggedOnly);
-		var report = new SaveSequence.Report ("mp3.bare", 1, "path", true, [], new SaveSequence.Failure (2, ["clear"], SequenceProperty.SavedOutput,
-			"step 2: 2 problem(s)\n  ID3v2 at 0: the tag holds no frame\n  the save wrote 1B, a fresh read is longer: 2B", true));
-
-		Assert.IsTrue (frameless.Explains (report), report.ToString ());
-	}
-
-	[TestMethod]
-	public void Frameless_DoesNotExplainAByteMismatchOnATaggedFile ()
-	{
-		var broad = SaveSequenceTests.Known.Single (known => known.Issue == 269 && known.Property == SequenceProperty.SavedOutput && !known.UntaggedOnly);
-
-		Assert.IsFalse (broad.ExplainsLine ("the save wrote 1B, a fresh read is longer: 2B"));
 	}
 
 	[TestMethod]
