@@ -15,33 +15,6 @@ public static class KnownFailureRows
 
 	static KnownFailureRows ()
 	{
-		Add ("AudioProperties.285", """
-			ape clear path-async
-			ape pictures-two path
-			ape title-long inplace-async
-			ape.bare pictures-two span
-			ape.bare title-long path-other
-			mpc pictures-two inplace-async
-			mpc title-long inplace
-			mpc.bare pictures-two path-other
-			mpc.bare title-long path-async
-			mpc.sv7 clear inplace-async
-			mpc.sv7 pictures-two inplace
-			mpc.sv7 title-long span-async
-			oga pictures-two path-other
-			oga title-long path-async
-			oga.headers pictures-two inplace
-			oga.headers title-long span-async
-			opus.chained title-long inplace
-			opus title-long inplace-async
-			opus.empty title-long path-other
-			wv pictures-two path-async
-			wv title-long path
-			wv.bare pictures-two span-async
-			wv.bare title-long span
-			wv.riff pictures-two path
-			wv.riff title-long inplace-async
-			""");
 		Add ("Clear.280.v23", """
 			mp3.v23 span async-stream
 			mp3.v23 span-async noseek

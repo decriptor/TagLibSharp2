@@ -132,7 +132,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	private const byte MetaIdChannelInfo = 0x0D; // Multi-channel info
 
 	private byte[] _originalData = Array.Empty<byte> ();
-	private long _fileLength;
+
+	// The audio: the blocks from the first block header to the trailing tags (APEv2, Lyrics3, ID3v1), which are not audio.
+	// The WavPack file format has no bitrate field, so the bitrate is these bytes over the duration (#285).
+	private long _audioStart;
+	private long _audioEnd;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -244,6 +248,8 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		// Store original data
 		file._originalData = data.ToArray ();
+		file._audioStart = blockOffset;
+		file._audioEnd = ApeTagLocation.Locate (data).AudioEnd;
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -317,11 +323,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		var blockSize = BinaryPrimitives.ReadUInt32LittleEndian (header.AsSpan (4, 4));
 		var block = ReadFirstBlock (stream, header, blockSize);
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < block.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioEnd: ApeTagTail.AudioEnd (stream, found, tagAt)), options);
 	}
 
 	static WavPackFileReadResult Mark (WavPackFileReadResult result, MediaReadOptions options)
@@ -400,7 +406,8 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		return combined;
 	}
 
-	static WavPackFileReadResult Finish (WavPackFileReadResult result, string? sourcePath, IFileSystem? fileSystem, bool keepPayload, long? fileLength = null)
+	// audioStart, audioEnd: where the audio is in the file, for a read that parsed a window of it (null: the parse's own).
+	static WavPackFileReadResult Finish (WavPackFileReadResult result, string? sourcePath, IFileSystem? fileSystem, bool keepPayload, long? audioStart = null, long? audioEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -408,7 +415,10 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		result.File.SourcePath = sourcePath;
 		result.File._sourceFileSystem = fileSystem;
 		if (!keepPayload) {
-			result.File._fileLength = fileLength ?? 0;
+			if (audioStart is long start)
+				result.File._audioStart = start;
+			if (audioEnd is long end)
+				result.File._audioEnd = end;
 			result.File._originalData = [];
 			result.File.CalculateProperties ();
 		}
@@ -449,22 +459,23 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	static WavPackFileReadResult ReadRiffWrapped (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options = default)
 	{
 		stream.Position = 0;
-		if (!TryCopyRiffWavPackHeader (stream, out var window))
+		if (!TryCopyRiffWavPackHeader (stream, out var window, out var dataStart))
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: missing magic (expected 'wvpk')");
 
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < window.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioStart: dataStart, audioEnd: ApeTagTail.AudioEnd (stream, found, tagAt)), options);
 	}
 
 	// Copies fmt and the wvpk header bytes that are present (at most 32). A declared
 	// data size of 0–31 is common on a pipe; the header still follows that field.
 	// The rest of the data chunk stays on disk.
-	static bool TryCopyRiffWavPackHeader (Stream stream, out byte[] window)
+	static bool TryCopyRiffWavPackHeader (Stream stream, out byte[] window, out long dataStart)
 	{
 		window = [];
+		dataStart = 0;
 		var header = StreamBytes.ReadAtMost (stream, 12);
 		if (!IsRiffWave (header))
 			return false;
@@ -482,6 +493,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 				if (available < 0)
 					available = 0;
 				var want = available > BlockHeaderSize ? BlockHeaderSize : (int)available;
+				dataStart = stream.Position;
 				var magic = StreamBytes.ReadAtMost (stream, want);
 				if (magic.Length < MagicSize || !magic.AsSpan (0, MagicSize).SequenceEqual (Magic))
 					return false;
@@ -642,11 +654,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		var durationSeconds = (double)TotalSamples / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
-		// Calculate bitrate from file size
+		// The bitrate is the audio over the duration, never the file: tags and pictures are not audio (#285)
 		var bitrate = 0;
-		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && durationSeconds > 0)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		var audioBytes = _audioEnd - _audioStart;
+		if (audioBytes > 0 && durationSeconds > 0)
+			bitrate = Rates.Kbps (audioBytes * 8 / durationSeconds);
 
 		Properties = new AudioProperties (
 			duration,

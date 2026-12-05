@@ -124,6 +124,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 	private byte[] _originalData = Array.Empty<byte> ();
 	private long _fileLength;
 
+	// Where the audio pages start. The metadata packets, the VORBIS_COMMENT and PICTURE blocks among them, are in front
+	// of them and are not audio: the bitrate is the audio pages' bytes over the duration (#285).
+	private long _audioStart;
+
 	// The last granule position: the stream's samples when STREAMINFO does not give them.
 	private ulong _granuleSamples;
 	private PacketWalkResult? _cachedWalk;
@@ -317,6 +321,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 
 		// Parse Vorbis Comment from subsequent Ogg pages
 		var headerBytes = file.ParseVorbisComment (data);
+		file._audioStart = headerBytes;
 
 		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
 		// point (#175, #185).
@@ -345,14 +350,14 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 			return WithSource (copied, sourcePath, fileSystem, sourcePath is null ? null : stream.CanSeek ? stream.Length : null);
 		}
 
-		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures);
+		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures, out var headerEnd);
 		var result = SourceLength.Recorded (Parse (headers, OggWindow.ReadGranulePage (stream)), stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
-		return WithSource (result, sourcePath, fileSystem, stream.Length);
+		return WithSource (result, sourcePath, fileSystem, stream.Length, headerEnd);
 	}
 
-	static OggFlacFileReadResult WithSource (OggFlacFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength)
+	static OggFlacFileReadResult WithSource (OggFlacFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength, long? headerEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -362,6 +367,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		file._sourceFileSystem = fileSystem;
 		if (fileLength is long length) {
 			file._fileLength = length;
+			// A windowed read parsed the header pages alone (a skip read, rebuilt ones): where the audio starts is the
+			// file's.
+			if (headerEnd is long audioStart)
+				file._audioStart = audioStart;
 			file._originalData = [];
 			file._cachedWalk = null;
 			file.CalculateProperties ();
@@ -460,8 +469,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 
 		var bitrate = 0;
 		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && duration > TimeSpan.Zero)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		if (length > _audioStart && duration > TimeSpan.Zero)
+			bitrate = Rates.Kbps ((length - _audioStart) * 8 / durationSeconds);
 
 		Properties = new AudioProperties (
 			duration,
