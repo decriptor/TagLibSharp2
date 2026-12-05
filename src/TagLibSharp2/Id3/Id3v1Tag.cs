@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Text;
+
 using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Id3;
@@ -56,31 +58,31 @@ public sealed class Id3v1Tag : Tag
 	/// <inheritdoc/>
 	public override string? Title {
 		get => _title;
-		set => _title = value;
+		set => _title = NullIfBlank (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Artist {
 		get => _artist;
-		set => _artist = value;
+		set => _artist = NullIfBlank (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Album {
 		get => _album;
-		set => _album = value;
+		set => _album = NullIfBlank (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Year {
 		get => _year;
-		set => _year = value;
+		set => _year = NullIfBlank (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Comment {
 		get => _comment;
-		set => _comment = value;
+		set => _comment = NullIfBlank (value);
 	}
 
 	/// <inheritdoc/>
@@ -152,13 +154,69 @@ public sealed class Id3v1Tag : Tag
 	public static TagReadResult<Id3v1Tag> Read (byte[] data) =>
 		Read (data.AsSpan ());
 
-	static readonly (string Name, Func<Tag, string?> Read)[] TextFields = [
-		("Title", static tag => tag.Title),
-		("Artist", static tag => tag.Artist),
-		("Album", static tag => tag.Album),
-		("Year", static tag => tag.Year),
-		("Comment", static tag => tag.Comment),
+	// The text fields, with the number of characters the field writes: Latin-1 writes one byte a character.
+	static readonly (string Name, Func<Tag, string?> Read, Func<Id3v1Tag, int> Size)[] TextFields = [
+		("Title", static tag => tag.Title, static _ => TitleSize),
+		("Artist", static tag => tag.Artist, static _ => ArtistSize),
+		("Album", static tag => tag.Album, static _ => AlbumSize),
+		("Year", static tag => tag.Year, static _ => YearSize),
+		("Comment", static tag => tag.Comment, static tag => tag._track.HasValue ? CommentSizeV11 : CommentSize),
 	];
+
+	// Whether another tag holds what an ID3v1 field writes, so the field is a copy that loses nothing. A field holds one
+	// value, so the other tag's value must write the same: the same first characters, without trailing spaces and NULs.
+	// Artist also matches a performer of the other tag, which a Performers write gives ID3v1 as its first name (#286).
+	// ID3v2.3 (and 2.2) joins TPE1 with "/" (§4.2) and a read keeps the joined text as one performer, so there a run of
+	// the names it joins is held too, as an ID3v1 copy of the run writes it.
+	static bool Holds (Tag other, string name, Func<Tag, string?> read, string written, int size)
+	{
+		if (Written (read (other), size) == written)
+			return true;
+		if (name != "Artist")
+			return false;
+
+		var joinsWithSlash = other is Id3v2.Id3v2Tag { Version: <= 3 };
+		foreach (var performer in other.Performers) {
+			if (Written (performer, size) == written || (joinsWithSlash && HoldsRun (performer, written, size)))
+				return true;
+		}
+
+		return false;
+	}
+
+	// What a field of the given size writes of a value: its first characters, without trailing spaces and NULs. A
+	// character the cut splits (a surrogate pair) is kept whole, so only the same character holds it.
+	static string? Written (string? value, int size)
+	{
+		if (value is null || value.Length <= size)
+			return NullIfBlank (value);
+		var cut = char.IsSurrogatePair (value[size - 1], value[size]) ? size + 1 : size;
+		return NullIfBlank (value.Substring (0, cut));
+	}
+
+	// Whether a run of the names a "/"-joined text holds writes the value: the run's names, each as a field stores it,
+	// joined with "/" and cut to the field. A run longer than the field writes what its first characters write, so no
+	// longer run from the same name is tried: the file sets the number of names, and each start costs at most a field.
+	static bool HoldsRun (string joined, string written, int size)
+	{
+		var names = Names (joined);
+		var value = string.Join ("/", Names (written));
+		var run = new StringBuilder ();
+		for (var at = 0; at < names.Length; at++) {
+			run.Clear ();
+			for (var next = at; next < names.Length && run.Length <= size; next++) {
+				if (next > at)
+					run.Append ('/');
+				run.Append (names[next]);
+				if (Written (run.ToString (), size) == value)
+					return true;
+			}
+		}
+
+		return false;
+	}
+
+	static string[] Names (string joined) => Array.ConvertAll (joined.Split ('/'), static name => NullIfBlank (name) ?? "");
 
 	/// <summary>
 	/// Why a save that writes this tag is refused, or null. ID3v1 text is Latin-1 (ISO 8859-1), so a character beyond
@@ -171,9 +229,11 @@ public sealed class Id3v1Tag : Tag
 	/// <param name="others">The file's other tags.</param>
 	internal string? Latin1Refusal (string format, string owner, params Tag?[] others)
 	{
-		foreach (var (name, read) in TextFields) {
+		foreach (var (name, read, size) in TextFields) {
 			var value = read (this);
-			if (value is null || !HasNonLatin1 (value) || others.Any (other => other is not null && read (other) == value))
+			// Only the characters the field writes can become '?', and only they need another tag to hold them.
+			if (Written (value, size (this)) is not { } written || !HasNonLatin1 (written)
+				|| others.Any (other => other is not null && Holds (other, name, read, written, size (this))))
 				continue;
 			return $"Cannot save the {format} file: its ID3v1 tag stores Latin-1 text, and {name} ('{value}') has a character Latin-1 cannot hold. Store that text in {owner}.Id3v2Tag, or remove it from the ID3v1 tag.";
 		}
@@ -236,10 +296,26 @@ public sealed class Id3v1Tag : Tag
 		_track = null;
 	}
 
+	// A value as a read of it gives it back: the trailing spaces and NULs that pad a field are trimmed, so a value of
+	// spaces alone is no value, and a field with no text is null, as in every other tag type (#211, #268).
+	static string? NullIfBlank (string? value)
+	{
+		if (value is null)
+			return null;
+		var end = value.Length;
+		while (end > 0 && (value[end - 1] == ' ' || value[end - 1] == '\0'))
+			end--;
+		return end == 0 ? null : value.Substring (0, end);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>A genre byte with no name (192-254) is still a stored value, so a tag holding one is not empty.</remarks>
+	public override bool IsEmpty => base.IsEmpty && _genreIndex == 255;
+
 	/// <summary>
-	/// Reads a null-padded Latin-1 field and trims trailing nulls and spaces.
+	/// Reads a null-padded Latin-1 field and trims trailing nulls and spaces. A field with no text reads null.
 	/// </summary>
-	static string ReadField (ReadOnlySpan<byte> data, int offset, int size)
+	static string? ReadField (ReadOnlySpan<byte> data, int offset, int size)
 	{
 		var field = data.Slice (offset, size);
 
@@ -249,7 +325,7 @@ public sealed class Id3v1Tag : Tag
 			end--;
 
 		if (end == 0)
-			return string.Empty;
+			return null;
 
 		return new BinaryData (field[..end]).ToStringLatin1 ();
 	}

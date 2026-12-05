@@ -49,7 +49,6 @@ public sealed class ReadBackContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (268, "*", "Id3v1Tag|Id3v1Tag.new", Expect = "the saved file reads \"\", on the cleared step", Why = "an ID3v1 field cleared to null reads back as \"\"")]
 	[KnownFailure (280, "aa|aa.bare|aac|aac.ape|aac.bare|flac|flac.bare|flac.picture|mp3.bare|mp3.v1|mp3.v23|mp3.v24|mp3.v24+v1|mpg|mpg.bare|" + KnownIssues.CorpusRefusedSpan, "*", "span|span-async", "async-stream|data|noseek|stream",
 		Listed = "ReadBack.280", Expect = "cleared: the save failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
 	[KnownFailure (263, KnownIssues.Id3v2Carriers + "|" + KnownIssues.CorpusId3v2, "Id3v2Tag|Id3v2Tag.v3|view",

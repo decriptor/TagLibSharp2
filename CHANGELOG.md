@@ -119,6 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `Id3v1Tag` field with no text (all NUL or all spaces, or cleared to null or `""` and saved) reads as null on MP3, raw AAC and MPEG-PS, as an empty field does in the other tag types (#211); it read `""` (#268)
 - A PNG `iTXt` keyword is written in ISO-8859-1, as PNG §11.3.3 defines the keyword of every text chunk, where it was written in ASCII and lost each Latin-1 character (#264). A keyword a text chunk cannot hold (empty, longer than 79 bytes, outside the printable Latin-1 ranges, or with a leading, trailing or doubled space) is refused instead of written with `?`
 - `DsfChannelType` follows the Channel Type values of Sony's DSF File Format Specification 1.01 (#260). `Surround50` (5) and `Surround51` (6) named the specification's four-channel type with an LFE and its 5.0 type, and 5.1 (7) had no name. The new `ThreePointOne` (5), `FivePointZero` (6) and `FivePointOne` (7) name them; the two old names keep their values and are marked `[Obsolete]`. `DsfFmtChunk.Create` writes type 6 for 5 channels and type 7 for 6 channels, where it wrote 5 and 6
 - A local `dotnet pack` of the library carries the `-dev` suffix, as `Directory.Build.props` intends, instead of the release version: the project set `Version`, which overrides the suffix, and now sets `VersionPrefix` (#256). The example projects and tools are no longer packable, so a root pack produces only the TagLibSharp2 package, and the release workflow uploads only that package as an artifact

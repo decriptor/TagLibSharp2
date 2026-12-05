@@ -110,7 +110,7 @@ public class Id3v1TagTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("Short", result.Tag!.Title);
 		Assert.AreEqual ("A", result.Tag.Artist);
-		Assert.AreEqual ("", result.Tag.Album);
+		Assert.IsNull (result.Tag.Album);
 		Assert.AreEqual ("99", result.Tag.Year);
 		Assert.AreEqual ("C", result.Tag.Comment);
 		Assert.IsNull (result.Tag.Genre); // 255 = undefined
