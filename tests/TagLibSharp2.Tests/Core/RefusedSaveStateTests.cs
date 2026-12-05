@@ -80,10 +80,6 @@ public sealed class RefusedSaveStateTests
 			using var file = Open (fixture, read, bytes, files) as IDisposable;
 			var media = (IMediaFile)file!;
 			Edits[edit] (media);
-			// Past every refusal, a save drops a created tag emptied through the stored-tag property before it writes,
-			// and a write that then fails does not put it back: a fault, not a refusal, and not this test's subject.
-			if (edit == "view write, then emptied through the stored tag" && save.EndsWith ("-write-fault", StringComparison.Ordinal))
-				continue;
 
 			var before = Facts.Of (media, withoutPictures: false);
 			FileWriteResult? result;
@@ -167,6 +163,131 @@ public sealed class RefusedSaveStateTests
 
 		if (problems.Count > 0)
 			Assert.Fail (string.Join ("\n", problems));
+	}
+
+	[TestMethod]
+	[DynamicData (nameof (PathSourceRefusalFixtures))]
+	public async Task PreCancelledAsyncSave_LeavesEmptiedCreatedTagAsItWas (string fixture)
+	{
+		var ext = TaglessFixtures.All[fixture].Extension;
+		var name = "/in" + ext;
+		var bytes = TaglessFixtures.All[fixture].Build ();
+		var problems = new List<string> ();
+		using var cts = new CancellationTokenSource ();
+		cts.Cancel ();
+
+		foreach (var save in new[] { "path-async", "inplace-async", "span-async" }) {
+			var files = new MockFileSystem ();
+			files.AddFile (name, bytes);
+			var opened = MediaFile.Read (name, files);
+			Assert.IsTrue (opened.IsSuccess, $"{fixture}: {opened.Error}");
+			using var disposable = opened.File as IDisposable;
+			var media = (IMediaFile)opened.File!;
+			Edits["view write, then emptied through the stored tag"] (media);
+			var before = Facts.Of (media, withoutPictures: false);
+
+			FileWriteResult? result = null;
+			var cancelledByException = false;
+			try {
+				if (save == "path-async") {
+					result = await SpanSaveKit.SavePath (media, "/out" + ext, sync: false, files, cts.Token);
+				} else if (save == "inplace-async") {
+					if (!SpanSaveKit.HasInPlaceSave (media, sync: false))
+						continue;
+					result = await SpanSaveKit.SavePath (media, null, sync: false, files, cts.Token);
+				} else if (media is TagLibSharp2.Mp4.Mp4File mp4) {
+					result = await mp4.SaveToFileAsync ("/out" + ext, bytes, files, cts.Token);
+				} else if (SpanSaveKit.HasSpanSave (media)) {
+					result = await SpanSaveKit.SaveSpan (media, "/out" + ext, bytes, sync: false, files, cts.Token);
+				} else {
+					continue;
+				}
+			} catch (OperationCanceledException) {
+				cancelledByException = true;
+			}
+
+			if (!cancelledByException && result is not { IsSuccess: false }) {
+				problems.Add ($"{save}: expected cancellation failure");
+				continue;
+			}
+
+			var after = Facts.Of (media, withoutPictures: false);
+			if (after != before)
+				problems.Add ($"{save} cancelled ({result?.Error ?? "OperationCanceledException"}) and changed the object, {Facts.FirstDifference (before, after)}");
+		}
+
+		if (problems.Count > 0)
+			Assert.Fail (string.Join ("\n", problems));
+	}
+
+	[TestMethod]
+	public void MpegPs_SameLengthInvalidOriginalData_LeavesEmptiedCreatedTagAsItWas ()
+	{
+		var bytes = TaglessFixtures.All["mpg"].Build ();
+		var bogus = new byte[bytes.Length];
+		var files = new MockFileSystem ();
+		files.AddFile ("/in.mpg", bytes);
+
+		var opened = MediaFile.Read ("/in.mpg", files);
+		Assert.IsTrue (opened.IsSuccess, opened.Error);
+		var mpg = (TagLibSharp2.Mpeg.MpegPsFile)opened.File!;
+		Edits["view write, then emptied through the stored tag"] (mpg);
+		var before = Facts.Of (mpg, withoutPictures: false);
+
+		Assert.IsTrue (mpg.Render (bogus).IsEmpty);
+		Assert.AreEqual (before, Facts.Of (mpg, withoutPictures: false), "failed Render must not mutate emptied created tag");
+
+		var save = mpg.SaveToFile ("/out.mpg", bogus, files);
+		Assert.IsFalse (save.IsSuccess);
+		Assert.AreEqual (before, Facts.Of (mpg, withoutPictures: false), "failed span SaveToFile must not mutate emptied created tag");
+	}
+
+	[TestMethod]
+	public void Dff_RenderWithMissingSource_LeavesEmptiedCreatedTagAsItWas ()
+	{
+		var bytes = TaglessFixtures.All["dff"].Build ();
+		var files = new MockFileSystem ();
+		files.AddFile ("/in.dff", bytes);
+
+		using var dff = TagLibSharp2.Dff.DffFile.ReadFromFile ("/in.dff", files).File!;
+		Edits["view write, then emptied through the stored tag"] (dff);
+		files.Delete ("/in.dff");
+		var before = Facts.Of (dff, withoutPictures: false);
+
+		try {
+			dff.Render ();
+			Assert.Fail ("Expected InvalidOperationException when DFF source is missing");
+		} catch (InvalidOperationException) {
+		}
+
+		Assert.AreEqual (before, Facts.Of (dff, withoutPictures: false));
+	}
+
+	[TestMethod]
+	public async Task Dff_OversizedId3v2Tag_BeatsCancellationAndLeavesNoTempFile ()
+	{
+		var bytes = TaglessFixtures.All["dff"].Build ();
+		var files = new MockFileSystem ();
+		files.AddFile ("/in.dff", bytes);
+
+		using var dff = TagLibSharp2.Dff.DffFile.ReadFromFile ("/in.dff", files).File!;
+		var tag = dff.EnsureId3v2Tag ();
+		// 257 x 1 MiB frames exceed the 256 MiB ID3v2 syncsafe size limit (Id3v2TagTooLargeException.Limit).
+		var oneMb = new byte[1024 * 1024];
+		var frame = new TagLibSharp2.Id3.Id3v2.Frames.GeneralObjectFrame ("application/octet-stream", "f", "d", new BinaryData (oneMb));
+		for (var i = 0; i < 257; i++)
+			tag.AddGeneralObject (frame);
+
+		using var cts = new CancellationTokenSource ();
+		cts.Cancel ();
+		var cancelledResult = await dff.SaveToFileAsync ("/out.dff", files, cts.Token);
+		Assert.IsFalse (cancelledResult.IsSuccess);
+		Assert.DoesNotContain ("cancelled", cancelledResult.Error!, StringComparison.OrdinalIgnoreCase);
+		Assert.AreEqual (1, files.GetAllFiles ().Count, "failed render must not leave temp files on disk");
+
+		var syncResult = dff.SaveToFile ("/out.dff", files);
+		Assert.IsFalse (syncResult.IsSuccess);
+		Assert.AreEqual (1, files.GetAllFiles ().Count, "sync failed render must not leave temp files on disk");
 	}
 
 	public static IEnumerable<object[]> Replaceable () =>

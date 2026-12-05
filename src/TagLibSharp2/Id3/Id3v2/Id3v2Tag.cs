@@ -2235,6 +2235,15 @@ public sealed partial class Id3v2Tag : Tag
 	public override bool IsEmpty {
 		get {
 			foreach (var list in FrameLists) {
+				// A frame kept as stored counts only when the version the tag is written as can hold it: Render leaves
+				// out the others (a v2.2 LNK in v2.3), so a tag of only those writes no frame.
+				if (ReferenceEquals (list, _unreadFrames)) {
+					foreach (var frame in _unreadFrames) {
+						if (frame.FitsVersion (WrittenVersion))
+							return false;
+					}
+					continue;
+				}
 				if (list.Count > 0)
 					return false;
 			}

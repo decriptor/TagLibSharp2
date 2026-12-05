@@ -48,6 +48,55 @@ public sealed class HoldsFileTests
 		Assert.IsFalse (SavedOverSource.HoldsFile ("/dir/f.wav", files, "/dir/g.wav", files));
 	}
 
+	// A save writes a tag at the start of a file or at its end, so two files of one length that are not the same file
+	// differ at one end or the other: the compare looks at both ends before the middle, and stops at the first chunk
+	// that differs, so a copy saved elsewhere costs a chunk or two of each file, not both files whole.
+	[TestMethod]
+	[DataRow (0)]
+	[DataRow (Size - 1)]
+	public void SameLength_DifferingAtAnEnd_ReadsAtMostTwoChunksOfEach (int differsAt)
+	{
+		var files = new CountingFileSystem ();
+		var source = new byte[Size];
+		var written = new byte[Size];
+		written[differsAt] = 1;
+		files.AddFile ("/dir/f.wav", source);
+		files.AddFile ("/dir/g.wav", written);
+
+		Assert.IsFalse (SavedOverSource.HoldsFile ("/dir/f.wav", files, "/dir/g.wav", files));
+		Assert.IsLessThanOrEqualTo (4L * StreamCopy.ChunkSize, files.BytesRead);
+	}
+
+	[TestMethod]
+	[DataRow (Size / 2)]
+	[DataRow (StreamCopy.ChunkSize)]
+	[DataRow (Size - StreamCopy.ChunkSize - 1)]
+	public void SameLength_DifferingInTheMiddle_IsNotTheSource (int differsAt)
+	{
+		var files = new MockFileSystem ();
+		var written = new byte[Size];
+		written[differsAt] = 1;
+		files.AddFile ("/dir/f.wav", new byte[Size]);
+		files.AddFile ("/dir/g.wav", written);
+
+		Assert.IsFalse (SavedOverSource.HoldsFile ("/dir/f.wav", files, "/dir/g.wav", files));
+	}
+
+	[TestMethod]
+	public void AnotherSpelling_OfALargeFile_IsComparedWhole ()
+	{
+		var files = new CountingFileSystem ();
+		var bytes = new byte[Size];
+		bytes[Size / 2] = 7;
+		files.AddFile ("/dir/f.wav", bytes);
+		files.AddFile ("/dir/sub/../g.wav", bytes);
+
+		Assert.IsTrue (SavedOverSource.HoldsFile ("/dir/f.wav", files, "/dir/sub/../g.wav", files));
+		Assert.AreEqual (2L * Size, files.BytesRead);
+	}
+
+	const int Size = 1024 * 1024 + 17;
+
 	[TestMethod]
 	public void SamePath_AnotherFileSystem_IsCompared ()
 	{

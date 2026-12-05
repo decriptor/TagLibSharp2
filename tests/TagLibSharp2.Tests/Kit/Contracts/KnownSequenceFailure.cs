@@ -41,15 +41,11 @@ public sealed record KnownSequenceFailure (int Issue, string Fixtures, string Re
 	/// <summary>Whether one problem <paramref name="line"/> of a failure says what <see cref="Expect"/> says (any line, when there is no Expect).</summary>
 	public bool ExplainsLine (string line) => Expect.Length == 0 || new KnownFailureAttribute (Issue) { Expect = Expect }.ExplainsLine (line);
 
-	/// <summary>Whether one line is this failure, given the other lines. A longer fresh read counts for the emptied tag only with a frameless line.</summary>
-	public bool ExplainsLineAmong (string line, IReadOnlyList<string> lines) =>
-		Expect.Length == 0 || new KnownFailureAttribute (Issue) { Expect = Expect }.ExplainsIn (line, lines);
-
 	/// <summary>Whether <paramref name="report"/> failed as this entry says, on every problem line.</summary>
-	public bool Explains (SaveSequence.Report report) => Covers (report) && Lines (report) is var lines && lines.All (line => ExplainsLineAmong (line, lines));
+	public bool Explains (SaveSequence.Report report) => Covers (report) && Lines (report) is var lines && lines.All (ExplainsLine);
 
 	/// <summary>Whether <paramref name="report"/> failed as this entry says on some problem line: the entry's bug still happens.</summary>
-	public bool Reaches (SaveSequence.Report report) => Covers (report) && Lines (report) is var lines && lines.Any (line => ExplainsLineAmong (line, lines));
+	public bool Reaches (SaveSequence.Report report) => Covers (report) && Lines (report) is var lines && lines.Any (ExplainsLine);
 
 	/// <summary>The problem lines of <paramref name="report"/>'s failure (<see cref="KnownFailureAttribute.Problems"/>), or its message.</summary>
 	public static IReadOnlyList<string> Lines (SaveSequence.Report report) =>

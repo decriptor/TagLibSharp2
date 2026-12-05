@@ -60,11 +60,26 @@ public sealed class SourcelessSaveTests
 		["performers, then a long title"] = (file => file.Tag!.Performers = ["P1", "P2"], file => Retitle (file, new string ('T', 3000))),
 		["title, then the tag removed"] = (file => Retitle (file, "First"), RemoveTags),
 		["custom, then title"] = (file => file.Tag!.SetCustomField ("SOURCELESS", "One"), file => Retitle (file, "Second")),
+		// A Clear that leaves the file a tag of another kind, then a field only the dropped tag held: a fresh read's view
+		// stores it only where that file can (an MP3 left with an ID3v1 tag has no custom fields), and so does this one.
+		["clear, then custom"] = (file => file.Tag!.Clear (), file => file.Tag!.SetCustomField ("SOURCELESS", "One")),
 	};
+
+	// "TAG", then 30 + 30 + 30 + 4 + 30 bytes of NUL and genre 255 (no genre), as sample_replaygain.mp3 holds it.
+	static byte[] BlankId3v1 ()
+	{
+		var tag = new byte[128];
+		"TAG"u8.CopyTo (tag);
+		tag[127] = 0xFF;
+		return tag;
+	}
 
 	// Formats whose span save SpanSaveKit does not cover, and an AVI with an ID3 chunk a save can empty.
 	static readonly Dictionary<string, Func<byte[]>> MoreSpans = new () {
 		[".id3.avi"] = AviWithId3v23Title,
+		// TagLib#'s taglib-samples/sample_replaygain.mp3 ends with an ID3v1 tag that is all NUL with genre 255, which a
+		// Clear keeps, as the read found it blank (#269).
+		[".blankv1.mp3"] = () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100), .. BlankId3v1 ()],
 		[".untagged.dff"] = () => TestBuilders.Dff.CreateMinimal (),
 		[".titled.m4a"] = () => Titled (TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac), ".m4a"),
 		[".titled.mkv"] = () => Titled (MoreSpans![".mkv"] (), ".mkv"),
@@ -96,12 +111,12 @@ public sealed class SourcelessSaveTests
 	[TestMethod]
 	[DynamicData (nameof (SpanRows))]
 	public async Task SpanSave_AfterASave_WritesWhatAFreshReadWrites (string fixture, string read, string save, string edit, bool elsewhere) =>
-		await SecondSave (fixture, Fixtures.TryGetValue (fixture, out var kit) ? kit.Build () : MoreSpans[fixture] (), read, save, edit, elsewhere);
+		await SecondSave (fixture, Fixtures.TryGetValue (fixture, out var kit) ? kit.Build () : MoreSpans[fixture] (), read, save, Edits[edit], elsewhere, edit);
 
 	[TestMethod]
 	[DynamicData (nameof (PathRows))]
 	public async Task PathSave_AfterASave_WritesWhatAFreshReadWrites (string fixture, string read, string save, string edit, bool elsewhere) =>
-		await SecondSave (fixture, Held[fixture] (), read, save, edit, elsewhere);
+		await SecondSave (fixture, Held[fixture] (), read, save, Edits[edit], elsewhere, edit);
 
 	// The same bytes sit at both paths. An object with no source path takes the first file it saves over that holds the
 	// bytes it describes as its source (#280), as it cannot tell it from a copy, so the bytes it read are refused for
@@ -141,16 +156,17 @@ public sealed class SourcelessSaveTests
 	// each save is checked against a fresh read of the file the save before it wrote, given its edit, and a third save
 	// checks that the second left the object describing what it wrote too; elsewhere, the second save is checked
 	// against a fresh read of /in given both edits.
-	static async Task SecondSave (string fixture, byte[] bytes, string read, string save, string edit, bool elsewhere)
+	internal static async Task SecondSave (
+		string fixture, byte[] bytes, string read, string save, (Action<IMediaFile> First, Action<IMediaFile> Second) edits, bool elsewhere, string edit)
 	{
 		var extension = Extension (fixture);
 		var source = "/in" + extension;
 		var target = elsewhere ? "/other" + extension : source;
-		var (first, second) = Edits[edit];
+		var (first, second) = edits;
 		Action<IMediaFile>[] steps = elsewhere ? [first, second] : [first, second, file => Retitle (file, "Third")];
 		var files = new MockFileSystem ();
 		files.AddFile (source, bytes);
-		using var file = Read (bytes, source, read);
+		using var file = Read (bytes, source, read, files);
 
 		var described = bytes;
 		var pending = new List<Action<IMediaFile>> ();
@@ -177,9 +193,10 @@ public sealed class SourcelessSaveTests
 		}
 	}
 
-	static IMediaFile Read (byte[] bytes, string name, string read)
+	static IMediaFile Read (byte[] bytes, string name, string read, MockFileSystem files)
 	{
 		var result = read switch {
+			"path" => MediaFile.Read (name, files),
 			"stream" => MediaFile.Read (new MemoryStream (bytes, writable: false), name),
 			"async-stream" => MediaFile.ReadAsync (new MemoryStream (bytes, writable: false), name).GetAwaiter ().GetResult (),
 			"noseek" => MediaFile.Read (new NonSeekable (bytes), name),

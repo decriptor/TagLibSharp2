@@ -29,6 +29,7 @@ public sealed class OggFlacPictureTests
 	static readonly int[] PicturesInPlace = [4, 2, 6, 6, 1];
 	static readonly int[] CommentPicturePadding = [4, 6, 1];
 	static readonly int[] PicturesAfterComment = [4, 6, 2, 1];
+	static readonly int[] ApplicationThenPicture = [4, 2, 6, 1];
 
 	static readonly string[] Entries = ["data", "stream", "noseek", "path", "async-path", "format-span", "format-path"];
 	static readonly string[] Edits = ["read", "add", "replace", "remove", "clear", "noop", "title", "comment-only"];
@@ -253,30 +254,123 @@ public sealed class OggFlacPictureTests
 	// save (4), and the second, back to 3 packets, writes 3, not the original's 5 it would keep against the original's
 	// own 3 packets (#284).
 	[TestMethod]
-	[DataRow ("format-path")]
-	[DataRow ("path")]
-	[DataRow ("async-path")]
-	[DataRow ("data")]
-	[DataRow ("format-span")]
-	public void ASecondSaveOverTheSource_CountsAgainstTheFileTheFirstWrote (string entry)
+	[DataRow ("format-path", false)]
+	[DataRow ("format-path", true)]
+	[DataRow ("path", false)]
+	[DataRow ("async-path", true)]
+	[DataRow ("data", false)]
+	[DataRow ("data", true)]
+	[DataRow ("format-span", false)]
+	[DataRow ("format-span", true)]
+	public void ASecondSaveOverTheSource_CountsAgainstTheFileTheFirstWrote (string entry, bool async)
 	{
 		var original = Build (pictures: [Front], commentPictures: [], title: "Original", declaredPackets: 5);
 		Assert.HasCount (3, MetadataPackets (original));
 		using var held = Open (original, entry, out var files);
 		held.Tag!.Pictures = [Front, Back];
-		Assert.IsTrue (held.SaveToFile (Source, files).IsSuccess, "first save");
+		Assert.IsTrue (SaveOver (held, files, async).IsSuccess, "first save");
 		var afterFirst = files.ReadAllBytes (Source);
 		Assert.AreEqual (4, DeclaredHeaderPackets (afterFirst));
 
 		held.Tag.Pictures = [Front];
-		Assert.IsTrue (held.SaveToFile (Source, files).IsSuccess, "second save");
+		Assert.IsTrue (SaveOver (held, files, async).IsSuccess, "second save");
 
 		using var fresh = Open (afterFirst, entry, out var freshFiles);
 		fresh.Tag!.Pictures = [Front];
-		Assert.IsTrue (fresh.SaveToFile (Source, freshFiles).IsSuccess, "fresh save");
+		Assert.IsTrue (SaveOver (fresh, freshFiles, async).IsSuccess, "fresh save");
 		var saved = files.ReadAllBytes (Source);
 		Assert.AreEqual (MetadataPackets (saved).Count, DeclaredHeaderPackets (saved));
 		CollectionAssert.AreEqual (freshFiles.ReadAllBytes (Source), saved);
+	}
+
+	static FileWriteResult SaveOver (OggFlacFile file, MockFileSystem files, bool async) =>
+		async ? file.SaveToFileAsync (Source, files).GetAwaiter ().GetResult () : file.SaveToFile (Source, files);
+
+	// A save that leaves no picture leaves the file no PICTURE packet, so a picture set after it goes where a fresh read
+	// of that file puts one, after the comment, not where the file once held one.
+	[TestMethod]
+	[DataRow ("format-path")]
+	[DataRow ("path")]
+	[DataRow ("data")]
+	[DataRow ("format-span")]
+	[DataRow ("async-path")]
+	public void APictureSetAfterASaveThatRemovedThem_GoesWhereAFreshReadPutsIt (string entry)
+	{
+		var original = Build (pictures: [Front], commentPictures: [], title: "Original", application: true);
+		CollectionAssert.AreEqual (ApplicationThenPicture, MetadataPackets (original).Select (p => p[0] & 0x7F).ToArray ());
+		using var held = Open (original, entry, out var files);
+		held.Tag!.Pictures = [];
+		Assert.IsTrue (held.SaveToFile (Source, files).IsSuccess, "first save");
+		var afterFirst = files.ReadAllBytes (Source);
+		held.Tag.Pictures = [Back];
+		Assert.IsTrue (held.SaveToFile (Source, files).IsSuccess, "second save");
+
+		using var fresh = Open (afterFirst, entry, out var freshFiles);
+		fresh.Tag!.Pictures = [Back];
+		Assert.IsTrue (fresh.SaveToFile (Source, freshFiles).IsSuccess, "fresh save");
+		CollectionAssert.AreEqual (freshFiles.ReadAllBytes (Source), files.ReadAllBytes (Source));
+	}
+
+	// A save elsewhere leaves the source's PICTURE packet where it was, so a picture set after it goes into that slot on
+	// a save over the source, as a fresh read of the source puts it.
+	[TestMethod]
+	[DataRow ("format-path")]
+	[DataRow ("path")]
+	[DataRow ("data")]
+	[DataRow ("format-span")]
+	[DataRow ("async-path")]
+	public void APictureSetAfterASaveElsewhereThatRemovedThem_GoesWhereAFreshReadOfTheSourcePutsIt (string entry)
+	{
+		var original = Build (pictures: [Front], commentPictures: [], title: "Original", application: true);
+		using var held = Open (original, entry, out var files);
+		held.Tag!.Pictures = [];
+		Assert.IsTrue (held.SaveToFile (Target, original, files).IsSuccess, "save elsewhere");
+		held.Tag.Pictures = [Back];
+		Assert.IsTrue (held.SaveToFile (Source, original, files).IsSuccess, "save over the source");
+
+		using var fresh = Open (original, entry, out var freshFiles);
+		fresh.Tag!.Pictures = [Back];
+		Assert.IsTrue (fresh.SaveToFile (Source, original, freshFiles).IsSuccess, "fresh save");
+		var saved = files.ReadAllBytes (Source);
+		CollectionAssert.AreEqual (ApplicationThenPicture, MetadataPackets (saved).Select (p => p[0] & 0x7F).ToArray ());
+		CollectionAssert.AreEqual (freshFiles.ReadAllBytes (Source), saved);
+	}
+
+	// A copy with no edit writes the bytes the object holds, so there is nothing to take from it and nothing to read
+	// back: the save reads neither file, and the object keeps its walk.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void ACopyWithNoEdit_ReadsNothingBack (bool async)
+	{
+		var original = Build (pictures: [Front], commentPictures: [], title: "Original");
+		var files = new Kit.CountingFileSystem ();
+		files.AddFile (Source, original);
+		using var file = OggFlacFile.ReadFromFile (Source, files).File!;
+		var read = files.BytesRead;
+		var walks = file.PacketWalkCount;
+
+		var result = async ? file.SaveToFileAsync (Target, files).GetAwaiter ().GetResult () : file.SaveToFile (Target, files);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (read, files.BytesRead, "bytes read back");
+		Assert.AreEqual (walks, file.PacketWalkCount, "walks");
+	}
+
+	// A read that holds no copy of the file (a path read through MediaFile streams it) does not start to hold one when a
+	// span save over its source writes the file.
+	[TestMethod]
+	public void AReadThatHoldsNoBytes_HoldsNoneAfterASpanSaveOverTheSource ()
+	{
+		var original = Build (pictures: [Front], commentPictures: [], title: "Original");
+		var audio = original[^5..];
+		using var held = Open (original, "path", out var files);
+		Assert.IsNull (Kit.Retention.Find (held, audio), "the path read holds the audio");
+		held.Tag!.Title = "Changed";
+
+		Assert.IsTrue (held.SaveToFile (Source, original, files).IsSuccess);
+
+		Assert.IsNull (Kit.Retention.Find (held, audio), "the save left the object holding the file");
 	}
 
 	[TestMethod]

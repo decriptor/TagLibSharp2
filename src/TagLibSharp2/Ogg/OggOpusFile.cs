@@ -692,8 +692,20 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure ("Failed to render Ogg Opus file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem));
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem), path, fileSystem, source);
 	}
+
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	{
+		if (result.IsSuccess && _creation?.Holds (VorbisComment) == true
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
+			_creation.Written ();
+		return Source.Saved (result);
+	}
+
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem, source);
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
@@ -721,7 +733,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render Ogg Opus file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken));
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), path, fileSystem, source);
 	}
 
 	/// <summary>
@@ -746,17 +759,18 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return Source.Saved (OggStreamSave.Save (
+		var fs = fileSystem ?? _sourceFileSystem;
+		return Saved (OggStreamSave.Save (
 			SourcePath!,
 			path,
-			fileSystem ?? _sourceFileSystem,
+			fs,
 			OggHeaderKind.Opus,
 			headers => {
 				var rendered = Render (headers);
 				return rendered.IsEmpty ? null : rendered.ToArray ();
 			},
 			"Failed to render Ogg Opus file",
-			cancellationToken));
+			cancellationToken), path, fs, SourcePath);
 	}
 
 	/// <summary>

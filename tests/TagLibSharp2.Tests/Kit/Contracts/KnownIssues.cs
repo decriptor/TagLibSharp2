@@ -9,12 +9,6 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 /// </summary>
 internal static class KnownIssues
 {
-	/// <summary>#269: a saved ID3v2 tag with no frame (<see cref="SavedOutput"/>).</summary>
-	public const string Frameless = "the tag holds no frame";
-
-	/// <summary>#269.</summary>
-	public const string FramelessWhy = "a save writes an ID3v2 tag left with no frame as a frameless tag (ID3v2.4.0 structure 4: a tag holds at least one frame); the fix writes no tag";
-
 	/// <summary>#263: the performer-role frames of ID3v2.4 in a v2.3 tag (<see cref="SavedOutput"/>).</summary>
 	public const string PerformerRoleFrames = "frame TMCL, which only v2.4 defines|frame TIPL, which only v2.4 defines";
 
@@ -67,9 +61,6 @@ internal static class KnownIssues
 
 	/// <summary>Corpus files that carry an ID3v2 tag.</summary>
 	public const string CorpusId3v2 = "corpus:*.aac|" + CorpusAiff + "|corpus:*.avi|corpus:*.dff|corpus:*.dsf|corpus:*.mp3|" + CorpusMpegPs + "|corpus:*.wav";
-
-	/// <summary>Corpus ID3v2 formats that hit #269 when initially untagged.</summary>
-	public const string CorpusId3v2Bare = "corpus:*.aac|corpus:*.dff|corpus:*.dsf|corpus:*.mp3|" + CorpusMpegPs;
 
 	/// <summary>Corpus formats whose second span save after a stream/data read refuses (#280).</summary>
 	public const string CorpusRefusedSpan = "corpus:*.aa|corpus:*.aac|corpus:*.flac|corpus:*.mp3|" + CorpusMpegPs;

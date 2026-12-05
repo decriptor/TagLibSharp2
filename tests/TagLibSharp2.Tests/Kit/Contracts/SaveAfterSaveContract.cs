@@ -57,20 +57,6 @@ public sealed class SaveAfterSaveContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (269, "aac.bare|dff.bare|dsf.bare|mp3.bare|mpg.bare", "*", "*", "*", "*",
-		Listed = "SaveAfterSave.269", Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer", Why = EmptiedWhy)]
-	[KnownFailure (269, "aac.bare|dff.bare|dsf.bare|mp3.bare|mpg.bare", "new:Id3v2Tag.v3|new:Id3v2Tag.v4", "*", "*", "*",
-		Listed = "SaveAfterSave.269.assigned", Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
-	[KnownFailure (269, "aac|aac.ape|dff|dsf|mp3.v1|mp3.v23|mp3.v24|mp3.v24+v1|mpg", "*", "*", "*", "*",
-		Listed = "SaveAfterSave.269", Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
-	[KnownFailure (269, "flac.bare|flac.picture", "*", "*", "*", "*",
-		Listed = "SaveAfterSave.269", Expect = "the second save, a fresh read is longer", Why = "a second save of a bare or picture FLAC writes fewer bytes than a fresh read")]
-	[KnownFailure (269, "corpus:*.flac", "*", "clear|title-null|custom-remove|pictures-none", "inplace|inplace-async|path|path-async|span|span-async", "*",
-		Expect = "the second save, a fresh read is longer", Why = "a second save of a bare or picture FLAC writes fewer bytes than a fresh read")]
-	[KnownFailure (269, KnownIssues.CorpusId3v2Bare, "*", "clear|title-null|custom-remove|pictures-none", "inplace|inplace-async|path|path-async|span|span-async", "*",
-		Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer", Why = EmptiedWhy)]
-	[KnownFailure (269, KnownIssues.CorpusId3v2Bare, "*", "*", "*", "*",
-		Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
 	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void SecondSave_WritesWhatAFreshReadWrites (string fixtureName, string firstName, string secondName, string saveName, string readName)
