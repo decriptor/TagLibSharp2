@@ -423,9 +423,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <exception cref="InvalidOperationException">The ID3v1 tag holds text Latin-1 cannot hold that no other tag of the file holds.</exception>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
-		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		return Assemble (originalData, Plan (new AacTailSource (originalData)));
 	}
 
@@ -520,7 +520,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -528,6 +527,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 
 			if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 				return mismatch;
+			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 
 			var written = Plan (new AacTailSource (originalData));
 			var rendered = Assemble (originalData, written);
@@ -559,7 +559,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -567,6 +566,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 
 			if (Source.Refuse ("AAC", originalData.Length) is { } mismatch)
 				return Task.FromResult (mismatch);
+			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 
 			var written = Plan (new AacTailSource (originalData.Span));
 			var rendered = Assemble (originalData.Span, written);
@@ -594,7 +594,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -617,7 +616,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -649,7 +647,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -674,6 +671,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			if (Source.Refuse ("AAC", source!.Length, "the source file") is { } changed)
 				return changed;
 
+			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			var opened = source!;
 			var written = Plan (new AacTailSource (opened.Stream, opened.Length));
 			if (written.Length == 0)
@@ -723,7 +721,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)

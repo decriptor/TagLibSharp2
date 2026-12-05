@@ -275,18 +275,6 @@ public static class KnownFailureRows
 			mpg view span data unicode
 			mpg.bare view span data unicode
 			""");
-		Add ("Refusal.281", """
-			dff.bare new:Id3v2Tag.v3 inplace-async skip-stream
-			dff.bare new:Id3v2Tag.v3 path-other stream
-			dff.bare new:Id3v2Tag.v4 inplace-async skip-data
-			dff.bare new:Id3v2Tag.v4 path-other async-stream
-			dsf.bare new:Id3v2Tag.v3 inplace-async skip-stream
-			dsf.bare new:Id3v2Tag.v3 path-async skip-path
-			dsf.bare new:Id3v2Tag.v3 span skip-async-path
-			dsf.bare new:Id3v2Tag.v4 inplace-async skip-data
-			dsf.bare new:Id3v2Tag.v4 path-async skip-stream
-			dsf.bare new:Id3v2Tag.v4 span-async skip-path
-			""");
 		Add ("SaveAfterSave.269", """
 			aac clear clear span path
 			aac clear custom span-async path

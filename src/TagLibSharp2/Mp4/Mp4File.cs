@@ -2972,7 +2972,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -2998,7 +2997,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -3080,7 +3078,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3102,7 +3099,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3123,7 +3119,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3456,7 +3451,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))

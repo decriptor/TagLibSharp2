@@ -549,9 +549,9 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	/// </exception>
 	public BinaryData Render ()
 	{
-		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DsfFile));
+		_creation?.Settle ([Id3v2Tag]);
 
 		// A path or stream read leaves the sound on disk: it is read back from the source, as a path save reads it.
 		return RenderFrom (_originalData ?? RenderSource.Read (SourcePath, _sourceFileSystem, "DSF"));
@@ -571,6 +571,7 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			error = NoSound;
 			return false;
 		}
+		_creation?.Settle ([Id3v2Tag]);
 		var audioDataSize = (int)(audioDataEnd - _audioDataOffset);
 
 		// Render ID3v2 tag if present
@@ -634,7 +635,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DsfFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -686,7 +686,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DsfFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -723,7 +722,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DsfFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -750,6 +748,10 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		if (audioDataSize < 0)
 			return FileWriteResult.Failure ("Failed to render DSF file");
 
+		if (cancellationToken.IsCancellationRequested)
+			return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
+
+		_creation?.Settle ([Id3v2Tag]);
 		var id3 = Id3v2Tag is not null ? Id3v2Tag.Render () : BinaryData.Empty;
 		var preamble = (long)DsfDsdChunk.Size + DsfFmtChunk.Size + DsfDataChunk.HeaderSize;
 		var newFileSize = preamble + audioDataSize + id3.Length;
@@ -757,9 +759,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 		var dsd = DsfDsdChunk.Create ((ulong)newFileSize, (ulong)metadataOffset).Render ();
 		var fmt = _fmtChunk.Render ();
 		var dataHeader = DsfDataChunk.Create ((ulong)(DsfDataChunk.HeaderSize + audioDataSize)).RenderHeader ();
-
-		if (cancellationToken.IsCancellationRequested)
-			return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
 		var chunk = StreamCopy.Rent ();
 		try {
@@ -794,6 +793,10 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			if (audioDataSize < 0)
 				return FileWriteResult.Failure ("Failed to render DSF file");
 
+			if (cancellationToken.IsCancellationRequested)
+				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
+
+			_creation?.Settle ([Id3v2Tag]);
 			var id3 = Id3v2Tag is not null ? Id3v2Tag.Render () : BinaryData.Empty;
 			var preamble = (long)DsfDsdChunk.Size + DsfFmtChunk.Size + DsfDataChunk.HeaderSize;
 			var newFileSize = preamble + audioDataSize + id3.Length;
@@ -801,9 +804,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 			var dsd = DsfDsdChunk.Create ((ulong)newFileSize, (ulong)metadataOffset).Render ();
 			var fmt = _fmtChunk.Render ();
 			var dataHeader = DsfDataChunk.Create ((ulong)(DsfDataChunk.HeaderSize + audioDataSize)).RenderHeader ();
-
-			if (cancellationToken.IsCancellationRequested)
-				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
 			chunk = StreamCopy.Rent ();
 			var copyBuffer = chunk;
@@ -840,7 +840,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DsfFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -876,7 +875,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DsfFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -906,7 +904,6 @@ public sealed class DsfFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DsfFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)

@@ -632,12 +632,12 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("Monkey's Audio", originalData.Length) is { } mismatch)
 			return mismatch;
+		_creation?.Settle ([ApeTag]);
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
@@ -653,7 +653,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -662,8 +661,13 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		var tag = ApeTagBytes ();
-		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag), path, fs);
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave), path, fs);
+	}
+
+	byte[] RenderTagForPathSave ()
+	{
+		_creation?.Settle ([ApeTag]);
+		return ApeTagBytes ();
 	}
 
 	/// <summary>
@@ -671,7 +675,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -695,12 +698,14 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("Monkey's Audio", originalData.Length) is { } mismatch)
 			return mismatch;
+		if (cancellationToken.IsCancellationRequested)
+			return FileWriteResult.Failure ("Operation was cancelled");
+		_creation?.Settle ([ApeTag]);
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
@@ -720,7 +725,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -729,8 +733,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var tag = ApeTagBytes ();
-		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken), path, fs));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave, cancellationToken), path, fs));
 	}
 
 	/// <summary>
@@ -740,7 +743,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
