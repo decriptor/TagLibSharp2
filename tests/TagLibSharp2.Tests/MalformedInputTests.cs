@@ -1090,23 +1090,36 @@ public class MalformedInputTests
 	}
 
 	[TestMethod]
-	public void MpegPsFile_StartCodeFlood_IsLinear ()
+	[DataRow (FloodBytes, DisplayName = "16 and 64 KiB: inside the read's first window")]
+	[DataRow (LargeFloodBytes, DisplayName = "1 and 4 MiB: past it, so the read widens its window")]
+	// A hang guard only: the step counts are the check. The real walk takes milliseconds; a quadratic one would take
+	// hours on the larger row, and fails here instead of hanging the run.
+	[Timeout (HangGuardMilliseconds)]
+	public void MpegPsFile_StartCodeFlood_LooksAtEachStartCodeAConstantNumberOfTimes (int floodBytes)
 	{
-		// Four MiB of pack start codes whose headers do not parse, after one valid pack.
-		var flood = new byte[MpegPsScannerWindow];
-		for (var i = 0; i + 4 <= flood.Length; i += 4) {
-			flood[i + 2] = 0x01;
-			flood[i + 3] = 0xBA;
+		// Pack start codes whose headers do not parse, after one valid pack. A walk that searched the rest of the
+		// file again at each of them is quadratic in the flood.
+		static long Steps (int floodBytes)
+		{
+			var flood = new byte[floodBytes];
+			for (var i = 0; i + 4 <= flood.Length; i += 4) {
+				flood[i + 2] = 0x01;
+				flood[i + 3] = 0xBA;
+			}
+
+			var data = Nesting.Concat (MpegPsTestBuilder.PackHeader1 (0), flood);
+			MpegStartCode.Steps = 0;
+			var result = MpegPsFile.Read (data);
+			var steps = MpegStartCode.Steps;
+			Assert.IsTrue (result.IsSuccess, result.Error);
+			return steps;
 		}
 
-		var data = Nesting.Concat (MpegPsTestBuilder.PackHeader1 (0), flood);
-		var watch = System.Diagnostics.Stopwatch.StartNew ();
+		var one = Steps (floodBytes);
+		var four = Steps (4 * floodBytes);
 
-		var result = MpegPsFile.Read (data);
-
-		watch.Stop ();
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsTrue (watch.Elapsed < TimeSpan.FromSeconds (5), watch.Elapsed.ToString ());
+		Assert.IsGreaterThanOrEqualTo (floodBytes / 4, one, $"{one} steps for {floodBytes / 4} start codes: the counter is not counting");
+		Assert.IsLessThanOrEqualTo (5 * one, four, $"{one} steps for {floodBytes} bytes of start codes, {four} for {4 * floodBytes}: not linear");
 	}
 
 	[TestMethod]
@@ -1121,26 +1134,43 @@ public class MalformedInputTests
 		}
 	}
 
-	const int MpegPsScannerWindow = 4 * 1024 * 1024;
+	// Bytes of start codes in the smaller flood: 16 KiB, 4,096 start codes. The larger is four times as long, and both
+	// fit the read's first window (MpegPsScanner.SmallWindow), so each is scanned at the head and the tail once.
+	const int FloodBytes = 16 * 1024;
+
+	// A flood past the first window, which the pack walk reads again with a wider one. A GOP flood that long is cut
+	// at the window, so only the pack flood takes it.
+	const int LargeFloodBytes = 1024 * 1024;
+
+	const int HangGuardMilliseconds = 30_000;
 
 	[TestMethod]
-	public void MpegPsFile_SequenceAndGopFlood_IsLinear ()
+	public void MpegPsFile_SequenceAndGopFlood_LooksAtEachStartCodeAConstantNumberOfTimes ()
 	{
-		var header = MpegPsTestBuilder.SequenceHeader (new MpegPsTestBuilder.Options ());
-		var flood = new byte[MpegPsScannerWindow];
-		for (var i = 0; i + 4 <= flood.Length; i += 4) {
-			flood[i + 2] = 0x01;
-			flood[i + 3] = (byte)((i / 4 % 2) == 0 ? 0xB8 : 0x00);
+		// A video elementary stream: a sequence header, then GOP and picture start codes in turn. The first and last
+		// GOP and the pictures after the last are found in one pass each; a search from the start per GOP is quadratic.
+		static long Steps (int floodBytes)
+		{
+			var header = MpegPsTestBuilder.SequenceHeader (new MpegPsTestBuilder.Options ());
+			var flood = new byte[floodBytes];
+			for (var i = 0; i + 4 <= flood.Length; i += 4) {
+				flood[i + 2] = 0x01;
+				flood[i + 3] = (byte)((i / 4 % 2) == 0 ? 0xB8 : 0x00);
+			}
+
+			var data = Nesting.Concat (header, flood);
+			MpegStartCode.Steps = 0;
+			var result = MpegPsFile.Read (data);
+			var steps = MpegStartCode.Steps;
+			Assert.IsTrue (result.IsSuccess, result.Error);
+			return steps;
 		}
 
-		var data = Nesting.Concat (header, flood);
-		var watch = System.Diagnostics.Stopwatch.StartNew ();
+		var one = Steps (FloodBytes);
+		var four = Steps (4 * FloodBytes);
 
-		var result = MpegPsFile.Read (data);
-
-		watch.Stop ();
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsTrue (watch.Elapsed < TimeSpan.FromSeconds (5), watch.Elapsed.ToString ());
+		Assert.IsGreaterThanOrEqualTo (FloodBytes / 4, one, $"{one} steps for {FloodBytes / 4} start codes: the counter is not counting");
+		Assert.IsLessThanOrEqualTo (5 * one, four, $"{one} steps for {FloodBytes} bytes of start codes, {four} for {4 * FloodBytes}: not linear");
 	}
 
 	[TestMethod]

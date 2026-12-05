@@ -208,6 +208,7 @@ internal sealed class Mp4QuickTimeKeys
 		var count = BinaryPrimitives.ReadUInt32BigEndian (span.Slice (4, 4));
 		var offset = 8;
 		while (keys.Count < count) {
+			Mp4Tag.CountItemStep ();
 			// An entry smaller than its own 8-byte header, or past the end, is damage.
 			if (span.Length - offset < 8)
 				return null;

@@ -1377,6 +1377,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		// Each child of ilst is a metadata atom (©nam, ©ART, etc.)
 		foreach (var atomBox in ilst.Children) {
+			Mp4Tag.CountItemStep ();
 			var atomId = atomBox.Type;
 
 			// In an "mdta" meta every item that names a field is kept as it is until that field is set.
@@ -1425,6 +1426,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var keys = Mp4QuickTimeKeys.Read (meta);
 		tag.UseMovieMeta (keys);
 		foreach (var item in ilst.Children) {
+			Mp4Tag.CountItemStep ();
 			var named = keys is null ? AddItunesTwin (item, tag) : ReadSourceItem (item, keys, tag, movie: true, inMovieMeta: true);
 			if (!named)
 				tag.AddMovieItem (item.Render ());
@@ -2462,6 +2464,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var hi = rows.Count - 1;
 		var found = -1;
 		while (lo <= hi) {
+			t_chunkOffsetSteps++;
 			var mid = lo + ((hi - lo) / 2);
 			if (rows[mid].FirstChunk <= chunk) {
 				found = mid;
@@ -2476,6 +2479,18 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		description = rows[found].SampleDescriptionIndex;
 		return true;
+	}
+
+	[ThreadStatic]
+	static long t_chunkOffsetSteps;
+
+	/// <summary>
+	/// The stsc rows a save looks at to find each chunk's sample description, counted per thread, so tests bound the
+	/// chunk offset update instead of a wall-clock time.
+	/// </summary>
+	internal static long ChunkOffsetSteps {
+		get => t_chunkOffsetSteps;
+		set => t_chunkOffsetSteps = value;
 	}
 
 	/// <summary>

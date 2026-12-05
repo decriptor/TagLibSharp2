@@ -178,6 +178,19 @@ internal readonly struct MpegVideoSequenceHeader
 /// </summary>
 internal static class MpegStartCode
 {
+	[ThreadStatic]
+	static long t_steps;
+
+	/// <summary>
+	/// The passes the start-code search has made, counted per thread: one for each 0x01 byte it stops at as a
+	/// candidate prefix, and one more for the last pass, which finds none. Tests bound this to pin how often a scan
+	/// looks at a run of start codes, instead of a wall-clock time.
+	/// </summary>
+	internal static long Steps {
+		get => t_steps;
+		set => t_steps = value;
+	}
+
 	/// <summary>The offset of the next prefix followed by <paramref name="code"/>, or -1.</summary>
 	public static int Find (ReadOnlySpan<byte> data, int from, byte code)
 	{
@@ -199,6 +212,7 @@ internal static class MpegStartCode
 			from = 0;
 		var i = from;
 		while (i + 3 < data.Length) {
+			t_steps++;
 			var rest = data.Slice (i, data.Length - i - 1);
 			var one = rest.IndexOf ((byte)0x01);
 			if (one < 0)

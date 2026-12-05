@@ -1,9 +1,9 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Mpeg;
 
@@ -433,10 +433,31 @@ public class MpegAudioPropertiesTests
 	[TestMethod]
 	public void Duration_LongTruncatedXing_CountsTheFramesThatArePresent ()
 	{
-		// A byte count past the buffer counts frames in one forward scan.
-		// Restarting at every later sync makes a few thousand frames take seconds.
+		var data = TruncatedXingStream (6000);
+
+		var parsed = MpegAudioProperties.TryParse (data, 0, out var props);
+
+		Assert.IsTrue (parsed);
+		Assert.AreEqual (6000u, props!.FrameCount);
+	}
+
+	[TestMethod]
+	[DoNotParallelize]
+	public void Duration_LongTruncatedXing_ParsesEachFrameAConstantNumberOfTimes ()
+	{
+		// A byte count past the buffer counts frames in one forward scan. Restarting at every later sync parses
+		// the frames after it again, which allocates a frame object per parse: quadratic in the frame count.
+		Bounds.AssertLinearAllocation (
+			frames => TruncatedXingStream (frames).ToArray (),
+			bytes => MpegAudioProperties.TryParse (new BinaryData (bytes), 0, out _),
+			500);
+	}
+
+	// An MPEG-1 Layer III stream of frames 417 bytes long whose first frame's Xing header declares 8,000 frames and
+	// a byte count past the buffer, so the frames present are counted.
+	static BinaryData TruncatedXingStream (int framesPresent)
+	{
 		const int frameSize = 417;
-		const int framesPresent = 6000;
 		var builder = new BinaryDataBuilder ();
 		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
 		builder.Add (new byte[32]);
@@ -445,14 +466,7 @@ public class MpegAudioPropertiesTests
 			builder.Add (0);
 		for (var n = 1; n < framesPresent; n++)
 			StampFrameHeader (builder, frameSize * n);
-
-		var clock = Stopwatch.StartNew ();
-		var parsed = MpegAudioProperties.TryParse (builder.ToBinaryData (), 0, out var props);
-		clock.Stop ();
-
-		Assert.IsTrue (parsed);
-		Assert.AreEqual ((uint)framesPresent, props!.FrameCount);
-		Assert.IsTrue (clock.ElapsedMilliseconds < 500, $"scan took {clock.ElapsedMilliseconds} ms");
+		return builder.ToBinaryData ();
 	}
 
 	[TestMethod]

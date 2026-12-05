@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
@@ -720,11 +719,23 @@ public class Mp4SaveLayoutTests
 	}
 
 	[TestMethod]
-	public void Render_ManySelfContainedChunks_PatchesOffsetsWithinASecond ()
+	public void Render_ManySelfContainedChunks_FindsEachChunksRowInLogSteps ()
 	{
-		// 100k chunks and 100k stsc rows, every dref entry self-contained. mdat stays a few bytes.
-		// Offsets are synthetic and sit past moov. The save still has to finish within a second.
-		const int count = 100_000;
+		// n chunks and n stsc rows, every dref entry self-contained; mdat stays a few bytes. Each chunk's row is found by
+		// a binary search, so the save takes O(n log n) row lookups: a scan of the rows per chunk is quadratic.
+		const int n = 8_192;
+
+		var one = ChunkOffsetStepsOfASave (n);
+		var four = ChunkOffsetStepsOfASave (4 * n);
+
+		Assert.IsGreaterThanOrEqualTo (n, one, $"{one} steps for {n} chunks: the counter is not counting");
+		Assert.IsLessThanOrEqualTo (6 * one, four, $"{one} steps for {n} chunks, {four} for {4 * n}: not n log n");
+	}
+
+	// A title save of a file with count chunks, one stsc row each, whose offsets sit past moov: the row lookups it
+	// counts, after checking that the first and last offsets moved by the growth of moov.
+	static long ChunkOffsetStepsOfASave (int count)
+	{
 		const uint synthetic = 0x1000_0000;
 		var offsets = new uint[count];
 		var rows = new (uint FirstChunk, uint SampleDescription)[count];
@@ -742,20 +753,20 @@ public class Mp4SaveLayoutTests
 		var ftyp = CreateBox ("ftyp", "M4A "u8.ToArray ());
 		var moov = CreateBox ("moov", trak);
 		var file = Nesting.Concat (ftyp, moov, CreateBox ("mdat", Marker));
-
 		var read = Mp4File.Read (file);
 		Assert.IsTrue (read.IsSuccess, read.Error);
 		read.File!.Title = "Hello";
-		var watch = Stopwatch.StartNew ();
+
+		Mp4File.ChunkOffsetSteps = 0;
 		var rendered = read.File.Render (file);
-		watch.Stop ();
+		var steps = Mp4File.ChunkOffsetSteps;
 
 		Assert.IsFalse (rendered.IsEmpty);
-		Assert.IsTrue (watch.Elapsed < TimeSpan.FromSeconds (1), $"save took {watch.Elapsed.TotalMilliseconds:0} ms");
 		var delta = BoxLength (rendered.Span, "moov"u8) - BoxLength (file, "moov"u8);
-		Assert.IsTrue (delta > 0);
+		Assert.IsGreaterThan (0, delta);
 		Assert.AreEqual (synthetic + (uint)delta, ReadStco (rendered.Span, 0));
 		Assert.AreEqual (synthetic + (uint)(count - 1) + (uint)delta, ReadStco (rendered.Span, count - 1));
+		return steps;
 	}
 
 	[TestMethod]

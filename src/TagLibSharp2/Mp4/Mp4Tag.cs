@@ -106,6 +106,30 @@ public sealed class Mp4Tag : Tag
 		_freeform = new OrderedMap<FreeformField> (StringComparer.Ordinal, 0, _places);
 	}
 
+	[ThreadStatic]
+	static long t_itemSteps;
+
+	/// <summary>
+	/// The visits the tag makes to the items of an ilst, and to the bookkeeping kept per item, while a file is read, a
+	/// tag replaces or clears another, and the tag is rendered, counted per thread, so tests bound this count instead of
+	/// a time.
+	/// </summary>
+	/// <remarks>
+	/// The rule: every loop over the tag's items, their kept boxes, their sources or the keys counts one per pass, with
+	/// <c>t_itemSteps++</c> (or <see cref="CountItemStep"/> outside this class) as the loop's first statement. The
+	/// loops go over lists, dictionaries, index arrays and the parser's boxes directly, so the count is kept at each loop
+	/// rather than in a counting collection, which every MP4 path would then pay for. Mp4PreservationTests drives every
+	/// operation of the tag at n and 16n items, so a loop left uncounted on an operation's path, or a counted one that is
+	/// quadratic, fails there.
+	/// </remarks>
+	internal static long ItemSteps {
+		get => t_itemSteps;
+		set => t_itemSteps = value;
+	}
+
+	/// <summary>Counts one visit of an item, for <see cref="ItemSteps"/>.</summary>
+	internal static void CountItemStep () => t_itemSteps++;
+
 	/// <inheritdoc/>
 	public override TagTypes TagType => TagTypes.Apple;
 
@@ -1091,14 +1115,17 @@ public sealed class Mp4Tag : Tag
 	/// </summary>
 	internal void ClearMappedFields ()
 	{
-		foreach (var fieldId in new List<string> (_sources.Keys))
+		foreach (var fieldId in new List<string> (_sources.Keys)) {
+			t_itemSteps++;
 			DropSources (fieldId);
+		}
 
 		_atoms.Clear ();
 		_pictures.Clear ();
 		_picturesPlace = -1;
 		_freeform.Clear ();
 		for (var i = 0; i < _preservedAtoms.Count; i++) {
+			t_itemSteps++;
 			if (_preservedAtoms[i] is { } kept && IsMappedType (kept.Box.Span))
 				_preservedAtoms[i] = null;
 		}
@@ -1127,6 +1154,7 @@ public sealed class Mp4Tag : Tag
 	internal void TakeValuesFrom (Mp4Tag other)
 	{
 		foreach (var field in other.ValuedFields ()) {
+			t_itemSteps++;
 			switch (field.Field.Kind) {
 				case Mp4KeyedKind.Atom:
 					SetAtoms (field.Id, new List<Mp4DataAtom> (field.Atoms));
@@ -1143,10 +1171,14 @@ public sealed class Mp4Tag : Tag
 		if (_keys is not null || other._keys is not null)
 			return;
 
-		foreach (var box in other.KeptUnknownAtoms ())
+		foreach (var box in other.KeptUnknownAtoms ()) {
+			t_itemSteps++;
 			DropPreserved (TypeKey (box.Span));
-		foreach (var box in other.KeptUnknownAtoms ())
+		}
+		foreach (var box in other.KeptUnknownAtoms ()) {
+			t_itemSteps++;
 			PreserveIlstAtom (box);
+		}
 	}
 
 	// Kept atoms of an iTunes ilst that are neither a field's item nor of a mapped type.
@@ -1155,12 +1187,14 @@ public sealed class Mp4Tag : Tag
 		var fieldItems = new HashSet<int> ();
 		foreach (var list in _sources.Values) {
 			foreach (var (movie, index) in list) {
+				t_itemSteps++;
 				if (!movie)
 					fieldItems.Add (index);
 			}
 		}
 
 		for (var i = 0; i < _preservedAtoms.Count; i++) {
+			t_itemSteps++;
 			if (_preservedAtoms[i] is { } kept && !fieldItems.Contains (i) && !IsMappedType (kept.Box.Span))
 				yield return kept.Box;
 		}
@@ -1176,11 +1210,13 @@ public sealed class Mp4Tag : Tag
 		// set after it was read from a second meta is written both there and here, so every reader shows it.
 		var items = new List<(long Place, BinaryData Box)> ();
 		foreach (var field in ValuedFields ()) {
+			t_itemSteps++;
 			if (!_valueFromSources.Contains (field.Id))
 				items.Add ((field.Place, field.Itunes ()));
 		}
 
 		foreach (var preserved in _preservedAtoms) {
+			t_itemSteps++;
 			if (preserved is not null)
 				items.Add ((preserved.Place, preserved.Box));
 		}
@@ -1195,8 +1231,10 @@ public sealed class Mp4Tag : Tag
 		});
 
 		using var builder = new BinaryDataBuilder ();
-		foreach (var i in order)
+		foreach (var i in order) {
+			t_itemSteps++;
 			builder.Add (items[i].Box);
+		}
 		return builder.ToBinaryData ();
 	}
 
@@ -1371,6 +1409,7 @@ public sealed class Mp4Tag : Tag
 
 		_sources.Remove (fieldId);
 		foreach (var (movie, index) in list) {
+			t_itemSteps++;
 			if (movie)
 				_movieItems[index] = null;
 			else
@@ -1389,10 +1428,14 @@ public sealed class Mp4Tag : Tag
 	List<ValuedField> ValuedFields ()
 	{
 		var fields = new List<ValuedField> (_atoms.Count + _freeform.Count + 1);
-		foreach (var (atomId, atoms, place) in _atoms.Placed ())
+		foreach (var (atomId, atoms, place) in _atoms.Placed ()) {
+			t_itemSteps++;
 			fields.Add (AtomField (atomId, atoms, place));
-		foreach (var (id, f, place) in _freeform.Placed ())
+		}
+		foreach (var (id, f, place) in _freeform.Placed ()) {
+			t_itemSteps++;
 			fields.Add (FreeformValuedField (id, f, place));
+		}
 		if (PicturesField () is { } pictures)
 			fields.Add (pictures);
 		fields.Sort (static (a, b) => a.Place.CompareTo (b.Place));
@@ -1448,6 +1491,7 @@ public sealed class Mp4Tag : Tag
 		var items = new List<(long Order, BinaryData Box)> ();
 		var appended = 0L;
 		foreach (var field in ValuedFields ()) {
+			t_itemSteps++;
 			if (_valueFromSources.Contains (field.Id) || (movie && !_movieFields.Contains (field.Id)))
 				continue;
 
@@ -1471,6 +1515,7 @@ public sealed class Mp4Tag : Tag
 		// An item whose type is no key's index has no meaning. If a key added now took that index,
 		// the item would gain one, so it is dropped.
 		for (var i = 0; i < kept.Count; i++) {
+			t_itemSteps++;
 			var box = kept[i];
 			if (box is not null && (keys is null || !keys.IsAdded (TypeKey (box.Value.Span))))
 				items.Add ((2L * i, box.Value));
@@ -1485,8 +1530,10 @@ public sealed class Mp4Tag : Tag
 		});
 
 		using var builder = new BinaryDataBuilder ();
-		foreach (var i in order)
+		foreach (var i in order) {
+			t_itemSteps++;
 			builder.Add (items[i].Box);
+		}
 		return builder.ToBinaryData ();
 	}
 
@@ -1694,8 +1741,10 @@ public sealed class Mp4Tag : Tag
 		if (!_preservedByType.TryGetValue (typeKey, out var indexes))
 			return;
 
-		foreach (var index in indexes)
+		foreach (var index in indexes) {
+			t_itemSteps++;
 			_preservedAtoms[index] = null;
+		}
 
 		_preservedByType.Remove (typeKey);
 	}
@@ -1706,8 +1755,10 @@ public sealed class Mp4Tag : Tag
 		if (!_preservedFreeformByKey.TryGetValue ((mean, name), out var twins))
 			return;
 
-		foreach (var index in twins)
+		foreach (var index in twins) {
+			t_itemSteps++;
 			_preservedAtoms[index] = null;
+		}
 
 		_preservedFreeformByKey.Remove ((mean, name));
 	}

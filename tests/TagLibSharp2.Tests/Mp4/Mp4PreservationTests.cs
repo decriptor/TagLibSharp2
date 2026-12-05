@@ -1,11 +1,11 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Mp4;
 
@@ -17,12 +17,10 @@ namespace TagLibSharp2.Tests.Mp4;
 [TestCategory ("Mp4")]
 public class Mp4PreservationTests
 {
-	// Reads must stay linear in the number of ilst children, whatever their kind, because the file
-	// is untrusted. Each shape compares one read of a 16n-child file with 16 reads of an n-child
-	// file: the same number of children, so a linear parser costs about the same (1x to 3x with
-	// cache and GC), while a quadratic one costs about 16x. Process CPU time is used instead of
-	// wall time so other load on the machine does not count, and the cheapest of several rounds
-	// is kept.
+	// Reads must stay linear in the number of ilst children, whatever their kind, because the file is untrusted. Each
+	// shape is read with n and 16n children. The item visits the tag counts (Mp4Tag.ItemSteps), which see a lookup or a
+	// drop that walks the items read so far, grow at most 1.5 times as fast as the children; the allocations, which see
+	// a copy per item, grow linearly. Neither depends on the machine or its load.
 	[TestMethod]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title")]
@@ -33,40 +31,20 @@ public class Mp4PreservationTests
 	[DataRow ("invalid-then-valid-freeforms")]
 	[DataRow ("quicktime-items-one-key")]
 	[DataRow ("quicktime-distinct-unmapped-keys")]
-	public void Read_ManyIlstChildren_ScalesLinearly (string shape)
+	public void Read_ManyIlstChildren_VisitsEachChildAConstantNumberOfTimes (string shape)
 	{
-		const int small = 2000;
-		const int factor = 16;
-		const double limit = factor / 2.0;
-		const int reps = 4;
-		var smallFile = ShapeFile (shape, small);
-		var largeFile = ShapeFile (shape, small * factor);
+		const int n = 1000;
+		static void Read (byte[] data) => Assert.IsTrue (Mp4File.Read (data).IsSuccess);
 
-		// Warm up so JIT time is not charged to the first measurement.
-		CpuTimeOfReads (smallFile, 2);
+		var one = ItemStepsOf (ShapeFile (shape, n), Read);
+		var sixteen = ItemStepsOf (ShapeFile (shape, 16 * n), Read);
 
-		var smallCost = TimeSpan.MaxValue;
-		var largeCost = TimeSpan.MaxValue;
-		var ratio = 0.0;
-		for (var round = 0; round < 5; round++) {
-			var smallRound = CpuTimeOfReads (smallFile, factor * reps);
-			var largeRound = CpuTimeOfReads (largeFile, reps);
-			smallCost = smallRound < smallCost ? smallRound : smallCost;
-			largeCost = largeRound < largeCost ? largeRound : largeCost;
-			ratio = largeCost.TotalMilliseconds / Math.Max (1.0, smallCost.TotalMilliseconds);
-
-			// A quadratic read is well past the limit on the first round; no need to repeat it.
-			if (ratio > limit * 1.5)
-				break;
-		}
-
-		Assert.IsLessThan (limit, ratio,
-			$"{shape}: {factor * reps} reads of {small} children took {smallCost.TotalMilliseconds:F0} ms of CPU, " +
-			$"{reps} reads of {small * factor} took {largeCost.TotalMilliseconds:F0} ms (ratio {ratio:F2})");
+		AssertVisitsGrowLinearly (shape, n, one, sixteen);
+		Bounds.AssertLinearAllocation (count => ShapeFile (shape, count), Read, n);
 	}
 
-	// Replacing the tag reads the file's tag again and walks its kept items, so it must stay
-	// linear too. Same measurement as above, with a read, a replacement and a render per step.
+	// Replacing the tag reads the file's tag again and walks its kept items, so it must stay linear too. Same bounds as
+	// above, over a read, a replacement and a render.
 	[TestMethod]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title", "assign")]
@@ -76,14 +54,9 @@ public class Mp4PreservationTests
 	[DataRow ("malformed-title-alternating", "null")]
 	[DataRow ("quicktime-distinct-unmapped-keys", "assign")]
 	[DataRow ("quicktime-distinct-unmapped-keys", "copy")]
-	public void ReplacingTheTag_ManyIlstChildren_ScalesLinearly (string shape, string operation)
+	public void ReplacingTheTag_ManyIlstChildren_VisitsEachChildAConstantNumberOfTimes (string shape, string operation)
 	{
-		const int small = 1000;
-		const int factor = 16;
-		const double limit = factor / 2.0;
-		const int reps = 2;
-		var smallFile = ShapeFile (shape, small);
-		var largeFile = ShapeFile (shape, small * factor);
+		const int n = 1000;
 		var plain = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
 		void Replace (byte[] data)
 		{
@@ -110,22 +83,112 @@ public class Mp4PreservationTests
 			Assert.IsFalse (target.Render (bytes).IsEmpty);
 		}
 
-		CpuTimeOf (smallFile, 2, Replace);
-		var smallCost = TimeSpan.MaxValue;
-		var largeCost = TimeSpan.MaxValue;
-		var ratio = 0.0;
-		for (var round = 0; round < 5; round++) {
-			var smallRound = CpuTimeOf (smallFile, factor * reps, Replace);
-			var largeRound = CpuTimeOf (largeFile, reps, Replace);
-			smallCost = smallRound < smallCost ? smallRound : smallCost;
-			largeCost = largeRound < largeCost ? largeRound : largeCost;
-			ratio = largeCost.TotalMilliseconds / Math.Max (1.0, smallCost.TotalMilliseconds);
-			if (ratio > limit * 1.5)
-				break;
+		var one = ItemStepsOf (ShapeFile (shape, n), Replace);
+		var sixteen = ItemStepsOf (ShapeFile (shape, 16 * n), Replace);
+
+		AssertVisitsGrowLinearly ($"{shape} {operation}", n, one, sixteen);
+		Bounds.AssertLinearAllocation (count => ShapeFile (shape, count), Replace, n);
+	}
+
+	// Every public operation of a tag, then the render that writes it, visits each item a constant number of times. A
+	// loop over the items is counted where it is written (Mp4Tag.ItemSteps): this row set drives each operation a caller
+	// has, on three item kinds at n and 16n, so an operation whose loops are not counted fails the lower bound (the
+	// render after it walks every item) and one whose counted loops are quadratic fails the upper bound. A copy per item
+	// fails the allocation bound.
+	static readonly string[] OperationShapes = ["distinct-unknown-types", "distinct-freeforms", "quicktime-distinct-unmapped-keys"];
+
+	static readonly string[] Operations = ["render", "set-title", "set-performers", "set-pictures", "get-custom", "set-custom", "remove-custom", "clear", "assign", "null", "copy"];
+
+	public static IEnumerable<object[]> TagOperations () =>
+		from shape in OperationShapes
+		from operation in Operations
+		select new object[] { shape, operation };
+
+	[TestMethod]
+	[DoNotParallelize]
+	[DynamicData (nameof (TagOperations))]
+	public void EveryTagOperation_ThenARender_VisitsEachItemAConstantNumberOfTimes (string shape, string operation)
+	{
+		const int n = 1000;
+		var plain = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
+		void OperateAndRender (byte[] data)
+		{
+			var file = Mp4File.Read (data).File!;
+			Mp4Tag.ItemSteps = 0;
+			var target = file;
+			var bytes = data;
+			var tag = file.Tag!;
+			switch (operation) {
+				case "set-title":
+					tag.Title = "x";
+					break;
+				case "set-performers":
+					tag.Performers = ["P1", "P2"];
+					break;
+				case "set-pictures":
+					tag.Pictures = [new TagLibSharp2.Id3.Id3v2.Frames.PictureFrame ("image/png", PictureType.FrontCover, "", new BinaryData ([0x89, 0x50, 0x4E, 0x47]))];
+					break;
+				case "get-custom":
+					_ = tag.GetCustomField ("N7");
+					break;
+				case "set-custom":
+					tag.SetCustomField ("ADDED", "v");
+					break;
+				case "remove-custom":
+					tag.RemoveCustomField ("N7");
+					break;
+				case "clear":
+					tag.Clear ();
+					break;
+				case "assign":
+					file.Tag = new Mp4Tag { Title = "x" };
+					break;
+				case "null":
+					file.Tag = null;
+					break;
+				case "copy":
+					target = Mp4File.Read (plain).File!;
+					Mp4Tag.ItemSteps = 0;
+					target.Tag = tag;
+					bytes = plain;
+					break;
+			}
+
+			Assert.IsFalse (target.Render (bytes).IsEmpty);
 		}
 
-		Assert.IsLessThan (limit, ratio,
-			$"{shape} {operation}: small {smallCost.TotalMilliseconds:F0} ms, large {largeCost.TotalMilliseconds:F0} ms (ratio {ratio:F2})");
+		var one = OperationSteps (ShapeFile (shape, n), OperateAndRender);
+		var sixteen = OperationSteps (ShapeFile (shape, 16 * n), OperateAndRender);
+
+		// A Clear leaves no item to visit, so only the upper bound holds for it.
+		if (operation == "clear")
+			Assert.IsLessThanOrEqualTo (24L * n, sixteen, $"{shape} clear: {sixteen} item visits for {16 * n} children: not linear");
+		else
+			AssertVisitsGrowLinearly ($"{shape} {operation}", n, one, sixteen);
+		Bounds.AssertLinearAllocation (count => ShapeFile (shape, count), OperateAndRender, n);
+	}
+
+	// The item visits counted from the point step resets the counter (after its read) to its end.
+	static long OperationSteps (byte[] file, Action<byte[]> step)
+	{
+		step (file);
+		return Mp4Tag.ItemSteps;
+	}
+
+	// The item visits of one call of step on file.
+	static long ItemStepsOf (byte[] file, Action<byte[]> step)
+	{
+		Mp4Tag.ItemSteps = 0;
+		step (file);
+		return Mp4Tag.ItemSteps;
+	}
+
+	// At least one visit per child, and at most 1.5 times linear from n to 16n children: a walk of the items so far per
+	// item is 16 times that.
+	static void AssertVisitsGrowLinearly (string what, int n, long one, long sixteen)
+	{
+		Assert.IsGreaterThanOrEqualTo (n, one, $"{what}: {one} item visits for {n} children: the counter is not counting");
+		Assert.IsLessThanOrEqualTo (24 * one, sixteen, $"{what}: {one} item visits for {n} children, {sixteen} for {16 * n}: not linear");
 	}
 
 	[TestMethod]
@@ -577,23 +640,6 @@ public class Mp4PreservationTests
 		}
 
 		return [.. bytes];
-	}
-
-	static TimeSpan CpuTimeOfReads (byte[] file, int reads) =>
-		CpuTimeOf (file, reads, data => Assert.IsTrue (Mp4File.Read (data).IsSuccess));
-
-	static TimeSpan CpuTimeOf (byte[] file, int steps, Action<byte[]> step)
-	{
-		GC.Collect ();
-		GC.WaitForPendingFinalizers ();
-		GC.Collect ();
-		using var process = Process.GetCurrentProcess ();
-		var start = process.TotalProcessorTime;
-		for (var i = 0; i < steps; i++)
-			step (file);
-
-		process.Refresh ();
-		return process.TotalProcessorTime - start;
 	}
 
 	static byte[] ShapeFile (string shape, int count)
