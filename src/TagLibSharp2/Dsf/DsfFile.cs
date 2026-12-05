@@ -41,7 +41,7 @@ public sealed class DsfAudioProperties : Core.IMediaProperties
 	/// <summary>Gets the DSD rate classification.</summary>
 	public DsfSampleRate DsdRate { get; }
 
-	/// <summary>Gets the channel type (Mono, Stereo, Surround).</summary>
+	/// <summary>Gets the channel type from the fmt chunk (Mono, Stereo, FivePointOne, ...).</summary>
 	public DsfChannelType ChannelType { get; }
 
 	/// <summary>Gets the block size per channel in bytes.</summary>

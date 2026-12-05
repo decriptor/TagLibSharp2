@@ -191,7 +191,7 @@ public class DsfFileTests
 		var data = TestBuilders.Dsf.FmtChunk (
 			formatVersion: 1,
 			formatId: 0,
-			channelType: 6, // 5.1
+			channelType: 7, // 5.1
 			channelCount: 6,
 			sampleRate: 2822400,
 			bitsPerSample: 1,
@@ -204,7 +204,7 @@ public class DsfFileTests
 		// Assert
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (6u, result.Chunk!.ChannelCount);
-		Assert.AreEqual (DsfChannelType.Surround51, result.Chunk.ChannelType);
+		Assert.AreEqual (DsfChannelType.FivePointOne, result.Chunk.ChannelType);
 	}
 
 	[TestMethod]
@@ -380,7 +380,7 @@ public class DsfFileTests
 	}
 
 	[TestMethod]
-	public void FmtChunk_Create_Surround51_SetsChannelTypeCorrectly ()
+	public void FmtChunk_Create_SixChannels_SetsFivePointOne ()
 	{
 		// Act
 		var chunk = DsfFmtChunk.Create (
@@ -389,7 +389,7 @@ public class DsfFileTests
 			sampleCount: 1000000);
 
 		// Assert
-		Assert.AreEqual (DsfChannelType.Surround51, chunk.ChannelType);
+		Assert.AreEqual (DsfChannelType.FivePointOne, chunk.ChannelType);
 		Assert.AreEqual (6u, chunk.ChannelCount);
 	}
 
@@ -1265,9 +1265,10 @@ public class DsfFileTests
 		uint sampleRate,
 		uint channelCount,
 		ulong sampleCount,
-		bool hasMetadata) =>
+		bool hasMetadata,
+		uint? channelType = null) =>
 		TestBuilders.Dsf.File (
-			TestBuilders.Dsf.FmtChunk (1, 0, channelCount, channelCount, sampleRate, 1, sampleCount, 4096),
+			TestBuilders.Dsf.FmtChunk (1, 0, channelType ?? channelCount, channelCount, sampleRate, 1, sampleCount, 4096),
 			[.. TestBuilders.Dsf.DataChunkHeader (100), .. new byte[88]]); // a data chunk of 100 bytes
 
 	private static byte[] CreateDsfWithId3v2 (
@@ -1337,14 +1338,15 @@ public class DsfFileTests
 			sampleRate: 2822400,
 			channelCount: 6,
 			sampleCount: 2822400,
-			hasMetadata: false);
+			hasMetadata: false,
+			channelType: 7); // spec value 7 = 5.1
 
 		// Act
 		var result = DsfFile.Read (data);
 
 		// Assert
 		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (DsfChannelType.Surround51, result.File!.Properties!.ChannelType);
+		Assert.AreEqual (DsfChannelType.FivePointOne, result.File!.Properties!.ChannelType);
 		Assert.AreEqual (6, result.File.Properties.Channels);
 	}
 
