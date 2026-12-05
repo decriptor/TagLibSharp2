@@ -94,7 +94,7 @@ if (dsf.IsSuccess)
     var file = dsf.File!;
     Console.WriteLine($"Title: {file.Id3v2Tag?.Title}");
     Console.WriteLine($"Sample Rate: {file.Properties?.SampleRate}");  // DSD64=2822400, DSD128=5644800
-    Console.WriteLine($"Channel Type: {file.Properties?.ChannelType}");  // Mono, Stereo, or Surround
+    Console.WriteLine($"Channel Type: {file.Properties?.ChannelType}");  // Mono, Stereo, FivePointOne, ...
 }
 
 // APE tagged files (MP3 with APEv2)

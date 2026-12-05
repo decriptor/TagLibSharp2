@@ -1636,7 +1636,14 @@ namespace TagLibSharp2.Dsf
         Stereo = 2,
         ThreeChannels = 3,
         Quad = 4,
+        ThreePointOne = 5,
+        FivePointZero = 6,
+        FivePointOne = 7,
+        [System.Obsolete("Value 5 is four channels (front left, front right, center, LFE) in the DSF specif" +
+            "ication. Use ThreePointOne.")]
         Surround50 = 5,
+        [System.Obsolete("Value 6 is 5.0 surround (5 channels) in the DSF specification. Use FivePointZero," +
+            " or FivePointOne for 5.1 (value 7).")]
         Surround51 = 6,
     }
     public sealed class DsfDataChunk
