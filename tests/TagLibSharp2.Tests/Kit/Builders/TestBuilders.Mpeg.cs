@@ -93,18 +93,16 @@ public static partial class TestBuilders
 			[.. "VBRI"u8, .. BigEndian16 (1), .. BigEndian16 (0), .. BigEndian16 (75), .. BigEndian (byteCount), .. BigEndian (frameCount), .. BigEndian16 (0), .. BigEndian16 (1), .. BigEndian16 (2), .. BigEndian16 (100)];
 
 		/// <summary>
-		/// Creates an MP3 file as the placeholder tests use: an ID3v2 tag as the library renders it holding the
-		/// given title and artist, then 256 zero bytes of audio.
+		/// Creates an MP3 file: an ID3v2 tag as the library renders it holding <paramref name="title"/> and
+		/// <paramref name="artist"/>, then four MPEG-1 Layer III frames (ISO/IEC 11172-3 §2.4.1).
 		/// </summary>
-		public static byte[] CreateMp3WithId3v2 (string? title = null, string? artist = null)
+		public static byte[] CreateMp3WithId3v2 (string title, string? artist = null)
 		{
-			var tag = new Id3v2Tag ();
-			if (!string.IsNullOrEmpty (title))
-				tag.Title = title;
+			var tag = new Id3v2Tag { Title = title };
 			if (!string.IsNullOrEmpty (artist))
 				tag.Artist = artist;
 
-			return [.. tag.Render ().Span, .. new byte[256]];
+			return [.. tag.Render ().Span, .. Aac.AacTestBuilder.Mp3Frames (4)];
 		}
 
 		static int[] BitrateTable (bool mpeg2, int layer) => (mpeg2, layer) switch {

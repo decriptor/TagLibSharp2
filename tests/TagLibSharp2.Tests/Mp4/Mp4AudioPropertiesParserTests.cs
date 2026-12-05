@@ -124,15 +124,9 @@ public class Mp4AudioPropertiesParserTests
 		int channels = 2,
 		int bitsPerSample = 16)
 	{
-		// The cookie as this test has always written it: frame_length, a 32-bit compatible_version, then the fields
-		// of an ALAC specific config with no version and flags ahead of them.
-		var cookie = new BinaryDataBuilder ()
-			.AddUInt32BE (4096).AddUInt32BE (0)
-			.Add ((byte)bitsPerSample).Add ((byte)40).Add ((byte)10).Add ((byte)14).Add ((byte)channels)
-			.AddUInt16BE (255).AddUInt32BE (0).AddUInt32BE (0).AddUInt32BE ((uint)sampleRate)
-			.ToArray ();
 		return CreateMovie (1000, 60000, TestBuilders.Mp4.CreateAudioSampleEntry (
-			"alac", (uint)sampleRate, (ushort)channels, TestBuilders.Mp4.CreateBox ("alac", cookie), (ushort)bitsPerSample));
+			"alac", (uint)sampleRate, (ushort)channels, TestBuilders.Mp4.CreateAlacCookieBox ((uint)sampleRate, (byte)channels, (byte)bitsPerSample),
+			(ushort)bitsPerSample));
 	}
 
 	// ftyp, then a moov of a truncated mvhd (its timescale and duration, then 68 zero bytes) and one audio trak whose

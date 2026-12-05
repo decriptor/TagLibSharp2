@@ -23,19 +23,8 @@ public class SaveToFileConvenienceTests
 	/// </summary>
 	static byte[] CreateMinimalFlac () => TestBuilders.Flac.CreateMinimal ();
 
-	/// <summary>
-	/// Creates minimal Ogg Vorbis test data: the identification page, the comment page and an empty end-of-stream page,
-	/// none with a CRC. The first two pages' lacing values are one byte longer than their packets, as the old fixture wrote them.
-	/// </summary>
-	static byte[] CreateMinimalOggVorbis ()
-	{
-		byte[] identification = [0x01, .. "vorbis"u8, 0, 0, 0, 0, 0x02, 0x44, 0xAC, 0, 0, 0, 0, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0, 0, 0x00];
-		byte[] comment = [0x03, .. "vorbis"u8, 0x0A, 0, 0, 0, .. "TestVendor"u8, 0, 0, 0, 0];
-		return [
-			.. TestBuilders.Ogg.CreatePage (identification, 0, OggPageFlags.BeginOfStream, calculateCrc: false, segmentTable: [0x1E]),
-			.. TestBuilders.Ogg.CreatePage (comment, 1, OggPageFlags.None, calculateCrc: false, segmentTable: [0x1D]),
-			.. TestBuilders.Ogg.CreatePage ([], 2, OggPageFlags.EndOfStream, calculateCrc: false, segmentTable: [])];
-	}
+	/// <summary>Creates minimal Ogg Vorbis test data: the shared well-formed file.</summary>
+	static byte[] CreateMinimalOggVorbis () => TestBuilders.Ogg.CreateMinimalFile ();
 
 	// ===== Mp3File Tests =====
 

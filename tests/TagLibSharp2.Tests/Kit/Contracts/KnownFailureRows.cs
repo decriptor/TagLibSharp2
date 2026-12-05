@@ -727,10 +727,7 @@ public static class KnownFailureRows
 			png performers title-long path-async skip-stream
 			wav.id3v23 title-null title-long path noseek
 			wav.info title-null title-long path noseek
-			wma title-null custom span async-stream
 			wma.bare custom title path-async data
-			wma.bare picture clear span-async noseek
-			wma.bare title clear path noseek
 			wv clear performers span async-stream
 			wv title-null custom span async-stream
 			wv.riff clear performers span async-stream

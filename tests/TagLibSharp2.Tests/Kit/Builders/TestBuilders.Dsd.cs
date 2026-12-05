@@ -56,11 +56,9 @@ public static partial class TestBuilders
 			if (!string.IsNullOrEmpty (album))
 				tagBuilder.Add (Id3v2.CreateTextFrame (TestConstants.FrameIds.Album, album!, TestConstants.Id3v2.Version4));
 
+			// A tag holds at least one frame (ID3v2.4.0 structure §4): with no value given, the file has no tag.
 			var frames = tagBuilder.ToArray ();
-			var header = Id3v2.CreateHeader (TestConstants.Id3v2.Version4, (uint)frames.Length);
-			var id3Tag = new byte[header.Length + frames.Length];
-			Array.Copy (header, id3Tag, header.Length);
-			Array.Copy (frames, 0, id3Tag, header.Length, frames.Length);
+			byte[]? id3Tag = frames.Length == 0 ? null : [.. Id3v2.CreateHeader (TestConstants.Id3v2.Version4, (uint)frames.Length), .. frames];
 
 			var audio = new byte[audioBytes];
 			Array.Fill (audio, (byte)0x69);
@@ -198,9 +196,25 @@ public static partial class TestBuilders
 		{
 			var audio = new byte[audioBytes];
 			Array.Fill (audio, (byte)0x69);
-			return Assemble (
+			return Frm8 (
 				VersionChunk (),
 				Prop (SampleRateChunk ((uint)sampleRate), ChannelsChunk ((ushort)channels), CompressionChunk ("DSD ", "")),
+				Chunk ("DSD ", audio));
+		}
+
+		/// <summary>
+		/// Creates a malformed DFF file: <see cref="CreateMinimal"/>'s file whose sound chunk holds an odd number of bytes
+		/// and leaves out the pad byte DSDIFF 1.5 §2 puts after odd data, so the file has an odd length.
+		/// </summary>
+		/// <param name="audioBytes">The odd number of sound bytes.</param>
+		/// <returns>The file bytes.</returns>
+		public static byte[] CreateWithUnpaddedSound (int audioBytes)
+		{
+			var audio = new byte[audioBytes];
+			Array.Fill (audio, (byte)0x69);
+			return Frm8 (
+				VersionChunk (),
+				Prop (SampleRateChunk (2822400), ChannelsChunk (2), CompressionChunk ("DSD ", "")),
 				Chunk ("DSD ", audio, padByte: null));
 		}
 
@@ -223,8 +237,8 @@ public static partial class TestBuilders
 
 			var audio = new byte[4096];
 			Array.Fill (audio, (byte)0x69);
-			chunks.Add (Chunk ("DSD ", audio, padByte: null));
-			return Assemble ([.. chunks]);
+			chunks.Add (Chunk ("DSD ", audio));
+			return Frm8 ([.. chunks]);
 		}
 
 		/// <summary>
@@ -275,10 +289,10 @@ public static partial class TestBuilders
 			for (var i = 0; i < audioSize; i++)
 				audio[i] = (byte)(0xAA + (i % 3) * 0x11);
 
-			return Assemble (
+			return Frm8 (
 				VersionChunk (),
 				Prop (SampleRateChunk ((uint)sampleRate), ChannelsChunk ((ushort)channels), CompressionChunk ("DSD ", "")),
-				Chunk ("DSD ", audio, padByte: null));
+				Chunk ("DSD ", audio));
 		}
 
 		/// <summary>
@@ -374,7 +388,7 @@ public static partial class TestBuilders
 		/// <summary>
 		/// Builds the <c>PROP</c> chunk of property type <c>SND </c> around <paramref name="subChunks"/>.
 		/// </summary>
-		/// <remarks>DSDIFF 1.5 §3.4: the property type, then the property chunks. The sub-chunks carry no pad of their own.</remarks>
+		/// <remarks>DSDIFF 1.5 §3.4: the property type, then the property chunks, each with its pad byte after odd data (§2), which PROP's size counts.</remarks>
 		/// <param name="subChunks">The property chunks, as the <c>*Chunk</c> builders below build them.</param>
 		/// <returns>The chunk bytes.</returns>
 		public static byte[] Prop (params byte[][] subChunks)
@@ -407,7 +421,7 @@ public static partial class TestBuilders
 		{
 			var data = new byte[4];
 			BinaryPrimitives.WriteUInt32BigEndian (data, sampleRate);
-			return Chunk ("FS  ", data, padByte: null);
+			return Chunk ("FS  ", data);
 		}
 
 		/// <summary>
@@ -436,13 +450,13 @@ public static partial class TestBuilders
 			BinaryPrimitives.WriteUInt16BigEndian (data, channelCount);
 			for (var i = 0; i < channelIds.Length; i++)
 				Encoding.ASCII.GetBytes (channelIds[i]).CopyTo (data, 2 + 4 * i);
-			return Chunk ("CHNL", data, padByte: null);
+			return Chunk ("CHNL", data);
 		}
 
 		/// <summary>
 		/// Builds the <c>CMPR</c> chunk.
 		/// </summary>
-		/// <remarks>DSDIFF 1.5 §3.4.3: the four-character compression type, then the compression name as a counted string.</remarks>
+		/// <remarks>DSDIFF 1.5 §3.4.3: the four-character compression type, then the compression name as a counted string; odd data takes a pad byte its size leaves out (§2).</remarks>
 		/// <param name="compressionType">The compression type.</param>
 		/// <param name="compressionName">The compression name.</param>
 		/// <returns>The chunk bytes.</returns>
@@ -450,7 +464,7 @@ public static partial class TestBuilders
 		{
 			var name = Encoding.ASCII.GetBytes (compressionName);
 			byte[] data = [.. Encoding.ASCII.GetBytes (compressionType), (byte)name.Length, .. name];
-			return Chunk ("CMPR", data, padByte: null);
+			return Chunk ("CMPR", data);
 		}
 
 		/// <summary>
@@ -484,21 +498,6 @@ public static partial class TestBuilders
 			}
 
 			return Chunk ("DSTI", data);
-		}
-
-		/// <summary>
-		/// Builds an <c>FRM8</c> from its chunks the way <see cref="CreateMinimal"/> sizes it: the size field leaves out
-		/// the pad byte after <c>PROP</c>, so it is one short of the file's length less 12.
-		/// </summary>
-		static byte[] Assemble (params byte[][] chunks)
-		{
-			var size = 4UL;
-			foreach (var chunk in chunks)
-				size += (ulong)chunk.Length;
-
-			// chunks[1] is the PROP chunk: its pad byte, when its size is odd, is in the file but not in the size.
-			var propSize = BinaryPrimitives.ReadUInt64BigEndian (chunks[1].AsSpan (4));
-			return Frm8Declaring (size - (propSize & 1), chunks);
 		}
 	}
 }

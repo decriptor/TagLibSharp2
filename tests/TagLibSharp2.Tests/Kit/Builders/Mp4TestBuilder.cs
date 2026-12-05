@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Text;
 using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Tests.Mp4;
@@ -46,7 +45,7 @@ public static class Mp4TestBuilder
 				metadataItems.Add (("©nam", title));
 			if (artist is not null)
 				metadataItems.Add (("©ART", artist));
-			moovChildren.Add (TestBuilders.Mp4.CreateUdtaBox (CreateIlstBox (metadataItems.ToArray ()), repeatVersionAndFlags: true));
+			moovChildren.Add (TestBuilders.Mp4.CreateUdtaBox (CreateIlstBox (metadataItems.ToArray ())));
 		}
 
 		builder.Add (CreateMoovBox (moovChildren.ToArray ()));
@@ -65,7 +64,7 @@ public static class Mp4TestBuilder
 	/// <param name="compatibleBrands">Array of 4-character compatible brands.</param>
 	/// <returns>Complete ftyp box bytes.</returns>
 	public static byte[] CreateFtypBox (string majorBrand = "M4A ", uint minorVersion = 0, params string[] compatibleBrands) =>
-		TestBuilders.Mp4.CreateFtyp (AsciiFourCc (majorBrand), minorVersion, [.. compatibleBrands.Select (AsciiFourCc)]);
+		TestBuilders.Mp4.CreateFtyp (FourCc (majorBrand), minorVersion, [.. compatibleBrands.Select (FourCc)]);
 
 	/// <summary>
 	/// Creates a moov (movie) box containing child boxes.
@@ -102,12 +101,11 @@ public static class Mp4TestBuilder
 	/// </remarks>
 	public static byte[] CreateTrakBox (uint duration, uint timescale) =>
 		TestBuilders.Mp4.CreateAudioTrak (
-			TestBuilders.Mp4.CreateTkhd (1, duration, flags: 0x07, volume: 0x0100, repeatVersionAndFlags: true),
+			TestBuilders.Mp4.CreateTkhd (1, duration, flags: 0x07, volume: 0x0100),
 			timescale,
 			duration,
 			TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, []),
-			"SoundHandler",
-			repeatVersionAndFlags: true);
+			"SoundHandler");
 
 	/// <summary>
 	/// Creates an ilst (item list) box containing metadata atoms.
@@ -141,7 +139,7 @@ public static class Mp4TestBuilder
 	/// <param name="data">Box data (after size and type).</param>
 	/// <returns>Complete box bytes.</returns>
 	public static byte[] CreateBox (string type, byte[] data) =>
-		TestBuilders.Mp4.CreateBox (AsciiFourCc (type), data);
+		TestBuilders.Mp4.CreateBox (FourCc (type), data);
 
 	/// <summary>
 	/// Creates a FullBox (box with version and flags).
@@ -152,7 +150,7 @@ public static class Mp4TestBuilder
 	/// <param name="data">Box data (after version/flags).</param>
 	/// <returns>Complete box bytes.</returns>
 	public static byte[] CreateFullBox (string type, byte version, uint flags, byte[] data) =>
-		TestBuilders.Mp4.CreateFullBox (AsciiFourCc (type), version, flags & 0xFFFFFF, data);
+		TestBuilders.Mp4.CreateFullBox (FourCc (type), version, flags & 0xFFFFFF, data);
 
 	/// <summary>
 	/// Creates a box with extended 64-bit size.
@@ -161,9 +159,9 @@ public static class Mp4TestBuilder
 	/// <param name="data">Box data.</param>
 	/// <returns>Complete box bytes with extended size.</returns>
 	public static byte[] CreateExtendedSizeBox (string type, byte[] data) =>
-		TestBuilders.Mp4.CreateExtendedSizeBox (AsciiFourCc (type), data);
+		TestBuilders.Mp4.CreateExtendedSizeBox (FourCc (type), data);
 
-	// This builder has always written box types as ASCII, padded or cut to four characters: a character past
-	// ASCII, such as the copyright sign of a "(c)nam" atom, becomes '?'. TestBuilders.Mp4 writes Latin-1.
-	static string AsciiFourCc (string type) => Encoding.ASCII.GetString (Encoding.ASCII.GetBytes (type.PadRight (4)[..4]));
+	// A box type is four bytes (ISO/IEC 14496-12 §4.2), padded or cut to four characters; TestBuilders.Mp4 writes each
+	// character as its Latin-1 byte, so the copyright sign of a "©nam" atom is 0xA9.
+	static string FourCc (string type) => type.PadRight (4)[..4];
 }

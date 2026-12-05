@@ -312,16 +312,15 @@ public class MediaFileFormatDetectionTests
 		Assert.AreEqual (MediaFormat.Mp4, result.Format);
 	}
 
-	// A BOS page of 100 bytes with no CRC and serial 0: one packet of the codec's magic, then zeros.
-	static byte[] CreateOggWithCodec (string codecMagic) => Padded (TestBuilders.Ogg.CreatePage (
-		System.Text.Encoding.ASCII.GetBytes (codecMagic), 0, OggPageFlags.BeginOfStream, serialNumber: 0, calculateCrc: false));
+	// A BOS page of 100 bytes with serial 0 and one packet: the codec's magic, then zeros to the end of the page.
+	static byte[] CreateOggWithCodec (string codecMagic) => OnePacketPage (System.Text.Encoding.ASCII.GetBytes (codecMagic));
 
-	// The same page whose one packet is a Vorbis identification header's start (packet type 1 and "vorbis"),
-	// its lacing value declaring 30 bytes.
-	static byte[] CreateOggWithVorbisId () => Padded (TestBuilders.Ogg.CreatePage (
-		[1, .. "vorbis"u8], 0, OggPageFlags.BeginOfStream, serialNumber: 0, calculateCrc: false, segmentTable: [30]));
+	// The same page whose packet starts as a Vorbis identification header does (packet type 1 and "vorbis").
+	static byte[] CreateOggWithVorbisId () => OnePacketPage ([1, .. "vorbis"u8]);
 
-	static byte[] Padded (byte[] page) => [.. page, .. new byte[100 - page.Length]];
+	// The page's 27 header bytes and its one lacing value leave 72 bytes of packet (RFC 3533 §6).
+	static byte[] OnePacketPage (byte[] start) =>
+		TestBuilders.Ogg.CreatePage ([.. start, .. new byte[72 - start.Length]], 0, OggPageFlags.BeginOfStream, serialNumber: 0);
 
 	// Audible and MPEG program streams are both detected from magic and from the extension.
 	// An .aa file is Audible whatever its name; an MPEG program stream, bare or behind an ID3v2

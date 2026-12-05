@@ -864,9 +864,8 @@ public static partial class TestBuilders
 			var moovContent = new BinaryDataBuilder ();
 			moovContent.Add (CreateMvhd (44100, 44100));
 
-			// trak without mdia
-			var trakContent = new byte[4];
-			moovContent.Add (CreateBox ("trak", trakContent));
+			// trak without mdia: an empty trak
+			moovContent.Add (CreateBox ("trak", []));
 
 			builder.Add (CreateBox ("moov", moovContent.ToArray ()));
 			builder.Add (CreateBox ("mdat", new byte[4]));
@@ -1291,9 +1290,10 @@ public static partial class TestBuilders
 		/// <summary>
 		/// Creates the "alac" magic cookie box inside an ALAC sample entry: version and flags 0, frame length 4096,
 		/// compatible version 0, the bit depth, the rice parameters 40, 10 and 14, the channel count, max run 255, max
-		/// frame bytes 0, average bitrate 0 and the sample rate.
+		/// frame bytes 0, <paramref name="averageBitrate"/> in bits per second and the sample rate (the ALAC magic cookie,
+		/// ALACSpecificConfig).
 		/// </summary>
-		public static byte[] CreateAlacCookieBox (uint sampleRate, byte channels, byte bitDepth)
+		public static byte[] CreateAlacCookieBox (uint sampleRate, byte channels, byte bitDepth, uint averageBitrate = 0)
 		{
 			var body = new BinaryDataBuilder ();
 			body.AddUInt32BE (0);
@@ -1306,7 +1306,7 @@ public static partial class TestBuilders
 			body.Add (channels);
 			body.AddUInt16BE (255);
 			body.AddUInt32BE (0);
-			body.AddUInt32BE (0);
+			body.AddUInt32BE (averageBitrate);
 			body.AddUInt32BE (sampleRate);
 			return CreateBox ("alac", body.ToArray ());
 		}

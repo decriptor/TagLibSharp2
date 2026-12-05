@@ -61,7 +61,6 @@ public sealed class KnownSequenceFailureTests
 		Assert.IsFalse (Emptied.Explains (Report ("corpus:dir/tagged.mp3", "path", untagged: false, 11, SequenceProperty.BytesFreshLonger, "clear")));
 
 	[TestMethod]
-	[DataRow ("dff.bare", 6)]
 	[DataRow ("wma", 4)]
 	[DataRow ("wma.bare", 6)]
 	public void OwnRead_RecognisesTheBugUnderEverySeedThatReachesIt (string fixture, int seed)

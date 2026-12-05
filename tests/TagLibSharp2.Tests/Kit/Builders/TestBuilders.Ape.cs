@@ -853,13 +853,14 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
-		/// Builds an APEv2 tag from a list of items, with a header and a footer that both set the has-header flag.
+		/// Builds an APEv2 tag from a list of items, with a header whose flags have the has-header and is-header bits and
+		/// a footer whose flags have the has-header bit (APEv2 specification, tag flags bits 31 and 29).
 		/// </summary>
-		public static byte[] CreateTagFromItems (byte[][] items) => CreateFramedTag (items, HasHeader, HasHeader);
+		public static byte[] CreateTagFromItems (byte[][] items) => CreateFramedTag (items, HasHeader | IsHeader, HasHeader);
 
 		/// <summary>
 		/// Builds an APEv2 tag that holds a Title item and an Artist item, each only when it is not null. The header
-		/// has the has-header flag and the footer has no flags.
+		/// has the has-header and is-header flags, and the footer the has-header flag.
 		/// </summary>
 		/// <param name="title">The title, or null for no Title item.</param>
 		/// <param name="artist">The artist, or null for no Artist item.</param>
@@ -871,7 +872,7 @@ public static partial class TestBuilders
 			if (artist is not null)
 				items.Add (CreateItem ("Artist", artist));
 
-			return CreateFramedTag ([.. items], HasHeader, 0);
+			return CreateFramedTag ([.. items], HasHeader | IsHeader, HasHeader);
 		}
 
 		/// <summary>

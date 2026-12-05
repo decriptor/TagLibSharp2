@@ -81,6 +81,32 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// Builds an <c>RF64</c> form around <paramref name="chunks"/>: the size field 0xFFFFFFFF, the form type, a
+		/// <c>ds64</c> chunk with the true RIFF size, the data chunk's size and a sample count of 0 with no table, then the
+		/// chunks, whose <c>data</c> chunk's size field becomes 0xFFFFFFFF.
+		/// </summary>
+		/// <remarks>EBU Tech 3306 §3: riffSize, dataSize and sampleCount, 64-bit little-endian, then a table length.</remarks>
+		/// <param name="formType">The four-character form type, such as <c>WAVE</c>.</param>
+		/// <param name="chunks">The chunks, each as <see cref="Chunk"/> builds it.</param>
+		/// <returns>The form bytes.</returns>
+		public static byte[] Rf64Form (string formType, params byte[][] chunks)
+		{
+			var body = chunks.Select (chunk => (byte[])chunk.Clone ()).ToArray ();
+			var dataSize = 0UL;
+			foreach (var chunk in body.Where (chunk => chunk.AsSpan (0, 4).SequenceEqual ("data"u8))) {
+				dataSize = BinaryPrimitives.ReadUInt32LittleEndian (chunk.AsSpan (4));
+				BinaryPrimitives.WriteUInt32LittleEndian (chunk.AsSpan (4), uint.MaxValue);
+			}
+
+			var ds64 = new byte[28];
+			var form = FormDeclaring (formType, uint.MaxValue, [Chunk ("ds64", ds64), .. body]);
+			"RF64"u8.CopyTo (form);
+			BinaryPrimitives.WriteUInt64LittleEndian (form.AsSpan (20), (ulong)(form.Length - 8));
+			BinaryPrimitives.WriteUInt64LittleEndian (form.AsSpan (28), dataSize);
+			return form;
+		}
+
+		/// <summary>
 		/// Appends <paramref name="chunk"/> to a RIFF file and sets its size field to the new length less the 8-byte header.
 		/// </summary>
 		/// <param name="file">The RIFF file.</param>

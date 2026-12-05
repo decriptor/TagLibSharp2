@@ -41,11 +41,30 @@ public static class AsfTestBuilder
 		// Build minimal data object (just header, no packets)
 		var data = CreateDataObject (0);
 
-		// Combine
-		var result = new byte[header.Length + data.Length];
-		Array.Copy (header, result, header.Length);
-		Array.Copy (data, 0, result, header.Length, data.Length);
-		return result;
+		return WithFileSize ([.. header, .. data]);
+	}
+
+	/// <summary>
+	/// <paramref name="file"/> with its File Properties Object's File Size set to the file's length (ASF specification,
+	/// section 3.2: the size of the entire file, in bytes).
+	/// </summary>
+	public static byte[] WithFileSize (byte[] file)
+	{
+		// Header Object: GUID (16), size (8), object count (4), two reserved bytes, then the objects.
+		var headerEnd = (int)BinaryPrimitives.ReadUInt64LittleEndian (file.AsSpan (16));
+		var guid = new byte[16];
+		WriteGuid (guid, AsfGuids.FilePropertiesObject);
+		for (var at = 30; at + 24 <= headerEnd;) {
+			var size = (int)BinaryPrimitives.ReadUInt64LittleEndian (file.AsSpan (at + 16));
+			if (file.AsSpan (at, 16).SequenceEqual (guid)) {
+				// The File Size follows the object header (24) and the File ID (16).
+				BinaryPrimitives.WriteUInt64LittleEndian (file.AsSpan (at + 40), (ulong)file.Length);
+				break;
+			}
+			at += size;
+		}
+
+		return file;
 	}
 
 	/// <summary>
@@ -378,10 +397,7 @@ public static class AsfTestBuilder
 		var header = CreateHeaderObject (fileProps, streamProps, extendedDesc);
 		var data = CreateDataObject (0);
 
-		var result = new byte[header.Length + data.Length];
-		Array.Copy (header, result, header.Length);
-		Array.Copy (data, 0, result, header.Length, data.Length);
-		return result;
+		return WithFileSize ([.. header, .. data]);
 	}
 
 	/// <summary>
@@ -493,7 +509,7 @@ public static class AsfTestBuilder
 	/// Properties object, then <paramref name="headerObjects"/>, followed by an empty Data Object.
 	/// </summary>
 	public static byte[] CreateWmaFile (params byte[][] headerObjects) =>
-		[.. CreateHeaderObject ([CreateFilePropertiesObject (1000, 128000), CreateAudioStreamPropertiesObject (), .. headerObjects]), .. CreateDataObject (0)];
+		WithFileSize ([.. CreateHeaderObject ([CreateFilePropertiesObject (1000, 128000), CreateAudioStreamPropertiesObject (), .. headerObjects]), .. CreateDataObject (0)]);
 
 	/// <summary>
 	/// Writes an AsfGuid to a span.
