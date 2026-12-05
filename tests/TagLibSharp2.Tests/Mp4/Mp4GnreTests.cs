@@ -183,6 +183,20 @@ public class Mp4GnreTests
 		return count;
 	}
 
+	// A gnre outside the ID3v1 list (999) reads as no genre, but the atom is there. An empty list set is the value read
+	// only when nothing is left to clear (#136), so it removes the atom, which readers that decode it would show.
+	[TestMethod]
+	public void EmptyGenres_OverAGnreThatReadsAsNone_RemovesTheAtom ()
+	{
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (TestBuilders.Mp4.CreateIlstChild ("gnre", typeIndicator: 0, [0x03, 0xE7]));
+		var file = Mp4File.Read (data).File!;
+		Assert.IsEmpty (file.Tag!.Genres);
+
+		file.Tag.Genres = [];
+
+		AssertAtoms (file.Render (data), textGenre: false, gnre: false);
+	}
+
 	static void AssertAtoms (BinaryData rendered, bool textGenre, bool gnre)
 	{
 		ReadOnlySpan<byte> textAtom = [0xA9, 0x67, 0x65, 0x6E];
