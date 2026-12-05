@@ -920,7 +920,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return Mp4FileReadResult.Failure ("Invalid MP4 file: missing moov box");
 
 		// Extract audio and video properties from moov/trak/mdia. A video sample entry is not audio.
-		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov, sampleSource?.Length ?? data.Length);
+		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov, sampleSource?.Length ?? data.Length, fragments.Select (fragment => fragment.Moof).ToList ());
 		if (firstChunk is long chunk && MpegCodecName (ReadAt (data, sampleSource, chunk, MpegFrame.HeaderSize)) is string mpeg)
 			properties = properties with { Codec = mpeg };
 
@@ -988,7 +988,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// The movie's audio and video properties and its audio codec, and for MPEG audio the file offset of the sound
 	/// track's first chunk, where the frame that names its layer starts (<see cref="MpegCodecName"/>).
 	/// </summary>
-	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov, long fileLength)
+	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov, long fileLength, IReadOnlyList<Mp4Box> moofs)
 	{
 		// First try to get duration from mvhd (movie header) for overall duration
 		uint movieTimescale = 0;
@@ -1071,8 +1071,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var channels = 0;
 		var sampleRate = 0;
 		var bitsPerSample = 0;
-		var bitrate = 0;
-		long alacBitsPerSecond = 0;
+		long nominalBitsPerSecond = 0;
 
 		if (stsd is not null && stsd.Data.Length >= 16) {
 			// stsd is a FullBox: version(1) + flags(3) + entry_count(4) + sample_entries
@@ -1127,7 +1126,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				var sampleEntrySize = entryData.ToUInt32BE (0);
 				var boxes = AudioBoxesOffset (entryData);
 				if (sampleEntrySize > boxes && entryData.Length > boxes) {
-					bitrate = ExtractBitrateFromCodecBox (entryData.Slice (boxes), codec);
+					nominalBitsPerSecond = ExtractNominalBitsPerSecond (entryData.Slice (boxes), codec);
 				}
 
 				// ALAC keeps its configuration in the magic cookie: the bit depth, channels and sample rate it
@@ -1135,7 +1134,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				if (codec == Mp4AudioCodec.Alac && sampleEntrySize > boxes && entryData.Length > boxes) {
 					var end = (int)Math.Min (sampleEntrySize, (uint)entryData.Length);
 					if (AlacMagicCookie.ParseEntryBoxes (entryData.Slice (boxes, end - boxes).Span) is { } alac) {
-						alacBitsPerSecond = alac.AvgBitrate;
+						nominalBitsPerSecond = alac.AvgBitrate;
 						bitsPerSample = alac.SampleSize;
 						channels = alac.Channels;
 						if (alac.SampleRate > 0)
@@ -1149,14 +1148,20 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (sampleRate == 0 && trackTimescale > 0)
 			sampleRate = Rates.SampleRate (trackTimescale);
 
-		var audioDuration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+		// One duration for the property and the bitrate: mvhd, else the movie fragments' sample durations
+		var fragments = FragmentSamples (moov, trak, moofs, fileLength);
+		var audioDuration = Mp4SampleTable.Duration (Mp4AudioPropertiesParser.FromSeconds (durationSeconds), TimeSpan.Zero, fragments, trackTimescale);
 
-		// ALAC is lossless, so the cookie's avgBitRate is a nominal figure (often the PCM rate). The bitrate is the
-		// track's sample bytes over its duration, as ffprobe reports it; the cookie's is the fallback.
-		if (codec == Mp4AudioCodec.Alac) {
-			var stsz = stbl?.FindChild ("stsz");
-			bitrate = Mp4SampleTable.Kbps (stsz is null ? default : stsz.Data.Span, fileLength, audioDuration, alacBitsPerSecond);
-		}
+		// The bitrate is the track's sample bytes over its duration, as ffprobe and MediaInfo report it. What the
+		// codec declares (esds avgBitrate, the ALAC cookie's avgBitRate) is often nominal, and absent for codecs
+		// without such a field, so it is the fallback for a missing sample table or a zero duration.
+		var stsz = stbl?.FindChild ("stsz");
+		var bitrate = Mp4SampleTable.Kbps (
+			stsz is null ? default : stsz.Data.Span,
+			fragments,
+			fileLength,
+			audioDuration,
+			nominalBitsPerSecond);
 
 		var codecName = codec switch {
 			Mp4AudioCodec.Aac => "AAC",
@@ -1334,9 +1339,32 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	};
 
 	/// <summary>
-	/// Extracts bitrate from codec-specific boxes (esds for AAC, alac for ALAC).
+	/// The sample bytes and durations of <paramref name="trak"/> in the movie fragments, or null: the track's tkhd
+	/// track_ID names its tfhd, and its trex (<c>moov/mvex</c>) gives the defaults a tfhd or trun leaves out.
 	/// </summary>
-	static int ExtractBitrateFromCodecBox (BinaryData codecExtensions, Mp4AudioCodec codec)
+	static Mp4SampleTable.FragmentTotals? FragmentSamples (Mp4Box moov, Mp4Box trak, IReadOnlyList<Mp4Box> moofs, long fileLength)
+	{
+		if (moofs.Count == 0)
+			return null;
+
+		var tkhd = trak.FindChild ("tkhd");
+		if (tkhd is null || Mp4SampleTable.TrackId (tkhd.Data.Span) is not uint trackId)
+			return null;
+
+		uint defaultDuration = 0;
+		uint defaultSize = 0;
+		foreach (var trex in moov.FindChild ("mvex")?.Children ?? []) {
+			if (trex.Type == "trex")
+				Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
+		}
+
+		return Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, fileLength);
+	}
+
+	/// <summary>
+	/// The bitrate in bits per second a sample entry's codec box declares (esds avgBitrate), or 0.
+	/// </summary>
+	static long ExtractNominalBitsPerSecond (BinaryData codecExtensions, Mp4AudioCodec codec)
 	{
 		if (codecExtensions.Length < 8)
 			return 0;
@@ -1355,7 +1383,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				if (boxSize < 12)
 					return 0;
 				var esds = EsdsParser.Parse (codecExtensions.Slice (offset + 12, (int)boxSize - 12).Span);
-				return esds is { } config ? Rates.Kbps ((long)config.AvgBitrate) : 0;
+				return esds is { } config ? config.AvgBitrate : 0;
 			}
 
 			offset += (int)boxSize;
