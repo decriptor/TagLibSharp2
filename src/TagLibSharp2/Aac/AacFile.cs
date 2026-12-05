@@ -694,6 +694,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			});
 			source = null;
 			return Adopt (saved, written, fileSystem);
+		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
+			return PathSave.ReadFailure (ex);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)

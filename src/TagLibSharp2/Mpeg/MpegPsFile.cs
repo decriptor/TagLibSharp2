@@ -1214,6 +1214,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			source = null;
 			var written = new Written (head.Length, Math.Max (0, streamCount), appended.Length, Math.Max (0, betweenCount), foot.Length);
 			return Adopt (saved, written, head, appended, foot, fileSystem);
+		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
+			return PathSave.ReadFailure (ex);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
