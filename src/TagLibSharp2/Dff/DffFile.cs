@@ -619,46 +619,27 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Reads a DFF file from disk.
 	/// </summary>
+	/// <remarks>
+	/// The same read <see cref="MediaFile.Read(string, IFileSystem?)"/> makes: the sound stays on disk, and a save copies
+	/// it from the file the object describes, which after a save over the source is the file that save wrote.
+	/// </remarks>
 	public static DffFileReadResult ReadFromFile (string path, IFileSystem? fileSystem = null)
 	{
-		fileSystem ??= DefaultFileSystem.Instance;
-
-		var readResult = FileHelper.SafeReadAllBytes (path, fileSystem);
-		if (!readResult.IsSuccess)
-			return DffFileReadResult.Failure (readResult.Error!);
-
-		var result = Read (readResult.Data!.Value.Span);
-		if (result.IsSuccess) {
-			result.File!.SourcePath = path;
-			result.File._sourceFileSystem = fileSystem;
-		}
-
-		return result;
+		// The stream read MediaFile.Read makes, so both give the same object (#282).
+		return PathRead.Read (path, fileSystem, (stream, fs) => Read (stream, path, fs, default), DffFileReadResult.Failure);
 	}
 
 	/// <summary>
 	/// Reads a DFF file from disk asynchronously.
 	/// </summary>
-	public static async Task<DffFileReadResult> ReadFromFileAsync (
+	public static Task<DffFileReadResult> ReadFromFileAsync (
 		string path,
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		fileSystem ??= DefaultFileSystem.Instance;
-
-		var readResult = await FileHelper.SafeReadAllBytesAsync (path, fileSystem, cancellationToken)
-			.ConfigureAwait (false);
-
-		if (!readResult.IsSuccess)
-			return DffFileReadResult.Failure (readResult.Error!);
-
-		var result = Read (readResult.Data!.Value.Span);
-		if (result.IsSuccess) {
-			result.File!.SourcePath = path;
-			result.File._sourceFileSystem = fileSystem;
-		}
-
-		return result;
+		// The stream read MediaFile.ReadAsync makes, so both give the same object (#282).
+		return Task.FromResult (PathRead.Read (path, fileSystem, (stream, fs) => Read (stream, path, fs, default), DffFileReadResult.Failure,
+			cancellationToken));
 	}
 
 	/// <summary>
