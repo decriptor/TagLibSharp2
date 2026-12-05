@@ -18,7 +18,10 @@ public sealed class KnownSequenceFailureTests
 		new ("mp3.v23", 1, "path", false, [], new SaveSequence.Failure (2, ["title"], SequenceProperty.SavedOutput,
 			$"the saved file is malformed: {problems.Length} problem(s)\n  " + string.Join ("\n  ", problems), true));
 
-	static readonly KnownSequenceFailure[] OwnRead = [.. SaveSequenceTests.Known.Where (known => known.Issue == 282)];
+	static readonly KnownSequenceFailure[] OwnRead = [
+		new (282, "wma|wma.bare|corpus:*.wma", "format-path", "*", SequenceProperty.BytesSameLength, "own read") { AfterASaveOnly = true, Expect = "a fresh read is the same length" },
+		new (282, "wma|wma.bare|corpus:*.wma", "format-path", "*", SequenceProperty.BytesFreshLonger, "own read") { AfterASaveOnly = true, Expect = "a fresh read is longer" },
+	];
 
 	static SaveSequence.Report Report (string fixture, int seed, SequenceProperty property, params string[] pending) =>
 		Report (fixture, "path", untagged: true, seed, property, pending);
@@ -94,16 +97,6 @@ public sealed class KnownSequenceFailureTests
 
 		Assert.IsTrue (Emptied.Explains (bare), bare.ToString ());
 		Assert.IsFalse (Emptied.Explains (tagged), tagged.ToString ());
-	}
-
-	[TestMethod]
-	[DataRow ("wma", 4)]
-	[DataRow ("wma.bare", 6)]
-	public void OwnRead_RecognisesTheBugUnderEverySeedThatReachesIt (string fixture, int seed)
-	{
-		var report = SaveSequence.Run (FormatRegistry.Named (fixture), seed, 8);
-
-		Assert.IsTrue (OwnRead.Any (known => known.Explains (report)), report.ToString ());
 	}
 
 	[TestMethod]

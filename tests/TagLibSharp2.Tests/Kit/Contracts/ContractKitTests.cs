@@ -314,12 +314,12 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void KnownFailure_Listed_CoversOnlyTheListedBuiltRows_AndCorpusRowsByPattern ()
 	{
-		var entry = new KnownFailureAttribute (282, "wma|wma.bare|corpus:*.wma", "*", "*", "*", "format-path") { Listed = "SaveAfterSave.282" };
-		var listed = KnownFailureRows.Rows ("SaveAfterSave.282").First ().Split (' ');
+		var entry = new KnownFailureAttribute (285, "ape|ape.bare|corpus:*.ape", "*", "*") { Listed = "AudioProperties.285" };
+		var listed = KnownFailureRows.Rows ("AudioProperties.285").First ().Split (' ');
 
 		Assert.IsTrue (entry.Matches (listed));
-		Assert.IsFalse (entry.Matches (["wma", "none", "none", "path", "format-path"]));
-		Assert.IsTrue (entry.Matches (["corpus:x.wma", "none", "none", "path", "format-path"]));
+		Assert.IsFalse (entry.Matches (["ape", "none", "path"]));
+		Assert.IsTrue (entry.Matches (["corpus:x.ape", "none", "path"]));
 	}
 
 	// The rows a data-driven test method runs, but those of corpus files, which only some machines have.

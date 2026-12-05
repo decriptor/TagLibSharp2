@@ -181,14 +181,8 @@ public static class MediaFile
 		try {
 			using var stream = fs.OpenRead (path);
 			return Read (stream, path, path, fs, options);
-		} catch (FileNotFoundException) {
-			return MediaFileResult.Failure ($"File not found: {path}");
-		} catch (DirectoryNotFoundException) {
-			return MediaFileResult.Failure ($"File not found: {path}");
-		} catch (IOException ex) {
-			return MediaFileResult.Failure ($"Failed to read file: {ex.Message}");
-		} catch (UnauthorizedAccessException ex) {
-			return MediaFileResult.Failure ($"Access denied: {ex.Message}");
+		} catch (Exception ex) when (PathRead.Describe (ex, path) is { } message) {
+			return MediaFileResult.Failure (message);
 		}
 	}
 
@@ -267,16 +261,8 @@ public static class MediaFile
 		try {
 			using var stream = fs.OpenRead (path);
 			return await ReadAsync (stream, path, path, fs, options, cancellationToken).ConfigureAwait (false);
-		} catch (FileNotFoundException) {
-			return MediaFileResult.Failure ($"File not found: {path}");
-		} catch (DirectoryNotFoundException) {
-			return MediaFileResult.Failure ($"File not found: {path}");
-		} catch (IOException ex) {
-			return MediaFileResult.Failure ($"Failed to read file: {ex.Message}");
-		} catch (UnauthorizedAccessException ex) {
-			return MediaFileResult.Failure ($"Access denied: {ex.Message}");
-		} catch (OperationCanceledException) {
-			return MediaFileResult.Failure ("Operation was cancelled");
+		} catch (Exception ex) when (PathRead.Describe (ex, path) is { } message) {
+			return MediaFileResult.Failure (message);
 		}
 	}
 
