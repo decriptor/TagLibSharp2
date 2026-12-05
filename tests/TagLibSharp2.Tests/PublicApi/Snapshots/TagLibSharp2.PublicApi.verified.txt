@@ -1804,6 +1804,7 @@ namespace TagLibSharp2.Id3
         public override string? Comment { get; set; }
         public override string? Genre { get; set; }
         public byte GenreIndex { get; set; }
+        public override bool IsEmpty { get; }
         public bool IsVersion11 { get; }
         public override TagLibSharp2.Core.TagTypes TagType { get; }
         public override string? Title { get; set; }
