@@ -52,17 +52,27 @@ internal static partial class OggWindow
 	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind) =>
 		ReadHeaders (stream, kind, skipPictures: false);
 
-	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures)
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures) =>
+		ReadHeaders (stream, kind, skipPictures, out _);
+
+	/// <summary>
+	/// <see cref="ReadHeaders(Stream, OggHeaderKind, bool)"/>, and <paramref name="headerEnd"/>: the offset in the stream
+	/// where the audio pages start. A skip read rebuilds the header pages shorter than the file holds them, so the
+	/// returned bytes cannot say it.
+	/// </summary>
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures, out long headerEnd)
 	{
 		if (skipPictures) {
-			var stripped = ReadHeadersSkipping (stream, kind, out var fullRead);
+			var stripped = ReadHeadersSkipping (stream, kind, out var fullRead, out headerEnd);
 			if (!fullRead)
 				return stripped;
 			// The packet scan would stop or fail on these pages before their pictures matter, or a dropped value was
 			// not a picture: the pages are read as they are, and the caller forgets the pictures they hold.
 		}
 
-		return ReadHeaders (stream, kind, out _);
+		var pages = ReadHeaders (stream, kind, out _);
+		headerEnd = pages.Length;
+		return pages;
 	}
 
 	/// <summary>

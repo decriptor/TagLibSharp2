@@ -472,6 +472,19 @@ internal readonly struct ApeTagLocation
 		data.Length >= Id3v1Size &&
 		data.Slice (data.Length - Id3v1Size, 3).SequenceEqual ("TAG"u8);
 
+	/// <summary>
+	/// The end of the audio of a stream that holds no readable APE tag (<see cref="ApeTagTail.TryRead(Stream, bool, out byte[], out long)"/>
+	/// said so): in front of a Lyrics3 block or an ID3v1 tag, as <see cref="Locate"/> places <see cref="AudioEnd"/>, else
+	/// the end of the stream.
+	/// </summary>
+	internal static long AudioEndWithoutApeTag (Stream stream)
+	{
+		if (stream.Length < Id3v1Size || !HasTrailingId3 (stream))
+			return stream.Length;
+
+		return TryLyricsStart (stream, out var lyricsStart) ? lyricsStart : stream.Length - Id3v1Size;
+	}
+
 	static bool HasTrailingId3 (Stream stream)
 	{
 		var marker = ReadExact (stream, stream.Length - Id3v1Size, 3);
@@ -718,24 +731,23 @@ internal readonly struct ApeTagLocation
 	/// True when <paramref name="footer"/>'s item region, ending at <paramref name="tagEnd"/>, parses
 	/// as that many items. An empty tag is only the footer. A size that fits but does not parse is not a tag.
 	/// </summary>
-	private static bool ItemsMatch (ReadOnlySpan<byte> data, ApeTagFooter footer, int tagEnd)
+	internal static bool ItemsMatch (ReadOnlySpan<byte> data, ApeTagFooter footer, int tagEnd)
 	{
 		if (footer.TagSize < (uint)ApeTagFooter.Size || tagEnd < ApeTagFooter.Size || footer.TagSize > (uint)tagEnd)
 			return false;
 
+		// The rules ApeTag.Parse and the skip read (ApeTagTail.TryWithoutCovers) apply, so every read entry takes the same
+		// bytes for a tag: the count fits the bytes, each item measures, and fewer items than declared count only when
+		// they fill the block (a declared count of 0 reads no item, whatever follows).
 		var itemsSize = (int)footer.TagSize - ApeTagFooter.Size;
-		if (footer.ItemCount == 0)
-			return itemsSize == 0;
-
-		const int minItemSize = ApeTagItem.MinHeaderSize + ApeTagItem.MinKeyLength + 1;
-		if ((ulong)footer.ItemCount * (ulong)minItemSize > (ulong)itemsSize)
+		if (ApeTag.ItemBudgetError (footer.ItemCount, itemsSize) is not null)
 			return false;
 
 		var itemsStart = tagEnd - (int)footer.TagSize;
 		var items = data.Slice (itemsStart, itemsSize);
 		var offset = 0;
-		var parsed = 0u;
-		while (offset < items.Length && parsed < footer.ItemCount) {
+		var parsed = 0;
+		while (ApeTag.MoreItems (offset, items.Length, parsed, footer.ItemCount)) {
 			// The item rules of ApeTagItem.Parse, without copying the value.
 			if (!ApeTagItem.TryMeasure (items[offset..], items.Length - offset, out var consumed) || consumed <= 0)
 				return false;
@@ -744,8 +756,7 @@ internal readonly struct ApeTagLocation
 			parsed++;
 		}
 
-		// A footer count higher than the items that fill the block still describes those items.
-		return parsed == footer.ItemCount || (offset == items.Length && parsed > 0);
+		return ApeTag.CountMismatchError (footer.ItemCount, parsed, offset, items.Length) is null;
 	}
 
 	/// <summary>

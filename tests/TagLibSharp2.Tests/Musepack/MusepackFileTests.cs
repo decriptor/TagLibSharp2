@@ -674,6 +674,45 @@ public class MusepackFileTests
 		Assert.IsTrue (result1 != result2);
 	}
 
+	[TestMethod]
+	public void ReadStream_Sv8CorruptHugePacketSizeAfterStreamHeader_AgreesWithSpanRead ()
+	{
+		// Valid SV8 header (MPCK + SH directly, without CreateSv8's 64 trailing zero bytes) followed immediately by
+		// an RG header packet whose 9-byte varint size is long.MaxValue (triggers signed long overflow in
+		// stream.Position + payloadLen if not checked as payloadLen > tagAt - stream.Position).
+		var sh = TestBuilders.Musepack.CreateSv8StreamHeaderPacket (sampleRate: 44100, channels: 2, totalSamples: 441);
+		byte[] hugeRg = [(byte)'R', (byte)'G', 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F];
+		byte[] audio = new byte[20];
+		byte[] data = [.. "MPCK"u8, .. sh, .. hugeRg, .. audio];
+
+		var fromSpan = MusepackFile.Read (data);
+		Assert.IsTrue (fromSpan.IsSuccess, fromSpan.Error);
+
+		using var stream = new MemoryStream (data, writable: false);
+		var fromStream = MusepackFile.Read (stream, sourcePath: null, fileSystem: null);
+		Assert.IsTrue (fromStream.IsSuccess, fromStream.Error);
+		Assert.AreEqual (fromSpan.File!.Properties.Duration, fromStream.File!.Properties.Duration);
+		Assert.AreEqual (fromSpan.File.Properties.Bitrate, fromStream.File.Properties.Bitrate);
+	}
+
+	[TestMethod]
+	public void ReadStream_Sv8CorruptUnterminatedVarintAfterStreamHeader_AgreesWithSpanRead ()
+	{
+		var sh = TestBuilders.Musepack.CreateSv8StreamHeaderPacket (sampleRate: 44100, channels: 2, totalSamples: 441);
+		byte[] badVarint = [(byte)'R', (byte)'G', 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
+		byte[] audio = new byte[20];
+		byte[] data = [.. "MPCK"u8, .. sh, .. badVarint, .. audio];
+
+		var fromSpan = MusepackFile.Read (data);
+		Assert.IsTrue (fromSpan.IsSuccess, fromSpan.Error);
+
+		using var stream = new MemoryStream (data, writable: false);
+		var fromStream = MusepackFile.Read (stream, sourcePath: null, fileSystem: null);
+		Assert.IsTrue (fromStream.IsSuccess, fromStream.Error);
+		Assert.AreEqual (fromSpan.File!.Properties.Duration, fromStream.File!.Properties.Duration);
+		Assert.AreEqual (fromSpan.File.Properties.Bitrate, fromStream.File.Properties.Bitrate);
+	}
+
 	/// <summary>
 	/// Creates Musepack file with APEv2 tag.
 	/// </summary>
