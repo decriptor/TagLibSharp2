@@ -33,7 +33,6 @@ public sealed class FiledIssueTests
 	// not another value.
 	[ContractTestMethod]
 	[DataRow ("fre")]
-	[KnownFailure (292, "fre", Expect = "Performers reads [Old, Vieux]", Why = "Matroska list getters return the values of every language")]
 	public void Matroska_Performers_ReadTheDefaultLanguageOnly (string language)
 	{
 		var translated = TestBuilders.Matroska.Master (0x67C8,
