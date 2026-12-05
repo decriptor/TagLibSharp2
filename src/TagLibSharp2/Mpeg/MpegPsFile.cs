@@ -853,11 +853,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		ReadOnlyMemory<byte> head,
 		ReadOnlyMemory<byte> appended,
 		ReadOnlyMemory<byte> foot,
+		string? source,
 		IFileSystem? fileSystem)
 	{
 		var length = written.Length;
 		if (!result.IsSuccess
-			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+			|| !SavedOverSource.Holds (source, fileSystem, length,
 				new WrittenBytes (0, head),
 				new WrittenBytes (written.Head + written.Stream, appended),
 				new WrittenBytes (length - written.Foot, foot)))
@@ -882,17 +883,18 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	FileWriteResult Adopt (FileWriteResult result, Written written, ReadOnlyMemory<byte> rendered, IFileSystem? fileSystem) =>
+	FileWriteResult Adopt (FileWriteResult result, Written written, ReadOnlyMemory<byte> rendered, string? source, IFileSystem? fileSystem) =>
 		Adopt (
 			result,
 			written,
 			rendered[..written.Head],
 			rendered.Slice ((int)(written.Head + written.Stream), written.Appended),
 			rendered[(rendered.Length - written.Foot)..],
+			source,
 			fileSystem);
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, ReadOnlyMemory<byte> rendered, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, rendered, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, ReadOnlyMemory<byte> rendered, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, rendered, source, fileSystem);
 
 	bool SameFile (long length) =>
 		Source.Describes (length)
@@ -1040,7 +1042,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <param name="path">The target path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
 	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
-	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
+	/// file it saved elsewhere among them, fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>Whether the write succeeded.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -1060,7 +1064,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -1118,7 +1123,9 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 	/// <param name="path">The target path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
 	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
-	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
+	/// file it saved elsewhere among them, fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the write.</param>
 	/// <returns>Whether the write succeeded.</returns>
@@ -1143,7 +1150,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -1236,7 +1244,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			});
 			source = null;
 			var written = new Written (head.Length, Math.Max (0, streamCount), appended.Length, Math.Max (0, betweenCount), foot.Length);
-			return Adopt (saved, written, head, appended, foot, fileSystem);
+			return Adopt (saved, written, head, appended, foot, SourcePath, fileSystem);
 		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
 			return PathSave.ReadFailure (ex);
 		} finally {

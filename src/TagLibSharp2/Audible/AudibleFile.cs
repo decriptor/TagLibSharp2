@@ -690,7 +690,9 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <param name="path">The target file path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
-	/// file that save wrote. Bytes of any other length fail with a result, and nothing is written.</param>
+	/// file that save wrote. Bytes of any other length fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -708,9 +710,10 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure (NotTheReadFile);
 
 		var fs = fileSystem ?? _sourceFileSystem;
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
 		var result = AtomicFileWriter.Write (path, rendered.Span, fs);
-		if (result.IsSuccess && Rendered (rendered) is { } layout && SourcePath is not null)
-			RefreshLayout (layout, ReadSourceHeader (fs));
+		if (result.IsSuccess && Rendered (rendered) is { } layout && source is not null)
+			RefreshLayout (layout, ReadSourceHeader (source, fs), rendered);
 		return result;
 	}
 
@@ -719,7 +722,9 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 	// now the rendered ones, so the check is made against what is on disk, not against the path string.
 	static Layout? Rendered (BinaryData rendered) => ParseLayout (rendered.Span, rendered.Length, out _);
 
-	void RefreshLayout (Layout rendered, (byte[] Header, long Length)? source)
+	// An object read from data keeps those bytes for a path save; after a save over the file it describes (#280) it
+	// keeps the bytes that save wrote instead, which it now describes.
+	void RefreshLayout (Layout rendered, (byte[] Header, long Length)? source, BinaryData? written = null)
 	{
 		if (source is not { } read)
 			return;
@@ -727,13 +732,15 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 		if (onDisk is not null && onDisk.SameAs (rendered)) {
 			_layout = onDisk;
 			Source.Rewrote (read.Length);
+			if (SourcePath is null && _originalData is not null && written is { } bytes)
+				_originalData = bytes.ToArray ();
 		}
 	}
 
-	(byte[] Header, long Length)? ReadSourceHeader (IFileSystem? fileSystem)
+	static (byte[] Header, long Length)? ReadSourceHeader (string sourcePath, IFileSystem? fileSystem)
 	{
 		try {
-			using var stream = (fileSystem ?? DefaultFileSystem.Instance).OpenRead (SourcePath!);
+			using var stream = (fileSystem ?? DefaultFileSystem.Instance).OpenRead (sourcePath);
 			var header = StreamBytes.ReadAtMost (stream, HeaderSize);
 			var tocBytes = TocBytes (header);
 			if (tocBytes > header.Length) {
@@ -750,10 +757,10 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 	// success into a failure: it does not observe the caller's token, and a failed read only skips the refresh.
 	static bool IsReadBackFailure (Exception ex) => SavedOverSource.IsReadBackFailure (ex);
 
-	async Task<(byte[] Header, long Length)?> ReadSourceHeaderAsync (IFileSystem? fileSystem)
+	static async Task<(byte[] Header, long Length)?> ReadSourceHeaderAsync (string sourcePath, IFileSystem? fileSystem)
 	{
 		try {
-			using var stream = (fileSystem ?? DefaultFileSystem.Instance).OpenRead (SourcePath!);
+			using var stream = (fileSystem ?? DefaultFileSystem.Instance).OpenRead (sourcePath);
 			var header = await StreamBytes.ReadAtMostAsync (stream, HeaderSize, CancellationToken.None).ConfigureAwait (false);
 			var tocBytes = TocBytes (header);
 			if (tocBytes > header.Length) {
@@ -771,7 +778,9 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <param name="path">The target file path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
-	/// file that save wrote. Bytes of any other length fail with a result, and nothing is written.</param>
+	/// file that save wrote. Bytes of any other length fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -795,9 +804,10 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 
 		cancellationToken.ThrowIfCancellationRequested ();
 		var fs = fileSystem ?? _sourceFileSystem;
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
 		var result = await AtomicFileWriter.WriteAsync (path, rendered.Memory, fs, cancellationToken).ConfigureAwait (false);
-		if (result.IsSuccess && Rendered (rendered) is { } layout && SourcePath is not null)
-			RefreshLayout (layout, await ReadSourceHeaderAsync (fs).ConfigureAwait (false));
+		if (result.IsSuccess && Rendered (rendered) is { } layout && source is not null)
+			RefreshLayout (layout, await ReadSourceHeaderAsync (source, fs).ConfigureAwait (false), rendered);
 		return result;
 	}
 
@@ -927,7 +937,7 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 			});
 			source = null;
 			if (written.IsSuccess && SourcePath is not null && ParseLayout (header, outputLength, out _) is { } rendered)
-				RefreshLayout (rendered, ReadSourceHeader (fileSystem));
+				RefreshLayout (rendered, ReadSourceHeader (SourcePath, fileSystem));
 			return written;
 		} finally {
 			source?.Dispose ();

@@ -511,11 +511,11 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// A save that rewrote the source leaves the object describing the file it wrote (#179), as a read of it would: the
 	// audio starts after the ID3v2 tag written (at the start when none was), the tail is found from there, and the
 	// APEv2 tag written is the tag read, with the layout it was written with: the file's, not the one it was parsed with.
-	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, Written written, string? source, IFileSystem? fileSystem)
 	{
 		var length = written.Length;
 		if (!result.IsSuccess
-			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+			|| !SavedOverSource.Holds (source, fileSystem, length,
 				new WrittenBytes (0, written.Id3v2.Memory),
 				new WrittenBytes (written.Id3v2.Length + written.AudioLength, written.Ape.Memory),
 				new WrittenBytes (length - written.Id3v1.Length, written.Id3v1.Memory)))
@@ -538,8 +538,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, source, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
@@ -547,7 +547,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <param name="path">The target file path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
 	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
-	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
+	/// file it saved elsewhere among them, fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
@@ -569,7 +571,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("Failed to render AAC file");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -581,7 +584,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <param name="path">The target file path.</param>
 	/// <param name="originalData">The bytes of the file this object was read from or, after a save over its source, of the
 	/// file that save wrote; the payload is taken from them at the offsets of that file. Bytes of any other length, a
-	/// file it saved elsewhere among them, fail with a result, and nothing is written.</param>
+	/// file it saved elsewhere among them, fail with a result, and nothing is written. An object read from a stream or from data has no
+	/// source path: the first file it saves over that holds the bytes it describes becomes its source (#280), so the bytes
+	/// it read, saved to another copy after that, fail as well.</param>
 	/// <param name="fileSystem">Optional file system abstraction for testing.</param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>A task containing a result indicating success or failure.</returns>
@@ -608,7 +613,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure ("Failed to render AAC file"));
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -725,7 +731,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				StreamCopy.Write (output, written.Id3v1.Span, copyBuffer);
 			});
 			source = null;
-			return Adopt (saved, written, fileSystem);
+			return Adopt (saved, written, SourcePath, fileSystem);
 		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
 			return PathSave.ReadFailure (ex);
 		} finally {
