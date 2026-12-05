@@ -68,7 +68,7 @@ public class CombinedTag : Tag
 	internal static CombinedTag Over (Func<Tag?[]> stored, TagCreation creation)
 	{
 		var tags = stored ();
-		return Array.Exists (tags, tag => tag is not null) && !creation.Pending
+		return Array.Exists (tags, tag => tag is not null) && !creation.Holds (tags)
 			? new CombinedTag (tags)
 			: new CombinedTag (stored, creation);
 	}
@@ -78,7 +78,7 @@ public class CombinedTag : Tag
 	/// else a view over <paramref name="read"/> whose first write creates it (<see cref="TagCreation"/>).
 	/// </summary>
 	internal static Tag SingleOrView (Tag? stored, Func<Tag?> read, TagCreation creation) =>
-		stored is not null && !creation.Pending ? stored : new CombinedTag (() => [read ()], creation);
+		stored is not null && !creation.Holds (stored) ? stored : new CombinedTag (() => [read ()], creation);
 
 	/// <summary>
 	/// Gets the underlying tags in priority order. Null entries are preserved.

@@ -881,7 +881,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -890,6 +889,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 
 		if (RefuseLostBlocks () is { } lost)
 			return lost;
+		_tag?.Settle ();
 
 		var rendered = Render (originalData);
 		if (rendered.IsEmpty)
@@ -934,7 +934,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -943,6 +942,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 
 		if (RefuseLostBlocks () is { } lost)
 			return Task.FromResult (lost);
+		_tag?.Settle ();
 
 		var rendered = Render (originalData.Span);
 		if (rendered.IsEmpty)
@@ -970,11 +970,11 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		_tag?.Settle ();
 
 		return Task.FromResult (SaveFromSource (path, fileSystem ?? _sourceFileSystem, cancellationToken));
 	}
@@ -994,11 +994,11 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		_tag?.Settle ();
 
 		return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
 	}
@@ -1015,11 +1015,11 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		_tag?.Settle ();
 
 		return SaveFromSource (path, fileSystem ?? _sourceFileSystem);
 	}
@@ -1084,11 +1084,11 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		_tag?.Settle ();
 
 		return SaveToFile (SourcePath!, fileSystem);
 	}

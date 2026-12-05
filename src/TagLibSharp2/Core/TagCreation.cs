@@ -31,6 +31,13 @@ internal sealed class TagCreation (Func<Tag> make, Action<Tag?> store)
 	public bool Pending => _created is not null;
 
 	/// <summary>
+	/// Whether <paramref name="stored"/>, the tags the file stores now, hold the tag a view created. A tag the caller
+	/// removed or replaced is not the view's, before the next write or save notices it too, so what a file's
+	/// <c>Tag</c> returns does not hang on whether a save ran, or failed, in between (#281).
+	/// </summary>
+	public bool Holds (params Tag?[] stored) => _created is not null && Array.IndexOf (stored, _created) >= 0;
+
+	/// <summary>
 	/// Creates and stores the tag when the file stores none. <paramref name="read"/> reads the stored tags.
 	/// </summary>
 	public void BeforeWrite (Func<Tag?[]> read)

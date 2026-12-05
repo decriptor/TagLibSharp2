@@ -682,9 +682,9 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	/// </exception>
 	public BinaryData Render ()
 	{
-		_creation?.Settle ([Id3v2Tag]);
 		if (_disposed)
 			throw new ObjectDisposedException (nameof (DffFile));
+		_creation?.Settle ([Id3v2Tag]);
 
 		// A path or stream read leaves the sound on disk: it is read back from the source, as a path save reads it.
 		if (_originalData is null)
@@ -750,7 +750,6 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DffFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -758,6 +757,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 
 			if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
 				return mismatch;
+			_creation?.Settle ([Id3v2Tag]);
 
 			var fs = fileSystem ?? _sourceFileSystem;
 			try {
@@ -787,7 +787,6 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DffFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -795,6 +794,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 
 			if (_originalData is null && Source.Refuse ("DFF", originalData.Length) is { } mismatch)
 				return Task.FromResult (mismatch);
+			_creation?.Settle ([Id3v2Tag]);
 
 			var fs = fileSystem ?? _sourceFileSystem;
 			try {
@@ -822,11 +822,13 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DffFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
+			if (_originalData is null && SourcePath is not { Length: > 0 })
+				return FileWriteResult.Failure (NoSourcePath);
+			_creation?.Settle ([Id3v2Tag]);
 
 			return Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, default));
 		} catch (Id3v2TagTooLargeException tooLarge) {
@@ -843,7 +845,6 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DffFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -851,6 +852,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 
 			if (string.IsNullOrEmpty (SourcePath))
 				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+			_creation?.Settle ([Id3v2Tag]);
 
 			fileSystem ??= _sourceFileSystem;
 			return SaveToFile (SourcePath!, fileSystem);
@@ -869,11 +871,13 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DffFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
+			if (_originalData is null && SourcePath is not { Length: > 0 })
+				return Task.FromResult (FileWriteResult.Failure (NoSourcePath));
+			_creation?.Settle ([Id3v2Tag]);
 
 			return Task.FromResult (Source.Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken)));
 		} catch (Id3v2TagTooLargeException tooLarge) {
@@ -893,7 +897,6 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag]);
 			if (_disposed)
 				throw new ObjectDisposedException (nameof (DffFile));
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
@@ -901,6 +904,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 
 			if (string.IsNullOrEmpty (SourcePath))
 				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+			_creation?.Settle ([Id3v2Tag]);
 
 			fileSystem ??= _sourceFileSystem;
 			return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
@@ -908,6 +912,8 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
 	}
+
+	const string NoSourcePath = "No source path available. File was not read from disk.";
 
 	// Same bytes as Render. Sound is copied in chunks. The destination is seekable, so the form
 	// size and DSTI offsets are patched after the copy. DSTI values are taken from the source
@@ -928,7 +934,7 @@ public sealed class DffFile : IMediaFile, IPictureSkippable
 		}
 
 		if (SourcePath is not { Length: > 0 } sourcePath)
-			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+			return FileWriteResult.Failure (NoSourcePath);
 
 		if (!PathSave.TryOpen (sourcePath, fileSystem, out var opened, out var error))
 			return error;

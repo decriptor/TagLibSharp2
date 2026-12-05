@@ -893,12 +893,12 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
 			return mismatch;
+		_creation?.Settle ([ApeTag]);
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
@@ -914,7 +914,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -922,6 +921,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 			return SaveToFile (path, _originalData, fs);
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		_creation?.Settle ([ApeTag]);
 
 		var tag = ApeTagBytes ();
 		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag), path, fs);
@@ -932,11 +932,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFile(path) instead.");
+		_creation?.Settle ([ApeTag]);
 
 		return SaveToFile (SourcePath!, fileSystem);
 	}
@@ -956,12 +956,12 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
 			return mismatch;
+		_creation?.Settle ([ApeTag]);
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
@@ -981,7 +981,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -989,6 +988,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		_creation?.Settle ([ApeTag]);
 
 		var tag = ApeTagBytes ();
 		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken), path, fs));
@@ -1001,11 +1001,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. Use SaveToFileAsync(path) instead.");
+		_creation?.Settle ([ApeTag]);
 
 		return await SaveToFileAsync (SourcePath!, fileSystem, cancellationToken).ConfigureAwait (false);
 	}

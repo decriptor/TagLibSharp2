@@ -2972,9 +2972,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
+		_creation?.Settle ([Tag]);
 
 		var rendered = Render (originalData, out var error);
 		if (rendered.IsEmpty)
@@ -2998,9 +2998,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
+		_creation?.Settle ([Tag]);
 
 		var rendered = Render (originalData.Span, out var error);
 		if (rendered.IsEmpty)
@@ -3080,11 +3080,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		_creation?.Settle ([Tag]);
 
 		var fs = fileSystem ?? _sourceFileSystem;
 		return SaveFromSource (path, fs);
@@ -3102,11 +3102,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
+		_creation?.Settle ([Tag]);
 
 		return SaveToFile (SourcePath!, fileSystem);
 	}
@@ -3123,11 +3123,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		_creation?.Settle ([Tag]);
 
 		var fs = fileSystem ?? _sourceFileSystem;
 		return Task.FromResult (SaveFromSource (path, fs, cancellationToken));
@@ -3456,11 +3456,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
+		_creation?.Settle ([Tag]);
 
 		return SaveToFileAsync (SourcePath!, fileSystem, cancellationToken);
 	}
