@@ -511,11 +511,11 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// A save that rewrote the source leaves the object describing the file it wrote (#179), as a read of it would: the
 	// audio starts after the ID3v2 tag written (at the start when none was), the tail is found from there, and the
 	// APEv2 tag written is the tag read, with the layout it was written with: the file's, not the one it was parsed with.
-	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, Written written, string? source, IFileSystem? fileSystem)
 	{
 		var length = written.Length;
 		if (!result.IsSuccess
-			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+			|| !SavedOverSource.Holds (source, fileSystem, length,
 				new WrittenBytes (0, written.Id3v2.Memory),
 				new WrittenBytes (written.Id3v2.Length + written.AudioLength, written.Ape.Memory),
 				new WrittenBytes (length - written.Id3v1.Length, written.Id3v1.Memory)))
@@ -538,8 +538,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, source, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
@@ -569,7 +569,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("Failed to render AAC file");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -608,7 +609,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure ("Failed to render AAC file"));
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -725,7 +727,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				StreamCopy.Write (output, written.Id3v1.Span, copyBuffer);
 			});
 			source = null;
-			return Adopt (saved, written, fileSystem);
+			return Adopt (saved, written, SourcePath, fileSystem);
 		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
 			return PathSave.ReadFailure (ex);
 		} finally {

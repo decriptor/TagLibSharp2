@@ -143,7 +143,7 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void ReadBack_ARefusedFirstSave_IsNotTheClearedSpanRefusal ()
 	{
-		var entry = Entries (nameof (ReadBackContract.EverySetValue_ReadsBackAsTheObjectReportsIt)).First (known => known.Issue == 280);
+		var entry = new KnownFailureAttribute (280, "*", "*", "span|span-async", "stream") { Expect = "cleared: the save failed: " + ContractRows.Refused };
 
 		Assert.IsFalse (entry.Explains ("set: the save failed: " + ContractRows.Refused));
 		Assert.IsTrue (entry.Explains ("cleared: the save failed: " + ContractRows.Refused));

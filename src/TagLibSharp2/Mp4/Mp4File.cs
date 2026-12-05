@@ -2998,7 +2998,8 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure (error ?? "Failed to render MP4 file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), fileSystem, rendered);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), source, fileSystem, rendered);
 	}
 
 	/// <summary>
@@ -3023,19 +3024,20 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure (error ?? "Failed to render MP4 file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return AdoptAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), fileSystem, rendered);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return AdoptAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), source, fileSystem, rendered);
 	}
 
 	// A save of the whole file in memory: its moov is found where the render put it.
-	FileWriteResult Adopt (FileWriteResult result, IFileSystem? fileSystem, BinaryData written)
+	FileWriteResult Adopt (FileWriteResult result, string? source, IFileSystem? fileSystem, BinaryData written)
 	{
 		if (!result.IsSuccess || FindTopLevel (written.Span, "moov") is not { } moov)
 			return result;
-		return Adopt (result, fileSystem, written.Length, moov.Offset, written.Memory.Slice ((int)moov.Offset, (int)moov.Length));
+		return Adopt (result, source, fileSystem, written.Length, moov.Offset, written.Memory.Slice ((int)moov.Offset, (int)moov.Length));
 	}
 
-	async Task<FileWriteResult> AdoptAsync (Task<FileWriteResult> save, IFileSystem? fileSystem, BinaryData written) =>
-		Adopt (await save.ConfigureAwait (false), fileSystem, written);
+	async Task<FileWriteResult> AdoptAsync (Task<FileWriteResult> save, string? source, IFileSystem? fileSystem, BinaryData written) =>
+		Adopt (await save.ConfigureAwait (false), source, fileSystem, written);
 
 	/// <summary>
 	/// After a save over the source the object goes on as a fresh read of the saved file does (#252): its tag takes the
@@ -3048,9 +3050,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// takes the state of the tag read back, or of a new tag when the save wrote no ilst, as a fresh read's view
 	/// creates one.
 	/// </summary>
-	FileWriteResult Adopt (FileWriteResult result, IFileSystem? fileSystem, long length, long moovOffset, ReadOnlyMemory<byte> moov)
+	FileWriteResult Adopt (FileWriteResult result, string? source, IFileSystem? fileSystem, long length, long moovOffset, ReadOnlyMemory<byte> moov)
 	{
-		if (!result.IsSuccess || !SavedOverSource.Holds (SourcePath, fileSystem, length, new WrittenBytes (moovOffset, moov)))
+		if (!result.IsSuccess || !SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (moovOffset, moov)))
 			return result;
 
 		var parsed = Mp4Box.Parse (moov.Span);
@@ -3288,7 +3290,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				}
 			});
 			source = null;
-			return Adopt (written, fileSystem, length, moovAt, moovBytes);
+			return Adopt (written, SourcePath, fileSystem, length, moovAt, moovBytes);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)

@@ -895,7 +895,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 			return FileWriteResult.Failure ("Failed to render FLAC file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), MetadataOf (rendered, originalData.Length), rendered.Length, fileSystem);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), MetadataOf (rendered, originalData.Length), rendered.Length, source, fileSystem);
 	}
 
 	// The metadata a render of a file of sourceLength bytes wrote in front of its audio.
@@ -904,9 +905,9 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179): its audio starts where the
 	// metadata written ends, and a save from those bytes, by span or by path, takes the audio from there.
-	FileWriteResult Adopt (FileWriteResult result, ReadOnlyMemory<byte> metadata, long length, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, ReadOnlyMemory<byte> metadata, long length, string? source, IFileSystem? fileSystem)
 	{
-		if (result.IsSuccess && SavedOverSource.Holds (SourcePath, fileSystem, length, new WrittenBytes (0, metadata))) {
+		if (result.IsSuccess && SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (0, metadata))) {
 			MetadataSize = metadata.Length;
 			Source.Rewrote (length);
 		}
@@ -914,8 +915,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, ReadOnlyMemory<byte> metadata, long length, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), metadata, length, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, ReadOnlyMemory<byte> metadata, long length, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), metadata, length, source, fileSystem);
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
@@ -955,7 +956,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render FLAC file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), MetadataOf (rendered, originalData.Length), rendered.Length, fileSystem);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), MetadataOf (rendered, originalData.Length), rendered.Length, source, fileSystem);
 	}
 
 	/// <summary>
@@ -1067,7 +1069,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 				StreamCopy.Copy (opened.Stream, output, audioLength, copyBuffer);
 			});
 			source = null;
-			return Adopt (saved, metadata.Memory, metadata.Length + Math.Max (0, audioLength), fileSystem);
+			return Adopt (saved, metadata.Memory, metadata.Length + Math.Max (0, audioLength), SourcePath, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)

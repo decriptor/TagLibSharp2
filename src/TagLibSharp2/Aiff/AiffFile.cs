@@ -373,6 +373,19 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	/// <returns>A result containing the parsed file or error information.</returns>
 	public static AiffFileReadResult Read (ReadOnlySpan<byte> data)
 	{
+		var result = ReadCore (data);
+		// A read with no source keeps what identifies the bytes it read, so a path save can tell whether it writes over
+		// them (#280).
+		if (result.IsSuccess)
+			result.File!._described = SourcelessFile.Of (data);
+		return result;
+	}
+
+	// The file an object read with no source describes; null after a read from a path or a stream that left sound on it.
+	SourcelessFile? _described;
+
+	static AiffFileReadResult ReadCore (ReadOnlySpan<byte> data)
+	{
 		if (data.Length < HeaderSize)
 			return AiffFileReadResult.Failure ("Invalid AIFF file: data too short for header");
 
@@ -518,7 +531,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (!readResult.IsSuccess)
 			return AiffFileReadResult.Failure (readResult.Error!);
 
-		var result = Read (readResult.Data!.Value.Span);
+		var result = ReadCore (readResult.Data!.Value.Span);
 		if (result.IsSuccess) {
 			result.File!.SourcePath = path;
 			result.File._sourceFileSystem = fs;
@@ -545,7 +558,7 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (!readResult.IsSuccess)
 			return AiffFileReadResult.Failure (readResult.Error!);
 
-		var result = Read (readResult.Data!.Value.Span);
+		var result = ReadCore (readResult.Data!.Value.Span);
 		if (result.IsSuccess) {
 			result.File!.SourcePath = path;
 			result.File._sourceFileSystem = fs;
@@ -1021,9 +1034,9 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			if (SaveRefusal () is { } refused)
 				return refused;
 			if (_skipped.Count == 0)
-				return SettleEmptyId3 (SaveLoaded (path, fileSystem), path, fileSystem);
+				return SettleEmptyId3 (SaveLoaded (path, fileSystem, out var source), path, fileSystem, source);
 
-			return SettleEmptyId3 (SaveFromSource (path, fileSystem, default), path, fileSystem);
+			return SettleEmptyId3 (SaveFromSource (path, fileSystem, default), path, fileSystem, SourcePath);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -1032,10 +1045,12 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 	// A save writes no empty ID3 chunk. After a successful one over the source the file holds none, and the view goes on
 	// as a fresh read's (ViewId3); the tag itself stays attached. After a save elsewhere the object still describes its
 	// source, which holds the chunk (#235, review 1; contract suite round 3).
-	FileWriteResult SettleEmptyId3 (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280).
+	FileWriteResult SettleEmptyId3 (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
 	{
 		if (result.IsSuccess && (_id3 is { IsEmpty: true } || _id3Gone)
-			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem, path, fileSystem ?? _sourceFileSystem)) {
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
 			_id3Gone = _id3 is { IsEmpty: true };
 			// The tag kept is now the one a view creates on that file, so its next value is written as a fresh read's
 			// would be (review 3 B1).
@@ -1046,11 +1061,12 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	async Task<FileWriteResult> SettleEmptyId3 (Task<FileWriteResult> save, string path, IFileSystem? fileSystem) =>
-		SettleEmptyId3 (await save.ConfigureAwait (false), path, fileSystem);
+	async Task<FileWriteResult> SettleEmptyId3 (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source) =>
+		SettleEmptyId3 (await save.ConfigureAwait (false), path, fileSystem, source);
 
-	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem)
+	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem, out string? source)
 	{
+		source = null;
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (!TryLoadSkipped (fs, out var skipped))
 			return FileWriteResult.Failure (skipped!);
@@ -1058,8 +1074,20 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (InMemoryTooLarge () is { } tooLarge)
 			return tooLarge;
 		var data = Render ();
-		return AtomicFileWriter.Write (path, data.Span, fs);
+		source = SavedOverSource.SourceFor (SourcePath, path, fs, _described);
+		return Describe (AtomicFileWriter.Write (path, data.Span, fs), source, data);
 	}
+
+	// A save over the file an object read with no source describes leaves it describing the bytes it wrote (#280).
+	FileWriteResult Describe (FileWriteResult result, string? source, BinaryData written)
+	{
+		if (result.IsSuccess && SourcePath is null && source is not null)
+			_described?.Describe (written.Span);
+		return result;
+	}
+
+	async Task<FileWriteResult> DescribeAsync (Task<FileWriteResult> save, string? source, BinaryData written) =>
+		Describe (await save.ConfigureAwait (false), source, written);
 
 	// Render throws for an invalid file; a save returns a failure and writes nothing (#196). A file with no valid COMM
 	// chunk, which every AIFF file needs (AIFF 1.3, "Common Chunk"), is refused too: such a file reads as one when its
@@ -1150,17 +1178,18 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 			if (SaveRefusal () is { } refused)
 				return Task.FromResult (refused);
 			if (_skipped.Count == 0)
-				return SettleEmptyId3 (SaveLoadedAsync (path, fileSystem, cancellationToken), path, fileSystem);
+				return SettleEmptyId3 (SaveLoadedAsync (path, fileSystem, cancellationToken, out var source), path, fileSystem, source);
 
 			// "Was not loaded" and a short source are decided before the token, matching the sync save.
-			return Task.FromResult (SettleEmptyId3 (SaveFromSource (path, fileSystem, cancellationToken), path, fileSystem));
+			return Task.FromResult (SettleEmptyId3 (SaveFromSource (path, fileSystem, cancellationToken), path, fileSystem, SourcePath));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
 	}
 
-	Task<FileWriteResult> SaveLoadedAsync (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
+	Task<FileWriteResult> SaveLoadedAsync (string path, IFileSystem? fileSystem, CancellationToken cancellationToken, out string? source)
 	{
+		source = null;
 		var fs = fileSystem ?? _sourceFileSystem;
 		if (!TryLoadSkipped (fs, out var skipped))
 			return Task.FromResult (FileWriteResult.Failure (skipped!));
@@ -1168,7 +1197,8 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 		if (InMemoryTooLarge () is { } tooLarge)
 			return Task.FromResult (tooLarge);
 		var data = Render ();
-		return AtomicFileWriter.WriteAsync (path, data.Memory, fs, cancellationToken);
+		source = SavedOverSource.SourceFor (SourcePath, path, fs, _described);
+		return DescribeAsync (AtomicFileWriter.WriteAsync (path, data.Memory, fs, cancellationToken), source, data);
 	}
 
 	/// <summary>

@@ -817,10 +817,14 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	// next is written with the layout of a tag this file did not read (footer only), as a fresh read's view writes it.
 	// After a save elsewhere the object still describes its source, whose tag it emptied, and keeps the read layout
 	// (contract suite round 3, R1).
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280); the object then keeps the bytes it wrote in place of the ones it read.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[]? written = null)
 	{
+		if (result.IsSuccess && SourcePath is null && source is not null && written is not null && _originalData.Length > 0)
+			_originalData = written;
 		if (result.IsSuccess && ApeTag is { StoresNothing: true } && _readApeTag is not null
-			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem ?? fileSystem, path, fileSystem))
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem ?? fileSystem, source, path, fileSystem))
 			_readApeTag = null;
 
 		return Source.Saved (result);
@@ -914,7 +918,8 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData);
-		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -934,7 +939,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave), path, fs);
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave), path, fs, SourcePath);
 	}
 
 	byte[] RenderTagForPathSave ()
@@ -982,7 +987,8 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
 		var rendered = Render (originalData.Span);
-		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -1006,7 +1012,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave, cancellationToken), path, fs));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, RenderTagForPathSave, cancellationToken), path, fs, SourcePath));
 	}
 
 	/// <summary>

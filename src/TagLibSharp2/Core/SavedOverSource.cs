@@ -22,6 +22,64 @@ internal readonly struct WrittenBytes (long offset, ReadOnlyMemory<byte> bytes)
 internal static class SavedOverSource
 {
 	/// <summary>
+	/// The file a save treats as the object's source (#280): <paramref name="sourcePath"/> for an object read from a
+	/// path; for an object read from a stream or from data, which has none, the path the save writes when the file there
+	/// holds <paramref name="described"/> now, before the save writes it, or null. <paramref name="described"/> is the
+	/// file the object describes: the original data a span save is given, or the bytes the object holds. A save over
+	/// that file leaves the object describing what it wrote, as a save over its source does after a path read; a save
+	/// to any other file leaves the object as it was. Call it before the save writes. A file that is missing, of
+	/// another length or that cannot be read holds nothing.
+	/// </summary>
+	public static string? SourceFor (string? sourcePath, string path, IFileSystem? fileSystem, ReadOnlySpan<byte> described) =>
+		sourcePath ?? (FileHolds (path, fileSystem, described) ? path : null);
+
+	/// <summary>
+	/// <see cref="SourceFor(string?, string, IFileSystem?, ReadOnlySpan{byte})"/> for an object that holds no copy of
+	/// the file it describes, only its length and SHA-256 (<see cref="SourcelessFile"/>).
+	/// </summary>
+	public static string? SourceFor (string? sourcePath, string path, IFileSystem? fileSystem, SourcelessFile? described) =>
+		sourcePath ?? (described is not null && described.IsAt (path, fileSystem) ? path : null);
+
+	/// <summary>
+	/// Whether a save to <paramref name="path"/> wrote over the file the object describes: for an object read from a path,
+	/// <see cref="HoldsFile"/> of its source; for an object read with no source (<paramref name="sourcePath"/> null),
+	/// whether <see cref="SourceFor(string?, string, IFileSystem?, ReadOnlySpan{byte})"/> found that file at the path before
+	/// the save (<paramref name="source"/>).
+	/// </summary>
+	public static bool WroteOver (string? sourcePath, IFileSystem? sourceFileSystem, string? source, string path, IFileSystem? fileSystem) =>
+		sourcePath is null ? source is not null : HoldsFile (sourcePath, sourceFileSystem, path, fileSystem);
+
+	/// <summary>Whether the file at <paramref name="path"/> is exactly <paramref name="bytes"/>: as long, byte for byte.</summary>
+	public static bool FileHolds (string path, IFileSystem? fileSystem, ReadOnlySpan<byte> bytes)
+	{
+		byte[]? chunk = null;
+		try {
+			var files = fileSystem ?? DefaultFileSystem.Instance;
+			if (!files.FileExists (path))
+				return false;
+			using var stream = files.OpenRead (path);
+			if (stream.Length != bytes.Length)
+				return false;
+
+			chunk = StreamCopy.Rent ();
+			var done = 0;
+			while (done < bytes.Length) {
+				var read = stream.Read (chunk, 0, Math.Min (chunk.Length, bytes.Length - done));
+				if (read <= 0 || !chunk.AsSpan (0, read).SequenceEqual (bytes.Slice (done, read)))
+					return false;
+				done += read;
+			}
+
+			return true;
+		} catch (Exception ex) when (IsReadBackFailure (ex)) {
+			return false;
+		} finally {
+			if (chunk is not null)
+				StreamCopy.Return (chunk);
+		}
+	}
+
+	/// <summary>
 	/// Whether the file at <paramref name="sourcePath"/> is <paramref name="length"/> bytes long and holds each of
 	/// <paramref name="parts"/> at its offset. A save elsewhere leaves the source as it was, and answers false unless
 	/// the source already held those bytes at those offsets, which then give it the same layout. A source that cannot

@@ -844,11 +844,12 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		ReadOnlyMemory<byte> head,
 		ReadOnlyMemory<byte> appended,
 		ReadOnlyMemory<byte> foot,
+		string? source,
 		IFileSystem? fileSystem)
 	{
 		var length = written.Length;
 		if (!result.IsSuccess
-			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+			|| !SavedOverSource.Holds (source, fileSystem, length,
 				new WrittenBytes (0, head),
 				new WrittenBytes (written.Head + written.Stream, appended),
 				new WrittenBytes (length - written.Foot, foot)))
@@ -873,17 +874,18 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	FileWriteResult Adopt (FileWriteResult result, Written written, ReadOnlyMemory<byte> rendered, IFileSystem? fileSystem) =>
+	FileWriteResult Adopt (FileWriteResult result, Written written, ReadOnlyMemory<byte> rendered, string? source, IFileSystem? fileSystem) =>
 		Adopt (
 			result,
 			written,
 			rendered[..written.Head],
 			rendered.Slice ((int)(written.Head + written.Stream), written.Appended),
 			rendered[(rendered.Length - written.Foot)..],
+			source,
 			fileSystem);
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, ReadOnlyMemory<byte> rendered, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, rendered, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, ReadOnlyMemory<byte> rendered, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, rendered, source, fileSystem);
 
 	bool SameFile (long length) =>
 		Source.Describes (length)
@@ -1051,7 +1053,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("The original data is not the MPEG stream that was read");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, rendered.Memory, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -1134,7 +1137,8 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (FileWriteResult.Failure ("The original data is not the MPEG stream that was read"));
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, rendered.Memory, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -1227,7 +1231,7 @@ public sealed class MpegPsFile : IMediaFile, IPictureSkippable
 			});
 			source = null;
 			var written = new Written (head.Length, Math.Max (0, streamCount), appended.Length, Math.Max (0, betweenCount), foot.Length);
-			return Adopt (saved, written, head, appended, foot, fileSystem);
+			return Adopt (saved, written, head, appended, foot, SourcePath, fileSystem);
 		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
 			return PathSave.ReadFailure (ex);
 		} finally {

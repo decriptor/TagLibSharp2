@@ -71,10 +71,6 @@ public sealed class SaveAfterSaveContract
 		Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer", Why = EmptiedWhy)]
 	[KnownFailure (269, KnownIssues.CorpusId3v2Bare, "*", "*", "*", "*",
 		Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
-	[KnownFailure (280, "aa|aa.bare|aac|aac.ape|aac.bare|flac|flac.bare|flac.picture|mp3.bare|mp3.v1|mp3.v23|mp3.v24|mp3.v24+v1|mpg|mpg.bare|" + KnownIssues.CorpusRefusedSpan, "*", "*", "span|span-async", "async-stream|data|noseek|stream",
-		Listed = "SaveAfterSave.280.refused", Expect = "the second save failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
-	[KnownFailure (280, "ape|mpc|mpc.sv7|png|wav.id3v23|wav.info|wma.bare|wv|wv.riff|" + KnownIssues.CorpusAiff + "|corpus:*.ape|" + KnownIssues.CorpusAsf + "|" + KnownIssues.CorpusMp4 + "|" + KnownIssues.CorpusMpc + "|corpus:*.png|corpus:*.wav|corpus:*.wv", "clear|custom|performers|title-null", "custom|performers|title|title-long", "path|path-async|span", "async-stream|data|noseek|skip-stream",
-		Listed = "SaveAfterSave.280.missaved", Expect = "the second save, a fresh read", Why = "an object read from a stream or data saves again from the state of the first read")]
 	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void SecondSave_WritesWhatAFreshReadWrites (string fixtureName, string firstName, string secondName, string saveName, string readName)
