@@ -342,6 +342,24 @@ public partial class MatroskaFileTests
 		yield return ["with ALBUM_ARTIST"];
 	}
 
+	// At target 50 an explicit ARTIST is the album's (RFC 9559 §5.1.8.1.1.1, TargetTypeValue 50 is ALBUM), which
+	// AlbumArtists reads; ffmpeg's untargeted ARTIST is the track artist (#245). So the artist getters read the untargeted
+	// one in either Tag order, and a set of the album artist doesn't change them.
+	[TestMethod]
+	[DataRow ("before an album artist")]
+	[DataRow ("album artist first")]
+	public void ArtistGetters_BesideAnExplicitAlbumArtist_ReadTheUntargetedArtist (string shape)
+	{
+		var tag = MatroskaFile.Read (UntargetedArtistShape (shape)).File!.Tag;
+
+		Assert.AreEqual (OldArtist, tag.Artist);
+		CollectionAssert.AreEqual (new[] { OldArtist }, tag.Performers);
+
+		tag.AlbumArtists = ["NA"];
+
+		CollectionAssert.AreEqual (new[] { OldArtist }, tag.Performers);
+	}
+
 	static byte[] UntargetedArtistShape (string shape) => shape switch {
 		"ffmpeg artist" => FfmpegArtistFile (),
 		"two languages" => AlbumLayout (null, Untargeted (SimpleTag ("ARTIST", OldArtist), SimpleInLanguage ("ARTIST", "Vieux", "fre"))),

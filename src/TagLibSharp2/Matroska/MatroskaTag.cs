@@ -105,7 +105,8 @@ public sealed class MatroskaTag : Tag
 	/// <summary>
 	/// Puts <paramref name="values"/> in the untargeted <paramref name="name"/> that its getter reads (the first
 	/// default-language one), keeping its language and nested tags, and removes the other untargeted ones in that
-	/// language, which would show the old value. A further value goes after it, in its language. One in another
+	/// language, which would show the old value; a TagDefault 0 value beside default ones, which the getter never reads
+	/// (RFC 9559 §5.1.8.1.2.4), stays. A further value goes after it, in its language. One in another
 	/// language stays: it is that language's value (#221, #245).
 	/// </summary>
 	void ReplaceUntargeted (string name, string[] values)
@@ -115,7 +116,8 @@ public sealed class MatroskaTag : Tag
 		var language = LanguageOf (read);
 		foreach (var block in _blocks) {
 			if (IsUntargeted (block))
-				block.Tags.RemoveAll (tag => tag.Name == name && !ReferenceEquals (tag, read) && LanguageOf (tag) == language);
+				block.Tags.RemoveAll (tag => tag.Name == name && !ReferenceEquals (tag, read) && LanguageOf (tag) == language
+					&& tag.IsDefault == read.IsDefault);
 		}
 
 		var holder = BlockContaining (read);
@@ -126,8 +128,15 @@ public sealed class MatroskaTag : Tag
 	}
 
 	// A SimpleTag's language: its BCP 47 tag when it has one, else its TagLanguage, whose default is "und" (RFC 9559
-	// §5.1.8.1.2.2, §5.1.8.1.2.3).
-	static string LanguageOf (SimpleTag tag) => tag.LanguageBcp47 ?? tag.Language ?? "und";
+	// §5.1.8.1.2.2, §5.1.8.1.2.3). An empty element is its default (RFC 8794 §6.1), and language tags compare without
+	// regard to case (RFC 5646 §2.1.1), so the language is the key in upper case.
+	static string LanguageOf (SimpleTag tag) =>
+		(string.IsNullOrEmpty (tag.LanguageBcp47)
+			? string.IsNullOrEmpty (tag.Language) ? Undetermined : tag.Language!
+			: tag.LanguageBcp47!).ToUpperInvariant ();
+
+	// The undetermined language as LanguageOf gives it.
+	const string Undetermined = "UND";
 
 	// Whether Title reads ffmpeg's untargeted TITLE: no track TITLE, no segment title, and no narrower TITLE.
 	bool ReadsUntargetedTitle () =>
@@ -144,13 +153,25 @@ public sealed class MatroskaTag : Tag
 	string[] FirstSet (string? value, string[] held) =>
 		string.IsNullOrEmpty (value) ? [] : IsWriteBackAt (value, held, null, "") ? held : [value!];
 
+	/// <summary>
+	/// The artists Artist and Performers read: at target 50, ffmpeg's untargeted ARTIST, the track artist (#245), before an
+	/// explicit target-50 ARTIST, the album's (RFC 9559 §5.1.8.1.1.1), which <see cref="AlbumArtists"/> reads, whichever
+	/// Tag is first; otherwise the nearest level's ARTIST.
+	/// </summary>
+	string[] ArtistsRead ()
+	{
+		if (ChosenLevel ("ARTIST") == AlbumLevel && TextsOf (ValuesWhere (IsUntargeted, "ARTIST")) is { Length: > 0 } untargeted)
+			return untargeted;
+		return All ("ARTIST");
+	}
+
 	/// <inheritdoc/>
 	public override string? Artist {
-		get => FirstOf (All ("ARTIST"));
+		get => FirstOf (ArtistsRead ());
 		set {
-			if (IsWriteBackAt (value, All ("ARTIST"), TrackLevel, "ARTIST"))
+			if (IsWriteBackAt (value, ArtistsRead (), TrackLevel, "ARTIST"))
 				return;
-			if (!string.IsNullOrEmpty (value) && ReplacedUntargetedArtists ([value!], () => FirstOf (All ("ARTIST")) == value))
+			if (!string.IsNullOrEmpty (value) && ReplacedUntargetedArtists ([value!], () => FirstOf (ArtistsRead ()) == value))
 				return;
 			SetValue (TrackLevel, "ARTIST", value, ["ARTIST_SORT"], ["ARTIST_SORT"], shadows: true);
 			if (string.IsNullOrEmpty (value))
@@ -161,7 +182,7 @@ public sealed class MatroskaTag : Tag
 	/// <inheritdoc/>
 	public override string[] Performers {
 		get {
-			var artists = All ("ARTIST");
+			var artists = ArtistsRead ();
 			return artists.Length > 0 ? artists : All ("ACTOR");
 		}
 		set {
@@ -1203,8 +1224,18 @@ public sealed class MatroskaTag : Tag
 	string? NestedSort (string name)
 	{
 		var chosen = ChosenLevel (name);
-		return chosen is null ? null : NestedSortAt (chosen.Value, name);
+		return chosen is null ? null : NestedSortOf (ReadSortParent (chosen.Value, name));
 	}
+
+	/// <summary>
+	/// The SimpleTag whose <c>SORT_WITH</c> the one-level sort of <paramref name="name"/> reads at <paramref name="level"/>:
+	/// the value its getter reads. At target 50 that is ffmpeg's untargeted ARTIST before an explicit target-50 one,
+	/// whichever Tag is first (<see cref="ArtistsRead"/>); the explicit one is the album artist's.
+	/// </summary>
+	SimpleTag? ReadSortParent (ulong level, string name) =>
+		level == AlbumLevel && name == "ARTIST" && SortParentWhere (IsUntargeted, "ARTIST") is { } untargeted
+			? untargeted
+			: SortParentAt (level, name);
 
 	void SetSort (string name, string flatName, string? value, ulong? level)
 	{
@@ -1252,12 +1283,14 @@ public sealed class MatroskaTag : Tag
 	{
 		public ulong Level { get; } = level;
 		public bool HasFlat { get; set; }
-		public List<string> Values { get; } = [];
-		public List<string> DefaultValues { get; } = [];
-		public bool HasValue => Values.Count > 0;
+		public List<SimpleTag> Tags { get; } = [];
 
-		// The values a getter reads at this level: the default-language ones when there are any.
-		public List<string> Read => DefaultValues.Count > 0 ? DefaultValues : Values;
+		// The index of each value's Tag, as ReadTags looks for the language in the Tag of the first value.
+		public List<int> Blocks { get; } = [];
+		public bool HasValue => Tags.Count > 0;
+
+		// The values a getter reads at this level: one language of them (ReadTags).
+		public List<string> Read => ReadTags (Tags, Blocks).ConvertAll (tag => tag.Text ?? string.Empty);
 	}
 
 	/// <summary>
@@ -1268,7 +1301,8 @@ public sealed class MatroskaTag : Tag
 	{
 		var item = ItemLevel;
 		var levels = new SortedDictionary<ulong, LevelHolding> ();
-		foreach (var block in _blocks) {
+		for (var b = 0; b < _blocks.Count; b++) {
+			var block = _blocks[b];
 			t_levelSteps++;
 			if (!block.IsFileLevel || IsDropped (block) || block.Level < item)
 				continue;
@@ -1281,9 +1315,8 @@ public sealed class MatroskaTag : Tag
 					holding.HasFlat = true;
 				if (tag.Name != name)
 					continue;
-				holding.Values.Add (tag.Text ?? string.Empty);
-				if (tag.IsDefault)
-					holding.DefaultValues.Add (tag.Text ?? string.Empty);
+				holding.Tags.Add (tag);
+				holding.Blocks.Add (b);
 			}
 		}
 
@@ -1418,7 +1451,7 @@ public sealed class MatroskaTag : Tag
 	{
 		if (AlbumArtistByName || ChosenLevel ("ARTIST") is not ulong level)
 			return;
-		var shared = SortParentAt (level, "ARTIST");
+		var shared = ReadSortParent (level, "ARTIST");
 		if (shared is null || !shared.Children.Exists (child => child.Name == "SORT_WITH"))
 			return;
 		if (UsesExplicitAlbumArtist && (level != AlbumLevel || !ReferenceEquals (shared, SortParentWhere (IsExplicitAlbum, "ARTIST"))))
@@ -1560,7 +1593,7 @@ public sealed class MatroskaTag : Tag
 	bool ReplaceNestedSort (string name, string? value)
 	{
 		var chosen = ChosenLevel (name);
-		return chosen is not null && ReplaceNestedSortAt (chosen.Value, name, value);
+		return chosen is not null && ReplaceNestedSortOf (ReadSortParent (chosen.Value, name), value);
 	}
 
 	/// <summary>
@@ -1614,13 +1647,21 @@ public sealed class MatroskaTag : Tag
 				preferDefault = true;
 		}
 
+		// The first value, or the undetermined-language one in its Tag (see ReadTags).
 		foreach (var block in _blocks) {
 			if (!holds (block))
 				continue;
+			SimpleTag? first = null;
 			foreach (var tag in block.Tags) {
-				if (tag.Name == name && (!preferDefault || tag.IsDefault) && !string.IsNullOrEmpty (tag.Text))
+				if (tag.Name != name || (preferDefault && !tag.IsDefault) || string.IsNullOrEmpty (tag.Text))
+					continue;
+				if (LanguageOf (tag) == Undetermined)
 					return tag;
+				first ??= tag;
 			}
+
+			if (first is not null)
+				return first;
 		}
 
 		return null;
@@ -1629,24 +1670,60 @@ public sealed class MatroskaTag : Tag
 	List<string> ValuesAt (ulong level, string name) =>
 		ValuesWhere (block => block.IsFileLevel && block.Level == level, name);
 
-	// The default-language values when any Tag that matches holds one, else every value.
+	// The values a getter reads of the Tags that match, in order (ReadTags).
 	List<string> ValuesWhere (Func<TagBlock, bool> match, string name)
 	{
-		var preferDefault = false;
-		foreach (var block in _blocks) {
+		var found = new List<SimpleTag> ();
+		var blocks = new List<int> ();
+		for (var b = 0; b < _blocks.Count; b++) {
 			t_levelSteps++;
-			if (match (block) && block.HasDefault (name))
-				preferDefault = true;
+			if (!match (_blocks[b]))
+				continue;
+			_blocks[b].Collect (name, found);
+			while (blocks.Count < found.Count)
+				blocks.Add (b);
 		}
 
-		var values = new List<string> ();
-		foreach (var block in _blocks) {
-			t_levelSteps++;
-			if (match (block))
-				block.Collect (name, preferDefault, values);
+		return ReadTags (found, blocks).ConvertAll (tag => tag.Text ?? string.Empty);
+	}
+
+	/// <summary>
+	/// The SimpleTags a getter reads of <paramref name="found"/>, in order: one language of the field. TagDefault, 1 by
+	/// default, marks the default/original language to use for the tag (RFC 9559 §5.1.8.1.2.4), so the default ones
+	/// when any is, else all; of those, the ones in the undetermined language ("und", the default when a SimpleTag
+	/// names none) when one holds text, else in the language of the first that holds text, by TagLanguageBCP47, else
+	/// TagLanguage (§5.1.8.1.2.2, §5.1.8.1.2.3). A value in another language is that language's version of the same
+	/// field, not another value: ffprobe (ARTIST-fre) and ExifTool (Artist (fre)) show it as its own field (#292). The
+	/// undetermined one wins wherever it sits: for ffmpeg's <c>-metadata artist-fre=Vieux -metadata artist=Old</c>,
+	/// which stores the French value first, ffprobe 9.1, ExifTool 13.55 and MediaInfo 26.10 all show Artist "Old".
+	/// It is the language a set replaces in place (#221, #245). The undetermined value is looked for in the Tag of the
+	/// first value only (<paramref name="blocks"/> gives each value's Tag): a language-less ARTIST in an explicit album
+	/// Tag is the album artist, not a version of the untargeted ARTIST.
+	/// </summary>
+	static List<SimpleTag> ReadTags (List<SimpleTag> found, List<int>? blocks = null)
+	{
+		var preferDefault = found.Exists (tag => tag.IsDefault);
+		string? language = null;
+		var firstBlock = -1;
+		for (var i = 0; i < found.Count; i++) {
+			var tag = found[i];
+			if ((preferDefault && !tag.IsDefault) || string.IsNullOrEmpty (tag.Text))
+				continue;
+			var block = blocks?[i] ?? 0;
+			if (firstBlock < 0) {
+				firstBlock = block;
+				language = LanguageOf (tag);
+			} else if (block != firstBlock) {
+				break;
+			}
+
+			if (LanguageOf (tag) == Undetermined) {
+				language = Undetermined;
+				break;
+			}
 		}
 
-		return values;
+		return found.FindAll (tag => (!preferDefault || tag.IsDefault) && (language is null || LanguageOf (tag) == language));
 	}
 
 	// A target broader than the album is not where ordinary fields are written. A Tag that holds only ARTIST
@@ -2154,15 +2231,23 @@ public sealed class MatroskaTag : Tag
 			return;
 		}
 
-		var home = FirstBlock (candidate => candidate.IsFileLevel && candidate.HasName ("ALBUM"))
-			?? FirstBlock (IsUntargeted)
-			?? AddFileBlock (new TagBlock (AlbumLevel));
-		ReplaceOrAdd (home, "ALBUM", value!);
-		foreach (var block in _blocks) {
-			t_levelSteps++;
-			if (!ReferenceEquals (block, home) && block.IsFileLevel)
-				block.Remove ("ALBUM");
+		// The ALBUM the getter reads takes the value, keeping its language; the others in that language go, as they
+		// would show the old value, and one in another language stays, as ReplaceUntargeted keeps them (#292).
+		if (SortParentWhere (block => block.IsFileLevel, "ALBUM") is { } read) {
+			var language = LanguageOf (read);
+			foreach (var block in _blocks) {
+				t_levelSteps++;
+				if (block.IsFileLevel)
+					block.Tags.RemoveAll (tag => tag.Name == "ALBUM" && !ReferenceEquals (tag, read) && LanguageOf (tag) == language
+						&& tag.IsDefault == read.IsDefault);
+			}
+
+			var holder = BlockContaining (read);
+			holder.Tags[holder.Tags.IndexOf (read)] = CopyTag (read, value!);
+			return;
 		}
+
+		ReplaceOrAdd (FirstBlock (IsUntargeted) ?? AddFileBlock (new TagBlock (AlbumLevel)), "ALBUM", value!);
 	}
 
 	// The album TITLE at an explicit target of 50. ffmpeg's untargeted TITLE is the file title: it stays.
@@ -2514,26 +2599,20 @@ public sealed class MatroskaTag : Tag
 	void SetValuesWhere (Func<TagBlock, bool> match, string name, string[]? values, Func<TagBlock> home)
 	{
 		var matches = new List<SimpleTag> ();
-		foreach (var block in _blocks) {
-			if (!match (block))
+		var blocks = new List<int> ();
+		for (var b = 0; b < _blocks.Count; b++) {
+			if (!match (_blocks[b]))
 				continue;
-			foreach (var tag in block.Tags) {
-				if (tag.Name == name)
+			foreach (var tag in _blocks[b].Tags) {
+				if (tag.Name == name) {
 					matches.Add (tag);
+					blocks.Add (b);
+				}
 			}
 		}
 
-		var preferDefault = false;
-		foreach (var tag in matches) {
-			if (tag.IsDefault)
-				preferDefault = true;
-		}
-
-		var primary = new List<SimpleTag> ();
-		foreach (var tag in matches) {
-			if (!preferDefault || tag.IsDefault)
-				primary.Add (tag);
-		}
+		// The values the getter reads take the new ones; another language's version of the field stays (#292).
+		var primary = ReadTags (matches, blocks);
 
 		var incoming = new List<string> ();
 		if (values is not null) {
@@ -2556,13 +2635,15 @@ public sealed class MatroskaTag : Tag
 		}
 
 		var holder = BlockContaining (primary[0]);
-		ReplaceTag (primary[0], CopyTag (primary[0], incoming[0]));
+		var first = CopyTag (primary[0], incoming[0]);
+		ReplaceTag (primary[0], first);
 		if (primary.Count > 1)
 			RemoveTags (primary.GetRange (1, primary.Count - 1));
-		for (var i = 1; i < incoming.Count; i++) {
-			var source = i < primary.Count ? primary[i] : primary[0];
-			holder.Tags.Add (CopyTag (source, incoming[i]));
-		}
+		// The further values follow the first, before a value in another language that stays (#292).
+		var further = new List<SimpleTag> (incoming.Count - 1);
+		for (var i = 1; i < incoming.Count; i++)
+			further.Add (CopyTag (i < primary.Count ? primary[i] : primary[0], incoming[i]));
+		holder.Tags.InsertRange (holder.Tags.IndexOf (first) + 1, further);
 	}
 
 	static SimpleTag CopyTag (SimpleTag previous, string? text)
@@ -2788,14 +2869,11 @@ internal sealed class TagBlock
 		return false;
 	}
 
-	public void Collect (string name, bool preferDefault, List<string> values)
+	public void Collect (string name, List<SimpleTag> found)
 	{
 		foreach (var tag in Tags) {
-			if (tag.Name != name)
-				continue;
-			if (preferDefault && !tag.IsDefault)
-				continue;
-			values.Add (tag.Text ?? string.Empty);
+			if (tag.Name == name)
+				found.Add (tag);
 		}
 	}
 
