@@ -343,9 +343,16 @@ public sealed class MatroskaTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The tagging spec's release date is <c>DATE_RELEASED</c> (https://www.matroska.org/technical/tagging.html,
+	/// "Temporal Information"). It defines no <c>DATE</c>, but ffmpeg writes its date there (<c>-metadata date=</c>), and
+	/// ffprobe, ExifTool and MediaInfo show it, so the getter reads <c>DATE_RELEASED</c>, then <c>DATE</c>. A set
+	/// replaces the value under each of the two names the file holds, in place, and writes <c>DATE_RELEASED</c> when it
+	/// holds neither; a clear removes both (#291).
+	/// </remarks>
 	public override string? Year {
-		get => First ("DATE_RELEASED");
-		set => SetItem ("DATE_RELEASED", value);
+		get => First ("DATE_RELEASED") ?? First ("DATE");
+		set => SetItemWithAlias ("DATE_RELEASED", "DATE", value, Year);
 	}
 
 	/// <inheritdoc/>
@@ -1714,6 +1721,33 @@ public sealed class MatroskaTag : Tag
 		if (string.IsNullOrEmpty (value) || replaceFallback)
 			RemoveVisible (fallback);
 		SetItem (name, value);
+	}
+
+	/// <summary>
+	/// A field read from <paramref name="name"/>, else from <paramref name="alias"/>, another writer's name for the same
+	/// field. Writing back the value read changes nothing (the <see cref="SetItemWithFallback"/> rule). A set replaces the
+	/// value under each name that holds one, in place, so no reader is left showing the old one, and writes
+	/// <paramref name="name"/> when neither does; a clear removes both, so the getter reads null (#291).
+	/// </summary>
+	void SetItemWithAlias (string name, string alias, string? value, string? current)
+	{
+		if (IsValueRead (value, current) || (value is { Length: 0 } && !AnyText (name) && !AnyText (alias))) {
+			if (IsCopying && !string.IsNullOrEmpty (value) && All (name).Length > 1 && First (name) == value)
+				SetAtValues (ItemWriteLevel (name), name, [value!]);
+			return;
+		}
+
+		if (string.IsNullOrEmpty (value)) {
+			RemoveVisible (name);
+			RemoveVisible (alias);
+			return;
+		}
+
+		var hasAlias = AnyText (alias);
+		if (hasAlias)
+			SetItem (alias, value);
+		if (AnyText (name) || !hasAlias)
+			SetItem (name, value);
 	}
 
 	/// <summary>

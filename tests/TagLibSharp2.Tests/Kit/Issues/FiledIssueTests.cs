@@ -20,7 +20,6 @@ public sealed class FiledIssueTests
 	// #291: Matroska's Tags list DATE_RELEASED and DATE (RFC 9559 5.1.8.1.2, the Matroska tag names); ffmpeg writes DATE.
 	[ContractTestMethod]
 	[DataRow ("DATE")]
-	[KnownFailure (291, "DATE", Expect = "Year reads null", Why = "Matroska Year reads DATE_RELEASED only, not the DATE ffmpeg writes")]
 	public void Matroska_Year_ReadsADateTag (string name)
 	{
 		var bytes = Matroska (TestBuilders.Matroska.TagElement (50, TestBuilders.Matroska.SimpleTag (name, "1999")));

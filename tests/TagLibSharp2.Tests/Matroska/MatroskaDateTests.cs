@@ -1,0 +1,167 @@
+// Copyright (c) 2025-2026 Stephen Shaw and contributors
+// Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+using TagLibSharp2.Core;
+using TagLibSharp2.Matroska;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
+using TagLibSharp2.Tests.Core;
+
+namespace TagLibSharp2.Tests.Matroska;
+
+/// <summary>
+/// The Matroska tagging spec names the release date <c>DATE_RELEASED</c> ("Temporal Information"); it defines no
+/// <c>DATE</c>, but ffmpeg writes its generic date there (<c>-metadata date=</c>), and ffprobe (DATE), exiftool (Date)
+/// and MediaInfo (Recorded date) show it. So Year reads <c>DATE_RELEASED</c>, then <c>DATE</c>, and a new year replaces
+/// the value under each name the file holds, in place, so no reader is left showing the old year (#291), the shape of
+/// #221 and #245.
+/// </summary>
+public partial class MatroskaFileTests
+{
+	static readonly string[] Year2024 = ["2024"];
+
+	// ffmpeg -f lavfi -i anullsrc -t 1 -metadata date=1999 x.mka writes this Tag.
+	static byte[] FfmpegDateFile () => AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999")));
+
+	[TestMethod]
+	public void FfmpegDate_IsTheYear ()
+	{
+		Assert.AreEqual ("1999", MatroskaFile.Read (FfmpegDateFile ()).File!.Tag.Year);
+	}
+
+	[TestMethod]
+	public void DateReleased_ComesBeforeFfmpegDate ()
+	{
+		var tag = MatroskaFile.Read (AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999"), SimpleTag ("DATE_RELEASED", "2000")))).File!.Tag;
+
+		Assert.AreEqual ("2000", tag.Year);
+	}
+
+	public static IEnumerable<object[]> DateEditCases ()
+	{
+		foreach (var entry in MatroskaEntryPoints)
+			yield return [entry];
+	}
+
+	// A new year replaces ffmpeg's DATE in place: ffprobe, exiftool and MediaInfo show it, and no DATE_RELEASED is added
+	// beside it for them to disagree with.
+	[TestMethod]
+	[DynamicData (nameof (DateEditCases))]
+	public async Task FfmpegDate_ANewYearReplacesItInPlace (string entry)
+	{
+		var saved = await EditAndSave (FfmpegDateFile (), entry, tag => tag.Year = "2024");
+
+		Assert.AreEqual ("2024", MatroskaFile.Read (saved).File!.Tag.Year);
+		CollectionAssert.AreEqual (Year2024, FileLevelTexts (saved, "DATE"));
+		Assert.IsEmpty (FileLevelTexts (saved, "DATE_RELEASED"));
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("1999"u8), "no byte of the old year");
+	}
+
+	// With both names, each takes the new year, so neither is left with an old one.
+	[TestMethod]
+	[DataRow ("MatroskaFile.Read")]
+	[DataRow ("path")]
+	public async Task DateReleasedAndFfmpegDate_ANewYearReplacesBoth (string entry)
+	{
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999"), SimpleTag ("DATE_RELEASED", "2000")));
+
+		var saved = await EditAndSave (original, entry, tag => tag.Year = "2024");
+
+		Assert.AreEqual ("2024", MatroskaFile.Read (saved).File!.Tag.Year);
+		CollectionAssert.AreEqual (Year2024, FileLevelTexts (saved, "DATE"));
+		CollectionAssert.AreEqual (Year2024, FileLevelTexts (saved, "DATE_RELEASED"));
+	}
+
+	// A file with neither gets the spec's DATE_RELEASED, as before; one with DATE_RELEASED alone keeps that name.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task NoFfmpegDate_ANewYearIsDateReleased (bool hasReleased)
+	{
+		var original = hasReleased ? AlbumLayout (null, Untargeted (SimpleTag ("DATE_RELEASED", "2000"))) : AlbumLayout (null, Untargeted ());
+
+		var saved = await EditAndSave (original, "path", tag => tag.Year = "2024");
+
+		CollectionAssert.AreEqual (Year2024, FileLevelTexts (saved, "DATE_RELEASED"));
+		Assert.IsEmpty (FileLevelTexts (saved, "DATE"));
+	}
+
+	// A clear removes the year under both names, so Year reads null and no reader shows one.
+	[TestMethod]
+	[DataRow ("null")]
+	[DataRow ("empty")]
+	[DataRow ("Clear")]
+	public async Task FfmpegDate_AClearRemovesBothNames (string how)
+	{
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999"), SimpleTag ("DATE_RELEASED", "2000")));
+
+		var saved = await EditAndSave (original, "path", tag => {
+			if (how == "Clear")
+				tag.Clear ();
+			else
+				tag.Year = how == "null" ? null : "";
+		});
+
+		Assert.IsNull (MatroskaFile.Read (saved).File!.Tag.Year);
+		Assert.IsEmpty (FileLevelTexts (saved, "DATE"));
+		Assert.IsEmpty (FileLevelTexts (saved, "DATE_RELEASED"));
+	}
+
+	// "" clears ffmpeg's DATE alone too: it is the value read, not an empty field (#136 counts "" as the value read only
+	// when no name holds text).
+	[TestMethod]
+	public async Task FfmpegDateAlone_AnEmptyYearClearsIt ()
+	{
+		var saved = await EditAndSave (FfmpegDateFile (), "path", tag => tag.Year = "");
+
+		Assert.IsNull (MatroskaFile.Read (saved).File!.Tag.Year);
+		Assert.IsEmpty (FileLevelTexts (saved, "DATE"));
+	}
+
+	// Writing back the year read changes nothing, and a copy writes it through the same setter.
+	[TestMethod]
+	public async Task FfmpegDate_WriteBackChangesNothing_AndACopyReplacesIt ()
+	{
+		var original = FfmpegDateFile ();
+
+		CollectionAssert.AreEqual (original, await EditAndSave (original, "path", tag => tag.Year = tag.Year));
+
+		var copied = await EditAndSave (original, "path", tag => new TagLibSharp2.Xiph.VorbisComment { Year = "2024" }.CopyTo (tag));
+		CollectionAssert.AreEqual (Year2024, FileLevelTexts (copied, "DATE"));
+		Assert.IsEmpty (FileLevelTexts (copied, "DATE_RELEASED"));
+	}
+
+	// Truncated and flipped copies of a file holding both names: the span read, the stream read and a year set saved
+	// from the bytes never throw.
+	[TestMethod]
+	public void FfmpegDate_HostileInput_NeverThrows ()
+	{
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999"), SimpleTag ("DATE_RELEASED", "2000")), TagElement (30, SimpleTag ("TITLE", "Song")));
+
+		Kit.Hostile.EveryTruncation (original, ReadEditAndSaveYear);
+		Kit.Hostile.ByteFlips (original, ReadEditAndSaveYear);
+	}
+
+	static void ReadEditAndSaveYear (byte[] bytes)
+	{
+		MediaFile.Read (new MemoryStream (bytes, writable: false), "x.mka");
+		if (MatroskaFile.Read (bytes).File is not { } file)
+			return;
+		_ = file.Tag.Year;
+		file.Tag.Year = "2024";
+		var fs = new MockFileSystem ();
+		file.SaveToFile ("/x.mka", bytes, fs);
+	}
+
+	// ffmpeg's DATE in a broader Tag than the item: the item inherits it, and a new year replaces it there.
+	[TestMethod]
+	public async Task InheritedFfmpegDate_ANewYearReplacesItWhereItIs ()
+	{
+		var original = AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999")), TagElement (30, SimpleTag ("TITLE", "Song")));
+		Assert.AreEqual ("1999", MatroskaFile.Read (original).File!.Tag.Year);
+
+		var saved = await EditAndSave (original, "path", tag => tag.Year = "2024");
+
+		CollectionAssert.AreEqual (Year2024, FileLevelTexts (saved, "DATE"));
+		Assert.IsEmpty (FileLevelTexts (saved, "DATE_RELEASED"));
+	}
+}
