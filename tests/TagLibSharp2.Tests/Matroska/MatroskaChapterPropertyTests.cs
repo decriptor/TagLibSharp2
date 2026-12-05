@@ -136,7 +136,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (file, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (second) >= 0);
+		Assert.IsTrue (IndexOf (bytes, second) >= 0);
 		Assert.AreEqual ("Edited", MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Title);
 	}
 

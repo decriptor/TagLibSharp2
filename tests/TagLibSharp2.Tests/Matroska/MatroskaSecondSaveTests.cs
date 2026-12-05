@@ -413,7 +413,7 @@ public partial class MatroskaFileTests
 	{
 		for (var i = 0; i < 64; i++) {
 			var bytes = PendingEditFile ();
-			var at = bytes.AsSpan ().IndexOf (FileUidId);
+			var at = IndexOf (bytes, FileUidId);
 			Assert.IsTrue (at >= 0, "a FileUID");
 			Assert.IsTrue (EbmlReader.TryRead (bytes, at, bytes.Length, out var uid), "a FileUID");
 			Assert.AreEqual (8L, uid.DataLength);
@@ -560,7 +560,7 @@ public partial class MatroskaFileTests
 	// The first Chapters element of a built file, whole.
 	static byte[] ChaptersIn (byte[] file)
 	{
-		var at = file.AsSpan ().IndexOf (ChaptersId);
+		var at = IndexOf (file, ChaptersId);
 		Assert.IsTrue (at >= 0, "a Chapters element");
 		Assert.IsTrue (EbmlReader.TryRead (file, at, file.Length, out var element), "a Chapters element");
 		return file.AsSpan (element.Position, element.End - element.Position).ToArray ();

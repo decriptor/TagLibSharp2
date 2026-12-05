@@ -24,7 +24,7 @@ public partial class MatroskaFileTests
 		var renamed = MatroskaFile.Read (original).File!;
 		renamed.Chapters.Editions[0].Chapters[0].Title = "Renamed";
 		var bytes = Save (renamed, original);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (bad) >= 0);
+		Assert.IsTrue (IndexOf (bytes, bad) >= 0);
 		var again = MatroskaFile.Read (bytes).File!.Chapters.Editions[0];
 		Assert.AreEqual ("Renamed", again.Chapters[0].Title);
 		Assert.AreEqual (2 * Second, again.Chapters[1].EndNanoseconds);
@@ -75,7 +75,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (file, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (untouched) >= 0);
+		Assert.IsTrue (IndexOf (bytes, untouched) >= 0);
 		Assert.AreEqual ("Edited", MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Title);
 	}
 
@@ -97,7 +97,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (file, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (ChapterAtom (33, 0, 10 * Second)) >= 0);
+		Assert.IsTrue (IndexOf (bytes, ChapterAtom (33, 0, 10 * Second)) >= 0);
 		Assert.AreEqual (MatroskaChapters.MaxDepth + 1, MaxAtomDepth (bytes));
 	}
 
@@ -184,7 +184,7 @@ public partial class MatroskaFileTests
 		AssertMovedCorrectly (original, saved);
 		Assert.IsTrue (TryReadCueClusterPosition (saved, out var cluster, out _));
 		Assert.IsTrue (IsElementAt (saved, cluster, MatroskaIds.Cluster));
-		Assert.IsTrue (saved.AsSpan ().IndexOf (Element (0xA7, new byte[] { (byte)(cluster >> 8), (byte)cluster })) >= 0, $"Cluster Position should be {cluster}");
+		Assert.IsTrue (IndexOf (saved, Element (0xA7, new byte[] { (byte)(cluster >> 8), (byte)cluster })) >= 0, $"Cluster Position should be {cluster}");
 		Assert.AreEqual (1, CountOf (saved, ClusterMarker));
 		var again = MatroskaFile.Read (saved).File!;
 		Assert.IsFalse (again.Tracks[0].IsEnabled);
