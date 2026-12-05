@@ -27,12 +27,6 @@ internal static class KnownIssues
 	/// <summary>#271.</summary>
 	public const string V24FramesWhy = "an ID3v2.3 tag is written with v2.4-only frames (TSST, TMOO, TDTG and the sort frames)";
 
-	/// <summary>#298: a chained Ogg file saved as one logical stream (<see cref="SavedOutput"/>).</summary>
-	public const string ChainMerged = "has a BOS flag, but it is not stream|follows stream";
-
-	/// <summary>#298.</summary>
-	public const string ChainMergedWhy = "a save merges the links of a chained Ogg stream into one logical stream";
-
 	/// <summary>#299: a header-only Ogg stream saved with no page flagged EOS (<see cref="SavedOutput"/>).</summary>
 	public const string EosLost = "has no page with the EOS flag";
 
@@ -73,7 +67,4 @@ internal static class KnownIssues
 
 	/// <summary>Corpus formats whose second span save after a stream/data read refuses (#280).</summary>
 	public const string CorpusRefusedSpan = "corpus:*.aa|corpus:*.aac|corpus:*.flac|corpus:*.mp3|" + CorpusMpegPs;
-
-	/// <summary>#298's fixtures: the built chained file, and the corpus files with more than one link.</summary>
-	public const string Chained = "opus.chained|corpus:opus/chain_nooffset.opus|corpus:opus/chain_offset.opus|corpus:opus/test-multichannel.opus|corpus:ybrid/opus/440Hz-v1.opus";
 }

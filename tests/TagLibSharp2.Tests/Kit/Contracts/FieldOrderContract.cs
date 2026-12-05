@@ -45,7 +45,6 @@ public sealed class FieldOrderContract
 	[DynamicData (nameof (Rows))]
 	[KnownFailure (287, "aac|aac.bare|aif|aif.id3|dff|dff.bare|dsf|dsf.bare|flac|flac.bare|flac.picture|mp3.bare|mp3.v23|mp3.v24|mp3.v24+v1|mpg|mpg.bare|oga|oga.headers|ogg|ogg.empty|ogg.headers|opus|opus.empty|opus.chained|wav|wav.id3v23|wma|wma.bare",
 		Expect = "an edit changed the order of the fields", Why = "an edit moves the edited field out of its place: an ID3v2 frame, a Vorbis comment field, or an ASF descriptor appended back")]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void EditOfAField_KeepsTheOrderOfTheFields (string fixtureName)
 	{

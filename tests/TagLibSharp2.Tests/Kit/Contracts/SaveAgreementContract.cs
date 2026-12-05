@@ -29,7 +29,6 @@ public sealed class SaveAgreementContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void NoEditSave_WritesTheReferenceBytes_OnEverySaveEntry (string fixtureName, string readName)
 	{
@@ -75,7 +74,6 @@ public sealed class SaveAgreementContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (ContractRows.Fixtures), typeof (ContractRows))]
-	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void SaveOfASavedFile_IsByteIdentical (string fixtureName)
 	{

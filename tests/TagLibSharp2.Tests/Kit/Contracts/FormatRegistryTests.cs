@@ -389,7 +389,6 @@ public sealed class FormatRegistryTests
 
 	[ContractTestMethod]
 	[DynamicData (nameof (BuiltWithAType))]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void NoEditSave_WritesTheFixturesBytes_OrSaysWhyNot (string fixtureName)
 	{

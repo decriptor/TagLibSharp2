@@ -51,9 +51,10 @@ internal static partial class OggWindow
 			if (!TryReadHeader (stream, out var header))
 				break;
 
+			// The next link of a chained file ends the first link's header pages, as the packet scan ends them (#298).
 			var bodyAt = stream.Position;
 			var flacHeaders = flac && packets.Count > 0 ? OggPageHelper.OggFlacHeaderPackets (packets[0]) : 0;
-			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
+			if ((!first && header.BeginsStream) || ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
 				stream.Position = pageAt;
 				break;
 			}

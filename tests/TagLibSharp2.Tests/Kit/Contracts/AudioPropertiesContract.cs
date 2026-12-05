@@ -29,7 +29,6 @@ public sealed class AudioPropertiesContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void TagEdit_LeavesTheAudioPropertiesAsTheyWere (string fixtureName, string editName, string saveName)
 	{
