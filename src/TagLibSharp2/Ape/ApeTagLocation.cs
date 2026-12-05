@@ -459,6 +459,19 @@ internal readonly struct ApeTagLocation
 		data.Length >= Id3v1Size &&
 		data.Slice (data.Length - Id3v1Size, 3).SequenceEqual ("TAG"u8);
 
+	/// <summary>
+	/// The end of the audio of a stream that holds no readable APE tag (<see cref="ApeTagTail.TryRead(Stream, bool, out byte[], out long)"/>
+	/// said so): in front of a Lyrics3 block or an ID3v1 tag, as <see cref="Locate"/> places <see cref="AudioEnd"/>, else
+	/// the end of the stream.
+	/// </summary>
+	internal static long AudioEndWithoutApeTag (Stream stream)
+	{
+		if (stream.Length < Id3v1Size || !HasTrailingId3 (stream))
+			return stream.Length;
+
+		return TryLyricsStart (stream, out var lyricsStart) ? lyricsStart : stream.Length - Id3v1Size;
+	}
+
 	static bool HasTrailingId3 (Stream stream)
 	{
 		var marker = ReadExact (stream, stream.Length - Id3v1Size, 3);

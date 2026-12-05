@@ -101,7 +101,7 @@ public readonly record struct AudioProperties (
 	/// <param name="preSkip">The pre-skip samples to subtract.</param>
 	/// <param name="inputSampleRate">The original input sample rate (informational).</param>
 	/// <param name="channels">The number of audio channels.</param>
-	/// <param name="fileSize">The file size in bytes (for bitrate calculation).</param>
+	/// <param name="fileSize">The length in bytes of the Opus audio pages for the bitrate calculation. The OpusHead and OpusTags packets (RFC 7845 §3) and the tags they hold are not audio.</param>
 	/// <returns>A new <see cref="AudioProperties"/> instance.</returns>
 	/// <remarks>
 	/// Opus always outputs at 48kHz regardless of the input sample rate.
@@ -124,7 +124,7 @@ public readonly record struct AudioProperties (
 			? Durations.FromSeconds ((double)totalSamples / OutputSampleRate)
 			: TimeSpan.Zero;
 
-		// Calculate bitrate from file size and duration
+		// Calculate bitrate from the audio length and duration
 		var bitrate = duration.TotalSeconds > 0
 			? Rates.Kbps (fileSize * 8 / duration.TotalSeconds)
 			: 0;
