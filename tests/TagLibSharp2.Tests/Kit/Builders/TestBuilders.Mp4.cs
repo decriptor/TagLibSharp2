@@ -320,11 +320,11 @@ public static partial class TestBuilders
 
 			// ilst box
 			var ilstContent = new BinaryDataBuilder ();
-			if (title != null)
+			if (title is not null)
 				ilstContent.Add (CreateTextAtom ("©nam", title));
-			if (artist != null)
+			if (artist is not null)
 				ilstContent.Add (CreateTextAtom ("©ART", artist));
-			if (album != null)
+			if (album is not null)
 				ilstContent.Add (CreateTextAtom ("©alb", album));
 
 			metaContent.Add (CreateBox ("ilst", ilstContent.ToArray ()));

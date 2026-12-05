@@ -33,9 +33,9 @@ public partial class SvgSizeTests
 	public static IEnumerable<object[]> SvgThatIsLarge ()
 	{
 		yield return ["root after a 60 KB comment", Encoding.UTF8.GetBytes ("<?xml version='1.0'?><!--" + new string ('x', 60_000) + """--><svg width="7" height="9">""" + new string ('y', Mib) + "</svg>")];
-		yield return ["UTF-16 root after a doctype", Concat ([0xFF, 0xFE], Encoding.Unicode.GetBytes ("""<!DOCTYPE svg [<!ENTITY a ">">]><svg width="7" height="9">""" + new string ('y', Mib / 2) + "</svg>"))];
-		yield return ["UTF-16BE", Concat ([0xFE, 0xFF], Encoding.BigEndianUnicode.GetBytes ("""<svg viewBox="0 0 7 9">""" + new string ('y', Mib / 2) + "</svg>"))];
-		yield return ["UTF-8 BOM and a prefix", Concat ([0xEF, 0xBB, 0xBF], Encoding.UTF8.GetBytes ("""<svg:svg xmlns:svg="http://www.w3.org/2000/svg" width="7" height="9" title='a > b'>""" + new string ('y', Mib) + "</svg:svg>"))];
+		yield return ["UTF-16 root after a doctype", Nesting.Concat ([0xFF, 0xFE], Encoding.Unicode.GetBytes ("""<!DOCTYPE svg [<!ENTITY a ">">]><svg width="7" height="9">""" + new string ('y', Mib / 2) + "</svg>"))];
+		yield return ["UTF-16BE", Nesting.Concat ([0xFE, 0xFF], Encoding.BigEndianUnicode.GetBytes ("""<svg viewBox="0 0 7 9">""" + new string ('y', Mib / 2) + "</svg>"))];
+		yield return ["UTF-8 BOM and a prefix", Nesting.Concat ([0xEF, 0xBB, 0xBF], Encoding.UTF8.GetBytes ("""<svg:svg xmlns:svg="http://www.w3.org/2000/svg" width="7" height="9" title='a > b'>""" + new string ('y', Mib) + "</svg:svg>"))];
 	}
 
 	[TestMethod]

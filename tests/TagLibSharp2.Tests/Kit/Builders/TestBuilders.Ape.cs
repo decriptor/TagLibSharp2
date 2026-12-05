@@ -488,13 +488,14 @@ public static partial class TestBuilders
 		/// <summary>
 		/// Builds a Musepack SV7 file (Musepack SV7 stream specification): "MP+", the stream version in the low nibble
 		/// of byte 3, the frame count at bytes 4-7, a zero max level, the sample rate index in the low 2 bits of
-		/// byte 10, a zero encoder field, then 64 zero bytes of audio. SV7 has no channel count field, and a stream
-		/// is stereo.
+		/// byte 10, a zero encoder field, then <paramref name="tailBytes"/> zero bytes of audio. SV7 has no channel
+		/// count field, and a stream is stereo.
 		/// </summary>
 		/// <param name="streamVersion">The stream version. Only its low nibble is written; 0x10 in the high nibble would be the PNS flag.</param>
 		/// <param name="sampleRateIndex">The sample rate index; only its low 2 bits are written.</param>
 		/// <param name="frameCount">The frame count.</param>
-		public static byte[] CreateSv7 (int streamVersion = 7, int sampleRateIndex = 0, uint frameCount = 100)
+		/// <param name="tailBytes">The zero bytes after the 16-byte header.</param>
+		public static byte[] CreateSv7 (int streamVersion = 7, int sampleRateIndex = 0, uint frameCount = 100, int tailBytes = 64)
 		{
 			using var builder = new BinaryDataBuilder ();
 
@@ -510,7 +511,7 @@ public static partial class TestBuilders
 			builder.AddUInt32LE ((uint)(sampleRateIndex & 0x3));
 			builder.AddUInt16LE (0);
 
-			builder.AddZeros (64);
+			builder.AddZeros (tailBytes);
 			return builder.ToArray ();
 		}
 

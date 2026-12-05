@@ -39,8 +39,8 @@ public sealed class PathSaveChainTests
 	// tag with and without a header, a Lyrics3 block, a tag appended after an MPEG stream, an update tag, the ID3 tag
 	// a save gives an untagged DSD file) has to be where the next save looks for it.
 	static readonly Dictionary<string, Func<byte[]>> Shapes = new () {
-		[".v1only.mp3"] = () => [.. Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
-		[".bare.mp3"] = () => Mp3Frames (100),
+		[".v1only.mp3"] = () => [.. AacTestBuilder.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
+		[".bare.mp3"] = () => AacTestBuilder.Mp3Frames (100),
 		[".tails.aac"] = () => [
 			.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8),
 			.. new ApeTag { Title = "Ape" }.RenderWithOptions (includeHeader: false).Span,

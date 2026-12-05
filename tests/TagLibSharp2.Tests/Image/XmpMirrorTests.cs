@@ -210,7 +210,7 @@ public class XmpMirrorTests
 		if (format == "jpeg")
 			input = Jpeg (JpegXmpBytes (packet, tail), JpegSegment (0xFE, "Old"u8.ToArray ()));
 		else
-			input = Png (RawItxt ("XML:com.adobe.xmp", Concat (Encoding.UTF8.GetBytes (packet), tail)), Text ("Comment", "Old"));
+			input = Png (RawItxt ("XML:com.adobe.xmp", Nesting.Concat (Encoding.UTF8.GetBytes (packet), tail)), Text ("Comment", "Old"));
 		var name = format == "jpeg" ? "a.jpg" : "a.png";
 		var file = Open (input, name);
 		file.Tag!.Comment = "New";

@@ -237,4 +237,36 @@ public class BoundsTests
 		Assert.IsFalse (stream.CanWrite);
 		Assert.ThrowsExactly<NotSupportedException> (() => stream.Write ([1], 0, 1));
 	}
+
+	[TestMethod]
+	public void CountingStream_RecordsTheLargestRequest ()
+	{
+		using var stream = new CountingStream (new MemoryStream (new byte[1_000]));
+		var buffer = new byte[300];
+
+		_ = stream.Read (buffer, 0, 64);
+		_ = stream.Read (buffer.AsSpan (0, 300));
+		_ = stream.Read (buffer, 0, 10);
+
+		Assert.AreEqual (300, stream.MaxRequest);
+	}
+
+	[TestMethod]
+	public void CountingStream_ResetZeroesTheCountersAndRewinds ()
+	{
+		var bytes = new byte[100];
+		bytes[0] = 7;
+		using var stream = new CountingStream (new MemoryStream (bytes));
+		var buffer = new byte[40];
+		_ = stream.Read (buffer, 0, buffer.Length);
+		stream.Position = 10;
+
+		stream.Reset ();
+
+		Assert.AreEqual (0, stream.BytesRead);
+		Assert.AreEqual (0, stream.ReadCalls);
+		Assert.AreEqual (0, stream.Seeks);
+		Assert.AreEqual (0, stream.MaxRequest);
+		Assert.AreEqual (7, stream.ReadByte ());
+	}
 }

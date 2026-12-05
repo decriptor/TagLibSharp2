@@ -8,6 +8,7 @@ using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ExifTestBuilder;
 using static TagLibSharp2.Tests.Image.GainMapTestData;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
@@ -50,7 +51,7 @@ public class AppleHeadroomTests
 	{
 		var packet = AppleGainMapXmp.Replace ("<HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>",
 			"<HDRGainMap:HDRGainMapVersion>131072</HDRGainMap:HDRGainMapVersion><HDRGainMap:HDRGainMapHeadroom>3.500000</HDRGainMap:HDRGainMapHeadroom>", StringComparison.Ordinal);
-		var input = MpfJpeg (Concat (GpsExif (), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private")))), [], Jpeg (GpsExif (), JpegXmpBytes (packet)), out _);
+		var input = MpfJpeg (Nesting.Concat (GpsExif (), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private")))), [], Jpeg (GpsExif (), JpegXmpBytes (packet)), out _);
 		var file = Open (input, "a.jpg");
 		file.Tag!.Clear ();
 
@@ -66,11 +67,11 @@ public class AppleHeadroomTests
 
 	// Tags an iPhone writes next to them; the ASCII one stands in for anything personal in the maker note.
 	static readonly (int Tag, int Type, int Count, byte[] Value) MakerNoteInteger = (0x0001, 9, 1, [0, 0, 0, 14]);
-	static readonly (int Tag, int Type, int Count, byte[] Value) MakerNoteText = (0x000B, 2, 17, Concat ("Jane Private 4711"u8.ToArray (), [0]));
+	static readonly (int Tag, int Type, int Count, byte[] Value) MakerNoteText = (0x000B, 2, 17, Nesting.Concat ("Jane Private 4711"u8.ToArray (), [0]));
 
 	static byte[] AppleV1 (byte[] primaryExif, string? gainMapXmp = null) =>
 		MpfJpeg (
-			Concat (primaryExif, GpsExif (), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private")))),
+			Nesting.Concat (primaryExif, GpsExif (), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private")))),
 			[],
 			Jpeg (JpegExif (AppleExifTiff (AppleMakerNote ([Headroom, Gain]))), JpegXmpBytes (gainMapXmp ?? AppleGainMapXmp)),
 			out _);
@@ -109,7 +110,7 @@ public class AppleHeadroomTests
 		var entries = order == "tags out of order" ? new[] { Gain, MakerNoteText, Headroom, MakerNoteInteger } : [MakerNoteInteger, MakerNoteText, Headroom, Gain];
 		// Readers use the first Exif; a second one with other values is dropped with the rest.
 		var second = JpegExif (AppleExifTiff (AppleMakerNote ([(0x0021, 10, 1, SRational (9, 1)), (0x0030, 10, 1, SRational (9, 1))])));
-		var file = Open (AppleV1 (Concat (JpegExif (AppleExifTiff (AppleMakerNote (entries), littleEndian: order == "little-endian TIFF")), second)), "a.jpg");
+		var file = Open (AppleV1 (Nesting.Concat (JpegExif (AppleExifTiff (AppleMakerNote (entries), littleEndian: order == "little-endian TIFF")), second)), "a.jpg");
 		file.Tag!.Clear ();
 
 		var output = file.Render ().ToArray ();
@@ -181,7 +182,7 @@ public class AppleHeadroomTests
 		// The last two bytes of the TIFF (the gain's denominator, 2) read as the Exif IFD's entry count.
 		yield return ["Exif IFD table past the data", JpegExif (AppleExifTiff (valid, exifIfd: AppleExifTiff (valid).Length - 2))];
 		yield return ["IFD0 table past the data", JpegExif (Ifd0Count (AppleExifTiff (valid), 0x0FFF))];
-		yield return ["no TIFF header", JpegSegment (0xE1, Concat ("Exif\0\0XX\0*"u8.ToArray (), valid))];
+		yield return ["no TIFF header", JpegSegment (0xE1, Nesting.Concat ("Exif\0\0XX\0*"u8.ToArray (), valid))];
 		// ImageIO ignores an Exif whose TIFF magic is not 42, so it never applied this headroom.
 		yield return ["big-endian magic 43", JpegExif (Magic (AppleExifTiff (valid), 0x00, 0x2B))];
 		yield return ["little-endian magic 43", JpegExif (Magic (AppleExifTiff (valid, littleEndian: true), 0x2B, 0x00))];
@@ -246,13 +247,13 @@ public class AppleHeadroomTests
 		var v = 16 + (12 * note.Count) + 4;
 		var noteBytes = new TiffBuilder (v + 32, bigEndian: true).Bytes (0, AppleMakerNoteHeader)
 			.Entries (AppleMakerNoteHeader.Length, [.. note.Select (e => (e.Tag, e.Type, e.Count, e.Value < 0 ? v + ((-e.Value - 100) * 8) : e.Value))])
-			.Bytes (v, Concat (Real21, Alt21, Real30, Alt30)).ToArray ();
+			.Bytes (v, Nesting.Concat (Real21, Alt21, Real30, Alt30)).ToArray ();
 
 		var alt = AppleMakerNote ([(0x0021, 10, 1, Alt21), (0x0030, 10, 1, Alt30)]);
 		var badHeader = (byte[])alt.Clone ();
 		badHeader[12] = 2;
 		// Another maker's note; read as Apple's it would claim 65,535 entries.
-		var foreign = Concat ("Nikon\0\u0002\u0010\0\0MM\0*"u8.ToArray (), [0xFF, 0xFF], new byte[42], [0x0F, 0xFF]);
+		var foreign = Nesting.Concat ("Nikon\0\u0002\u0010\0\0MM\0*"u8.ToArray (), [0xFF, 0xFF], new byte[42], [0x0F, 0xFF]);
 		var ifd0At = 8;
 		var realIfd = ifd0At + 2 + (12 * ifd0.Count) + 4;
 		var altIfd = realIfd + 2 + (12 * exif.Count) + 4;
@@ -461,7 +462,7 @@ public class AppleHeadroomTests
 			// Every pointer lands in a run of 0x00 0xC8 bytes: each reads as a table of 200 entries.
 			ifd0.AddRange (Enumerable.Range (0, 400).Select (n => (0x8769, 4, 1L, 4820L + (2 * n))));
 			tiff = MatrixExif (ifd0, exif, [(0x0021, 10, 1, V21), (0x0030, 10, 1, V30)]);
-			tiff = Concat (tiff[..4820], Enumerable.Repeat (new byte[] { 0x00, 0xC8 }, 2200).SelectMany (b => b).ToArray ());
+			tiff = Nesting.Concat (tiff[..4820], Enumerable.Repeat (new byte[] { 0x00, 0xC8 }, 2200).SelectMany (b => b).ToArray ());
 		} else {
 			note.AddRange (Enumerable.Range (0, 2000).Select (k => (0x1000 + k, 9, 1L, 0L)));
 			exif.Add ((0x927C, 7, RealNoteLength, RealNote));
@@ -471,7 +472,7 @@ public class AppleHeadroomTests
 			// 300 more Exif IFDs, each a copy of the real one's table, so each names the same maker note.
 			var realIfd = 8 + 2 + (12 * 301) + 4;
 			var table = head[realIfd..(realIfd + 18)];
-			tiff = Concat (head, Enumerable.Repeat (table, 300).SelectMany (t => t).ToArray ());
+			tiff = Nesting.Concat (head, Enumerable.Repeat (table, 300).SelectMany (t => t).ToArray ());
 			var pointers = TiffBuilder.Over (tiff, bigEndian: true);
 			for (var n = 1; n <= 300; n++)
 				pointers.U32 (8 + 2 + (12 * n) + 8, head.Length + (18 * (n - 1)));
@@ -505,12 +506,12 @@ public class AppleHeadroomTests
 			// Header, IFD0 at 8, the maker note at 26, the Exif IFD last.
 			var noteAt = 8 + 18;
 			var exifAt = noteAt + note.Length;
-			tiff = Concat (Header (8), Table (0x8769, 4, 1, exifAt, next: true), note, Table (0x927C, 7, note.Length, noteAt, next: false), partial);
+			tiff = Nesting.Concat (Header (8), Table (0x8769, 4, 1, exifAt, next: true), note, Table (0x927C, 7, note.Length, noteAt, next: false), partial);
 		} else {
 			// Header, the maker note at 8, the Exif IFD, IFD0 last.
 			var exifAt = 8 + note.Length;
 			var ifd0At = exifAt + 18;
-			tiff = Concat (Header (ifd0At), note, Table (0x927C, 7, note.Length, 8, next: true), Table (0x8769, 4, 1, exifAt, next: false), partial);
+			tiff = Nesting.Concat (Header (ifd0At), note, Table (0x927C, 7, note.Length, 8, next: true), Table (0x8769, 4, 1, exifAt, next: false), partial);
 		}
 
 		var file = Open (AppleV1 (JpegExif (tiff)), "a.jpg");
@@ -532,7 +533,7 @@ public class AppleHeadroomTests
 	{
 		var gainMap = Jpeg (JpegXmpBytes (AppleGainMapXmp));
 		var other = Jpeg (JpegSegment (0xFE, "depth"u8.ToArray ()));
-		var primary = Concat (JpegExif (AppleExifTiff (AppleMakerNote ([MakerNoteText, Headroom, Gain]))), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private"))));
+		var primary = Nesting.Concat (JpegExif (AppleExifTiff (AppleMakerNote ([MakerNoteText, Headroom, Gain]))), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private"))));
 		var input = order == "gain map before another image" ? MpfJpegMany (primary, [], gainMap, other) : MpfJpegMany (primary, [], other, gainMap);
 		var file = Open (input, "a.jpg");
 		file.Tag!.Clear ();
@@ -615,11 +616,11 @@ public class AppleHeadroomTests
 	public void Keep_TheLastUsableMakerNote_AtTheEdgesOfUsable ()
 	{
 		var first = AppleMakerNote ([(0x0021, 10, 1, Real21), (0x0030, 10, 1, Real30)]);
-		var empty = Concat (AppleMakerNoteHeader, Ifd ([], bigEndian: true, next: null));
+		var empty = Nesting.Concat (AppleMakerNoteHeader, Ifd ([], bigEndian: true, next: null));
 		Assert.IsNull (AppleHeadroom.Keep (ExifWithNotes ([first, empty])), "an empty Apple maker note is the winner, and holds nothing");
 
 		// Two entries whose values are the bytes of the table itself, at 16 and 24: exactly 40 bytes.
-		var exact = Concat (AppleMakerNoteHeader, Ifd ([(0x0021, 10, 1, 16), (0x0030, 10, 1, 24)], bigEndian: true, next: null));
+		var exact = Nesting.Concat (AppleMakerNoteHeader, Ifd ([(0x0021, 10, 1, 16), (0x0030, 10, 1, 24)], bigEndian: true, next: null));
 		CollectionAssert.AreEqual (Kept (exact[16..24], exact[24..32]), AppleHeadroom.Keep (ExifWithNotes ([first, exact])), "a table that ends at the note's end");
 
 		var claims = exact.ToArray ();
@@ -633,7 +634,7 @@ public class AppleHeadroomTests
 	public void Keep_ReadsOnlyTheMakerNotesCountedEntries ()
 	{
 		// Two counted entries, then 12 bytes where the next-IFD offset would start that read as a third, then the values.
-		var shadow = Concat (AppleMakerNoteHeader, Ifd ([(0x0021, 10, 1, 52), (0x0030, 10, 1, 60)], bigEndian: true, next: null), IfdEntry (0x0021, 10, 1, 68, bigEndian: true), Real21, Real30, Alt21);
+		var shadow = Nesting.Concat (AppleMakerNoteHeader, Ifd ([(0x0021, 10, 1, 52), (0x0030, 10, 1, 60)], bigEndian: true, next: null), IfdEntry (0x0021, 10, 1, 68, bigEndian: true), Real21, Real30, Alt21);
 
 		CollectionAssert.AreEqual (Kept (Real21, Real30), AppleHeadroom.Keep (ExifWithNotes ([shadow])));
 	}
@@ -651,7 +652,7 @@ public class AppleHeadroomTests
 		var entries = new List<(int Tag, int Type, long Count, long Value)> { (0x0021, 10, 1, valuesAt), (0x0030, 10, 1, valuesAt + 8) };
 		for (var n = 2; n < Entries; n++)
 			entries.Add ((fillerTag, 3, 1, 0));
-		var note = Concat (AppleMakerNoteHeader, Ifd (entries, bigEndian: true), Real21, Real30);
+		var note = Nesting.Concat (AppleMakerNoteHeader, Ifd (entries, bigEndian: true), Real21, Real30);
 		var length = Note + note.Length;
 		Assert.AreEqual (7 + Entries, length / 12, "fixture: the bound");
 		var tiff = new TiffBuilder (length, bigEndian: true).Header (Ifd0)

@@ -173,33 +173,9 @@ public static class AacTestBuilder
 	public static byte[] Mp3Frames (int frames) =>
 		Nesting.Concat ([.. Enumerable.Range (0, frames).Select (_ => TestBuilders.Mpeg.CreateAudioFrame ())]);
 
-	/// <summary>Concatenates byte arrays.</summary>
 	/// <summary>Index of <paramref name="needle"/> in <paramref name="haystack"/>, or -1.</summary>
 	public static int IndexOf (byte[] haystack, byte[] needle) =>
 		haystack.AsSpan ().IndexOf (needle);
-
-	/// <summary>A read-only stream that counts reads and bytes.</summary>
-	public sealed class CountingStream (byte[] data) : MemoryStream (data, writable: false)
-	{
-		public int Reads { get; private set; }
-
-		public long BytesRead { get; private set; }
-
-		public void Reset ()
-		{
-			Reads = 0;
-			BytesRead = 0;
-			Position = 0;
-		}
-
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			Reads++;
-			var n = base.Read (buffer, offset, count);
-			BytesRead += n;
-			return n;
-		}
-	}
 
 	/// <summary>
 	/// An ID3v2 tag, then MPEG-1 Layer III frames whose first frame's payload holds a byte run that parses
@@ -212,30 +188,5 @@ public static class AacTestBuilder
 		byte[] lookalike = [0xFF, 0xF8, 0x15, 0x07, 0x09, 0xCB, 0x00];
 		lookalike.CopyTo (mp3, 0x93);
 		return Nesting.Concat (Id3v2Bytes ("Tagged"), mp3);
-	}
-
-	sealed class BitWriter
-	{
-		readonly List<byte> _bytes = [];
-		int _bit;
-
-		public void Write (int value, int count)
-		{
-			for (var i = count - 1; i >= 0; i--) {
-				if (_bit == 0)
-					_bytes.Add (0);
-				if (((value >> i) & 1) == 1)
-					_bytes[^1] |= (byte)(0x80 >> _bit);
-				_bit = (_bit + 1) & 7;
-			}
-		}
-
-		public void AlignToByte ()
-		{
-			while (_bit != 0)
-				Write (0, 1);
-		}
-
-		public byte[] ToArray () => [.. _bytes];
 	}
 }

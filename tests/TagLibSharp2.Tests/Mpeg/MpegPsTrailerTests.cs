@@ -152,7 +152,7 @@ public sealed class MpegPsTrailerTests
 		// stream up to ID3v1, so a second pass would read the same bytes again.
 		var stream = Nesting.Concat (PackHeader1 (0), Pes (0xE0, Start, Picture (4000), mpeg2: false), PackHeader1 (3600), Pes (0xE0, Start + 3600, Picture (4000), mpeg2: false));
 		var data = Nesting.Concat (stream, TestBuilders.Id3v1.CreateTag ("Footer"));
-		using var counting = new CountingStream (data);
+		using var counting = new CountingStream (new MemoryStream (data));
 
 		var opened = MediaFile.Read (counting, "clip.mpg");
 
@@ -161,18 +161,6 @@ public sealed class MpegPsTrailerTests
 	}
 
 	const long Start = 45_000;
-
-	sealed class CountingStream (byte[] data) : MemoryStream (data)
-	{
-		public long BytesRead { get; private set; }
-
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			var read = base.Read (buffer, offset, count);
-			BytesRead += read;
-			return read;
-		}
-	}
 
 	[TestMethod]
 	public void Read_TagInsideAnApeTagAfterAShortStream_DoesNotChangeTheProperties ()

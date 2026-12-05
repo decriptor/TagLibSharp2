@@ -94,7 +94,7 @@ public partial class ExifEditTests
 	public void Jpeg_RewrittenExifSegment_KeepsTheFillBytesBeforeIt ()
 	{
 		var exif = JpegExif (ExifTiff ([(0x010F, "Canon"), (0x9C9C, "Old XP comment")], []));
-		var input = Jpeg (Concat ([0xFF, 0xFF, 0xFF], exif), JpegSegment (0xFE, "Old"u8.ToArray ()));
+		var input = Jpeg (Nesting.Concat ([0xFF, 0xFF, 0xFF], exif), JpegSegment (0xFE, "Old"u8.ToArray ()));
 		var file = Open (input, "a.jpg");
 		file.Tag!.Comment = "New";
 		var output = file.Render ().ToArray ();
@@ -688,7 +688,7 @@ public partial class ExifEditTests
 		// StripOffsets (0x0111) as two LONGs at an offset past the block, and its byte counts likewise. The array
 		// does not fit, so the artist edit is refused and nothing is written.
 		var tiff = ExifTiff ([(0x010F, "Canon"), (0x013B, "Old artist")], []);
-		var far = Concat (tiff[..10], new byte[12 * 2], tiff[10..]);
+		var far = Nesting.Concat (tiff[..10], new byte[12 * 2], tiff[10..]);
 		var edit = TiffBuilder.Over (far).U16 (8, 4);
 		for (var (at, tag) = (10, 0x0111); at < 34; at += 12, tag = 0x0117)
 			edit.Entry (at, tag, 4, 2, 0x7FFF0000);

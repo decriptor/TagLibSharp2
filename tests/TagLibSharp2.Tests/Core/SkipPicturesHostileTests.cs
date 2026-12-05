@@ -532,8 +532,8 @@ public sealed class SkipPicturesHostileTests
 			// "meta": the chain is under an ISO meta FullBox (ISO 14496-12 §8.11.1) below 40 udta, past the walked
 			// depth.
 			var chain = type == "meta"
-				? Nesting.IsoBoxChain ("udta", 40, Nesting.IsoBox ("meta", Nesting.Concat ([0, 0, 0, 0], Nesting.IsoBoxChain ("free", depth, Nesting.IsoBox ("free", [])))))
-				: Nesting.IsoBoxChain (type, depth, Nesting.IsoBox ("free", []));
+				? Nesting.IsoBoxChain ("udta", 40, TestBuilders.Mp4.CreateExtendedSizeBox ("meta", Nesting.Concat ([0, 0, 0, 0], Nesting.IsoBoxChain ("free", depth, TestBuilders.Mp4.CreateExtendedSizeBox ("free", [])))))
+				: Nesting.IsoBoxChain (type, depth, TestBuilders.Mp4.CreateExtendedSizeBox ("free", []));
 			var bytes = Mp4WithTitle ("Outer", chain, extraInsideMoov: true);
 			var full = SkipPicturesFixtures.Read (bytes, "deep.m4a", "path", skip: false);
 			var skip = SkipPicturesFixtures.Read (bytes, "deep.m4a", "path", skip: true);

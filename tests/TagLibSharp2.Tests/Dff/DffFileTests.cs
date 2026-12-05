@@ -1973,9 +1973,7 @@ public class DffFileTests
 			TestBuilders.Dff.VersionChunk (),
 			TestBuilders.Dff.StandardProp (sampleRate, (ushort)channelCount),
 			TestBuilders.Dff.Chunk ("DSD ", new byte[4096]),
-			TestBuilders.Dff.Chunk ("ID3 ", Nesting.Id3v2Tag (Nesting.Concat (
-				Nesting.Id3v2TextFrame ("TIT2", title),
-				Nesting.Id3v2TextFrame ("TPE1", artist)))));
+			TestBuilders.Dff.Chunk ("ID3 ", TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4, TextEncodingType.Utf8, ("TIT2", title), ("TPE1", artist))));
 
 	// A PROP chunk missing one sub-chunk.
 	private static byte[] CreateDffWithMissingPropSubChunk (string missingChunk)

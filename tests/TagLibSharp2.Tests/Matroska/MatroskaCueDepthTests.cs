@@ -27,7 +27,7 @@ public partial class MatroskaFileTests
 		var info = SegmentInfo ("Info");
 		var headLength = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0, 2)).Length;
 		var head = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, (ulong)headLength, 2));
-		var cues = Nesting.EbmlElement (MatroskaIds.Cues, NestedCuePoints (NestedDepth, CuePoint (0, FixedWidth ((ulong)(0x40), 2))));
+		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.EbmlChain (MatroskaIds.CuePoint, NestedDepth, [], CuePoint (0, FixedWidth ((ulong)(0x40), 2))));
 		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
 		var original = WideFile (head, info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
@@ -51,7 +51,7 @@ public partial class MatroskaFileTests
 		// positions to move, and this one holds 10,000 CuePoints, each inside the last.
 		var live = new byte[] { 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
 		var info = SegmentInfo ("Info");
-		var cues = Nesting.EbmlElement (MatroskaIds.Cues, NestedCuePoints (NestedDepth, CuePoint (0, FixedWidth ((ulong)(0x40), 2))));
+		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.EbmlChain (MatroskaIds.CuePoint, NestedDepth, [], CuePoint (0, FixedWidth ((ulong)(0x40), 2))));
 		var cluster = Nesting.Concat (Nesting.EbmlId (MatroskaIds.Cluster), live, Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }));
 		var original = Nesting.Concat (Master (0x1A45DFA3, Element (0x4282, "matroska"u8)), Nesting.EbmlId (MatroskaIds.Segment), live, info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
@@ -74,7 +74,7 @@ public partial class MatroskaFileTests
 		// octets, so the Cues are written again; then 10,000 nested CuePoints.
 		var tracks = TracksElement (new byte[] { 0xEC, 0x80 });
 		var grown = TracksElement (new byte[] { 0xEC, 0x81, 0x00 });
-		var nested = NestedCuePoints (NestedDepth, CuePoint (1, FixedWidth ((ulong)(0x40), 2)));
+		var nested = Nesting.EbmlChain (MatroskaIds.CuePoint, NestedDepth, [], CuePoint (1, FixedWidth ((ulong)(0x40), 2)));
 		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.Concat (CuePoint (0, FixedWidth ((ulong)(0xFFFF), 2)), nested));
 		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
 		var original = WideFile (tracks, cues, cluster);
@@ -134,30 +134,5 @@ public partial class MatroskaFileTests
 		thread.Join ();
 		failure?.Throw ();
 		return result;
-	}
-
-	/// <summary>
-	/// <paramref name="depth"/> CuePoints, each the only child of the last, around
-	/// <paramref name="inner"/>. Each has an eight-octet size, which RFC 8794 section 6.1 allows.
-	/// </summary>
-	static byte[] NestedCuePoints (int depth, byte[] inner)
-	{
-		const int header = 9;
-		var bytes = new byte[(depth * header) + inner.Length];
-		for (var level = 0; level < depth; level++) {
-			var at = level * header;
-			bytes[at] = 0xBB;
-			WriteSize8 (bytes, at + 1, (ulong)(bytes.Length - at - header));
-		}
-
-		inner.CopyTo (bytes, depth * header);
-		return bytes;
-	}
-
-	static void WriteSize8 (byte[] bytes, int at, ulong size)
-	{
-		bytes[at] = 0x01;
-		for (var i = 1; i < 8; i++)
-			bytes[at + i] = (byte)(size >> (8 * (7 - i)));
 	}
 }

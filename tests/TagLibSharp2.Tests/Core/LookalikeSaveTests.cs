@@ -9,6 +9,7 @@ using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Image;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Mpeg;
 using static TagLibSharp2.Tests.Core.SpanSaveKit;
 
@@ -30,11 +31,11 @@ public sealed class LookalikeSaveTests
 
 	static readonly Dictionary<string, (string Extension, Func<byte[]> Build, Action<IMediaFile> Elsewhere, Action<IMediaFile> InPlace)> Cases = new () {
 		["mp3: the ID3v1 tag's bytes moved to the tag in front"] = (".mp3",
-			() => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. Mp3Frames (20), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
+			() => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (20), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
 			file => { var mp3 = (Mp3File)file; mp3.Id3v1Tag = null; mp3.Id3v2Tag!.Title = "Title" + Grown; },
 			file => ((Mp3File)file).Id3v2Tag!.Title = "Next"),
 		["mp3: an ID3v1 tag in place of a 128-byte tag in front"] = (".mp3",
-			() => [.. Id3v2Of128Bytes (), .. Mp3Frames (20)],
+			() => [.. Id3v2Of128Bytes (), .. AacTestBuilder.Mp3Frames (20)],
 			file => { var mp3 = (Mp3File)file; mp3.Id3v2Tag = null; mp3.Id3v1Tag = Id3v1 ("Added"); },
 			file => ((Mp3File)file).Id3v1Tag!.Title = "Next"),
 		["aac: the ID3v1 tag's bytes moved to the tag in front"] = (".aac",
@@ -65,7 +66,7 @@ public sealed class LookalikeSaveTests
 			file => ((MpegPsFile)file).Id3v2Tag!.Title = "Next"),
 		// The comment after the image data goes; a title of the same chunk length is written in front of it.
 		["png: a title chunk in front of the image data in place of a comment after it"] = (".png",
-			() => ImageTestBuilder.Concat (
+			() => Nesting.Concat (
 				ImageTestBuilder.PngSignature,
 				ImageTestBuilder.PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 				ImageTestBuilder.PngChunk ("IDAT", new byte[300]),

@@ -229,7 +229,7 @@ public class ExifEditScalingTests
 
 	static byte[] WalkInput (string carrier, string shape, int n) => carrier == "png"
 		? Png (PngChunk ("eXIf", ManyPointers (shape, n)), Text ("Comment", "c"))
-		: MpfJpeg (Concat (JpegExif (ManyPointers (shape, n)), JpegSegment (0xFE, "c"u8.ToArray ())), [], AppleGainMapImage (), out _);
+		: MpfJpeg (Nesting.Concat (JpegExif (ManyPointers (shape, n)), JpegSegment (0xFE, "c"u8.ToArray ())), [], AppleGainMapImage (), out _);
 
 	static void RunWalk (string op, byte[] data, string name)
 	{

@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Core;
+using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
 
@@ -229,9 +230,7 @@ public class AiffFileTests
 	static BinaryData CreateAiffWithId3Tag (string title, string artist) =>
 		TestBuilders.Aiff.Form ("AIFF",
 			TestBuilders.Aiff.CommChunk (2, 1000, 16, 44100),
-			TestBuilders.Aiff.Chunk ("ID3 ", Nesting.Id3v2Tag (Nesting.Concat (
-				Nesting.Id3v2TextFrame ("TIT2", title),
-				Nesting.Id3v2TextFrame ("TPE1", artist)))),
+			TestBuilders.Aiff.Chunk ("ID3 ", TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4, TextEncodingType.Utf8, ("TIT2", title), ("TPE1", artist))),
 			TestBuilders.Aiff.SsndChunk (8));
 
 	// COMM, an odd-sized ANNO chunk and its pad byte, then SSND.

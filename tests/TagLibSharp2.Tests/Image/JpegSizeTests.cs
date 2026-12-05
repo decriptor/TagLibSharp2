@@ -23,20 +23,20 @@ public class JpegSizeTests
 
 	public static IEnumerable<object[]> DnlLayouts ()
 	{
-		yield return ["spec layout", Concat (ZeroHeightSof, Sos, [0x12, 0x34], Dnl, [0xFF, 0xD9]), 5];
-		yield return ["stuffed 0xFF in the scan", Concat (ZeroHeightSof, Sos, [0xFF, 0x00, 0xFF, 0x00, 0x7F], Dnl, [0xFF, 0xD9]), 5];
-		yield return ["restart markers in the scan", Concat (ZeroHeightSof, Sos, [0x01, 0xFF, 0xD0, 0x02, 0xFF, 0xD7, 0x03], Dnl, [0xFF, 0xD9]), 5];
-		yield return ["fill bytes before DNL", Concat (ZeroHeightSof, Sos, [0x01, 0xFF, 0xFF, 0xFF], Dnl, [0xFF, 0xD9]), 5];
-		yield return ["empty scan", Concat (ZeroHeightSof, Sos, Dnl), 5];
-		yield return ["no EOI", Concat (ZeroHeightSof, Sos, [0x01], Dnl), 5];
-		yield return ["DNL before the scan", Concat (ZeroHeightSof, Dnl, Sos, [0x01], [0xFF, 0xD9]), 0];
-		yield return ["no DNL", Concat (ZeroHeightSof, Sos, [0x01, 0x02], [0xFF, 0xD9]), 0];
-		yield return ["another marker before DNL", Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xC4, 0x00, 0x02], Dnl, [0xFF, 0xD9]), 0];
-		yield return ["DNL of zero lines", Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xDC, 0x00, 0x04, 0x00, 0x00]), 0];
-		yield return ["DNL with a wrong length", Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xDC, 0x00, 0x05, 0x00, 0x05, 0x00]), 0];
-		yield return ["DNL cut short", Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xDC, 0x00, 0x04, 0x00]), 0];
-		yield return ["scan ends in 0xFF", Concat (ZeroHeightSof, Sos, [0x01, 0xFF]), 0];
-		yield return ["scan header cut short", Concat (ZeroHeightSof, [0xFF, 0xDA, 0x00, 0x08, 0x01]), 0];
+		yield return ["spec layout", Nesting.Concat (ZeroHeightSof, Sos, [0x12, 0x34], Dnl, [0xFF, 0xD9]), 5];
+		yield return ["stuffed 0xFF in the scan", Nesting.Concat (ZeroHeightSof, Sos, [0xFF, 0x00, 0xFF, 0x00, 0x7F], Dnl, [0xFF, 0xD9]), 5];
+		yield return ["restart markers in the scan", Nesting.Concat (ZeroHeightSof, Sos, [0x01, 0xFF, 0xD0, 0x02, 0xFF, 0xD7, 0x03], Dnl, [0xFF, 0xD9]), 5];
+		yield return ["fill bytes before DNL", Nesting.Concat (ZeroHeightSof, Sos, [0x01, 0xFF, 0xFF, 0xFF], Dnl, [0xFF, 0xD9]), 5];
+		yield return ["empty scan", Nesting.Concat (ZeroHeightSof, Sos, Dnl), 5];
+		yield return ["no EOI", Nesting.Concat (ZeroHeightSof, Sos, [0x01], Dnl), 5];
+		yield return ["DNL before the scan", Nesting.Concat (ZeroHeightSof, Dnl, Sos, [0x01], [0xFF, 0xD9]), 0];
+		yield return ["no DNL", Nesting.Concat (ZeroHeightSof, Sos, [0x01, 0x02], [0xFF, 0xD9]), 0];
+		yield return ["another marker before DNL", Nesting.Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xC4, 0x00, 0x02], Dnl, [0xFF, 0xD9]), 0];
+		yield return ["DNL of zero lines", Nesting.Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xDC, 0x00, 0x04, 0x00, 0x00]), 0];
+		yield return ["DNL with a wrong length", Nesting.Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xDC, 0x00, 0x05, 0x00, 0x05, 0x00]), 0];
+		yield return ["DNL cut short", Nesting.Concat (ZeroHeightSof, Sos, [0x01], [0xFF, 0xDC, 0x00, 0x04, 0x00]), 0];
+		yield return ["scan ends in 0xFF", Nesting.Concat (ZeroHeightSof, Sos, [0x01, 0xFF]), 0];
+		yield return ["scan header cut short", Nesting.Concat (ZeroHeightSof, [0xFF, 0xDA, 0x00, 0x08, 0x01]), 0];
 	}
 
 	[TestMethod]
@@ -58,7 +58,7 @@ public class JpegSizeTests
 	[TestMethod]
 	public void Jpeg_DnlScan_DoesNotAllocatePerScanByte ()
 	{
-		static byte[] Build (int n) => Concat (ZeroHeightSof, Sos, Enumerable.Repeat (new byte[] { 0xFF, 0x00, 0x11 }, n).SelectMany (b => b).ToArray (), Dnl);
+		static byte[] Build (int n) => Nesting.Concat (ZeroHeightSof, Sos, Enumerable.Repeat (new byte[] { 0xFF, 0x00, 0x11 }, n).SelectMany (b => b).ToArray (), Dnl);
 		var data = Build (200_000);
 		MediaFileResult? opened = null;
 		var allocated = Bounds.LeastAllocated (() => opened = MediaFile.ReadFromData (data, "a.jpg"));

@@ -199,7 +199,7 @@ public partial class StillImageFileEntryTests
 		fs.AddFile ("/a.mp3", [0xFF, 0xFB, 0x90, 0x00]);
 		fs.AddFile ("/locked.png", Png ());
 		fs.MarkInaccessible ("/locked.png");
-		fs.AddFile ("/bad.png", Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0])));
+		fs.AddFile ("/bad.png", Nesting.Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0])));
 
 		StringAssert.Contains (StillImageFile.ReadFromFile ("/missing.png", fs).Error, "not found");
 		StringAssert.Contains (StillImageFile.ReadFromFileAsync ("/missing.png", fs).GetAwaiter ().GetResult ().Error, "not found");

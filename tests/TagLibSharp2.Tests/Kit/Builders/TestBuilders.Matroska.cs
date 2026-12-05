@@ -16,7 +16,7 @@ public static partial class TestBuilders
 	/// </summary>
 	/// <remarks>
 	/// Elements are written as RFC 8794 section 4 describes: an element ID that keeps its length-marker bits, a
-	/// data size VINT, then the data. <see cref="Element"/> writes the shortest size that its two octets allow;
+	/// data size VINT, then the data. <see cref="Element(ulong, ReadOnlySpan{byte})"/> writes the shortest size that its two octets allow;
 	/// <see cref="Nesting.EbmlElement"/> writes an 8-octet size. The element IDs are those of RFC 9559
 	/// section 27.
 	/// </remarks>
@@ -46,14 +46,38 @@ public static partial class TestBuilders
 		public static byte[] Master (ulong id, params byte[][] children) => Element (id, Nesting.Concat (children));
 
 		/// <summary>
-		/// Creates an element with a 4-octet data size, for a payload longer than <see cref="Element"/> encodes
+		/// Creates an element whose data size is a VINT of exactly <paramref name="sizeWidth"/> octets, 1 to 8: the
+		/// length-marker bit in the first octet, then the size, big-endian (RFC 8794 section 4.4). A size that
+		/// needs fewer octets is written with leading zeros, which RFC 8794 section 6.1 allows.
+		/// </summary>
+		/// <param name="id">The element ID, marker bits included.</param>
+		/// <param name="payload">The element data.</param>
+		/// <param name="sizeWidth">The octets of the size field; 1 holds up to 126 bytes of data, 2 up to 16,382, 3 up to 2,097,150, 4 up to 268,435,454.</param>
+		public static byte[] Element (ulong id, ReadOnlySpan<byte> payload, int sizeWidth)
+		{
+			ArgumentOutOfRangeException.ThrowIfLessThan (sizeWidth, 1);
+			ArgumentOutOfRangeException.ThrowIfGreaterThan (sizeWidth, 8);
+			var marked = 1UL << (7 * sizeWidth);
+			// All data bits set is the unknown size (RFC 8794 section 6.2), not a length.
+			ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual ((ulong)payload.Length, marked - 1, nameof (payload));
+			var idBytes = Nesting.EbmlId (id);
+			var result = new byte[idBytes.Length + sizeWidth + payload.Length];
+			idBytes.CopyTo (result, 0);
+			var size = marked | (uint)payload.Length;
+			for (var i = sizeWidth - 1; i >= 0; i--) {
+				result[idBytes.Length + i] = (byte)size;
+				size >>= 8;
+			}
+
+			payload.CopyTo (result.AsSpan (idBytes.Length + sizeWidth));
+			return result;
+		}
+
+		/// <summary>
+		/// Creates an element with a 4-octet data size, for a payload longer than <see cref="Element(ulong, ReadOnlySpan{byte})"/> encodes
 		/// (RFC 8794 section 4.4).
 		/// </summary>
-		public static byte[] ElementWithFourOctetSize (ulong id, byte[] payload)
-		{
-			var length = payload.Length;
-			return Nesting.Concat (Nesting.EbmlId (id), [(byte)(0x10 | (length >> 24)), (byte)(length >> 16), (byte)(length >> 8), (byte)length], payload);
-		}
+		public static byte[] ElementWithFourOctetSize (ulong id, byte[] payload) => Element (id, payload, 4);
 
 		/// <summary>
 		/// Creates an element of unknown size: a 1-octet size VINT with every data bit set (RFC 8794 section 6.2).
@@ -130,6 +154,12 @@ public static partial class TestBuilders
 
 		/// <summary>Creates an EBML header whose only child is the DocType "matroska".</summary>
 		public static byte[] EbmlHeader () => Master (0x1A45DFA3, Element (0x4282, "matroska"u8));
+
+		/// <summary>
+		/// Creates an EBML header of DocType "matroska" whose sizes are all <paramref name="sizeWidth"/> octets wide
+		/// (RFC 8794 section 4.4: a size may use more octets than its value needs).
+		/// </summary>
+		public static byte[] EbmlHeader (int sizeWidth) => Element (0x1A45DFA3, Element (0x4282, "matroska"u8, sizeWidth), sizeWidth);
 
 		/// <summary>Creates an EBML header that has an empty child and no DocType.</summary>
 		public static byte[] EbmlHeaderWithoutDocType () => Master (0x1A45DFA3, Element (0xEC, Array.Empty<byte> ()));

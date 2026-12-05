@@ -417,23 +417,4 @@ internal static class MpegPsTestBuilder
 	static void WriteTimestamp (byte[] buffer, int offset, int prefix, long value) => Timestamp (prefix, value).CopyTo (buffer, offset);
 
 	static void Write (MemoryStream stream, byte[] bytes) => stream.Write (bytes, 0, bytes.Length);
-
-	sealed class BitWriter
-	{
-		readonly List<bool> _bits = [];
-
-		public void Write (int value, int count)
-		{
-			for (var i = count - 1; i >= 0; i--)
-				_bits.Add (((value >> i) & 1) != 0);
-		}
-
-		public void CopyTo (byte[] buffer, int offset)
-		{
-			for (var i = 0; i < _bits.Count; i++) {
-				if (_bits[i])
-					buffer[offset + (i / 8)] |= (byte)(0x80 >> (i % 8));
-			}
-		}
-	}
 }

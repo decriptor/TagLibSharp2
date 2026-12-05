@@ -28,7 +28,7 @@ public sealed class InPlaceSaveBoundsTests
 	const long Ceiling = 256 * 1024;
 
 	static readonly Dictionary<string, Func<int, byte[]>> Audio = new () {
-		[".mp3"] = n => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. Mp3Frames (n / 417), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
+		[".mp3"] = n => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (n / 417), .. TestBuilders.Id3v1.CreateTag (title: "Title")],
 		[".flac"] = n => [.. TestBuilders.Flac.CreateWithVorbisComment (title: "Title"), .. Sound (n)],
 		[".aac"] = n => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (n / 1024, length: 1024), .. TestBuilders.Id3v1.CreateTag ("Back")],
 		[".mpg"] = n => [
@@ -56,7 +56,7 @@ public sealed class InPlaceSaveBoundsTests
 	[TestMethod]
 	public void ImageInPlaceSave_CopiesTheFileOnce ()
 	{
-		static byte[] Png (int n) => ImageTestBuilder.Concat (
+		static byte[] Png (int n) => Nesting.Concat (
 			ImageTestBuilder.PngSignature,
 			ImageTestBuilder.PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 			ImageTestBuilder.Text ("Comment", "Old"),

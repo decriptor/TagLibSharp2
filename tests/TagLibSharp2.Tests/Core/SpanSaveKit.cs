@@ -72,19 +72,6 @@ internal static class SpanSaveKit
 		return sound;
 	}
 
-	// MPEG-1 Layer III, 128 kbps, 44.1 kHz frames of 417 bytes.
-	public static byte[] Mp3Frames (int count)
-	{
-		var frames = new byte[417 * count];
-		for (var at = 0; at < frames.Length; at += 417) {
-			frames[at] = 0xFF;
-			frames[at + 1] = 0xFB;
-			frames[at + 2] = 0x90;
-		}
-
-		return frames;
-	}
-
 	/// <summary>
 	/// Reads <paramref name="bytes"/>, stored at <c>/in</c> plus the extension, by <paramref name="read"/>: stream,
 	/// path, data, async-stream, async-path, or the format's own format-path and format-async-path.

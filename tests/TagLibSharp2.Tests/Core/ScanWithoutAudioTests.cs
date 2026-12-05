@@ -23,6 +23,7 @@ using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Mpeg;
 using TagLibSharp2.WavPack;
 using TagLibSharp2.Xiph;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Core;
 
@@ -84,12 +85,8 @@ public class ScanWithoutAudioTests
 	}
 
 	[TestMethod]
-	public void Element_PastOneSizeByte_UsesAWiderLength ()
+	public void IndexOf_AndLastIndexOf_FindNothingForAnEmptyOrAbsentNeedle ()
 	{
-		var two = Element (0xEC, new byte[200]);
-		Assert.AreEqual (0x40, two[1] & 0xC0);
-		var three = Element (0xEC, new byte[20_000]);
-		Assert.AreEqual (0x20, three[1] & 0xE0);
 		Assert.AreEqual (-1, IndexOf (new byte[] { 1 }, ReadOnlySpan<byte>.Empty));
 		Assert.AreEqual (-1, IndexOf (new byte[] { 1, 2 }, new byte[] { 9 }));
 		Assert.AreEqual (-1, LastIndexOf (new byte[] { 1 }, ReadOnlySpan<byte>.Empty));
@@ -381,9 +378,9 @@ public class ScanWithoutAudioTests
 			Master (0x67C8, Nesting.Concat (
 				Element (0x45A3, "TITLE"u8),
 				Element (0x4487, "Window"u8))))));
-		var cluster = Element (0x1F43B675, Payload ());
+		var cluster = Element (0x1F43B675, Payload (), 3);
 		var ebml = Master (0x1A45DFA3, Element (0x4282, "matroska"u8));
-		return Nesting.Concat (ebml, Element (0x18538067, Nesting.Concat (info, track, tags, cluster)));
+		return Nesting.Concat (ebml, Element (0x18538067, Nesting.Concat (info, track, tags, cluster), 3));
 	}
 
 	static byte[] VorbisWithAudioPages ()
@@ -499,42 +496,6 @@ public class ScanWithoutAudioTests
 		return result;
 	}
 
-	static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
-	{
-		var idBytes = Id (id);
-		var size = EbmlSize (payload.Length);
-		var result = new byte[idBytes.Length + size.Length + payload.Length];
-		idBytes.CopyTo (result, 0);
-		size.CopyTo (result, idBytes.Length);
-		payload.CopyTo (result.AsSpan (idBytes.Length + size.Length));
-		return result;
-	}
-
-	static byte[] Master (ulong id, params byte[][] children) => Element (id, Nesting.Concat (children));
-
-	static byte[] EbmlSize (int length)
-	{
-		if (length < 0x7F)
-			return [(byte)(0x80 | length)];
-		if (length < 0x3FFF)
-			return [(byte)(0x40 | (length >> 8)), (byte)length];
-		if (length < 0x1F_FFFF)
-			return [(byte)(0x20 | (length >> 16)), (byte)(length >> 8), (byte)length];
-		return [(byte)(0x10 | (length >> 24)), (byte)(length >> 16), (byte)(length >> 8), (byte)length];
-	}
-
-	static byte[] Id (ulong id)
-	{
-		var width = id > 0xFFFFFF ? 4 : id > 0xFFFF ? 3 : id > 0xFF ? 2 : 1;
-		var bytes = new byte[width];
-		for (var i = width - 1; i >= 0; i--) {
-			bytes[i] = (byte)id;
-			id >>= 8;
-		}
-
-		return bytes;
-	}
-
 	static int LastIndexOf (byte[] haystack, ReadOnlySpan<byte> needle)
 	{
 		if (needle.Length == 0 || needle.Length > haystack.Length)
@@ -557,97 +518,5 @@ public class ScanWithoutAudioTests
 		}
 
 		return -1;
-	}
-
-	sealed class CountingFileSystem : IFileSystem
-	{
-		readonly MockFileSystem _inner = new ();
-		long _bytesRead;
-
-		public long BytesRead => _bytesRead;
-
-		public void AddFile (string path, byte[] data) => _inner.AddFile (path, data);
-
-		public bool FileExists (string path) => _inner.FileExists (path);
-
-		public Stream OpenRead (string path) => new CountingStream (_inner.OpenRead (path), read => _bytesRead += read);
-
-		public Stream OpenReadWrite (string path) => _inner.OpenReadWrite (path);
-
-		public Stream Create (string path) => _inner.Create (path);
-
-		public byte[] ReadAllBytes (string path) => _inner.ReadAllBytes (path);
-
-		public Task<byte[]> ReadAllBytesAsync (string path, CancellationToken cancellationToken = default) =>
-			_inner.ReadAllBytesAsync (path, cancellationToken);
-
-		public void WriteAllBytes (string path, ReadOnlySpan<byte> data) => _inner.WriteAllBytes (path, data);
-
-		public Task WriteAllBytesAsync (string path, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default) =>
-			_inner.WriteAllBytesAsync (path, data, cancellationToken);
-
-		public void Delete (string path) => _inner.Delete (path);
-
-		public void Move (string sourcePath, string destinationPath) => _inner.Move (sourcePath, destinationPath);
-
-		public string? GetDirectoryName (string path) => _inner.GetDirectoryName (path);
-
-		public string GetFileName (string path) => _inner.GetFileName (path);
-
-		public string CombinePath (string path1, string path2) => _inner.CombinePath (path1, path2);
-	}
-
-	sealed class CountingStream : Stream
-	{
-		readonly Stream _inner;
-		readonly Action<int> _count;
-
-		public CountingStream (Stream inner, Action<int> count)
-		{
-			_inner = inner;
-			_count = count;
-		}
-
-		public override bool CanRead => _inner.CanRead;
-
-		public override bool CanSeek => _inner.CanSeek;
-
-		public override bool CanWrite => false;
-
-		public override long Length => _inner.Length;
-
-		public override long Position {
-			get => _inner.Position;
-			set => _inner.Position = value;
-		}
-
-		public override void Flush () => _inner.Flush ();
-
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			var read = _inner.Read (buffer, offset, count);
-			_count (read);
-			return read;
-		}
-
-		public override int Read (Span<byte> buffer)
-		{
-			var read = _inner.Read (buffer);
-			_count (read);
-			return read;
-		}
-
-		public override ValueTask<int> ReadAsync (Memory<byte> buffer, CancellationToken cancellationToken = default)
-		{
-			var read = _inner.Read (buffer.Span);
-			_count (read);
-			return new ValueTask<int> (read);
-		}
-
-		public override long Seek (long offset, SeekOrigin origin) => _inner.Seek (offset, origin);
-
-		public override void SetLength (long value) => throw new NotSupportedException ();
-
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
 	}
 }

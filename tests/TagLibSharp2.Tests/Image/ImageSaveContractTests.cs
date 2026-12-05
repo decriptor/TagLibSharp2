@@ -7,6 +7,7 @@ using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -19,7 +20,7 @@ public partial class ImageSaveContractTests
 	[TestMethod]
 	public void SaveToFile_WhenTheContainerCannotBeUpdated_FailsAndDoesNotWrite ()
 	{
-		var data = Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 0)), Text ("Title", "Door"));
+		var data = Nesting.Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 0)), Text ("Title", "Door"));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/photo.png", data);
 		var file = Open (data, "photo.png");
@@ -54,11 +55,11 @@ public partial class ImageSaveContractTests
 	}
 
 	static readonly (string Name, byte[] Bytes)[] Trailers = [
-		("zip", Concat ("PK\u0003\u0004"u8.ToArray (), "appended-archive-bytes......"u8.ToArray ())),
+		("zip", Nesting.Concat ("PK\u0003\u0004"u8.ToArray (), "appended-archive-bytes......"u8.ToArray ())),
 		("text", "TAIL"u8.ToArray ()),
 		("zeros", new byte[100]),
 		("one", [0x00]),
-		("chunk-shaped", PngChunk ("tEXt", Concat ("Title"u8.ToArray (), [0], "after IEND"u8.ToArray ()))),
+		("chunk-shaped", PngChunk ("tEXt", Nesting.Concat ("Title"u8.ToArray (), [0], "after IEND"u8.ToArray ()))),
 	];
 
 	static readonly (string Name, Func<byte[]> Build, string File)[] Images = [
@@ -86,7 +87,7 @@ public partial class ImageSaveContractTests
 	{
 		var (_, build, name) = Images.Single (i => i.Name == image);
 		var tail = Trailers.Single (t => t.Name == trailer).Bytes;
-		var input = Concat (build (), tail);
+		var input = Nesting.Concat (build (), tail);
 		var file = Open (input, name);
 		Edits.Single (e => e.Name == edit).Apply (file.Tag!);
 
@@ -107,7 +108,7 @@ public partial class ImageSaveContractTests
 	public void Png_AChunkAfterIend_IsNotReadOrEdited ()
 	{
 		var after = Text ("Title", "after IEND");
-		var input = Concat (Png (Text ("Title", "Before")), after);
+		var input = Nesting.Concat (Png (Text ("Title", "Before")), after);
 		var file = Open (input, "a.png");
 		Assert.AreEqual ("Before", file.Tag!.Title);
 
@@ -158,7 +159,7 @@ public partial class ImageSaveContractTests
 	public void NoOpSave_IsByteIdentical_ForEveryRewriter ()
 	{
 		foreach (var (name, build, file) in Images) {
-			var input = Concat (build (), "TAIL"u8.ToArray ());
+			var input = Nesting.Concat (build (), "TAIL"u8.ToArray ());
 			var image = Open (input, file);
 			image.Tag!.Comment = image.Tag.Comment;
 			image.Tag.Title = image.Tag.Title;
@@ -175,7 +176,7 @@ public partial class ImageSaveContractTests
 	{
 		var gif = Gif (GifComment ("c"));
 		gif[^1] = 0x99;
-		var jpeg = Concat ([0xFF, 0xD8], JpegSegment (0xFE, "c"u8.ToArray ()), JpegSegment (0xC0, [8, 0, 1, 0, 1, 1, 1, 0x11, 0]), [0x00, 0x01]);
+		var jpeg = Nesting.Concat ([0xFF, 0xD8], JpegSegment (0xFE, "c"u8.ToArray ()), JpegSegment (0xC0, [8, 0, 1, 0, 1, 1, 1, 0x11, 0]), [0x00, 0x01]);
 		var name = format == "gif" ? "a.gif" : "a.jpg";
 		var file = Open (format == "gif" ? gif : jpeg, name);
 		file.Tag!.Comment = "x";

@@ -267,10 +267,10 @@ public partial class MakerNoteByteTests
 		}
 
 		byte[] Wrap (byte[] tiff) => Jpeg (JpegExif (tiff));
-		var probe = Concat (Wrap (Tiff (0)), preview);
+		var probe = Nesting.Concat (Wrap (Tiff (0)), preview);
 		var tiffBase = probe.AsSpan ().IndexOf ("II*"u8);
 		var offset = offsetPastFile ? 0x100000 : probe.Length - preview.Length - tiffBase;
-		return Concat (Wrap (Tiff (offset)), preview);
+		return Nesting.Concat (Wrap (Tiff (offset)), preview);
 	}
 
 	// The real sample: UserComment's 8 bytes are also Panasonic tag 0x004E. Face positions stay, the comment changes.

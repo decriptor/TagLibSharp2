@@ -56,14 +56,6 @@ public sealed class OggVorbisFileWriteTests
 		return result;
 	}
 
-	static byte[] CombinePackets (byte[] packet1, byte[] packet2)
-	{
-		var result = new byte[packet1.Length + packet2.Length];
-		packet1.CopyTo (result, 0);
-		packet2.CopyTo (result, packet1.Length);
-		return result;
-	}
-
 	[TestMethod]
 	public void CreateMinimalOggVorbis_CanBeRead ()
 	{

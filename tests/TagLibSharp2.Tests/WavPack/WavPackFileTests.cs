@@ -6,6 +6,7 @@ using TagLibSharp2.Ape;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Ape;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.WavPack;
 
 namespace TagLibSharp2.Tests.WavPack;
@@ -1206,50 +1207,6 @@ public class WavPackFileTests
 		data[offset + 1] = (byte)(v >> 8);
 		data[offset + 2] = (byte)(v >> 16);
 		data[offset + 3] = (byte)(v >> 24);
-	}
-
-	sealed class CountingStream : Stream
-	{
-		readonly Stream _inner;
-
-		public CountingStream (Stream inner) => _inner = inner;
-
-		public long BytesRead { get; private set; }
-
-		public override bool CanRead => _inner.CanRead;
-
-		public override bool CanSeek => _inner.CanSeek;
-
-		public override bool CanWrite => false;
-
-		public override long Length => _inner.Length;
-
-		public override long Position {
-			get => _inner.Position;
-			set => _inner.Position = value;
-		}
-
-		public override void Flush () => _inner.Flush ();
-
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			var read = _inner.Read (buffer, offset, count);
-			BytesRead += read;
-			return read;
-		}
-
-		public override int Read (Span<byte> buffer)
-		{
-			var read = _inner.Read (buffer);
-			BytesRead += read;
-			return read;
-		}
-
-		public override long Seek (long offset, SeekOrigin origin) => _inner.Seek (offset, origin);
-
-		public override void SetLength (long value) => throw new NotSupportedException ();
-
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
 	}
 
 	#endregion

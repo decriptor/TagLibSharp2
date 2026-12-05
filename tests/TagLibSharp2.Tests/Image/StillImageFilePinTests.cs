@@ -123,7 +123,7 @@ public partial class StillImageFileEntryTests
 	[TestMethod]
 	public void SpliceFailure_DisposesTheSourceItOpened ()
 	{
-		var png = Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+		var png = Nesting.Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
 		var fs = new ProbeFileSystem { ArmOpenTracking = true };
 		fs.Add ("/a.png", png);
 		var opened = StillImageFile.ReadFromFile ("/a.png", fs);

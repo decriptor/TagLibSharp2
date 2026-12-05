@@ -10,6 +10,7 @@ using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -75,7 +76,7 @@ public class ImageClearTests
 	static byte[] GifWithXmp (string comment, byte[] trap)
 	{
 		var gif = GifWithComment (comment, trap);
-		return Concat (gif.AsSpan (0, gif.Length - 1).ToArray (), GifApplication ("XMP DataXMP", new byte[3]), [0x3B]);
+		return Nesting.Concat (gif.AsSpan (0, gif.Length - 1).ToArray (), GifApplication ("XMP DataXMP", new byte[3]), [0x3B]);
 	}
 
 	static byte[] JpegWithMetadata ()
@@ -84,7 +85,7 @@ public class ImageClearTests
 		var xmp = Encoding.ASCII.GetBytes ("http://ns.adobe.com/xap/1.0/\0<x/>");
 		var iptc = Encoding.ASCII.GetBytes ("8BIM");
 		var other = Encoding.ASCII.GetBytes ("Other\0keep");
-		return Concat (
+		return Nesting.Concat (
 			[0xFF, 0xD8],
 			JpegSegment (0xE1, exif),
 			JpegSegment (0xE1, xmp),
@@ -100,13 +101,13 @@ public class ImageClearTests
 	{
 		var exif = ExifTiff ([(0x010F, "Canon"), (0x0110, "EOS")], [(0x9286, "ASCII\0\0\0hi")]);
 		yield return Png ("eXIf", PngChunk ("eXIf", exif), dropped: true);
-		yield return Png ("zxIf", PngChunk ("zxIf", Concat ([0, 0], Zlib (exif))), dropped: true);
+		yield return Png ("zxIf", PngChunk ("zxIf", Nesting.Concat ([0, 0], Zlib (exif))), dropped: true);
 		yield return Png ("tIME", PngChunk ("tIME", [0x07, 0xEA, 11, 22, 10, 0, 0]), dropped: true);
 		yield return Png ("iTXt XMP", Xmp (XmpPacket (Alt ("dc:title", "T"))), dropped: true);
-		yield return Png ("raw profile exif", RawProfile ("exif", Concat ("Exif\0\0"u8.ToArray (), exif)), dropped: true);
+		yield return Png ("raw profile exif", RawProfile ("exif", Nesting.Concat ("Exif\0\0"u8.ToArray (), exif)), dropped: true);
 		yield return Png ("raw profile iptc", RawProfile ("iptc", [0x1C, 0x02, 0x19, 0x00, 0x02, 0x6B, 0x77]), dropped: true);
 		yield return Png ("unmapped tEXt", Text ("Software", "GIMP"), dropped: true);
-		yield return Png ("iCCP", PngChunk ("iCCP", Concat ("icc"u8.ToArray (), [0, 0], Zlib ([1, 2, 3]))), dropped: false);
+		yield return Png ("iCCP", PngChunk ("iCCP", Nesting.Concat ("icc"u8.ToArray (), [0, 0], Zlib ([1, 2, 3]))), dropped: false);
 		yield return Png ("pHYs", PngChunk ("pHYs", [0, 0, 0x0B, 0x13, 0, 0, 0x0B, 0x13, 1]), dropped: false);
 		yield return Png ("caBX C2PA manifest", PngChunk ("caBX", C2paStore ()), dropped: true);
 		yield return Png ("dSIG", PngChunk ("dSIG", [1, 2, 3]), dropped: true);
@@ -129,22 +130,22 @@ public class ImageClearTests
 		yield return Jpeg ("APP2 ICC", JpegApp (0xE2, "ICC_PROFILE\0", "\x01\x01profile"), dropped: false);
 		yield return Jpeg ("APP14 Adobe", JpegApp (0xEE, "Adobe", "\0\x64\0\0\0\0\x01"), dropped: false);
 		// A JPEG XT box is any APP11 box that is not a JUMBF superbox ("jumb"); LCHK is the legacy checksum box.
-		yield return Jpeg ("APP11 JPEG XT box", Jumbf (1, 1, Box ("LCHK", [0, 0, 0, 1])), dropped: false);
-		yield return Jpeg ("APP11 JUMBF JSON", Jumbf (2, 1, JumbfStore (JsonUuid, "stds.exif", Box ("json", """{"exif:GPSLatitude":"47,30.0N"}"""u8.ToArray ()))), dropped: true);
-		yield return Jpeg ("APP11 JUMBF XML", Jumbf (3, 1, JumbfStore (XmlUuid, "xmp", Box ("xml ", "<dc:creator>Jane</dc:creator>"u8.ToArray ()))), dropped: true);
-		yield return ["jpeg", "APP11 JPEG XT box sharing En with a C2PA store", ImageTestBuilder.Jpeg (Jumbf (7, 1, C2paStore ()), Jumbf (7, 1, Box ("LCHK", [0, 0, 0, 2])), JpegSegment (0xFE, "c"u8.ToArray ())), Jumbf (7, 1, Box ("LCHK", [0, 0, 0, 2])), false];
+		yield return Jpeg ("APP11 JPEG XT box", Jumbf (1, 1, TestBuilders.Mp4.CreateBox ("LCHK", [0, 0, 0, 1])), dropped: false);
+		yield return Jpeg ("APP11 JUMBF JSON", Jumbf (2, 1, JumbfStore (JsonUuid, "stds.exif", TestBuilders.Mp4.CreateBox ("json", """{"exif:GPSLatitude":"47,30.0N"}"""u8.ToArray ()))), dropped: true);
+		yield return Jpeg ("APP11 JUMBF XML", Jumbf (3, 1, JumbfStore (XmlUuid, "xmp", TestBuilders.Mp4.CreateBox ("xml ", "<dc:creator>Jane</dc:creator>"u8.ToArray ()))), dropped: true);
+		yield return ["jpeg", "APP11 JPEG XT box sharing En with a C2PA store", ImageTestBuilder.Jpeg (Jumbf (7, 1, C2paStore ()), Jumbf (7, 1, TestBuilders.Mp4.CreateBox ("LCHK", [0, 0, 0, 2])), JpegSegment (0xFE, "c"u8.ToArray ())), Jumbf (7, 1, TestBuilders.Mp4.CreateBox ("LCHK", [0, 0, 0, 2])), false];
 		yield return Jpeg ("APP11 without JP", JpegApp (0xEB, "XX", "\0\0\0\0\0\0\0\0\0\0\0\0\0\0"), dropped: true);
 		// JPEG XT decoding boxes (Artusi et al. 2016, Fig. 3) are kept; any other box type in APP11 is metadata or unknown.
-		yield return Jpeg ("APP11 JPEG XT SPEC superbox", Jumbf (4, 1, Box ("SPEC", Box ("TONE", [0, 1]))), dropped: false);
-		yield return Jpeg ("APP11 JPEG XT RESI box", Jumbf (5, 1, Box ("RESI", [0xFF, 0xD8, 0xFF, 0xD9])), dropped: false);
-		yield return Jpeg ("APP11 JPEG XT ftyp box", Jumbf (6, 1, Box ("ftyp", "jpxt"u8.ToArray ())), dropped: false);
-		yield return Jpeg ("APP11 xml box", Jumbf (8, 1, Box ("xml ", "<x:xmpmeta><dc:creator>Jane</dc:creator></x:xmpmeta>"u8.ToArray ())), dropped: true);
-		yield return Jpeg ("APP11 uuid box (XMP)", Jumbf (9, 1, Box ("uuid", Concat (new byte[] { 0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC }, "<x/>"u8.ToArray ()))), dropped: true);
-		yield return Jpeg ("APP11 json box", Jumbf (10, 1, Box ("json", """{"Gps":"47N"}"""u8.ToArray ())), dropped: true);
-		yield return Jpeg ("APP11 Exif box", Jumbf (11, 1, Box ("Exif", Concat (new byte[4], "MM\0*"u8.ToArray ()))), dropped: true);
-		yield return Jpeg ("APP11 unknown box", Jumbf (12, 1, Box ("ABCD", [1, 2, 3])), dropped: true);
+		yield return Jpeg ("APP11 JPEG XT SPEC superbox", Jumbf (4, 1, TestBuilders.Mp4.CreateBox ("SPEC", TestBuilders.Mp4.CreateBox ("TONE", [0, 1]))), dropped: false);
+		yield return Jpeg ("APP11 JPEG XT RESI box", Jumbf (5, 1, TestBuilders.Mp4.CreateBox ("RESI", [0xFF, 0xD8, 0xFF, 0xD9])), dropped: false);
+		yield return Jpeg ("APP11 JPEG XT ftyp box", Jumbf (6, 1, TestBuilders.Mp4.CreateBox ("ftyp", "jpxt"u8.ToArray ())), dropped: false);
+		yield return Jpeg ("APP11 xml box", Jumbf (8, 1, TestBuilders.Mp4.CreateBox ("xml ", "<x:xmpmeta><dc:creator>Jane</dc:creator></x:xmpmeta>"u8.ToArray ())), dropped: true);
+		yield return Jpeg ("APP11 uuid box (XMP)", Jumbf (9, 1, TestBuilders.Mp4.CreateBox ("uuid", Nesting.Concat (new byte[] { 0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC }, "<x/>"u8.ToArray ()))), dropped: true);
+		yield return Jpeg ("APP11 json box", Jumbf (10, 1, TestBuilders.Mp4.CreateBox ("json", """{"Gps":"47N"}"""u8.ToArray ())), dropped: true);
+		yield return Jpeg ("APP11 Exif box", Jumbf (11, 1, TestBuilders.Mp4.CreateBox ("Exif", Nesting.Concat (new byte[4], "MM\0*"u8.ToArray ()))), dropped: true);
+		yield return Jpeg ("APP11 unknown box", Jumbf (12, 1, TestBuilders.Mp4.CreateBox ("ABCD", [1, 2, 3])), dropped: true);
 		yield return Jpeg ("APP11 C2PA", Jumbf (7, 1, C2paStore ()), dropped: true);
-		yield return ["jpeg", "APP11 C2PA continuation", ImageTestBuilder.Jpeg (Jumbf (7, 1, C2paStore ()), Jumbf (7, 2, Box ("jumb", [1, 2, 3])), JpegSegment (0xFE, "c"u8.ToArray ())), Jumbf (7, 2, Box ("jumb", [1, 2, 3])), true];
+		yield return ["jpeg", "APP11 C2PA continuation", ImageTestBuilder.Jpeg (Jumbf (7, 1, C2paStore ()), Jumbf (7, 2, TestBuilders.Mp4.CreateBox ("jumb", [1, 2, 3])), JpegSegment (0xFE, "c"u8.ToArray ())), Jumbf (7, 2, TestBuilders.Mp4.CreateBox ("jumb", [1, 2, 3])), true];
 		yield return Jpeg ("APP1 other", JpegApp (0xE1, "Other\0", "drop"), dropped: true);
 		yield return Jpeg ("APP4 SCALADO", JpegApp (0xE4, "SCALADO\0", "maker data"), dropped: true);
 		yield return Jpeg ("APP0 AVI1", JpegApp (0xE0, "AVI1", "\0\0"), dropped: true);

@@ -7,6 +7,7 @@ using System.Text;
 using System.Xml.Linq;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Image;
 
@@ -19,7 +20,7 @@ static class ImageTestBuilder
 	public static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
 	public static byte[] Png (params byte[][] chunks) =>
-		Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]), Concat (chunks), PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]), PngChunk ("IEND", []));
+		Nesting.Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]), Nesting.Concat (chunks), PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]), PngChunk ("IEND", []));
 
 	public static byte[] PngChunk (string type, byte[] payload)
 	{
@@ -33,15 +34,15 @@ static class ImageTestBuilder
 	}
 
 	public static byte[] Text (string keyword, string text) =>
-		PngChunk ("tEXt", Concat (Encoding.Latin1.GetBytes (keyword), [0], Encoding.Latin1.GetBytes (text)));
+		PngChunk ("tEXt", Nesting.Concat (Encoding.Latin1.GetBytes (keyword), [0], Encoding.Latin1.GetBytes (text)));
 
 	public static byte[] CompressedText (string keyword, byte[] raw) =>
-		PngChunk ("zTXt", Concat (Encoding.Latin1.GetBytes (keyword), [0, 0], Zlib (raw)));
+		PngChunk ("zTXt", Nesting.Concat (Encoding.Latin1.GetBytes (keyword), [0, 0], Zlib (raw)));
 
 	public static byte[] InternationalText (string keyword, string text, bool compressed = false)
 	{
 		var body = Encoding.UTF8.GetBytes (text);
-		return PngChunk ("iTXt", Concat (Encoding.Latin1.GetBytes (keyword), [0, (byte)(compressed ? 1 : 0), 0, 0, 0], compressed ? Zlib (body) : body));
+		return PngChunk ("iTXt", Nesting.Concat (Encoding.Latin1.GetBytes (keyword), [0, (byte)(compressed ? 1 : 0), 0, 0, 0], compressed ? Zlib (body) : body));
 	}
 
 	public static byte[] Xmp (string packet, bool compressed = false) => InternationalText ("XML:com.adobe.xmp", packet, compressed);
@@ -108,7 +109,7 @@ static class ImageTestBuilder
 				continue;
 			}
 
-			var bytes = Concat (Encoding.ASCII.GetBytes (value), [0]);
+			var bytes = Nesting.Concat (Encoding.ASCII.GetBytes (value), [0]);
 			if (bytes.Length <= 4) {
 				rows[n] = (entries[n].Tag, 2, bytes.Length, ExifTestBuilder.InlineBytes (bytes, bigEndian: false));
 			} else {
@@ -182,7 +183,7 @@ static class ImageTestBuilder
 		header[6] = 1;
 		header[8] = 1;
 		byte[] image = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4C, 0x01, 0];
-		return Concat (header, Concat (blocks), image, [0x3B]);
+		return Nesting.Concat (header, Nesting.Concat (blocks), image, [0x3B]);
 	}
 
 	/// <summary>
@@ -195,7 +196,7 @@ static class ImageTestBuilder
 		"GIF89a"u8.CopyTo (header);
 		header[6] = 1;
 		header[8] = 1;
-		return Concat (header, Concat (blocks), [0x3B]);
+		return Nesting.Concat (header, Nesting.Concat (blocks), [0x3B]);
 	}
 
 	/// <summary>
@@ -226,7 +227,7 @@ static class ImageTestBuilder
 		header[10] = 0x80;
 		for (var i = 0; i < 6; i++)
 			header[13 + i] = (byte)(10 + i);
-		return Concat (header, [0x3B]);
+		return Nesting.Concat (header, [0x3B]);
 	}
 
 	/// <summary>
@@ -255,12 +256,12 @@ static class ImageTestBuilder
 	/// image data (PNG specification section 11).
 	/// </summary>
 	public static byte[] PngWithIdot (params byte[][] between) =>
-		Concat (
+		Nesting.Concat (
 			PngSignature,
 			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 			Text ("Title", "Old"),
 			PngChunk ("iDOT", new byte[28]),
-			Concat (between),
+			Nesting.Concat (between),
 			PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]),
 			PngChunk ("IEND", []));
 
@@ -290,7 +291,7 @@ static class ImageTestBuilder
 	/// segment header, then <paramref name="scan"/> (ITU-T T.81 annex B.2).
 	/// </summary>
 	public static byte[] JpegWithCommentAndSof (string comment, byte[] scan) =>
-		Concat (
+		Nesting.Concat (
 			[0xFF, 0xD8],
 			JpegSegment (0xFE, Encoding.UTF8.GetBytes (comment)),
 			JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x08, 0x01, 0x01, 0x11, 0x00]),
@@ -300,16 +301,16 @@ static class ImageTestBuilder
 	public static byte[] GifComment (string text)
 	{
 		var bytes = Encoding.UTF8.GetBytes (text);
-		return Concat ([0x21, 0xFE, (byte)bytes.Length], bytes, [0]);
+		return Nesting.Concat ([0x21, 0xFE, (byte)bytes.Length], bytes, [0]);
 	}
 
 	public static byte[] GifApplication (string identifier, byte[] data) =>
-		Concat ([0x21, 0xFF, 11], Encoding.ASCII.GetBytes (identifier), [(byte)data.Length], data, [0]);
+		Nesting.Concat ([0x21, 0xFF, 11], Encoding.ASCII.GetBytes (identifier), [(byte)data.Length], data, [0]);
 
 	public static byte[] Jpeg (params byte[][] segments) =>
-		Concat (
+		Nesting.Concat (
 			[0xFF, 0xD8],
-			Concat (segments),
+			Nesting.Concat (segments),
 			JpegSegment (0xC0, [0x08, 0x00, 0x03, 0x00, 0x02, 0x01, 0x01, 0x11, 0x00]),
 			JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]),
 			[0x12, 0x34, 0xFF, 0x00, 0x56],
@@ -358,12 +359,12 @@ static class ImageTestBuilder
 	/// <summary>A PNG text chunk around raw bytes: compressed (zTXt, or iTXt when <paramref name="itxt"/>) at a given level.</summary>
 	public static byte[] CompressedChunk (string keyword, byte[] raw, CompressionLevel level, bool itxt) =>
 		itxt
-			? PngChunk ("iTXt", Concat (Encoding.Latin1.GetBytes (keyword), [0, 1, 0, 0, 0], Zlib (raw, level)))
-			: PngChunk ("zTXt", Concat (Encoding.Latin1.GetBytes (keyword), [0, 0], Zlib (raw, level)));
+			? PngChunk ("iTXt", Nesting.Concat (Encoding.Latin1.GetBytes (keyword), [0, 1, 0, 0, 0], Zlib (raw, level)))
+			: PngChunk ("zTXt", Nesting.Concat (Encoding.Latin1.GetBytes (keyword), [0, 0], Zlib (raw, level)));
 
 	/// <summary>An uncompressed iTXt chunk around raw bytes, which need not be valid UTF-8.</summary>
 	public static byte[] RawItxt (string keyword, byte[] raw) =>
-		PngChunk ("iTXt", Concat (Encoding.Latin1.GetBytes (keyword), [0, 0, 0, 0, 0], raw));
+		PngChunk ("iTXt", Nesting.Concat (Encoding.Latin1.GetBytes (keyword), [0, 0, 0, 0, 0], raw));
 
 	/// <summary>ImageMagick's raw profile with <paramref name="perLine"/> bytes per hex line, compressed at a given level.</summary>
 	public static byte[] RawProfile (string name, byte[] profile, int perLine, CompressionLevel level)
@@ -395,7 +396,7 @@ static class ImageTestBuilder
 		trailer[0] = 0x01;
 		for (var n = 0; n < 256; n++)
 			trailer[1 + n] = (byte)(0xFF - n);
-		return Concat ([0x21, 0xFF, 11], "XMP DataXMP"u8.ToArray (), Encoding.UTF8.GetBytes (packet), trailer);
+		return Nesting.Concat ([0x21, 0xFF, 11], "XMP DataXMP"u8.ToArray (), Encoding.UTF8.GetBytes (packet), trailer);
 	}
 
 	/// <summary>A GIF XMP application extension written as ordinary data sub-blocks, as ImageIO writes it.</summary>
@@ -409,11 +410,11 @@ static class ImageTestBuilder
 			blocks.AddRange (bytes.AsSpan (at, take).ToArray ());
 		}
 
-		return Concat ([0x21, 0xFF, 11], "XMP DataXMP"u8.ToArray (), [.. blocks], [0]);
+		return Nesting.Concat ([0x21, 0xFF, 11], "XMP DataXMP"u8.ToArray (), [.. blocks], [0]);
 	}
 
 	public static byte[] JpegXmp (string packet) =>
-		JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), Encoding.UTF8.GetBytes (packet)));
+		JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), Encoding.UTF8.GetBytes (packet)));
 
 	public static byte[] JpegExif (byte[] tiff) => JpegSegment (0xE1, ExifTestBuilder.WithSignature (tiff));
 
@@ -511,7 +512,7 @@ static class ImageTestBuilder
 	/// </summary>
 	public static byte[] AppleExifTiff (byte[] makerNote, int makerNoteType = 7, int? makerNoteCount = null, int? exifIfd = null, bool littleEndian = false)
 	{
-		static byte[] Ascii (string s) => Concat (Encoding.ASCII.GetBytes (s), [0]);
+		static byte[] Ascii (string s) => Nesting.Concat (Encoding.ASCII.GetBytes (s), [0]);
 		const int Ifd0 = 8;
 		const int Gps = Ifd0 + 2 + (12 * 5) + 4;
 		const int Exif = Gps + 2 + (12 * 2) + 4;
@@ -547,7 +548,7 @@ static class ImageTestBuilder
 			(0x0132, 2, 20, Ascii ("2024:05:01 10:00:00")),
 			(0x8769, 4, 1, Long (exifIfd ?? Exif)),
 			(0x8825, 4, 1, Long (Gps)));
-		var rowsGps = Entries ((0x0001, 2, 2, Ascii ("N")), (0x0002, 5, 3, Concat (Rational (47, 1), Rational (30, 1), Rational (0, 1))));
+		var rowsGps = Entries ((0x0001, 2, 2, Ascii ("N")), (0x0002, 5, 3, Nesting.Concat (Rational (47, 1), Rational (30, 1), Rational (0, 1))));
 		var rowsExif = Entries ((0x9003, 2, 20, Ascii ("2024:05:01 10:00:00")), (0x927C, makerNoteType, makerNoteCount ?? makerNote.Length, makerNote));
 		return new TiffBuilder (ValuesAt + values.Count, !littleEndian).Header (Ifd0)
 			.Table (Ifd0, rows0).Table (Gps, rowsGps).Table (Exif, rowsExif)
@@ -562,21 +563,12 @@ static class ImageTestBuilder
 		head[1] = (byte)'P';
 		BinaryPrimitives.WriteUInt16BigEndian (head.AsSpan (2), (ushort)en);
 		BinaryPrimitives.WriteInt32BigEndian (head.AsSpan (4), z);
-		return JpegSegment (0xEB, Concat (head, box));
-	}
-
-	public static byte[] Box (string type, byte[] payload)
-	{
-		var box = new byte[8 + payload.Length];
-		BinaryPrimitives.WriteInt32BigEndian (box, box.Length);
-		Encoding.ASCII.GetBytes (type).CopyTo (box, 4);
-		payload.CopyTo (box, 8);
-		return box;
+		return JpegSegment (0xEB, Nesting.Concat (head, box));
 	}
 
 	/// <summary>A JUMBF superbox (ISO/IEC 19566-5) whose description box has the given content type, holding one box.</summary>
 	public static byte[] JumbfStore (byte[] type, string label, byte[] content) =>
-		Box ("jumb", Concat (Box ("jumd", Concat (type, [3], Encoding.ASCII.GetBytes (label + "\0"))), content));
+		TestBuilders.Mp4.CreateBox ("jumb", Nesting.Concat (TestBuilders.Mp4.CreateBox ("jumd", Nesting.Concat (type, [3], Encoding.ASCII.GetBytes (label + "\0"))), content));
 
 	public static readonly byte[] JsonUuid = [0x6A, 0x73, 0x6F, 0x6E, 0x00, 0x11, 0x00, 0x10, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
 	public static readonly byte[] XmlUuid = [0x78, 0x6D, 0x6C, 0x20, 0x00, 0x11, 0x00, 0x10, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
@@ -585,9 +577,9 @@ static class ImageTestBuilder
 
 	/// <summary>A C2PA manifest store: a jumb superbox whose jumd has the C2PA type, holding a JSON assertion.</summary>
 	public static byte[] C2paStore (byte[]? type = null) =>
-		Box ("jumb", Concat (
-			Box ("jumd", Concat (type ?? C2paUuid, [3], "c2pa\0"u8.ToArray ())),
-			Box ("json", """{"dc:creator":"Jane Private","exif:GPSLatitude":"47,30.0N"}"""u8.ToArray ())));
+		TestBuilders.Mp4.CreateBox ("jumb", Nesting.Concat (
+			TestBuilders.Mp4.CreateBox ("jumd", Nesting.Concat (type ?? C2paUuid, [3], "c2pa\0"u8.ToArray ())),
+			TestBuilders.Mp4.CreateBox ("json", """{"dc:creator":"Jane Private","exif:GPSLatitude":"47,30.0N"}"""u8.ToArray ())));
 
 	/// <summary>
 	/// A two-image MPF file (CIPA DC-007): the first image's APP2 MPF index points at the second image after
@@ -615,8 +607,8 @@ static class ImageTestBuilder
 		BinaryPrimitives.WriteUInt16BigEndian (mp.AsSpan (12), 7);
 		BinaryPrimitives.WriteInt32BigEndian (mp.AsSpan (14), 16 * count);
 		BinaryPrimitives.WriteInt32BigEndian (mp.AsSpan (18), 26);
-		var segment = JpegSegment (0xE2, Concat ("MPF\0"u8.ToArray (), mp));
-		var first = Concat ([0xFF, 0xD8], before, segment, between,
+		var segment = JpegSegment (0xE2, Nesting.Concat ("MPF\0"u8.ToArray (), mp));
+		var first = Nesting.Concat ([0xFF, 0xD8], before, segment, between,
 			JpegSegment (0xC0, [0x08, 0x00, 0x03, 0x00, 0x02, 0x01, 0x01, 0x11, 0x00]),
 			JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]), [0x12, 0x34], [0xFF, 0xD9]);
 		var header = 2 + before.Length + 4 + 4;
@@ -630,7 +622,7 @@ static class ImageTestBuilder
 			at += later[n].Length;
 		}
 
-		return Concat ([first, .. later]);
+		return Nesting.Concat ([first, .. later]);
 	}
 
 	/// <summary>Writes MP entry <paramref name="n"/>'s size and offset (relative to the MP header).</summary>
@@ -700,19 +692,19 @@ static class ImageTestBuilder
 
 	/// <summary>The signature and an IHDR chunk, and nothing else.</summary>
 	public static byte[] PngIhdr (int width, int height, byte depth, byte color) =>
-		Concat (PngSignature, PngChunk ("IHDR", PngHeader (width, height, depth, color)));
+		Nesting.Concat (PngSignature, PngChunk ("IHDR", PngHeader (width, height, depth, color)));
 
 	/// <summary>The signature, then an IHDR chunk without its CRC: all the size reader looks at.</summary>
 	public static byte[] PngIhdrWithoutCrc (int width, int height, byte depth, byte color) =>
-		Concat (PngSignature, [0, 0, 0, 13], "IHDR"u8.ToArray (), PngHeader (width, height, depth, color));
+		Nesting.Concat (PngSignature, [0, 0, 0, 13], "IHDR"u8.ToArray (), PngHeader (width, height, depth, color));
 
 	/// <summary>A 1x1 grayscale PNG with the given chunks between IHDR and IEND, and no IDAT.</summary>
 	public static byte[] MinimalPng (params byte[][] chunks) =>
-		Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 0)), Concat (chunks), PngChunk ("IEND", []));
+		Nesting.Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 0)), Nesting.Concat (chunks), PngChunk ("IEND", []));
 
 	/// <summary>A 1x1 RGB PNG with a tEXt Title.</summary>
 	public static byte[] TitledPng (string title) =>
-		Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 2)), Text ("Title", title), PngChunk ("IEND", []));
+		Nesting.Concat (PngSignature, PngChunk ("IHDR", PngHeader (1, 1, 8, 2)), Text ("Title", title), PngChunk ("IEND", []));
 
 	/// <summary>A GIF89a header and logical screen descriptor (GIF89a §18) and nothing else.</summary>
 	/// <summary>A one-pixel image descriptor and image data, <paramref name="length"/> bytes in all, in sub-blocks.</summary>
@@ -845,18 +837,6 @@ static class ImageTestBuilder
 		i += 11;
 		var size = gif[i++];
 		return gif[i..(i + size)];
-	}
-
-	public static byte[] Concat (params byte[][] parts)
-	{
-		var data = new byte[parts.Sum (p => p.Length)];
-		var i = 0;
-		foreach (var part in parts) {
-			part.CopyTo (data, i);
-			i += part.Length;
-		}
-
-		return data;
 	}
 
 	internal const int Mib = 1024 * 1024;

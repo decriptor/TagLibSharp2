@@ -2633,5 +2633,4 @@ public partial class MatroskaFileTests
 
 	internal static byte[] Element (ulong id, ReadOnlySpan<byte> payload) => TestBuilders.Matroska.Element (id, payload);
 
-	internal static byte[] Float32 (float value) => TestBuilders.Matroska.FloatData4 (value);
 }

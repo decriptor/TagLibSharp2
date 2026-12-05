@@ -449,8 +449,6 @@ public partial class MatroskaFileTests
 			Assert.IsFalse (flats.Contains (old));
 	}
 
-	static HashSet<ulong> ItemRunLevels (SortedDictionary<ulong, List<ModelTag>> layout, SortPair pair) => [.. ItemRun (layout, pair).Levels];
-
 	static (List<string> Flats, string? Nested) ItemRunSorts (SortedDictionary<ulong, List<ModelTag>> layout, SortPair pair)
 	{
 		var (run, head) = ItemRun (layout, pair);

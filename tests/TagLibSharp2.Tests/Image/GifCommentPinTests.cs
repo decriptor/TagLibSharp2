@@ -134,7 +134,7 @@ public partial class GifCommentTests
 		header[6] = 1;
 		header[8] = 1;
 
-		Assert.IsNull (GifRewriter.Plan (Concat (header, [0x2C, 0, 0, 0, 0]), tag, out var error));
+		Assert.IsNull (GifRewriter.Plan (Nesting.Concat (header, [0x2C, 0, 0, 0, 0]), tag, out var error));
 		Assert.AreEqual (GifRewriter.SpliceError, error);
 	}
 
@@ -152,7 +152,7 @@ public partial class GifCommentTests
 		descriptor[9] = 0x80;
 		descriptor[10] = 0x3B;
 
-		Assert.IsNull (GifRewriter.Plan (Concat (header, descriptor), tag, out var error));
+		Assert.IsNull (GifRewriter.Plan (Nesting.Concat (header, descriptor), tag, out var error));
 		Assert.AreEqual (GifRewriter.SpliceError, error);
 	}
 
@@ -173,7 +173,7 @@ public partial class GifCommentTests
 		"GIF89a"u8.CopyTo (header);
 		header[6] = 1;
 		header[8] = 1;
-		var data = Concat (header, [0x21, 0xFE, 2, (byte)'H', (byte)'i', 0, 0x2C, 0, 0]);
+		var data = Nesting.Concat (header, [0x21, 0xFE, 2, (byte)'H', (byte)'i', 0, 0x2C, 0, 0]);
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "keep";
 
@@ -189,7 +189,7 @@ public partial class GifCommentTests
 		"GIF89a"u8.CopyTo (header);
 		header[6] = 1;
 		header[8] = 1;
-		var data = Concat (header, [0x21, 0xFE, 2, (byte)'H', (byte)'i', 0]);
+		var data = Nesting.Concat (header, [0x21, 0xFE, 2, (byte)'H', (byte)'i', 0]);
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "keep";
 
@@ -231,7 +231,7 @@ public partial class GifCommentTests
 		header[6] = 1;
 		header[8] = 1;
 
-		Assert.IsNull (GifRewriter.Plan (Concat (header, [0x21, 0xFE, 1, (byte)'A']), tag, out var error));
+		Assert.IsNull (GifRewriter.Plan (Nesting.Concat (header, [0x21, 0xFE, 1, (byte)'A']), tag, out var error));
 		Assert.AreEqual (GifRewriter.SpliceError, error);
 	}
 
@@ -245,7 +245,7 @@ public partial class GifCommentTests
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = "keep";
 
-		GifRewriter.Read (Concat (header, [0x21, 0xFE, 5, (byte)'A']), tag);
+		GifRewriter.Read (Nesting.Concat (header, [0x21, 0xFE, 5, (byte)'A']), tag);
 
 		Assert.AreEqual ("keep", tag.Comment);
 	}
@@ -257,7 +257,7 @@ public partial class GifCommentTests
 		"GIF89a"u8.CopyTo (header);
 		header[6] = 1;
 		header[8] = 1;
-		var data = Concat (header, [0x3B]);
+		var data = Nesting.Concat (header, [0x3B]);
 		var tag = new ImageTag (MediaFormat.Gif, ImageStores.Comment);
 		tag.Comment = new string ('A', 300);
 

@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -200,7 +201,7 @@ public class ExifOutsideTests
 	[TestMethod]
 	public void Comment_OfAGifWithBytesAfterTheTrailer_IsSaved ()
 	{
-		var gif = Concat (Gif (GifComment ("old")), "AFTER"u8.ToArray ());
+		var gif = Nesting.Concat (Gif (GifComment ("old")), "AFTER"u8.ToArray ());
 		var file = Open (gif, "a.gif");
 		file.Tag!.Comment = "new";
 		var save = file.SaveToFile ("/a.gif", new MockFileSystem ());
@@ -247,7 +248,7 @@ public class ExifOutsideTests
 		var wrapped = Wrap (Tiff (0));
 		var offset = wrapped.Length - 12;
 		var jpeg = Wrap (Tiff (offset));
-		return trailer ? Concat (jpeg, Trailer) : jpeg;
+		return trailer ? Nesting.Concat (jpeg, Trailer) : jpeg;
 	}
 
 	static byte[] PngWithExternalNote ()
@@ -266,7 +267,7 @@ public class ExifOutsideTests
 			return tiff.ToArray ();
 		}
 
-		byte[] Wrap (byte[] tiff) => Concat (Png (PngChunk ("eXIf", tiff)), Trailer);
+		byte[] Wrap (byte[] tiff) => Nesting.Concat (Png (PngChunk ("eXIf", tiff)), Trailer);
 		var probe = Wrap (Tiff (0));
 		var marker = "II*"u8.ToArray ();
 		var tiffBase = 0;
@@ -414,7 +415,7 @@ public class ExifOutsideTests
 		tiff.Table (ifd0, [(0x8769, 4, 1, exif)]);
 		tiff.Table (exif, [(0x9003, 12, 1, 0x31323334), (0x9286, 7, 8, commentAt)]);
 		tiff.Bytes (commentAt, "COMMENT!"u8);
-		var fileBytes = Concat (Jpeg (JpegExif (tiff.ToArray ())), Trailer);
+		var fileBytes = Nesting.Concat (Jpeg (JpegExif (tiff.ToArray ())), Trailer);
 		var file = Open (fileBytes, "a.jpg");
 		file.Tag!.Comment = "New";
 
@@ -509,7 +510,7 @@ public class ExifOutsideTests
 	public void Comment_OfANikonType3NoteWithAPreviewAfterTheEoi_IsSaved ()
 	{
 		var preview = Jpeg (JpegSegment (0xFE, "preview"u8.ToArray ()));
-		var fileBytes = Concat (Jpeg (JpegExif (NikonExif ())), preview);
+		var fileBytes = Nesting.Concat (Jpeg (JpegExif (NikonExif ())), preview);
 		var file = Open (fileBytes, "a.jpg");
 		file.Tag!.Comment = "new";
 
@@ -601,7 +602,7 @@ public class ExifOutsideTests
 				chunks.Add (Text ("Title", "t"));
 			if (comment is not null)
 				chunks.Add (Text ("Comment", comment));
-			return Concat (Png (chunks.ToArray ()), Trailer);
+			return Nesting.Concat (Png (chunks.ToArray ()), Trailer);
 		}
 
 		var probe = Wrap (Tiff (0));
@@ -646,7 +647,7 @@ public class ExifOutsideTests
 		tiff.Table (exif, [(0x927C, 7, noteLen, note), (0x9286, 7, 4, 0x41424344)]);
 		tiff.Bytes (note, header);
 		tiff.Entries (note + header.Length, (0x0001, 7, 4, 0));
-		return Concat (Png (RawProfile ("exif", tiff.ToArray ()), Text ("Comment", "abcd")), Trailer);
+		return Nesting.Concat (Png (RawProfile ("exif", tiff.ToArray ()), Text ("Comment", "abcd")), Trailer);
 	}
 
 	// The note header is not a classic IFD, so the note is not located. Bytes after IEND are copied.
@@ -663,7 +664,7 @@ public class ExifOutsideTests
 		tiff.Table (exif, [(0x927C, 7, noteLen, note), (0x9286, 7, 4, 0x41424344)]);
 		tiff.Bytes (note, header);
 		tiff.Entries (note + header.Length, (0x0001, 7, 4, 0));
-		return Concat (Png (PngChunk ("eXIf", tiff.ToArray ())), Trailer);
+		return Nesting.Concat (Png (PngChunk ("eXIf", tiff.ToArray ())), Trailer);
 	}
 
 	// Big-endian Exif, as an iPhone writes it. The Apple note starts "Apple iOS", NUL, version 1, "MM".
@@ -735,7 +736,7 @@ public class ExifOutsideTests
 			_ => fileLength - tiffBase
 		};
 		var body = Wrap (Tiff (offset));
-		return trailer ? Concat (body, Trailer) : body;
+		return trailer ? Nesting.Concat (body, Trailer) : body;
 	}
 
 	// Exif IFD: a kept DOUBLE past the file, an Apple-style note (or the same bytes under tag 0x9004), and UserComment.
@@ -752,7 +753,7 @@ public class ExifOutsideTests
 		tiff.Bytes (commentAt, "COMMENT!"u8);
 		tiff.Bytes (noteAt, note);
 		var body = carrier == "jpeg" ? Jpeg (JpegExif (tiff.ToArray ())) : Png (PngChunk ("eXIf", tiff.ToArray ()));
-		return Concat (body, Trailer);
+		return Nesting.Concat (body, Trailer);
 	}
 
 	// TIFF is 76 bytes: IFD0, an Exif IFD of three entries, then "COMMENT!". 0x9003's offset is the eight bytes
@@ -775,8 +776,8 @@ public class ExifOutsideTests
 		}
 
 		byte[] Wrap (byte[] tiff) => carrier == "jpeg"
-			? Concat (Jpeg (JpegExif (tiff), JpegSegment (0xEC, "LOWBYTES"u8.ToArray ())), Trailer)
-			: Concat (Png (PngChunk ("eXIf", tiff), PngChunk ("prVt", "LOWBYTES"u8.ToArray ())), Trailer);
+			? Nesting.Concat (Jpeg (JpegExif (tiff), JpegSegment (0xEC, "LOWBYTES"u8.ToArray ())), Trailer)
+			: Nesting.Concat (Png (PngChunk ("eXIf", tiff), PngChunk ("prVt", "LOWBYTES"u8.ToArray ())), Trailer);
 
 		var probe = Wrap (Tiff (0, 0));
 		var tiffBase = probe.AsSpan ().IndexOf ("II*"u8);
@@ -801,6 +802,6 @@ public class ExifOutsideTests
 		tiff.Bytes (note, "NOTE"u8);
 		tiff.Entries (note + 4, (0x0001, 2, 4, 0x64636261), (0x0002, 7, 8, tiffLength - 4));
 		tiff.Bytes (commentAt, "COMMENT!"u8);
-		return Concat (Jpeg (JpegExif (tiff.ToArray ())), Trailer);
+		return Nesting.Concat (Jpeg (JpegExif (tiff.ToArray ())), Trailer);
 	}
 }

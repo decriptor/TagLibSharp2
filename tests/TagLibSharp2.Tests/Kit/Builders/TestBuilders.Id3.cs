@@ -125,6 +125,18 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// Creates a text frame (TIT2, TPE1, etc.) in <paramref name="encoding"/>: the frame header, the encoding
+		/// byte, then the text (ID3v2.4.0 §4.2).
+		/// </summary>
+		/// <param name="frameId">4-character frame ID.</param>
+		/// <param name="text">Text content.</param>
+		/// <param name="version">ID3v2 major version (3 or 4).</param>
+		/// <param name="encoding">Text encoding type.</param>
+		/// <returns>Complete frame bytes (header + content).</returns>
+		public static byte[] CreateTextFrame (string frameId, string text, byte version, TextEncodingType encoding) =>
+			CreateFrame (frameId, CreateTextFrameData (encoding, text), version);
+
+		/// <summary>
 		/// Creates a raw frame with the given content.
 		/// </summary>
 		/// <param name="frameId">4-character frame ID.</param>
@@ -280,6 +292,17 @@ public static partial class TestBuilders
 		{
 			return CreateTag (version, [.. frames.Select (f => CreateTextFrame (f.frameId, f.text, version))]);
 		}
+
+		/// <summary>
+		/// Creates a tag of <paramref name="version"/> holding one text frame per entry of <paramref name="frames"/>,
+		/// in order, each in <paramref name="encoding"/> (ID3v2.4.0 §4.2).
+		/// </summary>
+		/// <param name="version">ID3v2 major version (3 or 4).</param>
+		/// <param name="encoding">Text encoding type of every frame.</param>
+		/// <param name="frames">The frame IDs and their text values.</param>
+		/// <returns>Complete tag bytes.</returns>
+		public static byte[] CreateTagWithFrames (byte version, TextEncodingType encoding, params (string frameId, string text)[] frames) =>
+			CreateTag (version, [.. frames.Select (f => CreateTextFrame (f.frameId, f.text, version, encoding))]);
 
 		/// <summary>
 		/// Creates raw text frame content with specified encoding.

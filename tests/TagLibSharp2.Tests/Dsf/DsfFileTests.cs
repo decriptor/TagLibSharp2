@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using TagLibSharp2.Core;
 using TagLibSharp2.Dsf;
+using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
 
@@ -1315,9 +1316,7 @@ public class DsfFileTests
 
 	// An ID3v2.4 tag with a UTF-8 title and artist.
 	private static byte[] SimpleId3v2Tag (string title, string artist) =>
-		Nesting.Id3v2Tag (Nesting.Concat (
-			Nesting.Id3v2TextFrame ("TIT2", title),
-			Nesting.Id3v2TextFrame ("TPE1", artist)));
+		TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4, TextEncodingType.Utf8, ("TIT2", title), ("TPE1", artist));
 
 	#endregion
 

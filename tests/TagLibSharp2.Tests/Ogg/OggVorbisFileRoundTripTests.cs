@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Ogg;
@@ -335,7 +336,7 @@ public class OggVorbisFileRoundTripTests
 		var parts = new List<byte[]> { identPage, commentPage };
 		parts.AddRange (setupPages);
 		parts.Add (audioPage);
-		var original = Concat (parts);
+		var original = Nesting.Concat ([.. parts]);
 
 		var read = OggVorbisFile.Read (original);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -370,21 +371,5 @@ public class OggVorbisFileRoundTripTests
 		Assert.IsTrue (again.IsSuccess, again.Error);
 		Assert.AreEqual ("After", again.File!.VorbisComment!.Title);
 		Assert.AreEqual ("Artist", again.File.VorbisComment.Artist);
-	}
-
-	static byte[] Concat (List<byte[]> parts)
-	{
-		var length = 0;
-		for (var i = 0; i < parts.Count; i++)
-			length += parts[i].Length;
-
-		var result = new byte[length];
-		var offset = 0;
-		for (var i = 0; i < parts.Count; i++) {
-			parts[i].CopyTo (result, offset);
-			offset += parts[i].Length;
-		}
-
-		return result;
 	}
 }

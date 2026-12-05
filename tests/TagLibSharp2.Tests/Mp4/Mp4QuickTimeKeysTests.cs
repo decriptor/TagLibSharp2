@@ -17,7 +17,6 @@ namespace TagLibSharp2.Tests.Mp4;
 [TestCategory ("Mp4")]
 public class Mp4QuickTimeKeysTests
 {
-	const string Mean = "com.apple.iTunes";
 	const string MusicBrainz = "org.musicbrainz";
 	static readonly byte[] Other = TestBuilders.Mp4.CreateMdtaItem (2, "+12.3456-065.4321/");
 	static readonly string[] AppleArtistOnly = ["com.apple.quicktime.artist"];

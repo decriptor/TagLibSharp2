@@ -103,8 +103,7 @@ public sealed class AiffWalkAgreementTests
 	}
 
 	static byte[] Payload (string id) => id switch {
-		// channels, frames, bits, then 8,000 Hz as an 80-bit extended real: exponent 16383 + 12, mantissa 8000 / 2^12.
-		"COMM" => [0, 1, 0, 0, 0x1F, 0x40, 0, 8, 0x40, 0x0B, 0xFA, 0, 0, 0, 0, 0, 0, 0],
+		"COMM" => TestBuilders.Aiff.CommPayload (1, 8000, 8, 8000),
 		"SSND" => [0, 0, 0, 0, 0, 0, 0, 0, .. Enumerable.Range (0, 8000).Select (i => (byte)(i * 7))],
 		"NAME" => [.. "Title"u8],
 		_ => [.. Enumerable.Repeat ((byte)0x5A, 10)],

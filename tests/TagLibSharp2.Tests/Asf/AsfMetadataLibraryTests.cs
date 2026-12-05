@@ -23,16 +23,11 @@ public class AsfMetadataLibraryTests
 	internal static byte[] Record (string name, string value, ushort stream = 0, ushort first = 0) =>
 		AsfTestBuilder.CreateMetadataRecord (name, value, stream, first);
 
-	internal static byte[] RawRecord (string name, ushort type, byte[] data, ushort stream = 0, ushort first = 0) =>
-		AsfTestBuilder.CreateRawMetadataRecord (name, type, data, stream, first);
-
 	internal static byte[] Object (AsfGuid guid, byte[] content) => AsfTestBuilder.CreateObject (guid, content);
 
 	internal static byte[] Library (params byte[][] records) => AsfTestBuilder.CreateMetadataLibraryObject (records);
 
 	internal static byte[] Metadata (params byte[][] records) => AsfTestBuilder.CreateMetadataObject (records);
-
-	internal static byte[] HeaderExtension (params byte[][] children) => AsfTestBuilder.CreateHeaderExtensionObject (children);
 
 	static byte[] Wma (byte[]? headerExtension, params AsfDescriptor[] descriptors)
 	{

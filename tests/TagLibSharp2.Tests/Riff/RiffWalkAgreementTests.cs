@@ -139,9 +139,9 @@ public sealed class RiffWalkAgreementTests
 	}
 
 	static byte[] Payload (string id) => id switch {
-		"fmt " => [1, 0, 1, 0, 0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 1, 0, 8, 0],
+		"fmt " => TestBuilders.Wav.FmtPayload (channels: 1, sampleRate: 8000, bitsPerSample: 8),
 		"data" => [.. Enumerable.Range (0, 8000).Select (i => (byte)(i * 7))],
-		"LIST" => [.. "INFO"u8, .. "INAM"u8, 6, 0, 0, 0, .. "Title\0"u8],
+		"LIST" => TestBuilders.Riff.InfoData (("INAM", "Title")),
 		_ => [.. Enumerable.Repeat ((byte)0x5A, 10)],
 	};
 }

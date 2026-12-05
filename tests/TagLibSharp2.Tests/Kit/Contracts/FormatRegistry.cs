@@ -59,11 +59,11 @@ public static class FormatRegistry
 		new ("opus.chained", ".opus", () => [.. WithAudio (TestBuilders.Opus.CreateMinimalFile ()), .. TestBuilders.Ogg.WithSerial (WithAudio (TestBuilders.Opus.CreateMinimalFile (title: "Second", artist: "Link")), 0x5EC0)]),
 		new ("oga", ".oga", () => WithFlacAudio (TestBuilders.OggFlac.CreateMinimal ())),
 		// MPEG audio: more frames than the read's 32 KB audio probe, so a stream read takes the prefix and tail windows.
-		new ("mp3.v24", ".mp3", () => [.. new Id3v2Tag (Id3v2Version.V24) { Title = "Title" }.Render ().Span, .. SpanSaveKit.Mp3Frames (100)]),
-		new ("mp3.v23", ".mp3", () => [.. new Id3v2Tag (Id3v2Version.V23) { Title = "Title" }.Render ().Span, .. SpanSaveKit.Mp3Frames (100)]),
-		new ("mp3.v24+v1", ".mp3", () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. SpanSaveKit.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
-		new ("mp3.v1", ".mp3", () => [.. SpanSaveKit.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
-		new ("mp3.bare", ".mp3", () => SpanSaveKit.Mp3Frames (100)),
+		new ("mp3.v24", ".mp3", () => [.. new Id3v2Tag (Id3v2Version.V24) { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100)]),
+		new ("mp3.v23", ".mp3", () => [.. new Id3v2Tag (Id3v2Version.V23) { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100)]),
+		new ("mp3.v24+v1", ".mp3", () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
+		new ("mp3.v1", ".mp3", () => [.. AacTestBuilder.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
+		new ("mp3.bare", ".mp3", () => AacTestBuilder.Mp3Frames (100)),
 		new ("aac", ".aac", () => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8)]),
 		new ("aac.bare", ".aac", () => AacTestBuilder.Adts (8)),
 		new ("aac.ape", ".aac", () => [.. AacTestBuilder.Adts (8), .. TestBuilders.Ape.CreateTag ("Title")]),
@@ -75,7 +75,7 @@ public static class FormatRegistry
 		new ("mpc", ".mpc", () => TestBuilders.Musepack.CreateWithMetadata (title: "Title")),
 		// SV7: "MP+", version 7, a 32-bit frame count, then the rest of the 16-byte header.
 		new ("mpc.bare", ".mpc", () => TestBuilders.Musepack.CreateMinimal ()),
-		new ("mpc.sv7", ".mpc", () => [(byte)'M', (byte)'P', (byte)'+', 7, 10, 0, 0, 0, .. new byte[8], .. SpanSaveKit.Sound (512), .. TestBuilders.Ape.CreateTag ("Title")]),
+		new ("mpc.sv7", ".mpc", () => [.. TestBuilders.Musepack.CreateSv7 (frameCount: 10, tailBytes: 0), .. SpanSaveKit.Sound (512), .. TestBuilders.Ape.CreateTag ("Title")]),
 		new ("wv", ".wv", () => TestBuilders.WavPack.CreateWithMetadata (title: "Title")),
 		new ("wv.bare", ".wv", () => TestBuilders.WavPack.CreateMinimal ()),
 		// A legacy WavPack stream inside RIFF/WAVE, read through the RIFF walk.
@@ -109,7 +109,7 @@ public static class FormatRegistry
 		// Still images, each with bytes after the headers a save must keep.
 		// The pixels (a first IDAT) are the payload; prVt is an unknown chunk a Clear removes.
 		new ("png", ".png", () => ImageTestBuilder.Png (ImageTestBuilder.Text ("Comment", "Old"), ImageTestBuilder.PngChunk ("prVt", SpanSaveKit.Sound (128)), ImageTestBuilder.PngChunk ("IDAT", SpanSaveKit.Sound (256)))),
-		new ("gif", ".gif", () => ImageTestBuilder.Concat (ImageTestBuilder.GifScreen (1, 1, flags: 0), ImageTestBuilder.GifComment ("Old"), ImageTestBuilder.GifImage (512), [0x3B])),
+		new ("gif", ".gif", () => Nesting.Concat (ImageTestBuilder.GifScreen (1, 1, flags: 0), ImageTestBuilder.GifComment ("Old"), ImageTestBuilder.GifImage (512), [0x3B])),
 		new ("jpg", ".jpg", Jpeg),
 		new ("bmp", ".bmp", Bmp),
 		new ("pcx", ".pcx", () => [.. ImageTestBuilder.Pcx (0, 0, 7, 7, planes: 1), .. SpanSaveKit.Sound (128)]),
@@ -198,12 +198,12 @@ public static class FormatRegistry
 
 	// An EBML header and a Segment with an Info element and no Tags (RFC 9559 §5.1).
 	static byte[] Matroska () => Nesting.Concat (
-		Nesting.EbmlElement (0x1A45DFA3, Nesting.EbmlElement (0x4282, "matroska"u8)),
+		TestBuilders.Matroska.EbmlHeader (sizeWidth: 8),
 		Nesting.EbmlElement (MatroskaIds.Segment, Nesting.EbmlElement (MatroskaIds.Info, Nesting.EbmlElement (0x2AD7B1, [0x0F, 0x42, 0x40]))));
 
 	// The same with a Cluster holding a block of sound after the Info, so a save has a payload to carry.
 	static byte[] MatroskaWithCluster () => Nesting.Concat (
-		Nesting.EbmlElement (0x1A45DFA3, Nesting.EbmlElement (0x4282, "matroska"u8)),
+		TestBuilders.Matroska.EbmlHeader (sizeWidth: 8),
 		Nesting.EbmlElement (MatroskaIds.Segment, Nesting.Concat (
 			Nesting.EbmlElement (MatroskaIds.Info, Nesting.EbmlElement (0x2AD7B1, [0x0F, 0x42, 0x40])),
 			Nesting.EbmlElement (0x1F43B675, Nesting.EbmlElement (0xA3, SpanSaveKit.Sound (256))))));
@@ -211,7 +211,7 @@ public static class FormatRegistry
 	// The same with a JPEG cover attachment whose FileUID is fixed, so the fixture's bytes are the same on every run
 	// (RFC 9559 §5.1.6: Attachments, AttachedFile, FileName, FileMediaType, FileData, FileUID).
 	static byte[] MatroskaWithCover () => Nesting.Concat (
-		Nesting.EbmlElement (0x1A45DFA3, Nesting.EbmlElement (0x4282, "matroska"u8)),
+		TestBuilders.Matroska.EbmlHeader (sizeWidth: 8),
 		Nesting.EbmlElement (MatroskaIds.Segment, Nesting.Concat (
 			Nesting.EbmlElement (MatroskaIds.Info, Nesting.EbmlElement (0x2AD7B1, [0x0F, 0x42, 0x40])),
 			Nesting.EbmlElement (0x1941A469, Nesting.EbmlElement (0x61A7, Nesting.Concat (
@@ -236,7 +236,7 @@ public static class FormatRegistry
 		return aiff;
 	}
 
-	static byte[] Jpeg () => ImageTestBuilder.Concat (
+	static byte[] Jpeg () => Nesting.Concat (
 		[0xFF, 0xD8],
 		ImageTestBuilder.JpegSegment (0xFE, "Old"u8.ToArray ()),
 		ImageTestBuilder.JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),

@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -209,9 +210,9 @@ public sealed class ImagePathSaveCancellationTests
 	static (StillImageFile File, ProbeFileSystem Fs) OpenTruncated (string format)
 	{
 		byte[] data = format switch {
-			"png" => Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0])),
+			"png" => Nesting.Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0])),
 			"gif" => GifScreen (1, 1, flags: 0),
-			_ => Concat (
+			_ => Nesting.Concat (
 				[0xFF, 0xD8],
 				JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
 				[0xFF, 0xFE, 0x00, 0x10])

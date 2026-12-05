@@ -135,25 +135,6 @@ public static class Mp4TestBuilder
 	}
 
 	/// <summary>
-	/// Creates a covr (cover art) box with image data.
-	/// </summary>
-	/// <param name="imageData">Raw image data.</param>
-	/// <param name="isJpeg">True for JPEG, false for PNG.</param>
-	/// <returns>Complete covr box bytes.</returns>
-	public static byte[] CreateCovrBox (byte[] imageData, bool isJpeg = true)
-	{
-		var dataContent = new BinaryDataBuilder ();
-		dataContent.Add ((byte)0); // version
-		dataContent.AddUInt24BE ((uint)(isJpeg ? 0x0D : 0x0E)); // flags (JPEG=13, PNG=14)
-		dataContent.AddUInt32BE (0); // reserved
-		dataContent.Add (imageData);
-
-		var dataBox = CreateFullBox ("data", 0, (uint)(isJpeg ? 0x0D : 0x0E), dataContent.ToArray ());
-
-		return CreateBox ("covr", dataBox);
-	}
-
-	/// <summary>
 	/// Creates a generic MP4 box with 4-byte size and 4-byte type.
 	/// </summary>
 	/// <param name="type">4-character box type.</param>

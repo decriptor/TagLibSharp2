@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Audible;
 
@@ -108,12 +109,12 @@ internal static class AudibleTestBuilder
 	public static byte[] CreateRaw (byte[] dictionary, byte[] audio, byte[]? cover)
 	{
 		var chunks = new byte[12][];
-		chunks[1] = Concat (U32 (0x00010000), U32 (Magic), new byte[16]);
+		chunks[1] = Nesting.Concat (U32 (0x00010000), U32 (Magic), new byte[16]);
 		chunks[2] = dictionary;
 		chunks[3] = Filler (74, 3);
 		chunks[4] = new byte[4];
-		chunks[5] = Concat (U32 (1), U32 (0x3288B995));
-		chunks[6] = Concat (U32 (1), U32 (3), U32 (0xFFFFFFFF), U32 (0xFFFFFFFF), U32 ((uint)audio.Length), U32 (2), U16 (0xC010), U32 (2), U32 (0), U32 (0), U32 (1), U32 (0x415));
+		chunks[5] = Nesting.Concat (U32 (1), U32 (0x3288B995));
+		chunks[6] = Nesting.Concat (U32 (1), U32 (3), U32 (0xFFFFFFFF), U32 (0xFFFFFFFF), U32 ((uint)audio.Length), U32 (2), U16 (0xC010), U32 (2), U32 (0), U32 (0), U32 (1), U32 (0x415));
 		chunks[7] = Filler (16, 7);
 		chunks[8] = new byte[4];
 		chunks[9] = [];
@@ -125,7 +126,7 @@ internal static class AudibleTestBuilder
 		for (var t = 1; t <= 11; t++) {
 			offsets[t] = position;
 			if (t == 11 && cover is not null)
-				chunks[11] = Concat (U32 ((uint)cover.Length), U32 (position + 8), cover);
+				chunks[11] = Nesting.Concat (U32 ((uint)cover.Length), U32 (position + 8), cover);
 			position += (uint)chunks[t].Length;
 		}
 
@@ -195,17 +196,6 @@ internal static class AudibleTestBuilder
 	{
 		var data = U32 (value);
 		stream.Write (data, 0, 4);
-	}
-
-	public static byte[] Concat (params byte[][] parts)
-	{
-		var result = new byte[parts.Sum (p => p.Length)];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-		return result;
 	}
 
 	public static int IndexOf (byte[] haystack, byte[] needle)

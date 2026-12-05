@@ -174,5 +174,5 @@ public partial class PngTextTests
 	}
 
 	static byte[] PngEndingAtIend (params byte[][] chunks) =>
-			Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]), Concat (chunks), PngChunk ("IEND", []));
+			Nesting.Concat (PngSignature, PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]), Nesting.Concat (chunks), PngChunk ("IEND", []));
 }

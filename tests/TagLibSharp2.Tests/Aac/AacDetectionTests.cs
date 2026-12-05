@@ -5,6 +5,7 @@ using TagLibSharp2.Aac;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Aac.AacTestBuilder;
 using Nesting = TagLibSharp2.Tests.Kit.Nesting;
 
@@ -195,7 +196,7 @@ public class AacDetectionTests
 			("mp3", Mp3Frames (100), false),
 			("id3+adts", Nesting.Concat (tag, Adts (100, length: 400)), true),
 			("adts", Adts (100, length: 400), true) }) {
-			using var stream = new CountingStream (data);
+			using var stream = new CountingStream (new MemoryStream (data, writable: false));
 			Assert.AreEqual (aac, AacFile.IsValidFormat (stream), label);
 			// An AAC start also checks the trailing-tag markers: 3 bytes at EOF-128 and 8 at EOF-32. An MP3, even
 			// with an ID3v1 tag, is decided at its first frame and never reads the tail.
@@ -310,7 +311,7 @@ public class AacDetectionTests
 		// MP3's own windowed read: the tag, a 32 KB audio probe, and the 128-byte footer.
 		var tag = Id3v2Bytes ("T");
 		var data = Nesting.Concat (tag, Mp3Frames (1000));
-		using var stream = new CountingStream (data);
+		using var stream = new CountingStream (new MemoryStream (data, writable: false));
 
 		var result = MediaFile.Read (stream, "song.mp3");
 

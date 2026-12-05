@@ -4,6 +4,7 @@
 using TagLibSharp2.Aac;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Aac.AacTestBuilder;
 using Nesting = TagLibSharp2.Tests.Kit.Nesting;
 
@@ -243,12 +244,12 @@ public class AacFileTests
 		for (var at = 0; at + 10 <= region.Length; at += 10)
 			fake.CopyTo (region, at);
 		var data = Nesting.Concat (Adts (5), new byte[3], region, Adts (5));
-		using var stream = new CountingStream (data);
+		using var stream = new CountingStream (new MemoryStream (data, writable: false));
 
 		var result = AacFile.Read (stream, null, null);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsTrue (stream.Reads < 1000, $"{stream.Reads} reads for {data.Length} bytes");
+		Assert.IsTrue (stream.ReadCalls < 1000, $"{stream.ReadCalls} reads for {data.Length} bytes");
 		Assert.IsTrue (stream.BytesRead < 4L * data.Length, $"{stream.BytesRead} bytes read for {data.Length}");
 	}
 
@@ -258,7 +259,7 @@ public class AacFileTests
 		// A clean file decides its start at the first byte and walks 7 bytes a frame. The resync buffer
 		// is never needed, so it is never allocated.
 		var data = Nesting.Concat (Id3v2Bytes ("Front"), Adts (200, length: 400), TestBuilders.Id3v1.CreateTag ("Back"));
-		using var stream = new CountingStream (data);
+		using var stream = new CountingStream (new MemoryStream (data, writable: false));
 		_ = AacFile.Read (stream, null, null); // JIT warm-up
 		stream.Reset ();
 

@@ -203,15 +203,6 @@ public partial class MatroskaFileTests
 
 	static byte[] DeepWideFile (params byte[][] segmentChildren) => Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (segmentChildren)));
 
-	static void WriteWideSize (byte[] buffer, int at, ulong size)
-	{
-		buffer[at] = 0x01;
-		for (var i = 7; i >= 1; i--) {
-			buffer[at + i] = (byte)size;
-			size >>= 8;
-		}
-	}
-
 	[TestMethod]
 	public void SortWrites_ThatCopyAnArtist_KeepItsSimpleTagsPastTheParseDepth ()
 	{
