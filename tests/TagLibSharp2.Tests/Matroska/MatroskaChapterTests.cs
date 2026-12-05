@@ -244,7 +244,7 @@ public partial class MatroskaFileTests
 		var saved = result.File.SaveToFile ("/deep.mkv", data, fs);
 		Assert.IsTrue (saved.IsSuccess, saved.Error);
 		var bytes = fs.ReadAllBytes ("/deep.mkv");
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (ElementWithFourOctetSize (0xB6, Nesting.Concat (UnsignedElement (0x73C4, 1), UnsignedElement (0x91, 0)))) >= 0);
+		Assert.IsTrue (IndexOf (bytes, ElementWithFourOctetSize (0xB6, Nesting.Concat (UnsignedElement (0x73C4, 1), UnsignedElement (0x91, 0)))) >= 0);
 		Assert.AreEqual ("Top", MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Title);
 	}
 
@@ -273,7 +273,7 @@ public partial class MatroskaFileTests
 		var bytes = Save (file, data);
 		var again = MatroskaFile.Read (bytes).File!;
 		Assert.AreEqual (5UL, again.Chapters.Editions[0].Chapters[0].StartNanoseconds);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (last) >= 0);
+		Assert.IsTrue (IndexOf (bytes, last) >= 0);
 	}
 
 	[TestMethod]
@@ -315,7 +315,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (parsed, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (chapters) >= 0);
+		Assert.IsTrue (IndexOf (bytes, chapters) >= 0);
 		Assert.AreEqual (MarkerOffsetOf (original, chapters), MarkerOffsetOf (bytes, chapters));
 		Assert.AreEqual (1, CountOf (bytes, marker));
 		Assert.AreEqual ("Someone", MatroskaFile.Read (bytes).File!.Tag.Artist);
@@ -333,7 +333,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (parsed, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (chapters) >= 0);
+		Assert.IsTrue (IndexOf (bytes, chapters) >= 0);
 	}
 
 	[TestMethod]
@@ -366,7 +366,7 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (edition.Chapters[0].IsHidden);
 		Assert.IsFalse (edition.Chapters[1].IsEnabled);
 		// The ChapProcess child this API does not model is written back.
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Master (0x6944, UnsignedElement (0x6955, 0))) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Master (0x6944, UnsignedElement (0x6955, 0))) >= 0);
 		Assert.AreEqual (1, TopLevelCount (bytes, MatroskaIds.Chapters));
 	}
 
@@ -615,6 +615,32 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Live", MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Title);
 	}
 
+	/// <summary>
+	/// The same save with chapter and edition UIDs that hold the cluster's marker bytes (#274). A save draws 63 random
+	/// bits for each new UID, so about one save in 4,500 drew one like these, and the marker was counted twice.
+	/// </summary>
+	[TestMethod]
+	public void SaveChapters_BeforeAnUnknownSizeCluster_UidsHoldingTheMarker_ShiftsTheCues ()
+	{
+		var marker = new byte[] { 0xFA, 0xCE };
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xE7, marker));
+		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var clusterAt = info.Length + CueTo (0).Length;
+		var original = DocumentWithSegment (info, CueTo ((byte)clusterAt), cluster);
+		var parsed = MatroskaFile.Read (original).File!;
+		var chapter = parsed.Chapters.AddChapter (TimeSpan.Zero, null, "Live");
+		chapter.Uid = 0x80FA_CE00_0000_0001;
+		parsed.Chapters.Editions[0].Uid = 0x8000_0000_00FA_CEFA;
+
+		var bytes = Save (parsed, original);
+
+		Assert.AreEqual (3, Kit.Bytes.Count (bytes, marker), "the UIDs hold the marker twice, the cluster once");
+		Assert.AreEqual (1, CountOf (bytes, marker));
+		Assert.IsTrue (TryReadCueClusterPosition (bytes, out var position, out _));
+		Assert.IsTrue (IsElementAt (bytes, position, MatroskaIds.Cluster));
+		Assert.AreEqual (chapter.Uid, MatroskaFile.Read (bytes).File!.Chapters.Editions[0].Chapters[0].Uid);
+	}
+
 	[TestMethod]
 	public void SaveChapters_WebM_LeavesOutWhatWebMDoesNotSupport ()
 	{
@@ -785,7 +811,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (cuePosition, ClusterPositionOf (bytes));
 		Assert.IsTrue (EveryCrcMatches (bytes));
 		Assert.AreEqual (1, CountOf (bytes, marker));
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (tags) >= 0);
+		Assert.IsTrue (IndexOf (bytes, tags) >= 0);
 		var again = MatroskaFile.Read (bytes).File!;
 		Assert.AreEqual ("Movie", again.Tag.Album);
 		Assert.AreEqual ("Listed", again.Chapters.Editions[0].Chapters[0].Title);
@@ -918,7 +944,7 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (parsed, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (tags) >= 0);
+		Assert.IsTrue (IndexOf (bytes, tags) >= 0);
 		var again = MatroskaFile.Read (bytes).File!;
 		Assert.AreEqual ("Movie", again.Tag.Title);
 		Assert.AreEqual ("A new and much longer chapter title", again.Chapters.Editions[0].Chapters[0].Title);
