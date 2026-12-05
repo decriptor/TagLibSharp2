@@ -28,7 +28,7 @@ namespace TagLibSharp2.Xiph;
 /// Reference: https://xiph.org/flac/format.html
 /// </para>
 /// </remarks>
-public sealed class FlacFile : IMediaFile, IPictureSkippable
+public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 {
 	/// <summary>
 	/// Gets whether picture bytes were loaded. False after a read with

@@ -70,18 +70,18 @@ internal static class SkipPicturesFixtures
 
 	/// <summary>
 	/// Fixtures whose full-read render keeps a cover that <see cref="Tag.Pictures"/> does not hold, so the
-	/// cleared full read is not the render oracle: Ogg FLAC keeps PICTURE metadata blocks as raw blocks, and ASF
-	/// keeps Metadata Library records as raw records. A skip read leaves both out of its render.
+	/// cleared full read is not the render oracle: ASF keeps Metadata Library records as raw records. A skip read
+	/// leaves them out of its render. Ogg FLAC PICTURE packets are pictures (#284).
 	/// </summary>
-	public static bool RenderKeepsHiddenCover (string fixture) => fixture is "ogg-flac-block" or "ogg-flac-ff-midpage" or "ogg-flac-many-packets" or "asf-library";
+	public static bool RenderKeepsHiddenCover (string fixture) => fixture is "asf-library";
 
 	/// <summary>
 	/// How many pictures a full read of each fixture returns. A non-base64 picture comment is text, a descriptor cut
-	/// short fails its object, and Ogg FLAC PICTURE blocks and ASF Metadata Library records are not in
-	/// <see cref="Tag.Pictures"/>; a skip read still leaves their bytes out.
+	/// short fails its object, and ASF Metadata Library records are not in <see cref="Tag.Pictures"/>; a skip read
+	/// still leaves their bytes out.
 	/// </summary>
 	public static int FullReadPictures (string fixture) =>
-		fixture is "mp3-ext-short-v23" or "mp3-ext-short-v24" or "flac-mbp-not-base64" or "vorbis-mbp-not-base64" or "asf-cut-descriptor" or "asf-library" or "ogg-flac-block" or "ogg-flac-ff-midpage" or "ogg-flac-many-packets" ? 0 : 1;
+		fixture is "mp3-ext-short-v23" or "mp3-ext-short-v24" or "flac-mbp-not-base64" or "vorbis-mbp-not-base64" or "asf-cut-descriptor" or "asf-library" ? 0 : 1;
 
 	// The builders below read the cover from s_cover, set here under a lock for one build.
 	static Dictionary<string, (string Ext, byte[] Bytes)> Build (byte[] cover)

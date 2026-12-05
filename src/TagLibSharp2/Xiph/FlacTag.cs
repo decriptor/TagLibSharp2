@@ -6,7 +6,8 @@ using TagLibSharp2.Core;
 namespace TagLibSharp2.Xiph;
 
 /// <summary>
-/// Unified tag view over a <see cref="FlacFile"/>'s metadata.
+/// Unified tag view over the metadata of a FLAC stream: a <see cref="FlacFile"/>, or an <see cref="Ogg.OggFlacFile"/>,
+/// whose header packets carry the same metadata blocks (Ogg FLAC mapping).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,13 +25,14 @@ namespace TagLibSharp2.Xiph;
 /// </remarks>
 public sealed class FlacTag : Tag
 {
-	readonly FlacFile _file;
+	readonly IFlacMetadataHost _file;
 	readonly TagCreation _creation;
 
-	internal FlacTag (FlacFile file)
+	// newComment: the comment the view's first write creates; a native FLAC file's names this library as its vendor.
+	internal FlacTag (IFlacMetadataHost file, Func<VorbisComment>? newComment = null)
 	{
 		_file = file;
-		_creation = new TagCreation (() => new VorbisComment ("TagLibSharp2"), tag => _file.VorbisComment = (VorbisComment?)tag);
+		_creation = new TagCreation (newComment ?? (() => new VorbisComment ("TagLibSharp2")), tag => _file.VorbisComment = (VorbisComment?)tag);
 	}
 
 	/// <inheritdoc/>
@@ -504,7 +506,7 @@ public sealed class FlacTag : Tag
 
 	// Text, ids, and ReplayGain live in the VORBIS_COMMENT block
 	// (https://xiph.org/vorbis/doc/v-comment.html, https://wiki.xiph.org/VorbisComment).
-	// PICTURE blocks stay on FlacFile; this view only special-cases Pictures.
+	// PICTURE blocks stay on the file; this view only special-cases Pictures.
 
 	// A file with no VORBIS_COMMENT gets one on the first write, and loses it again when a write leaves it empty, so a
 	// save writes no empty block (TagCreation).
@@ -554,54 +556,174 @@ public sealed class FlacTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// Every PICTURE block, then every METADATA_BLOCK_PICTURE field of the comment except one the same in every field
+	/// (type, MIME type, description, dimensions, colours, data) as a PICTURE block, which is shown once. Two pictures
+	/// that differ in any field are two pictures. A set keeps each picture read in the store it came from, and writes a
+	/// new one as a PICTURE block; a picture left out is removed from its store. Writing back the list read changes
+	/// neither store. An empty list or null removes every picture, a PICTURE block that does not parse too.
+	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override IPicture[] Pictures {
 		get {
-			var blockPictures = _file.Pictures;
-			var embedded = _file.VorbisComment?.Pictures ?? [];
-			var merged = new List<IPicture> (blockPictures.Count + embedded.Length);
-			var seen = new HashSet<(PictureType, string, BinaryData)> ();
-			foreach (var p in blockPictures) {
-				if (seen.Add ((p.PictureType, p.MimeType, p.PictureData)))
-					merged.Add (p);
+			var blocks = _file.Pictures;
+			IReadOnlyList<FlacPicture> embedded = _file.VorbisComment?.PictureBlocks ?? [];
+			var merged = new List<IPicture> (blocks.Count + embedded.Count);
+			var held = new HashSet<PictureKey> ();
+			foreach (var p in blocks) {
+				merged.Add (p);
+				held.Add (PictureKey.Of (p));
 			}
 			foreach (var p in embedded) {
-				if (seen.Add ((p.PictureType, p.MimeType, p.PictureData)))
+				if (!held.Contains (PictureKey.Of (p)))
 					merged.Add (p);
 			}
 			return [.. merged];
 		}
-		set {
-			_file.RemoveAllPictures ();
-			_file.VorbisComment?.RemoveAllPictures ();
-			if (value is null)
-				return;
-			foreach (var p in value) {
-				var flacPic = p as FlacPicture ?? new FlacPicture (
-					p.MimeType, p.PictureType, p.Description, p.PictureData, 0, 0, 0, 0);
-				_file.AddPicture (flacPic);
-			}
-		}
+		set => SetPictures (value);
 	}
 #pragma warning restore CA1819
+
+	void SetPictures (IPicture[]? value)
+	{
+		// No picture leaves no cover for any reader: every PICTURE block goes, one this library cannot parse too.
+		if (value is null || value.Length == 0) {
+			_file.RemoveAllPictures ();
+			_file.VorbisComment?.RemoveAllPictures ();
+			return;
+		}
+
+		var blocks = _file.Pictures;
+		var comment = _file.VorbisComment;
+		IReadOnlyList<FlacPicture> embedded = comment?.PictureBlocks ?? [];
+		var fromBlocks = new PictureStore (blocks);
+		var fromComment = new PictureStore (embedded);
+		var newBlocks = new List<FlacPicture> ();
+		var keptFromComment = new List<FlacPicture> ();
+		foreach (var picture in value) {
+			// The picture read is found by reference first, so a picture is kept in the store it was read from.
+			if (fromBlocks.TakeSame (picture) is FlacPicture block)
+				newBlocks.Add (block);
+			else if (fromComment.TakeSame (picture) is FlacPicture field)
+				keptFromComment.Add (field);
+			else if (fromBlocks.TakeEqual (picture) is FlacPicture equalBlock)
+				newBlocks.Add (equalBlock);
+			else if (fromComment.TakeEqual (picture) is FlacPicture equalField)
+				keptFromComment.Add (equalField);
+			else
+				newBlocks.Add (picture as FlacPicture ?? new FlacPicture (picture.MimeType, picture.PictureType, picture.Description, picture.PictureData, 0, 0, 0, 0));
+		}
+
+		// A field the getter hid behind an equal PICTURE block stays while that block does. The fields kept go back where
+		// fields were, in the order the set gave them.
+		var keptBlockKeys = new HashSet<PictureKey> ();
+		for (var i = 0; i < blocks.Count; i++) {
+			if (fromBlocks.Taken (i))
+				keptBlockKeys.Add (PictureKey.Of (blocks[i]));
+		}
+		var newFields = new List<FlacPicture> (embedded.Count);
+		var next = 0;
+		for (var i = 0; i < embedded.Count; i++) {
+			if (fromComment.Taken (i))
+				newFields.Add (keptFromComment[next++]);
+			else if (keptBlockKeys.Contains (PictureKey.Of (embedded[i])))
+				newFields.Add (embedded[i]);
+		}
+
+		if (!SameSequence (newBlocks, blocks)) {
+			_file.RemoveAllPictures ();
+			foreach (var block in newBlocks)
+				_file.AddPicture (block);
+		}
+		if (comment is not null)
+			comment.Pictures = [.. newFields];
+	}
+
+	static bool SameSequence (List<FlacPicture> left, IReadOnlyList<FlacPicture> right)
+	{
+		if (left.Count != right.Count)
+			return false;
+		for (var i = 0; i < left.Count; i++) {
+			if (!ReferenceEquals (left[i], right[i]))
+				return false;
+		}
+		return true;
+	}
+
+	/// <summary>Every field of a picture: two pictures with the same key are the same picture.</summary>
+	readonly record struct PictureKey (PictureType Type, string MimeType, string Description, uint Width, uint Height, uint ColorDepth, uint ColorCount, BinaryData Data)
+	{
+		public static PictureKey Of (IPicture picture) => picture is FlacPicture flac
+			? new (flac.PictureType, flac.MimeType, flac.Description, flac.Width, flac.Height, flac.ColorDepth, flac.ColorCount, flac.PictureData)
+			: new (picture.PictureType, picture.MimeType, picture.Description, 0, 0, 0, 0, picture.PictureData);
+	}
+
+	/// <summary>
+	/// The pictures of one store, each taken at most once: by reference, or by every field. Linear in the pictures.
+	/// </summary>
+	sealed class PictureStore
+	{
+		readonly IReadOnlyList<FlacPicture> _pictures;
+		readonly bool[] _taken;
+		readonly Dictionary<FlacPicture, Queue<int>> _byReference = new (ByReference<FlacPicture>.Instance);
+		readonly Dictionary<PictureKey, Queue<int>> _byKey = new ();
+
+		public PictureStore (IReadOnlyList<FlacPicture> pictures)
+		{
+			_pictures = pictures;
+			_taken = new bool[pictures.Count];
+			for (var i = 0; i < pictures.Count; i++) {
+				Add (_byReference, pictures[i], i);
+				Add (_byKey, PictureKey.Of (pictures[i]), i);
+			}
+		}
+
+		public bool Taken (int index) => _taken[index];
+
+		public FlacPicture? TakeSame (IPicture picture) =>
+			picture is FlacPicture flac ? Take (_byReference, flac) : null;
+
+		public FlacPicture? TakeEqual (IPicture picture) => Take (_byKey, PictureKey.Of (picture));
+
+		FlacPicture? Take<TKey> (Dictionary<TKey, Queue<int>> index, TKey key) where TKey : notnull
+		{
+			if (!index.TryGetValue (key, out var places))
+				return null;
+			while (places.Count > 0) {
+				var at = places.Dequeue ();
+				if (!_taken[at]) {
+					_taken[at] = true;
+					return _pictures[at];
+				}
+			}
+			return null;
+		}
+
+		static void Add<TKey> (Dictionary<TKey, Queue<int>> index, TKey key, int at) where TKey : notnull
+		{
+			if (!index.TryGetValue (key, out var places))
+				index[key] = places = new Queue<int> ();
+			places.Enqueue (at);
+		}
+	}
 
 	/// <inheritdoc/>
 	/// <exception cref="NotSupportedException">
 	/// A FLAC file's tag state lives in multiple metadata blocks (VORBIS_COMMENT plus
 	/// zero or more PICTURE blocks) and is rendered as part of the full file layout.
 	/// It has no standalone binary representation. Render the owning
-	/// <see cref="FlacFile"/> instead.
+	/// <see cref="FlacFile"/> or <see cref="Ogg.OggFlacFile"/> instead.
 	/// </exception>
 	public override BinaryData Render () =>
 		throw new NotSupportedException (
 			"FlacTag is a view over multiple FLAC metadata blocks and has no standalone binary "
-			+ "representation. Render the owning FlacFile instead (FlacFile.Render).");
+			+ "representation. Render the owning FlacFile or OggFlacFile instead.");
 
 	/// <inheritdoc/>
 	/// <remarks>
 	/// Clears every metadata source this view surfaces: the VorbisComment fields
 	/// (including any METADATA_BLOCK_PICTURE entries) and the native PICTURE blocks
-	/// held on the <see cref="FlacFile"/>.
+	/// held on the <see cref="FlacFile"/> or <see cref="Ogg.OggFlacFile"/>.
 	/// </remarks>
 	public override void Clear ()
 	{
