@@ -72,8 +72,10 @@ public static class ContainerSizes
 	static readonly byte[] AsfContentDescription = Guid ("75B22633-668E-11CF-A6D9-00AA0062CE6C");
 	static readonly byte[] AsfExtendedContentDescription = Guid ("D2D0A440-E307-11D2-97F0-00A0C95EA850");
 
-	// ID3v2.4.0 frames §4 and ID3v2.3.0 §4: the frames only one version defines.
-	static readonly HashSet<string> V24Only = ["TDRC", "TDOR", "TDRL", "TDEN", "TDTG", "TSST", "TMOO", "TIPL", "TMCL", "TSOA", "TSOP", "TSOT", "TPRO", "ASPI", "EQU2", "RVA2", "SEEK", "SIGN"];
+	// ID3v2.4.0 frames §4 and ID3v2.3.0 §4: the frames only one version defines. TSOA, TSOP and TSOT are v2.4 frames,
+	// but iTunes, Mp3tag and Picard write them in v2.3 tags, and ffprobe 9.1, MediaInfo 26.10 and exiftool 13.55 show
+	// them there (and show nothing for XSOA/XSOP/XSOT), so this library writes them in v2.3 too (#271).
+	static readonly HashSet<string> V24Only = ["TDRC", "TDOR", "TDRL", "TDEN", "TDTG", "TSST", "TMOO", "TIPL", "TMCL", "TPRO", "ASPI", "EQU2", "RVA2", "SEEK", "SIGN"];
 	static readonly HashSet<string> V23Only = ["TYER", "TDAT", "TIME", "TORY", "TRDA", "TSIZ", "IPLS", "EQUA", "RVAD"];
 
 	// The frames a tag holds at most once (ID3v2.4.0 frames §4: every text frame but TXXX, every URL frame but WXXX,

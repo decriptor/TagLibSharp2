@@ -28,7 +28,7 @@ public class Id3v2WrittenEncodingTests
 
 	/// <summary>The frame IDs whose body starts with a text encoding byte, and the frames that embed one (CHAP, CTOC).</summary>
 	static bool HasEncodingByte (string id) =>
-		id[0] == 'T' || id is "IPLS" or "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "MVNM" or "MVIN";
+		id[0] == 'T' || id is "IPLS" or "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "MVNM" or "MVIN" or "XSOA" or "XSOP" or "XSOT";
 
 	/// <summary>A way a caller puts <c>text</c> into a tag, and what a fresh read of that tag gives back.</summary>
 	public sealed record Kind (string Name, Action<Id3v2Tag, string> Set, Func<Id3v2Tag, string?> Get, Func<string, Id3v2Version, string> Expected)
