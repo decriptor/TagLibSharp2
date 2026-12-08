@@ -332,7 +332,7 @@ static partial class MatroskaRewrite
 
 		var pieces = layout.Pieces;
 		var firstHead = pieces.FindIndex (piece => piece.Id == MatroskaIds.SeekHead);
-		var lengths = new Dictionary<int, int> ();
+		var lengths = new SortedDictionary<int, int> ();
 		foreach (var index in plan.RenderIndexes)
 			lengths[index] = plan.Rendered.TryGetValue (index, out var last) ? last.Length : pieces[index].Length;
 
@@ -897,7 +897,7 @@ static partial class MatroskaRewrite
 		public SortedSet<int> RenderIndexes { get; } = new ();
 
 		/// <summary>Gets the bytes each piece in <see cref="RenderIndexes"/> is written as.</summary>
-		public Dictionary<int, byte[]> Rendered { get; } = new ();
+		public SortedDictionary<int, byte[]> Rendered { get; } = new ();
 
 		/// <summary>
 		/// Gets or sets the first SeekHead the move writes again with a Seek for <see cref="Id"/>, or -1.

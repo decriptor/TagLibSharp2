@@ -251,7 +251,7 @@ public sealed partial class Id3v2Tag
 	{
 		readonly Id3v2Tag _tag;
 		readonly InflateBudget _budget;
-		readonly HashSet<string> _keys = new (StringComparer.Ordinal);
+		readonly SortedSet<string> _keys = new (StringComparer.Ordinal);
 		readonly List<string> _added = [];
 
 		public StackMerge (Id3v2Tag first, InflateBudget budget)

@@ -120,8 +120,8 @@ static class ImageGainMap
 
 	sealed class Found
 	{
-		public Dictionary<string, List<string>> Values { get; } = [];
-		public List<Dictionary<string, string>>? Items { get; set; }
+		public SortedDictionary<string, List<string>> Values { get; } = new (StringComparer.Ordinal);
+		public List<SortedDictionary<string, string>>? Items { get; set; }
 	}
 
 	enum Role { Other, Rdf, Description, Property, PropertySeq, PropertyLi, Directory, DirectorySeq, DirectoryLi, DirectoryLiDescription, ItemNode, ItemDescription, ItemField }
@@ -166,8 +166,8 @@ static class ImageGainMap
 	sealed class ReadState
 	{
 		public readonly List<Frame> Stack = [];
-		public List<Dictionary<string, string>>? Items;
-		public Dictionary<string, string>? Item;
+		public List<SortedDictionary<string, string>>? Items;
+		public SortedDictionary<string, string>? Item;
 		public bool DirectoryDone;
 	}
 
@@ -181,7 +181,7 @@ static class ImageGainMap
 		if (frame.Role == Role.Directory)
 			state.Items = [];
 		if (frame.Role == Role.DirectoryLi && state.Items is not null) {
-			state.Item = [];
+			state.Item = new (StringComparer.Ordinal);
 			state.Items.Add (state.Item);
 		}
 
@@ -273,7 +273,7 @@ static class ImageGainMap
 			property.Invalid = true;
 	}
 
-	static void Close (Frame frame, List<Frame> stack, Found found, Dictionary<string, string>? item, ref List<Dictionary<string, string>>? items, ref bool directoryDone)
+	static void Close (Frame frame, List<Frame> stack, Found found, SortedDictionary<string, string>? item, ref List<SortedDictionary<string, string>>? items, ref bool directoryDone)
 	{
 		switch (frame.Role) {
 			case Role.Property: {
@@ -312,7 +312,7 @@ static class ImageGainMap
 		}
 	}
 
-	static void ReadAttributes (XmlReader reader, Dictionary<string, List<string>> values)
+	static void ReadAttributes (XmlReader reader, SortedDictionary<string, List<string>> values)
 	{
 		if (!reader.MoveToFirstAttribute ())
 			return;
@@ -328,7 +328,7 @@ static class ImageGainMap
 		reader.MoveToElement ();
 	}
 
-	static void ReadItemAttributes (XmlReader reader, Dictionary<string, string> item)
+	static void ReadItemAttributes (XmlReader reader, SortedDictionary<string, string> item)
 	{
 		if (!reader.MoveToFirstAttribute ())
 			return;
@@ -404,7 +404,7 @@ static class ImageGainMap
 
 	// The first item is the primary; the next lengths.Count items are the later MPF images in file order. Items
 	// after those (a motion-photo video, which Clear copies as it is) keep their lengths.
-	static void SetItemLengths (List<Dictionary<string, string>> items, IReadOnlyList<long> lengths)
+	static void SetItemLengths (List<SortedDictionary<string, string>> items, IReadOnlyList<long> lengths)
 	{
 		for (var n = 1; n < items.Count && n - 1 < lengths.Count; n++)
 			items[n]["Length"] = lengths[n - 1].ToString (CultureInfo.InvariantCulture);
@@ -428,7 +428,7 @@ static class ImageGainMap
 
 	static void WriteNamespaces (StringBuilder builder, Found found)
 	{
-		var used = new HashSet<string> ();
+		var used = new SortedSet<string> (StringComparer.Ordinal);
 		foreach (var property in Properties) {
 			if (found.Values.ContainsKey (Key (property.Prefix, property.Name)) && used.Add (property.Prefix))
 				builder.Append (" xmlns:").Append (property.Prefix).Append ("=\"").Append (property.Ns).Append ('"');
@@ -471,7 +471,7 @@ static class ImageGainMap
 		}
 	}
 
-	static void WriteDirectory (StringBuilder builder, List<Dictionary<string, string>> items)
+	static void WriteDirectory (StringBuilder builder, List<SortedDictionary<string, string>> items)
 	{
 		builder.Append ("<Container:Directory><rdf:Seq>");
 		foreach (var item in items) {

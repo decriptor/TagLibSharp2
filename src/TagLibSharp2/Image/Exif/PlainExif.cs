@@ -53,8 +53,8 @@ static class PlainExif
 		string? why = null;
 		var removes = false;
 		long budget = 0;
-		HashSet<ValueArray>? named = null;
-		HashSet<ValueArray>? counted = null;
+		SortedSet<ValueArray>? named = null;
+		SortedSet<ValueArray>? counted = null;
 		var slots = new ValueArray[6];
 		for (var t = 0; t < graph.Tables.Count; t++) {
 			var (at, count, roles) = graph.Tables[t];
@@ -90,7 +90,7 @@ static class PlainExif
 		bool edited,
 		HashSet<int> tags,
 		ValueArray[] slots,
-		ref HashSet<ValueArray>? named,
+		ref SortedSet<ValueArray>? named,
 		ref string? why)
 	{
 		var notes = new TableNotes ();
@@ -125,7 +125,7 @@ static class PlainExif
 		ref int seenSide,
 		ref TableNotes notes,
 		ValueArray[] slots,
-		ref HashSet<ValueArray>? named)
+		ref SortedSet<ValueArray>? named)
 	{
 		var slot = OffsetLengthPairs.Slot (tag);
 		if (slot < 0)
@@ -147,7 +147,7 @@ static class PlainExif
 	}
 
 	// Both sides of a pair, from this table's headers. A lone offset or length is not a value the plan reads.
-	static long CompletePairCounts (ValueArray[] slots, int got, ref HashSet<ValueArray>? counted)
+	static long CompletePairCounts (ValueArray[] slots, int got, ref SortedSet<ValueArray>? counted)
 	{
 		if (got == 0)
 			return 0;

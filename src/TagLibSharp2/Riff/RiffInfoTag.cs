@@ -36,7 +36,7 @@ public class RiffInfoTag : Tag
 	/// The stored bytes of each field read from a file, and how surely their text is known (whether they are UTF-8,
 	/// so they can share a UTF-8 list in AVI). An unchanged field is written back with exactly these bytes.
 	/// </summary>
-	readonly Dictionary<string, (string Value, byte[] Bytes, InfoTextKind Kind)> _stored = new (StringComparer.OrdinalIgnoreCase);
+	readonly SortedDictionary<string, (string Value, byte[] Bytes, InfoTextKind Kind)> _stored = new (StringComparer.OrdinalIgnoreCase);
 
 	/// <summary>True for a tag in CSET-aware mode (AVI and WAV, #300); false for standalone <see cref="RiffInfoTag()"/>.</summary>
 	readonly bool _csetMode;
@@ -416,9 +416,10 @@ public class RiffInfoTag : Tag
 			// The field is copied once: that copy is decoded and kept as the stored bytes.
 			var bytes = span.Slice (offset, (int)fieldSize).ToArray ();
 			var value = InfoText.Decode (bytes, characterSet ?? InfoCharacterSet.None, out var kind);
-			tag._stored.Remove (fieldId);
 			if (value.Length > 0)
 				tag._stored[fieldId] = (value, bytes, kind);
+			else
+				tag._stored.Remove (fieldId);
 
 			// A field read again keeps the first one's place and takes the last one's value.
 			tag._fields.Set (fieldId, value);

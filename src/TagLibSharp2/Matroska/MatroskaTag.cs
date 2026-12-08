@@ -1215,7 +1215,7 @@ public sealed class MatroskaTag : Tag
 		// for another reader to show; a flat set replaces the copy the getter reads and drops the rest of its run.
 		if (level is ulong fixedAt) {
 			// The flat sorts of the level's run: a set keeps one, in the value's Tag, and a clear none.
-			var flats = new HashSet<ulong> ();
+			var flats = new SortedSet<ulong> (CountedUInt64Order.Instance);
 			foreach (var holding in RunFrom (fixedAt, name, flatName)) {
 				if (holding.HasFlat && (value is null || replaced || holding.Level != fixedAt))
 					flats.Add (holding.Level);
@@ -1236,6 +1236,9 @@ public sealed class MatroskaTag : Tag
 	[ThreadStatic]
 	static long t_levelSteps;
 
+	[ThreadStatic]
+	static long t_levelComparisons;
+
 	/// <summary>
 	/// The Tags the sort pairing visits, counted per thread. Pairing a sort is linear in the Tags of the
 	/// file, so tests bound this count instead of a wall-clock time.
@@ -1243,6 +1246,14 @@ public sealed class MatroskaTag : Tag
 	internal static long LevelSteps {
 		get => t_levelSteps;
 		set => t_levelSteps = value;
+	}
+
+	/// <summary>
+	/// Comparisons performed by level-keyed sorted collections, counted per thread (#248).
+	/// </summary>
+	internal static long LevelComparisons {
+		get => t_levelComparisons;
+		set => t_levelComparisons = value;
 	}
 
 	sealed class LevelHolding (ulong level)
@@ -1263,7 +1274,7 @@ public sealed class MatroskaTag : Tag
 	List<LevelHolding> LevelsHolding (string name, string flatName, bool explicitAlbumOnly = false)
 	{
 		var item = ItemLevel;
-		var levels = new SortedDictionary<ulong, LevelHolding> ();
+		var levels = new SortedDictionary<ulong, LevelHolding> (CountedUInt64Order.Instance);
 		foreach (var block in _blocks) {
 			t_levelSteps++;
 			if (!block.IsFileLevel || IsDropped (block) || block.Level < item)
@@ -1342,7 +1353,7 @@ public sealed class MatroskaTag : Tag
 	void RemovePairedFlat (string name, string flatName, ulong? keep = null)
 	{
 		// A copy at the level about to be written is replaced in place there, so its position stays.
-		var levels = new HashSet<ulong> ();
+		var levels = new SortedSet<ulong> (CountedUInt64Order.Instance);
 		foreach (var holding in PairedLevels (name, flatName)) {
 			if (holding.HasFlat && holding.Level != keep)
 				levels.Add (holding.Level);
@@ -1352,7 +1363,7 @@ public sealed class MatroskaTag : Tag
 	}
 
 	// One pass, so a clear over many levels stays linear in the Tags.
-	void RemoveAtLevels (HashSet<ulong> levels, string name)
+	void RemoveAtLevels (SortedSet<ulong> levels, string name)
 	{
 		if (levels.Count == 0)
 			return;
@@ -2412,7 +2423,7 @@ public sealed class MatroskaTag : Tag
 			SetAtValues (level, name, values);
 		if (had && !HasFileLevelName (level, name)) {
 			foreach (var flat in owned) {
-				var levels = new HashSet<ulong> ();
+				var levels = new SortedSet<ulong> (CountedUInt64Order.Instance);
 				foreach (var (runFlat, at) in run) {
 					if (runFlat == flat && !kept.Contains ((flat, at)))
 						levels.Add (at);
@@ -2899,5 +2910,17 @@ internal sealed class CountedByteOrder : IComparer<byte[]>
 	{
 		MatroskaTag.LevelSteps++;
 		return ByteOrder.Compare (x, y);
+	}
+}
+
+/// <summary>Unsigned 64-bit order, each comparison counted in <see cref="MatroskaTag.LevelComparisons"/> (#248).</summary>
+internal sealed class CountedUInt64Order : IComparer<ulong>
+{
+	public static readonly CountedUInt64Order Instance = new ();
+
+	public int Compare (ulong x, ulong y)
+	{
+		MatroskaTag.LevelComparisons++;
+		return x.CompareTo (y);
 	}
 }

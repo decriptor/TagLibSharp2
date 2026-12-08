@@ -579,7 +579,7 @@ public sealed class FlacTag : Tag
 			var blocks = _file.Pictures;
 			IReadOnlyList<FlacPicture> embedded = _file.VorbisComment?.PictureBlocks ?? [];
 			var merged = new List<IPicture> (blocks.Count + embedded.Count);
-			var held = new HashSet<PictureKey> ();
+			var held = new SortedSet<PictureKey> ();
 			foreach (var p in blocks) {
 				merged.Add (p);
 				held.Add (PictureKey.Of (p));
@@ -626,7 +626,7 @@ public sealed class FlacTag : Tag
 
 		// A field the getter hid behind an equal PICTURE block stays while that block does. The fields kept go back where
 		// fields were, in the order the set gave them.
-		var keptBlockKeys = new HashSet<PictureKey> ();
+		var keptBlockKeys = new SortedSet<PictureKey> ();
 		for (var i = 0; i < blocks.Count; i++) {
 			if (fromBlocks.Taken (i))
 				keptBlockKeys.Add (PictureKey.Of (blocks[i]));
@@ -660,23 +660,63 @@ public sealed class FlacTag : Tag
 		return true;
 	}
 
+	[ThreadStatic]
+	static long t_pictureComparisons;
+
+	internal static long PictureComparisons {
+		get => t_pictureComparisons;
+		set => t_pictureComparisons = value;
+	}
+
 	/// <summary>Every field of a picture: two pictures with the same key are the same picture.</summary>
 	readonly record struct PictureKey (PictureType Type, string MimeType, string Description, uint Width, uint Height, uint ColorDepth, uint ColorCount, BinaryData Data)
+		: IComparable<PictureKey>
 	{
 		public static PictureKey Of (IPicture picture) => picture is FlacPicture flac
 			? new (flac.PictureType, flac.MimeType, flac.Description, flac.Width, flac.Height, flac.ColorDepth, flac.ColorCount, flac.PictureData)
 			: new (picture.PictureType, picture.MimeType, picture.Description, 0, 0, 0, 0, picture.PictureData);
+
+		public int CompareTo (PictureKey other)
+		{
+			t_pictureComparisons++;
+			var cmp = ((int)Type).CompareTo ((int)other.Type);
+			if (cmp != 0)
+				return cmp;
+			cmp = Width.CompareTo (other.Width);
+			if (cmp != 0)
+				return cmp;
+			cmp = Height.CompareTo (other.Height);
+			if (cmp != 0)
+				return cmp;
+			cmp = ColorDepth.CompareTo (other.ColorDepth);
+			if (cmp != 0)
+				return cmp;
+			cmp = ColorCount.CompareTo (other.ColorCount);
+			if (cmp != 0)
+				return cmp;
+			cmp = Data.Length.CompareTo (other.Data.Length);
+			if (cmp != 0)
+				return cmp;
+			cmp = string.CompareOrdinal (MimeType, other.MimeType);
+			if (cmp != 0)
+				return cmp;
+			cmp = string.CompareOrdinal (Description, other.Description);
+			if (cmp != 0)
+				return cmp;
+			return Data.Span.SequenceCompareTo (other.Data.Span);
+		}
 	}
 
 	/// <summary>
-	/// The pictures of one store, each taken at most once: by reference, or by every field. Linear in the pictures.
+	/// The pictures of one store, each taken at most once: by reference, or by every field.
+	/// Comparison-ordered by value so colliding picture hashes cannot degrade to quadratic work (#248).
 	/// </summary>
 	sealed class PictureStore
 	{
 		readonly IReadOnlyList<FlacPicture> _pictures;
 		readonly bool[] _taken;
 		readonly Dictionary<FlacPicture, Queue<int>> _byReference = new (ByReference<FlacPicture>.Instance);
-		readonly Dictionary<PictureKey, Queue<int>> _byKey = new ();
+		readonly SortedDictionary<PictureKey, Queue<int>> _byKey = new ();
 
 		public PictureStore (IReadOnlyList<FlacPicture> pictures)
 		{
@@ -695,7 +735,7 @@ public sealed class FlacTag : Tag
 
 		public FlacPicture? TakeEqual (IPicture picture) => Take (_byKey, PictureKey.Of (picture));
 
-		FlacPicture? Take<TKey> (Dictionary<TKey, Queue<int>> index, TKey key) where TKey : notnull
+		FlacPicture? Take<TKey> (IDictionary<TKey, Queue<int>> index, TKey key) where TKey : notnull
 		{
 			if (!index.TryGetValue (key, out var places))
 				return null;
@@ -709,7 +749,7 @@ public sealed class FlacTag : Tag
 			return null;
 		}
 
-		static void Add<TKey> (Dictionary<TKey, Queue<int>> index, TKey key, int at) where TKey : notnull
+		static void Add<TKey> (IDictionary<TKey, Queue<int>> index, TKey key, int at) where TKey : notnull
 		{
 			if (!index.TryGetValue (key, out var places))
 				index[key] = places = new Queue<int> ();

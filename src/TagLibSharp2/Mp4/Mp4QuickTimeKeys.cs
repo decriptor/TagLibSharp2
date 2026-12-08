@@ -171,7 +171,18 @@ internal sealed class Mp4QuickTimeKeys
 	readonly uint _versionAndFlags;
 	int _readCount = -1;
 	readonly List<(uint Namespace, BinaryData Value)> _keys = new ();
-	readonly Dictionary<(uint Namespace, string Value), uint> _indexByKey = new ();
+	readonly SortedDictionary<(uint Namespace, string Value), uint> _indexByKey = new (KeyComparer.Instance);
+
+	sealed class KeyComparer : IComparer<(uint Namespace, string Value)>
+	{
+		public static readonly KeyComparer Instance = new ();
+
+		public int Compare ((uint Namespace, string Value) x, (uint Namespace, string Value) y)
+		{
+			var cmp = x.Namespace.CompareTo (y.Namespace);
+			return cmp != 0 ? cmp : StringComparer.Ordinal.Compare (x.Value, y.Value);
+		}
+	}
 
 	Mp4QuickTimeKeys (uint versionAndFlags) => _versionAndFlags = versionAndFlags;
 

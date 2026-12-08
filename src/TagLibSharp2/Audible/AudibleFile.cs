@@ -1044,7 +1044,7 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 			return;
 		}
 
-		var replaced = new Dictionary<long, byte> ();
+		var replaced = new SortedDictionary<long, byte> ();
 		Span<byte> four = stackalloc byte[4];
 		foreach (var splice in splices) {
 			BinaryPrimitives.WriteUInt32BigEndian (four, splice.Value);
@@ -1054,7 +1054,6 @@ public sealed class AudibleFile : IMediaFile, IPictureSkippable
 
 		var offsets = new long[replaced.Count];
 		replaced.Keys.CopyTo (offsets, 0);
-		Array.Sort (offsets);
 
 		if (source.Position != start)
 			source.Position = start;

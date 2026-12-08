@@ -12,19 +12,19 @@ namespace TagLibSharp2.Core;
 /// of that save writes, and a save with no edit writes the values as they were.
 /// </summary>
 /// <remarks>
-/// A lookup, a replacement and a removal take a dictionary operation; <see cref="InOrder"/> sorts by place, so any
-/// number of edits and one render take O(n log n) in the values a file holds. The order comes from a counter, not from
-/// the keys, so no choice of keys changes it. The dictionary underneath hashes the keys as any string dictionary does.
+/// A lookup, a replacement and a removal take O(log n) in a comparison-based tree, so colliding keys cannot degrade
+/// to quadratic work on any runtime (#248); <see cref="InOrder"/> sorts by place, so any number of edits and one
+/// render take O(n log n) in the values a file holds. The order comes from a counter, not from the keys, so no choice
+/// of keys changes it.
 /// </remarks>
 /// <param name="comparer">How keys compare.</param>
-/// <param name="capacity">The number of values to allocate room for.</param>
 /// <param name="places">
 /// Where new places come from. Maps that share one write their values in one order between them (an MP4 ilst's
 /// atoms and freeform fields, #252); a map given none has its own.
 /// </param>
-internal sealed class OrderedMap<TValue> (IEqualityComparer<string> comparer, int capacity = 0, Places? places = null)
+internal sealed class OrderedMap<TValue> (IComparer<string> comparer, Places? places = null)
 {
-	readonly Dictionary<string, (TValue Value, long Place)> _entries = new (capacity, comparer);
+	readonly SortedDictionary<string, (TValue Value, long Place)> _entries = new (comparer);
 
 	// Places only grow, so a new value always goes after every value there is.
 	readonly Places _places = places ?? new Places ();

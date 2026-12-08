@@ -185,7 +185,7 @@ public sealed class InvolvedPeopleFrame
 	/// <returns>A list of unique roles (case-sensitive, preserving first occurrence).</returns>
 	public IReadOnlyList<string> GetRoles ()
 	{
-		var seen = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
+		var seen = new SortedSet<string> (StringComparer.OrdinalIgnoreCase);
 		var result = new List<string> ();
 		for (var i = 0; i < _pairs.Count; i++) {
 			if (seen.Add (_pairs[i].Role))

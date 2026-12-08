@@ -542,7 +542,7 @@ internal static class AviRewrite
 	/// </summary>
 	internal sealed class Patches (long threshold, long delta)
 	{
-		readonly HashSet<long> _visited = [];
+		readonly SortedSet<long> _visited = [];
 		readonly List<(long Position, ulong Value, bool Wide)> _writes = [];
 		bool _overflows;
 

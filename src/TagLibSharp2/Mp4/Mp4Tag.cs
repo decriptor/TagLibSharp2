@@ -67,43 +67,54 @@ public sealed class Mp4Tag : Tag
 	// ilst children that are not rebuilt from parsed fields, such as "orch".
 	// Indexed by 4-byte type so one edit does not scan every child.
 	List<PreservedBox?> _preservedAtoms = new ();
-	Dictionary<uint, List<int>> _preservedByType = new ();
+	SortedDictionary<uint, List<int>> _preservedByType = new ();
 
 	// Preserved freeform boxes that carry a mean and a name, so a set drops its twin directly.
-	Dictionary<(string Mean, string Name), List<int>> _preservedFreeformByKey = new ();
+	SortedDictionary<(string Mean, string Name), List<int>> _preservedFreeformByKey = new (FreeformKeyComparer.Instance);
 
 	// Set when the ilst belongs to a QuickTime meta whose handler is "mdta". Items are then typed
 	// by key index, so a field remembers the key it was read from and a new field gets a key.
 	Mp4QuickTimeKeys? _keys;
 	bool _cleared;
-	Dictionary<string, uint> _keyIndexByField = new (StringComparer.Ordinal);
+	SortedDictionary<string, uint> _keyIndexByField = new (StringComparer.Ordinal);
 
 	// Items a field was read from when they are kept byte for byte: every item of an "mdta" meta
 	// that names a field (keyed, iTunes-typed, or with a value the reader rejects), and the items
 	// of a second meta (moov/meta beside udta/meta). While a field's value comes from them, an
 	// unedited save writes them back as they were; setting the field drops all of them.
-	Dictionary<string, List<(bool Movie, int Index)>> _sources = new (StringComparer.Ordinal);
-	HashSet<string> _valueFromSources = new (StringComparer.Ordinal);
-	Dictionary<string, Mp4SourceRank> _valueRank = new (StringComparer.Ordinal);
-	Dictionary<string, int> _slotByField = new (StringComparer.Ordinal);
+	SortedDictionary<string, List<(bool Movie, int Index)>> _sources = new (StringComparer.Ordinal);
+	SortedSet<string> _valueFromSources = new (StringComparer.Ordinal);
+	SortedDictionary<string, Mp4SourceRank> _valueRank = new (StringComparer.Ordinal);
+	SortedDictionary<string, int> _slotByField = new (StringComparer.Ordinal);
 
 	// Items of a second meta (moov/meta beside udta/meta), in file order. Null marks one a set
 	// dropped. A field whose value came from it is written back there when set: QTFF gives
 	// metadata precedence over user data that declares the same information.
 	List<BinaryData?> _movieItems = new ();
-	HashSet<string> _movieFields = new (StringComparer.Ordinal);
-	Dictionary<string, int> _movieSlotByField = new (StringComparer.Ordinal);
-	Dictionary<string, uint> _movieKeyIndexByField = new (StringComparer.Ordinal);
+	SortedSet<string> _movieFields = new (StringComparer.Ordinal);
+	SortedDictionary<string, int> _movieSlotByField = new (StringComparer.Ordinal);
+	SortedDictionary<string, uint> _movieKeyIndexByField = new (StringComparer.Ordinal);
 	Mp4QuickTimeKeys? _movieKeys;
 	bool _hasMovieMeta;
+
+	sealed class FreeformKeyComparer : IComparer<(string Mean, string Name)>
+	{
+		public static readonly FreeformKeyComparer Instance = new ();
+
+		public int Compare ((string Mean, string Name) x, (string Mean, string Name) y)
+		{
+			var cmp = StringComparer.Ordinal.Compare (x.Mean, y.Mean);
+			return cmp != 0 ? cmp : StringComparer.Ordinal.Compare (x.Name, y.Name);
+		}
+	}
 
 	/// <summary>
 	/// Creates an empty tag.
 	/// </summary>
 	public Mp4Tag ()
 	{
-		_atoms = new OrderedMap<List<Mp4DataAtom>> (StringComparer.Ordinal, 0, _places);
-		_freeform = new OrderedMap<FreeformField> (StringComparer.Ordinal, 0, _places);
+		_atoms = new OrderedMap<List<Mp4DataAtom>> (StringComparer.Ordinal, _places);
+		_freeform = new OrderedMap<FreeformField> (StringComparer.Ordinal, _places);
 	}
 
 	/// <inheritdoc/>
@@ -1613,7 +1624,7 @@ public sealed class Mp4Tag : Tag
 	// is written where its first item was, and in a keyed meta as an item typed by its key index,
 	// never as an iTunes atom: "The atom type for each metadata item atom should be set equal to the
 	// index of the key" (https://developer.apple.com/documentation/quicktime-file-format/metadata_item_atom).
-	BinaryData RenderOrdered (List<BinaryData?> kept, Mp4QuickTimeKeys? keys, Dictionary<string, int> slots, Dictionary<string, uint> keyIndexes, bool movie)
+	BinaryData RenderOrdered (List<BinaryData?> kept, Mp4QuickTimeKeys? keys, SortedDictionary<string, int> slots, SortedDictionary<string, uint> keyIndexes, bool movie)
 	{
 		var items = new List<(long Order, BinaryData Box)> ();
 		var appended = 0L;
