@@ -175,6 +175,22 @@ internal static class AviChunks
 	}
 
 	/// <summary>
+	/// The character set a <c>CSET</c> chunk body declares (MPIDS 1.0: wCodePage is the first u16 LE).
+	/// </summary>
+	public static InfoCharacterSet CharacterSetFromBody (ReadOnlySpan<byte> body)
+	{
+		if (body.Length < 2)
+			return InfoCharacterSet.None;
+		return BinaryPrimitives.ReadUInt16LittleEndian (body) switch {
+			Utf8CodePage => InfoCharacterSet.Utf8,
+			0 => InfoCharacterSet.Latin1Default,
+			Latin1CodePage => InfoCharacterSet.Latin1,
+			Windows1252CodePage => InfoCharacterSet.Windows1252,
+			_ => InfoCharacterSet.Other
+		};
+	}
+
+	/// <summary>
 	/// The character set the first <c>CSET</c> chunk declares (Multimedia Programming Interface and
 	/// Data Specifications 1.0, "CSET (Character Set) Chunk": wCodePage, wCountryCode, wLanguageCode,
 	/// wDialect). Code page 0 is the spec's ISO 8859-1 default. Code pages other than 0, 28591, 1252
@@ -187,16 +203,7 @@ internal static class AviChunks
 		while (reader.TryNext (out var chunk)) {
 			if (!chunk.IsCharacterSet)
 				continue;
-			var body = Body (data, chunk);
-			if (body.Length < 2)
-				return InfoCharacterSet.None;
-			return BinaryPrimitives.ReadUInt16LittleEndian (body) switch {
-				Utf8CodePage => InfoCharacterSet.Utf8,
-				0 => InfoCharacterSet.Latin1Default,
-				Latin1CodePage => InfoCharacterSet.Latin1,
-				Windows1252CodePage => InfoCharacterSet.Windows1252,
-				_ => InfoCharacterSet.Other
-			};
+			return CharacterSetFromBody (Body (data, chunk));
 		}
 
 		return InfoCharacterSet.None;
@@ -218,26 +225,38 @@ internal static class AviChunks
 	}
 
 	/// <summary>
+	/// An 8-byte CSET payload declaring UTF-8 (wCodePage 65001), keeping wCountryCode, wLanguage and
+	/// wDialect from <paramref name="existingBody"/> when present.
+	/// </summary>
+	public static byte[] Utf8CsetPayload (ReadOnlySpan<byte> existingBody)
+	{
+		var payload = new byte[8];
+		BinaryPrimitives.WriteUInt16LittleEndian (payload, Utf8CodePage);
+		if (existingBody.Length >= 8)
+			existingBody.Slice (2, 6).CopyTo (payload.AsSpan (2));
+		return payload;
+	}
+
+	/// <summary>
 	/// A CSET chunk declaring UTF-8 (wCodePage 65001). The file's first CSET keeps its wCountryCode,
 	/// wLanguage and wDialect: MPIDS 1.0 reads a zero there as USA and US English, so zeroing them would
 	/// change what the file declares. With no CSET, or one too short to hold them, they are zero.
 	/// </summary>
 	public static byte[] Utf8CharacterSetChunk (ReadOnlySpan<byte> data)
 	{
-		var chunk = new byte[RiffChunk.HeaderSize + 8];
-		BinaryPrimitives.WriteUInt32LittleEndian (chunk, Cset);
-		BinaryPrimitives.WriteUInt32LittleEndian (chunk.AsSpan (4), 8);
+		var existingBody = ReadOnlySpan<byte>.Empty;
 		var reader = new AviChunkReader (data);
 		while (reader.TryNext (out var existing)) {
 			if (!existing.IsCharacterSet)
 				continue;
-			var body = Body (data, existing);
-			if (body.Length >= 8)
-				body.Slice (2, 6).CopyTo (chunk.AsSpan (RiffChunk.HeaderSize + 2));
+			existingBody = Body (data, existing);
 			break;
 		}
 
-		BinaryPrimitives.WriteUInt16LittleEndian (chunk.AsSpan (8), Utf8CodePage);
+		var chunk = new byte[RiffChunk.HeaderSize + 8];
+		BinaryPrimitives.WriteUInt32LittleEndian (chunk, Cset);
+		BinaryPrimitives.WriteUInt32LittleEndian (chunk.AsSpan (4), 8);
+		Utf8CsetPayload (existingBody).CopyTo (chunk, RiffChunk.HeaderSize);
 		return chunk;
 	}
 

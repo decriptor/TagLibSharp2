@@ -36,7 +36,13 @@ internal enum InfoCsetWrite
 	/// <summary>The file's CSET goes in front of the list again (or there is none).</summary>
 	Keep,
 
-	/// <summary>A CSET of code page 65001 goes in front of the list, which became UTF-8.</summary>
+	/// <summary>
+	/// A CSET of code page 65001 goes in front of the list, which became UTF-8. Any non-ASCII text is written so, even
+	/// text Windows-1252 could hold: ffprobe 9.1 and exiftool 13.55 show it right, and exiftool warns "Unsupported
+	/// character set (65001)"; MediaInfo 26.10 ignores the CSET and shows "Ünïcödé" as mojibake. Windows-1252 without a
+	/// CSET would suit MediaInfo and exiftool but garble the text in ffprobe, and fails for text outside it. The owner
+	/// chose UTF-8 everywhere (#300, 2026-12-10).
+	/// </summary>
 	Utf8,
 
 	/// <summary>

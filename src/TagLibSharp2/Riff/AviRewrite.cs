@@ -56,7 +56,15 @@ internal static class AviRewrite
 	const long MaxOutputBytes = 0x7FFFFFC7;
 
 	public static bool TryRewrite (ReadOnlySpan<byte> original, RiffInfoTag info, Id3v2Tag? id3, out byte[] output, out string error) =>
-		TryRewrite (original, null, info, id3, out output, out error);
+		TryRewrite (original, null, info, id3, out output, out error, out _);
+
+	/// <summary>
+	/// <see cref="TryRewrite(ReadOnlySpan{byte}, RiffInfoTag, Id3v2Tag?, out byte[], out string)"/>, saying what the
+	/// save does with the INFO list and the CSET chunk (<paramref name="written"/>), for the tag to settle by after a save
+	/// over its source (<see cref="RiffInfoTag.SettleTo"/>).
+	/// </summary>
+	public static bool TryRewrite (ReadOnlySpan<byte> original, RiffInfoTag info, Id3v2Tag? id3, out byte[] output, out string error, out InfoWrite written) =>
+		TryRewrite (original, null, info, id3, out output, out error, out written);
 
 	/// <summary>
 	/// Rewrites the tags. <paramref name="owned"/>, when set, holds the same bytes as
@@ -69,10 +77,12 @@ internal static class AviRewrite
 		RiffInfoTag info,
 		Id3v2Tag? id3,
 		out byte[] output,
-		out string error)
+		out string error,
+		out InfoWrite written)
 	{
 		output = [];
 		error = "";
+		written = InfoWrite.Unchanged (info.CharacterSet);
 		if (!AviChunks.IsAvi (original)) {
 			error = "Cannot save: the data is not an AVI file.";
 			return false;
@@ -95,8 +105,11 @@ internal static class AviRewrite
 		var list = BinaryData.Empty;
 		byte[]? characterSet = null;
 		var dropCharacterSet = false;
-		if (infoChanged && !info.IsEmpty) {
-			list = info.RenderAvi (out var cset);
+		var cset = InfoCsetWrite.Keep;
+		// A tag with no field a list holds (no ID of four one-byte characters) writes no list, as a cleared one, and
+		// leaves the CSET.
+		if (infoChanged && info.WritesAList) {
+			list = info.RenderAvi (out cset);
 
 			// The CSET goes right before the list; exiftool honours only a CSET it meets first.
 			characterSet = cset switch {
@@ -107,6 +120,8 @@ internal static class AviRewrite
 			dropCharacterSet = cset == InfoCsetWrite.Drop;
 		}
 
+		if (infoChanged)
+			written = Written (info, cset, list);
 		var blob = Blob (list, characterSet, id3, id3Changed, id3Present ? AviChunks.Name (id3Chunk.Id) : "ID32");
 		var plan = Plan (original, movi, hasHeaders ? hdrl.Offset : -1, new Changes (infoChanged, characterSet is not null || dropCharacterSet, id3Changed), blob.Length);
 		if (blob.Length == 0 || plan.Target is not null) {
@@ -625,6 +640,15 @@ internal static class AviRewrite
 	/// Plans a path save. Sample bytes stay on the source. Index values are taken from the source
 	/// because the destination stream does not have to be readable.
 	/// </summary>
+	// What a save that rewrote the INFO list wrote: the list (empty when none) and the character set the saved file then
+	// declares, by what it did with the CSET chunk: 65001 written, dropped, or kept as the tag reads it.
+	static InfoWrite Written (RiffInfoTag info, InfoCsetWrite cset, BinaryData list) =>
+		new (cset, true, list, cset switch {
+			InfoCsetWrite.Utf8 => InfoCharacterSet.Utf8,
+			InfoCsetWrite.Drop => InfoCharacterSet.None,
+			_ => info.CharacterSet,
+		});
+
 	internal static bool TryPlanStream (
 		Stream source,
 		long length,
@@ -695,8 +719,9 @@ internal static class AviRewrite
 		var list = BinaryData.Empty;
 		byte[]? characterSet = null;
 		var dropCharacterSet = false;
-		if (infoChanged && !info.IsEmpty) {
-			list = info.RenderAvi (out var cset);
+		var cset = InfoCsetWrite.Keep;
+		if (infoChanged && info.WritesAList) {
+			list = info.RenderAvi (out cset);
 
 			characterSet = cset switch {
 				InfoCsetWrite.Utf8 => Utf8CharacterSet (FirstChunk (source, ref walk, static item => item.IsCharacterSet, length, chunk)),
@@ -706,11 +731,13 @@ internal static class AviRewrite
 			dropCharacterSet = cset == InfoCsetWrite.Drop;
 		}
 
+		var written = infoChanged ? Written (info, cset, list) : InfoWrite.Unchanged (info.CharacterSet);
 		var blob = Blob (list, characterSet, id3, id3Changed, id3Present ? AviChunks.Name (id3Chunk.Id) : "ID32");
 		var save = Plan (ref walk, movi.Value.Offset, hdrl is { } headers ? headers.Offset : -1, new Changes (infoChanged, characterSet is not null || dropCharacterSet, id3Changed), blob.Length);
 		if (blob.Length == 0 || save.Target is not null) {
 			plan = new StreamPlan {
 				InPlace = true,
+				Written = written,
 				Blob = blob,
 				Target = save.Target,
 				Rewritten = save.Rewritten,
@@ -741,6 +768,7 @@ internal static class AviRewrite
 			return false;
 
 		plan = new StreamPlan {
+			Written = written,
 			Blob = blob,
 			Rewritten = save.Rewritten,
 			Slot = slot,
@@ -797,6 +825,9 @@ internal static class AviRewrite
 		public byte[] Blob { get; init; } = [];
 
 		public long Length { get; init; }
+
+		/// <summary>What the save does with the INFO list and the CSET chunk, for the tag to settle by after a save over its source.</summary>
+		public InfoWrite Written { get; init; }
 
 		internal Range? Target { get; init; }
 
