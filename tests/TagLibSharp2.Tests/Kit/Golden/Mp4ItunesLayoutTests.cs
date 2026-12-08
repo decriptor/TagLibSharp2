@@ -28,7 +28,6 @@ public sealed class Mp4ItunesLayoutTests
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Atoms))]
-	[KnownFailure (288, "disk|tmpo", Expect = "differ from the iTunes layout", Why = "disk is written with 8 value bytes, tmpo with 4")]
 	public void Item_IsWrittenAsTheItunesLayoutDefines (string atom)
 	{
 		var tag = new Mp4Tag {
@@ -47,6 +46,49 @@ public sealed class Mp4ItunesLayoutTests
 		var written = Items (tag.Render ().ToArray ())[atom];
 
 		CollectionAssert.AreEqual (expected, written, $"the {atom} bytes written differ from the iTunes layout: expected {Convert.ToHexString (expected)}, wrote {Convert.ToHexString (written)}");
+	}
+
+	[TestMethod]
+	public void DiskWithoutTotal_WritesSixZeroPaddedBytes ()
+	{
+		var tag = new Mp4Tag { DiscNumber = 2 };
+		var expected = Item ("disk", 0, [0, 0, 0, 2, 0, 0]);
+		var written = Items (tag.Render ().ToArray ())["disk"];
+
+		CollectionAssert.AreEqual (expected, written);
+	}
+
+	[TestMethod]
+	public void TrackWithoutTotal_WritesEightZeroPaddedBytes ()
+	{
+		var tag = new Mp4Tag { Track = 7 };
+		var expected = Item ("trkn", 0, [0, 0, 0, 7, 0, 0, 0, 0]);
+		var written = Items (tag.Render ().ToArray ())["trkn"];
+
+		CollectionAssert.AreEqual (expected, written);
+	}
+
+	[TestMethod]
+	[DataRow (0u, new byte[] { 0, 0 })]
+	[DataRow (128u, new byte[] { 0, 128 })]
+	[DataRow (65535u, new byte[] { 0xFF, 0xFF })]
+	public void TempoWithinUInt16_WritesTwoBytes (uint bpm, byte[] value)
+	{
+		var tag = new Mp4Tag { BeatsPerMinute = bpm };
+		var expected = Item ("tmpo", 0x15, value);
+		var written = Items (tag.Render ().ToArray ())["tmpo"];
+
+		CollectionAssert.AreEqual (expected, written);
+	}
+
+	[TestMethod]
+	public void TempoAboveUInt16_FallsBackToFourBytes ()
+	{
+		var tag = new Mp4Tag { BeatsPerMinute = 65536u };
+		var expected = Item ("tmpo", 0x15, [0, 1, 0, 0]);
+		var written = Items (tag.Render ().ToArray ())["tmpo"];
+
+		CollectionAssert.AreEqual (expected, written);
 	}
 
 	/// <summary>An item box: its code, one <c>data</c> box of the given type indicator and locale 0, and the value.</summary>

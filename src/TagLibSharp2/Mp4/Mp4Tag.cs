@@ -274,7 +274,7 @@ public sealed class Mp4Tag : Tag
 	/// <inheritdoc/>
 	public override uint? BeatsPerMinute {
 		get => GetInteger (Mp4AtomMapping.BeatsPerMinute);
-		set => SetInteger (Mp4AtomMapping.BeatsPerMinute, value);
+		set => SetUInt16 (Mp4AtomMapping.BeatsPerMinute, value);
 	}
 
 	/// <inheritdoc/>
@@ -994,6 +994,22 @@ public sealed class Mp4Tag : Tag
 		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
 	}
 
+	void SetUInt16 (string atomId, uint? value)
+	{
+		if (!value.HasValue) {
+			RemoveAtom (atomId);
+			return;
+		}
+
+		// iTunes tmpo holds a 2-byte big-endian integer when it fits in 16 bits (#288);
+		// keep 4 bytes only when the caller passed a value past ushort.MaxValue so nothing truncates.
+		var data = value.Value <= ushort.MaxValue
+			? BinaryData.FromUInt16BE ((ushort)value.Value)
+			: BinaryData.FromUInt32BE (value.Value);
+		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeInteger, data);
+		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+	}
+
 	bool GetBoolean (string atomId)
 	{
 		if (!_atoms.TryGetValue (atomId, out var dataAtoms) || dataAtoms.Count == 0)
@@ -1026,7 +1042,9 @@ public sealed class Mp4Tag : Tag
 
 	void SetTrackDisc (string atomId, uint number, uint total)
 	{
-		var data = new byte[8];
+		// trkn has 8 value bytes (2 reserved, track u16, total u16, 2 reserved);
+		// disk has 6 value bytes (2 reserved, disc u16, total u16) (#288).
+		var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
 		data[2] = (byte)((number >> 8) & 0xFF);
 		data[3] = (byte)(number & 0xFF);
 		data[4] = (byte)((total >> 8) & 0xFF);
@@ -1647,7 +1665,7 @@ public sealed class Mp4Tag : Tag
 				return [];
 			ushort.TryParse (totalText, NumberStyles.None, CultureInfo.InvariantCulture, out var total);
 
-			var data = new byte[8];
+			var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
 			data[2] = (byte)(number >> 8);
 			data[3] = (byte)number;
 			data[4] = (byte)(total >> 8);
