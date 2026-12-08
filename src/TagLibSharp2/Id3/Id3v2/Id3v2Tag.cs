@@ -762,7 +762,7 @@ public sealed partial class Id3v2Tag : Tag
 				return;
 			}
 			// Join with null separator for ID3v2.4 multi-value support
-			SetTextFrame ("TSO2", string.Join ("\0", value));
+			SetTextFrame ("TSO2", string.Join (MultiValueSeparator ("TSO2"), value));
 		}
 	}
 
@@ -782,7 +782,7 @@ public sealed partial class Id3v2Tag : Tag
 				return;
 			}
 			// Join with null separator for ID3v2.4 multi-value support
-			SetTextFrame ("TSOC", string.Join ("\0", value));
+			SetTextFrame ("TSOC", string.Join (MultiValueSeparator ("TSOC"), value));
 		}
 	}
 #pragma warning restore CA1819
@@ -1139,7 +1139,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			// Create new TMCL frame combining roles with artists
 			var frame = new InvolvedPeopleFrame (InvolvedPeopleFrameType.MusicianCredits);
-			var artists = Performers;
+			var artists = PerformerNames ();
 
 			for (var i = 0; i < value.Length; i++) {
 				// Pair each role with the corresponding artist (if available)
@@ -1633,7 +1633,12 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="frameId">The frame ID.</param>
 	/// <param name="values">The values to set.</param>
 	/// <remarks>
-	/// Values are joined with null characters for ID3v2.4 compatibility.
+	/// In ID3v2.4, values are joined with NUL per ID3v2.4.0 structure §4.
+	/// In ID3v2.3 (and v2.2 rendered as v2.3), the frames ID3v2.3.0 §4.2 defines as slash-separated
+	/// (<c>TPE1</c>, <c>TCOM</c>, <c>TEXT</c>, <c>TOLY</c>, <c>TOPE</c>) are joined with <c>"/"</c>
+	/// so strict v2.3 readers do not truncate after a NUL terminator (#286). The getter then returns the one joined
+	/// value, as the saved file reads back and as ffprobe, exiftool and MediaInfo show it: no reader splits a v2.3
+	/// value on "/", so "AC/DC" in another tagger's file stays one name.
 	/// </remarks>
 	public void SetTextFrameValues (string frameId, IEnumerable<string>? values)
 	{
@@ -1653,15 +1658,24 @@ public sealed partial class Id3v2Tag : Tag
 			return;
 		}
 
-		// Join with null for ID3v2.4 multi-value support
-		var joined = string.Join ("\0", list);
+		var joined = string.Join (MultiValueSeparator (frameId), list);
 		SetTextFrame (frameId, joined);
 	}
 
+	// ID3v2.3.0 §4.2 separates multiple values with "/" in TPE1, TCOM, TEXT, TOLY and TOPE (#286). TPE2, the band or
+	// album artist, is joined the same way: a NUL list there shows only its first name in ffprobe 9.1 and MediaInfo
+	// 26.10, and "AA1/AA2" shows whole in them and in exiftool 13.55. TCON and TXXX stay NUL lists: "/" occurs inside
+	// genre and free-text values.
+	internal static bool IsV23SlashFrame (string frameId) =>
+		frameId is "TPE1" or "TPE2" or "TCOM" or "TEXT" or "TOLY" or "TOPE";
+
+	string MultiValueSeparator (string frameId) =>
+		Version <= 3 && IsV23SlashFrame (frameId) ? "/" : "\0";
+
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TPE1 (Lead performer) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TPE1 (Lead performer) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 per ID3v2.3.0 §4.2.
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[] Performers {
@@ -1670,37 +1684,50 @@ public sealed partial class Id3v2Tag : Tag
 			return values.Count > 0 ? [.. values] : [];
 		}
 		set {
-			if (value is null || value.Length == 0) {
-				SetTextFrame ("TPE1", null);
-				return;
-			}
-			SetTextFrame ("TPE1", string.Join ("\0", value));
+			SetTextFrameValues ("TPE1", value);
+			// A copy: the caller may change its array after the set.
+			_performerNames = value is null ? null : [.. value];
 		}
+	}
+
+	// The names Performers was last set to: an ID3v2.3 tag joins them into one "A/B" value (#286), but
+	// PerformersRole pairs each role with one name. Used only while TPE1 still holds what they joined to.
+	string[]? _performerNames;
+
+	string[] PerformerNames ()
+	{
+		var current = Performers;
+		if (_performerNames is null || current.Length != 1)
+			return current;
+
+		var names = new List<string> (_performerNames.Length);
+		foreach (var name in _performerNames) {
+			if (!string.IsNullOrEmpty (name))
+				names.Add (name);
+		}
+
+		return string.Equals (string.Join (MultiValueSeparator ("TPE1"), names), current[0], StringComparison.Ordinal)
+			? [.. names]
+			: current;
 	}
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TPE2 (Album artist) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TPE2 (Album artist) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 (#286).
 	/// </remarks>
 	public override string[] AlbumArtists {
 		get {
 			var values = GetTextFrameValues ("TPE2");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			if (value is null || value.Length == 0) {
-				SetTextFrame ("TPE2", null);
-				return;
-			}
-			SetTextFrame ("TPE2", string.Join ("\0", value));
-		}
+		set => SetTextFrameValues ("TPE2", value);
 	}
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TCOM (Composer) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TCOM (Composer) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 per ID3v2.3.0 §4.2.
 	/// </remarks>
 	public override string[] Composers {
 		get {
@@ -1712,7 +1739,7 @@ public sealed partial class Id3v2Tag : Tag
 				SetTextFrame ("TCOM", null);
 				return;
 			}
-			SetTextFrame ("TCOM", string.Join ("\0", value));
+			SetTextFrame ("TCOM", string.Join (MultiValueSeparator ("TCOM"), value));
 		}
 	}
 
@@ -1736,7 +1763,7 @@ public sealed partial class Id3v2Tag : Tag
 				SetTextFrame ("TCON", null);
 				return;
 			}
-			SetTextFrame ("TCON", string.Join ("\0", value));
+			SetTextFrame ("TCON", string.Join (MultiValueSeparator ("TCON"), value));
 		}
 	}
 #pragma warning restore CA1819
@@ -2256,6 +2283,9 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		foreach (var list in FrameLists)
 			list.Clear ();
+		_framePlaces.Clear ();
+		_nextFramePlace = 0;
+		_performerNames = null;
 		InvalidatePerformersRoleCache ();
 	}
 
