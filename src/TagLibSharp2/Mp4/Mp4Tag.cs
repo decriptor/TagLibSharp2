@@ -203,6 +203,9 @@ public sealed class Mp4Tag : Tag
 			return null;
 		}
 		set {
+			// Writing back the value read keeps the atom and its bytes (IMPLEMENTATION-GUIDE rule 5).
+			if (IsWriteBack (value, Track))
+				return;
 			var total = TotalTracks ?? 0;
 			if (value.HasValue)
 				SetTrackDisc (Mp4AtomMapping.TrackNumber, value.Value, total);
@@ -219,6 +222,8 @@ public sealed class Mp4Tag : Tag
 			return null;
 		}
 		set {
+			if (IsWriteBack (value, TotalTracks))
+				return;
 			var number = Track ?? 0;
 			if (value.HasValue || number > 0)
 				SetTrackDisc (Mp4AtomMapping.TrackNumber, number, value ?? 0);
@@ -241,6 +246,9 @@ public sealed class Mp4Tag : Tag
 			return null;
 		}
 		set {
+			// ffmpeg writes disk with 8 value bytes, iTunes with 6: an unchanged value keeps whichever it has.
+			if (IsWriteBack (value, DiscNumber))
+				return;
 			var total = TotalDiscs ?? 0;
 			if (value.HasValue)
 				SetTrackDisc (Mp4AtomMapping.DiscNumber, value.Value, total);
@@ -257,6 +265,8 @@ public sealed class Mp4Tag : Tag
 			return null;
 		}
 		set {
+			if (IsWriteBack (value, TotalDiscs))
+				return;
 			var number = DiscNumber ?? 0;
 			if (value.HasValue || number > 0)
 				SetTrackDisc (Mp4AtomMapping.DiscNumber, number, value ?? 0);
@@ -274,7 +284,7 @@ public sealed class Mp4Tag : Tag
 	/// <inheritdoc/>
 	public override uint? BeatsPerMinute {
 		get => GetInteger (Mp4AtomMapping.BeatsPerMinute);
-		set => SetInteger (Mp4AtomMapping.BeatsPerMinute, value);
+		set => SetInteger (Mp4AtomMapping.BeatsPerMinute, value, width: 2);
 	}
 
 	/// <inheritdoc/>
@@ -327,7 +337,7 @@ public sealed class Mp4Tag : Tag
 			if (value == Mp4ContentRating.None)
 				RemoveAtom (Mp4AtomMapping.ContentRating);
 			else
-				SetInteger (Mp4AtomMapping.ContentRating, (uint)value);
+				SetInteger (Mp4AtomMapping.ContentRating, (uint)value, width: 1);
 		}
 	}
 
@@ -489,13 +499,13 @@ public sealed class Mp4Tag : Tag
 	/// <inheritdoc/>
 	public override uint? MovementNumber {
 		get => GetInteger (Mp4AtomMapping.MovementNumber);
-		set => SetInteger (Mp4AtomMapping.MovementNumber, value);
+		set => SetInteger (Mp4AtomMapping.MovementNumber, value, width: 2);
 	}
 
 	/// <inheritdoc/>
 	public override uint? MovementTotal {
 		get => GetInteger (Mp4AtomMapping.MovementCount);
-		set => SetInteger (Mp4AtomMapping.MovementCount, value);
+		set => SetInteger (Mp4AtomMapping.MovementCount, value, width: 2);
 	}
 
 	/// <inheritdoc/>
@@ -988,15 +998,26 @@ public sealed class Mp4Tag : Tag
 		return dataAtoms[0].ToUInt32 ();
 	}
 
-	void SetInteger (string atomId, uint? value)
+	// Writes an integer item in the width real writers give it: tmpo, ©mvi and ©mvc in 2 bytes (iTunes, #288; exiftool
+	// 13.55 writes ©mvi and ©mvc so), rtng in 1 (exiftool), others in 4. A value past the width keeps 4 bytes so nothing
+	// truncates, and writing back the value read keeps the atom and its own width (#288).
+	void SetInteger (string atomId, uint? value, int width = 4)
 	{
+		if (IsWriteBack (value, GetInteger (atomId)))
+			return;
 		if (!value.HasValue) {
 			RemoveAtom (atomId);
 			return;
 		}
 
-		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeInteger, BinaryData.FromUInt32BE (value.Value));
-		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+		// Type 21 is a big-endian signed integer (QTFF well-known types): a narrow form holds only the values whose
+		// sign bit stays clear, and a larger value takes 4 bytes rather than reading back negative.
+		var data = (width, value.Value) switch {
+			(1, <= (uint)sbyte.MaxValue) => new BinaryData ([(byte)value.Value]),
+			(2, <= (uint)short.MaxValue) => BinaryData.FromUInt16BE ((ushort)value.Value),
+			_ => BinaryData.FromUInt32BE (value.Value),
+		};
+		SetAtoms (atomId, new List<Mp4DataAtom> { new (Mp4AtomMapping.TypeInteger, data) });
 	}
 
 	bool GetBoolean (string atomId)
@@ -1031,7 +1052,19 @@ public sealed class Mp4Tag : Tag
 
 	void SetTrackDisc (string atomId, uint number, uint total)
 	{
-		var data = new byte[8];
+		// A write that leaves the number and the total as they are keeps the atom as stored: ffmpeg's 8-byte disk
+		// stays 8 bytes (writing back the value read changes nothing, #136).
+		if (GetTrackDisc (atomId, out var heldNumber, out var heldTotal) && heldNumber == number && heldTotal == total)
+			return;
+		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeBinary, EncodeTrackDisc (atomId, number, total));
+		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+	}
+
+	// trkn has 8 value bytes (2 reserved, track u16, total u16, 2 reserved);
+	// disk has 6 value bytes (2 reserved, disc u16, total u16) (#288).
+	static BinaryData EncodeTrackDisc (string atomId, uint number, uint total)
+	{
+		var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
 		data[2] = (byte)((number >> 8) & 0xFF);
 		data[3] = (byte)(number & 0xFF);
 		data[4] = (byte)((total >> 8) & 0xFF);
@@ -1652,7 +1685,7 @@ public sealed class Mp4Tag : Tag
 				return [];
 			ushort.TryParse (totalText, NumberStyles.None, CultureInfo.InvariantCulture, out var total);
 
-			var data = new byte[8];
+			var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
 			data[2] = (byte)(number >> 8);
 			data[3] = (byte)number;
 			data[4] = (byte)(total >> 8);
