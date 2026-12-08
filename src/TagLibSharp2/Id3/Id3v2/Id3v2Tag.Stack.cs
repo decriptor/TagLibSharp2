@@ -451,8 +451,15 @@ public sealed partial class Id3v2Tag
 					inner._involvedPeopleFrames[i] = people.WithId ("TIPL");
 			}
 
-			if (to == 3)
+			if (to == 3) {
 				PeopleToV23 (inner);
+				// A v2.4 list is NUL-separated; these v2.3 frames separate values with "/" (ID3v2.3.0 §4.2, #286).
+				for (var i = 0; i < inner._frames.Count; i++) {
+					var text = inner._frames[i];
+					if (IsV23SlashFrame (text.Id) && text.Text.AsSpan ().IndexOf ('\0') >= 0)
+						inner._frames[i] = SlashJoined (inner, text);
+				}
+			}
 		}
 
 		// One pass that keeps the frames in order: removing them one at a time shifts the rest each time, which is
