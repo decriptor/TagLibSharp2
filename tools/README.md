@@ -211,19 +211,19 @@ stale one shows (corpus entries show it in a run over the built fixtures alone).
 
 Run over the 58 built fixtures (ffmpeg 9.1, exiftool 13.55, mediainfo 26.10, flac 1.5.0): 348 edits, 311 saved (37 not
 saved: 36 where the fixture has no tag to edit, and `mp3.v1` `unicode`, which the save refuses because Latin-1 cannot
-hold the title), 167 audio hashes compared and all equal. The built FLAC fixtures are not valid FLAC frames, so `flac -t` is counted only when the input itself passes (`0` outputs on the built fixtures). 118 findings, all
-in the allowlist: 38 field/warning/unread disagreements, 40 blind `(input, tool)` pairs, 3 `reader|none|-`, 36 `save|notag`, and the one refusal (3 additional entries in `allowlist.tsv` cover older apt reader versions on Linux, where `mediainfo` is blind on `mpc` and `exiftool` warns on `wv.riff`). Two known library issues account for the library-side disagreements (`#300` for WAV INFO text and `#167` for JPEG artist):
+hold the title), 167 audio hashes compared and all equal. The built FLAC fixtures are not valid FLAC frames, so `flac -t` is counted only when the input itself passes (`0` outputs on the built fixtures). 119 findings, all
+in the allowlist: 39 field/warning/unread disagreements, 40 blind `(input, tool)` pairs, 3 `reader|none|-`, 36 `save|notag`, and the one refusal (3 additional entries in `allowlist.tsv` cover older apt reader versions on Linux, where `mediainfo` is blind on `mpc` and `exiftool` warns on `wv.riff`). One known library issue accounts for the remaining library-side disagreement (`#167` for JPEG artist):
 
-- `wav.info`, `unicode`: the library writes UTF-8 INFO text with no `CSET` chunk. exiftool and mediainfo decode it as
-  Windows-1252 and show mojibake; `exiftool -charset riff=utf8` shows the title correctly, and the AVI save, which does
-  write `CSET` 65001, shows the same mojibake in mediainfo only. Filed as #300.
+- `avi` and `wav.info`, `unicode`: both write UTF-8 INFO text preceded by `CSET` 65001 (#300). exiftool reads the title
+  correctly (while warning on code page 65001), whereas mediainfo ignores `CSET` and decodes INFO text as Windows-1252.
 - Reader mapping differences: RIFF INFO album is `IPRD` (ffprobe `product`, exiftool `Product`, mediainfo
   `Original source form/Name`), mediainfo reports `IART` as `Director`, and mediainfo lists a Matroska `ALBUM` tag under
   its own name.
 - Still images: `ImageTag.Album` and `Track` are no-ops, and the JPEG save stores a title only (#167).
-- Built fixtures that are stubs: the Musepack SV8 file, the header-only WavPack block and the RIFF wrapper stored as `.wv`.
+- Built fixtures that are stubs: the Musepack SV8 file, the header-only WavPack block, the RIFF wrapper stored as `.wv`,
+  and the 128-byte MPEG-PS stub once `clear` drops its emptied ID3v2 tag (#269).
 
-No allowlist entry cites #269 or #280 to #288. Those issues are about the second save, MP4 multi-value fields, Ogg FLAC
+No allowlist entry cites #280 to #288. Those issues are about the second save, MP4 multi-value fields, Ogg FLAC
 pictures, bitrates, ID3v2.3 multi-value frames, field order and MP4 `disk`/`tmpo`. The six edits above set one value
 of one kind each, so none of them reaches those paths. Add an edit to `edits.cs` for a path that needs one.
 
