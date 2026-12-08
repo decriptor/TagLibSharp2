@@ -14,7 +14,10 @@ namespace TagLibSharp2.Core;
 /// <remarks>
 /// A lookup, a replacement and a removal take a dictionary operation; <see cref="InOrder"/> sorts by place, so any
 /// number of edits and one render take O(n log n) in the values a file holds. The order comes from a counter, not from
-/// the keys, so no choice of keys changes it. The dictionary underneath hashes the keys as any string dictionary does.
+/// the keys, so no choice of keys changes it. The dictionary underneath hashes the keys as any string dictionary does:
+/// string hashing is randomized on .NET Core, and .NET Framework's string dictionaries switch to randomized hashing
+/// after 100 collisions, so colliding keys from a file cannot make it quadratic (#248), and a comparison tree costs a
+/// read of an APE tag about half again its time.
 /// </remarks>
 /// <param name="comparer">How keys compare.</param>
 /// <param name="capacity">The number of values to allocate room for.</param>

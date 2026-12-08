@@ -437,9 +437,10 @@ public class RiffInfoTag : Tag
 			// The field is copied once: that copy is decoded and kept as the stored bytes.
 			var bytes = span.Slice (offset, (int)fieldSize).ToArray ();
 			var value = InfoText.Decode (bytes, characterSet ?? InfoCharacterSet.None, out var kind);
-			tag._stored.Remove (fieldId);
 			if (value.Length > 0)
 				tag._stored[fieldId] = (value, bytes, kind);
+			else
+				tag._stored.Remove (fieldId);
 
 			// A field read again keeps the first one's place and takes the last one's value.
 			tag._fields.Set (fieldId, value);

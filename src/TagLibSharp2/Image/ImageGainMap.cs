@@ -120,7 +120,7 @@ static class ImageGainMap
 
 	sealed class Found
 	{
-		public Dictionary<string, List<string>> Values { get; } = [];
+		public Dictionary<string, List<string>> Values { get; } = new (StringComparer.Ordinal);
 		public List<Dictionary<string, string>>? Items { get; set; }
 	}
 
@@ -181,7 +181,7 @@ static class ImageGainMap
 		if (frame.Role == Role.Directory)
 			state.Items = [];
 		if (frame.Role == Role.DirectoryLi && state.Items is not null) {
-			state.Item = [];
+			state.Item = new (StringComparer.Ordinal);
 			state.Items.Add (state.Item);
 		}
 
@@ -428,7 +428,7 @@ static class ImageGainMap
 
 	static void WriteNamespaces (StringBuilder builder, Found found)
 	{
-		var used = new HashSet<string> ();
+		var used = new SortedSet<string> (StringComparer.Ordinal);
 		foreach (var property in Properties) {
 			if (found.Values.ContainsKey (Key (property.Prefix, property.Name)) && used.Add (property.Prefix))
 				builder.Append (" xmlns:").Append (property.Prefix).Append ("=\"").Append (property.Ns).Append ('"');

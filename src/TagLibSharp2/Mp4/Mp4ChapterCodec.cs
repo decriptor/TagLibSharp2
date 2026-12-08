@@ -160,7 +160,7 @@ internal static class Mp4ChapterCodec
 	static List<ChapterTrack> FindChapterTracks (IReadOnlyList<Mp4Box> children, bool textOnly)
 	{
 		var traks = new List<(Mp4Box Trak, uint Id)> ();
-		var byId = new Dictionary<uint, Mp4Box> ();
+		var byId = new SortedDictionary<uint, Mp4Box> ();
 		foreach (var child in children) {
 			if (child.Type != "trak" || !TryReadTrackId (child, out var id))
 				continue;
@@ -348,7 +348,7 @@ internal static class Mp4ChapterCodec
 		// Reading goes on past it, as other readers do, and keeps every sample it can locate.
 		var measuring = trackId is null;
 		var complete = true;
-		var defaults = new Dictionary<uint, (uint Duration, uint Size)> ();
+		var defaults = new SortedDictionary<uint, (uint Duration, uint Size)> ();
 		foreach (var (moof, moofStart) in fragments) {
 			// Children past a box that did not parse are unread; a traf could be among them.
 			if (moof.UnparsedTail.Length > 0) {
@@ -434,7 +434,7 @@ internal static class Mp4ChapterCodec
 		long moofStart,
 		long previousEnd,
 		Mp4Box moov,
-		Dictionary<uint, (uint Duration, uint Size)> defaults,
+		SortedDictionary<uint, (uint Duration, uint Size)> defaults,
 		out uint id,
 		out uint flags,
 		out long baseOffset,
@@ -684,7 +684,7 @@ internal static class Mp4ChapterCodec
 	/// <summary>
 	/// True when a traf in <paramref name="fragments"/> belongs, or may belong, to one of <paramref name="trackIds"/>.
 	/// </summary>
-	static bool HasFragments (IReadOnlyList<(Mp4Box Moof, long Start)> fragments, HashSet<uint> trackIds)
+	static bool HasFragments (IReadOnlyList<(Mp4Box Moof, long Start)> fragments, SortedSet<uint> trackIds)
 	{
 		if (trackIds.Count == 0)
 			return false;
@@ -1047,7 +1047,7 @@ internal static class Mp4ChapterCodec
 			// chapter images (video). Apple players show chapters from any of them, so all of them go.
 			// The trak objects go, not every trak with their IDs: a trak that shares an ID is not chapter media.
 			var media = FindChapterTracks (moov, textOnly: false);
-			if (HasFragments (fragments, new HashSet<uint> (media.Select (t => t.Id))))
+			if (HasFragments (fragments, new SortedSet<uint> (media.Select (t => t.Id))))
 				return ChapterPlan.Refused (FragmentedChapterTrackError);
 
 			var lookups = RemoveTraks (children, media);
@@ -1058,7 +1058,7 @@ internal static class Mp4ChapterCodec
 		// One budget for all of them: a file declares how many tracks and samples there are, not how many bytes.
 		// Only a proven URL track may keep fragment samples: a track that cannot be told apart could hold titles.
 		var extras = new List<ChapterTrack> ();
-		var notUrl = new HashSet<uint> ();
+		var notUrl = new SortedSet<uint> ();
 		var budget = new StepBudget (file.Length);
 		for (var i = 1; i < chapterTracks.Count; i++) {
 			var kind = ClassifyTextTrack (chapterTracks[i].Trak, file, budget);
@@ -1109,7 +1109,7 @@ internal static class Mp4ChapterCodec
 		// The extra title tracks go after the rebuilt trak has replaced the old one (which may hold a chap of its
 		// own); each chap entry for them then names the rebuilt track.
 		if (existing is null)
-			ReplaceReferences (children, new HashSet<uint> { trackId }, add: true);
+			ReplaceReferences (children, new SortedSet<uint> { trackId }, add: true);
 		else if (extras.Count > 0)
 			RemoveTraks (children, extras, trackId);
 		var ordinal = children.Where (b => b.Type == "trak").ToList ().IndexOf (trak);
@@ -1132,10 +1132,10 @@ internal static class Mp4ChapterCodec
 		var removedTraks = new TrakSet (tracks);
 		children.RemoveAll (removedTraks.Contains);
 
-		var removed = new HashSet<uint> (tracks.Select (t => t.Id));
+		var removed = new SortedSet<uint> (tracks.Select (t => t.Id));
 		if (removed.Count > 0)
 			ReplaceReferences (children, removed, add: false, retarget);
-		var unused = new HashSet<uint> (removed);
+		var unused = new SortedSet<uint> (removed);
 		foreach (var child in children) {
 			if (child.Type == "trak" && TryReadTrackId (child, out var id))
 				unused.Remove (id);
@@ -1251,7 +1251,7 @@ internal static class Mp4ChapterCodec
 	/// <summary>
 	/// Drops the trex (§8.8.3) of each removed track from mvex: a trex names a track that moov declares.
 	/// </summary>
-	static void WithoutTrex (List<Mp4Box> children, HashSet<uint> removed)
+	static void WithoutTrex (List<Mp4Box> children, SortedSet<uint> removed)
 	{
 		var index = children.FindIndex (b => b.Type == "mvex");
 		if (index < 0)
@@ -2079,7 +2079,7 @@ internal static class Mp4ChapterCodec
 	/// already gone from <paramref name="children"/>, and every remaining trak drops its chap entries for
 	/// those IDs, which named them, even a trak that shares one.
 	/// </remarks>
-	static void ReplaceReferences (List<Mp4Box> children, HashSet<uint> trackIds, bool add, uint? retarget = null)
+	static void ReplaceReferences (List<Mp4Box> children, SortedSet<uint> trackIds, bool add, uint? retarget = null)
 	{
 		var chapterMedia = add ? new TrakSet (FindChapterTracks (children, textOnly: false)) : null;
 		for (var i = 0; i < children.Count; i++) {
@@ -2118,7 +2118,7 @@ internal static class Mp4ChapterCodec
 	/// every id in <paramref name="trackIds"/> removed from it. Entries already present keep their order; an id
 	/// already present is not added twice.
 	/// </summary>
-	internal static BinaryData RebuildTref (ReadOnlySpan<byte> payload, HashSet<uint> trackIds, bool add, uint? retarget = null)
+	internal static BinaryData RebuildTref (ReadOnlySpan<byte> payload, SortedSet<uint> trackIds, bool add, uint? retarget = null)
 	{
 		var trackId = add ? trackIds.First () : 0;
 		using var builder = new BinaryDataBuilder ();
