@@ -12,7 +12,7 @@ TagLibSharp2 is a clean-room MIT-licensed library for reading and writing metada
 ## Project Structure
 
 ```
-tagsharp/
+TagLibSharp2/
 ├── src/
 │   └── TagLibSharp2/
 │       ├── Core/                  # Foundation types
@@ -37,6 +37,8 @@ tagsharp/
 │       │   ├── OggVorbisFile.cs   # Ogg Vorbis files
 │       │   ├── OggPage.cs         # Ogg page parsing
 │       │   └── OggCrc.cs          # CRC computation
+│       ├── Aac/, Ape/, Asf/, Audible/, Dff/, Dsf/, Image/,
+│       │   Matroska/, Mp4/, Mpeg/, Musepack/, WavPack/  # Other formats, one folder each
 │       ├── Aiff/                  # AIFF container support
 │       │   ├── AiffFile.cs        # AIFF/AIFC container parser
 │       │   ├── AiffChunk.cs       # AIFF chunk (FourCC + data, big-endian)
@@ -93,7 +95,7 @@ The Core layer provides binary data handling primitives used by all format imple
 - **Growth Strategy**: Doubles capacity (min 256 bytes), grows to exact size if larger, clamps to max array length
 - **Overflow Protection**: `CheckedAdd()` prevents integer overflow
 - **Format-Specific**: `AddSyncSafeUInt32`, `AddUInt24BE/LE` for tag formats
-- **Aggressive Inlining**: All `Add*` methods are marked `[AggressiveInlining]`
+- **Aggressive Inlining**: The fixed-width integer `Add*` methods are marked `[AggressiveInlining]`
 
 ```
 ┌─────────────────────────────────────────┐
@@ -116,8 +118,9 @@ The Core layer provides binary data handling primitives used by all format imple
 The Builder pattern separates construction from use:
 
 ```csharp
-// Construction (mutable)
-var header = new BinaryDataBuilder()
+// Construction (mutable; dispose the builder, which may hold a pooled buffer)
+using var builder = new BinaryDataBuilder();
+var header = builder
     .Add(0x49, 0x44, 0x33)      // "ID3"
     .Add(0x04, 0x00)            // Version 2.4.0
     .Add(0x00)                  // Flags
@@ -135,7 +138,7 @@ Understanding when allocations occur is critical for performance:
 
 | Operation | Allocates? | Notes |
 |-----------|-----------|-------|
-| `new BinaryData(byte[])` | No | Wraps existing array |
+| `new BinaryData(byte[])` | **Yes** | Copies the array |
 | `new BinaryData(ReadOnlySpan<byte>)` | **Yes** | Copies to new array |
 | `data.Span` | No | Zero-copy view |
 | `data.Slice(...)` | **Yes** | Creates new BinaryData with copied data |
@@ -146,7 +149,7 @@ Understanding when allocations occur is critical for performance:
 ### Zero-Allocation Parsing Pattern
 
 ```csharp
-// Read from file - one allocation
+// Read from file - the constructor copies the array
 var data = new BinaryData(fileBytes);
 
 // Parse using Span (zero allocations)
@@ -156,8 +159,7 @@ var version = span[3];
 var size = data.ToSyncSafeUInt32(6);
 
 // Only allocate when storing results
-if (needsSubset)
-    var subset = data.Slice(offset, length); // Allocates only here
+BinaryData subset = needsSubset ? data.Slice(offset, length) : data; // Slice allocates only here
 ```
 
 ## Target Frameworks
@@ -190,10 +192,10 @@ The abstract `Tag` base class provides common metadata properties:
 │ + Title: string?                        │
 │ + Artist: string?                       │
 │ + Album: string?                        │
-│ + Year: uint?                           │
+│ + Year: string?                         │
 │ + Track: uint?                          │
 │ + Genre: string?                        │
-│ + Pictures: IReadOnlyList<Picture>      │
+│ + Pictures: IPicture[]                  │
 └─────────────────────────────────────────┘
            ▲
            │
@@ -201,6 +203,8 @@ The abstract `Tag` base class provides common metadata properties:
     │      │          │             │
 Id3v1Tag Id3v2Tag VorbisComment RiffInfoTag
 ```
+
+Other tags derive from it too: `ApeTag`, `Mp4Tag`, `AsfTag`, `MatroskaTag` and `AudibleTag`. `CombinedTag`, `FlacTag` and the tag `AiffFile.Tag` returns are views that read from and write to the tags a file holds. On a tagless audio file the view is empty, and its first write creates the format's tag.
 
 ### ID3 Implementation
 
@@ -216,7 +220,7 @@ Id3v1Tag (128 bytes, end of file)
 
 Id3v2Tag (variable size, start of file)
 ├── Id3v2Header
-│   ├── Version (2.3 or 2.4)
+│   ├── Version (2.2 read and saved as 2.3, 2.3, or 2.4)
 │   ├── Flags
 │   └── Size (syncsafe)
 └── Frames[]
@@ -312,46 +316,30 @@ AiffFile
 Note: AIFF uses big-endian byte order throughout (vs RIFF little-endian)
 ```
 
-## Future Architecture
+## File I/O Layer
 
-### File I/O Layer (Planned)
+Every `ReadFromFile`, `ReadFromFileAsync` and `SaveToFile` overload takes an optional `IFileSystem`. `DefaultFileSystem` uses the real file system; tests pass their own implementation.
 
-File write operations and streaming support:
-
-```
-┌─────────────────────────────────────────┐
-│            IFileAbstraction             │
-├─────────────────────────────────────────┤
-│ + Name: string                          │
-│ + ReadStream: Stream                    │
-│ + WriteStream: Stream                   │
-│ + CloseStream(stream): void             │
-└─────────────────────────────────────────┘
-           ▲
-           │
-┌──────────┴──────────┐
-│                     │
-LocalFile         MemoryFile
-```
+A save from a path (`SaveToFile()`, `SaveToFile(path)` and their async forms) copies the audio or image data from the source file in 64 KB pieces, writes a temporary file beside the destination, and moves it into place. A failed or cancelled save leaves the destination unchanged. `Render` and the overloads that take the original bytes build the whole file in one buffer.
 
 ## Performance Guidelines
 
 1. **Use `.Span` for zero-allocation parsing** - Work with `ReadOnlySpan<byte>` directly; only create `BinaryData` when storing results
 2. **Pre-size builders when length is known** - `new BinaryDataBuilder(expectedSize)` avoids growth allocations
-3. **Inline hot paths** - `BinaryDataBuilder` applies `[AggressiveInlining]` to all `Add*` methods
+3. **Inline hot paths** - `BinaryDataBuilder` applies `[AggressiveInlining]` to the fixed-width integer `Add*` methods
 4. **Avoid LINQ in loops** - Use explicit iteration for performance-critical code
 5. **Prefer stackalloc for small buffers** - Up to ~256 bytes on stack
 6. **Target netstandard2.1+ when possible** - Avoids string encoding allocations
 
 ## Error Handling
 
+- **Result types** - Reading a file returns a `...ReadResult` (or `MediaFileResult`) and saving returns a `FileWriteResult`. A malformed file or a failed save is reported through `IsSuccess` and `Error`, not thrown
 - **ArgumentException family** - Invalid parameters (null, out of range)
-- **InvalidOperationException** - Invalid state (capacity exceeded)
-- **FormatException** - Malformed file data (future)
-- No silent failures - errors are thrown, not swallowed
+- **InvalidOperationException** - Invalid state (capacity exceeded, a render that has no source to copy from)
+- No silent failures - an error is returned or thrown, not swallowed
 
 ## Thread Safety
 
 - `BinaryData` - Thread-safe (immutable, no mutable state)
 - `BinaryDataBuilder` - Not thread-safe (single-threaded construction expected)
-- Future file types - Read operations thread-safe, writes require synchronization
+- File types (`Mp3File`, `FlacFile`, ...) - Mutable and not synchronized; do not share one instance between threads while it is being edited or saved

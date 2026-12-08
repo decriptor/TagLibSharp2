@@ -42,9 +42,28 @@ cd examples/TagOperations
 dotnet run
 ```
 
-## File Operations
+## FileOperations
 
-For working with actual audio files, see the main README Quick Start section:
+Demonstrates working with whole files. It builds small MP3, FLAC and Ogg files in memory, so it needs no sample files:
+
+- Format detection with `MediaFile.ReadFromData`
+- Batch processing with `BatchProcessor` and progress reporting
+- Tag validation
+- Copying tags between formats with `CopyTo` and `TagCopyOptions`
+- Safe file operation patterns: result checks, path saves, `IFileSystem` for tests, and cancellation
+
+FileOperations is the example the solution builds.
+
+### Running
+
+```bash
+cd examples/FileOperations
+dotnet run
+```
+
+## Reading and Saving Files
+
+For reading and saving files on disk, see the main README Quick Start section:
 
 ```csharp
 // Read MP3 with unified ID3v1/ID3v2 access
@@ -53,7 +72,7 @@ if (mp3.IsSuccess)
 {
     Console.WriteLine($"Title: {mp3.File!.Title}");
     mp3.File.Title = "New Title";
-    mp3.File.SaveToFile("song.mp3", File.ReadAllBytes("song.mp3"));
+    mp3.File.SaveToFile();
 }
 
 // Read FLAC

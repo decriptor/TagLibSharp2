@@ -29,6 +29,7 @@ file.Save();
 ### TagLibSharp2 (After)
 ```csharp
 using TagLibSharp2.Core;
+using TagLibSharp2.Mpeg;
 
 // Auto-detect format
 var result = MediaFile.Read("song.mp3");
@@ -44,7 +45,7 @@ if (mp3Result.IsSuccess)
 {
     var mp3 = mp3Result.File!;
     mp3.Title = "New Title";
-    mp3.SaveToFile("song.mp3", File.ReadAllBytes("song.mp3"));
+    mp3.SaveToFile();  // back to song.mp3
 }
 ```
 
@@ -89,10 +90,10 @@ string[] artists = file.Tag.Performers;  // Array property
 var result = Mp3File.ReadFromFile("song.mp3");
 var mp3 = result.File!;
 string? title = mp3.Title;              // From ID3v2 or ID3v1
-string[] artists = mp3.Performers;      // Array property
+string[] artists = mp3.Tag!.Performers; // Array property
 ```
 
-### 3. File Operations: In-Place vs Explicit
+### 3. File Operations: Saving
 
 **TagLib#** modifies files in-place:
 ```csharp
@@ -101,61 +102,43 @@ file.Tag.Title = "New Title";
 file.Save();  // Modifies original file
 ```
 
-**TagLibSharp2** requires explicit data handling:
+**TagLibSharp2** saves explicitly and returns a result:
 ```csharp
 var result = Mp3File.ReadFromFile("song.mp3");
 var mp3 = result.File!;
 mp3.Title = "New Title";
 
-// Read original bytes, render new data, save atomically
-var originalData = File.ReadAllBytes("song.mp3");
-mp3.SaveToFile("song.mp3", originalData);
+// Write back to the file it was read from
+var saved = mp3.SaveToFile();
+if (!saved.IsSuccess)
+    Console.WriteLine(saved.Error);
 ```
 
-#### Why SaveToFile Requires Original Bytes
-
-This design is intentional and provides several benefits:
-
-1. **Memory efficiency**: Audio files can be gigabytes. TagLibSharp2 only parses metadata, not audio data. The audio content stays on disk until you're ready to write.
-
-2. **Explicit data flow**: You control when and how the original file is read. This enables:
-   - Reading from one location, writing to another
-   - Processing files from streams or memory buffers
-   - Avoiding double-reads when you already have the bytes
-
-3. **Atomic saves**: The original bytes are combined with updated metadata and written atomically (temp file + rename), ensuring you never lose data on failure.
-
-4. **Format preservation**: Unknown chunks (FLAC APPLICATION blocks, WAV metadata) are preserved from the original bytes.
+A save from a path copies the audio from the source file in 64 KB pieces, so a large file is never held in memory. It writes a temporary file and renames it over the destination, so a failed save leaves the original file as it was. A save that cannot write the file whole (for example a FLAC metadata block whose length runs into the audio, an Ogg file with a broken header page, or an ASF header whose objects do not fill it) fails with the reason and writes nothing, rather than drop bytes. Unknown chunks and blocks (FLAC APPLICATION blocks, WAV chunks, MP4 boxes) are copied unchanged.
 
 **Common patterns:**
 
 ```csharp
-// Pattern 1: Modify in-place (like TagLib#)
-var result = Mp3File.ReadFromFile("song.mp3");
-var mp3 = result.File!;
+// Pattern 1: Modify in place (like TagLib#)
+var mp3 = Mp3File.ReadFromFile("song.mp3").File!;
 mp3.Title = "New Title";
-mp3.SaveToFile("song.mp3", File.ReadAllBytes("song.mp3"));
+mp3.SaveToFile();
 
-// Pattern 2: Read once, modify, save (more efficient)
+// Pattern 2: Copy with modifications (the source file is left unchanged)
+var copy = Mp3File.ReadFromFile("source.mp3").File!;
+copy.Title = "Modified Copy";
+copy.SaveToFile("destination.mp3");
+
+// Pattern 3: Bytes already in memory. Pass the bytes of the file as it is on disk.
 var bytes = File.ReadAllBytes("song.mp3");
-var result = Mp3File.Read(bytes);
-var mp3 = result.File!;
-mp3.Title = "New Title";
-mp3.SaveToFile("song.mp3", bytes);
-
-// Pattern 3: Copy with modifications
-var bytes = File.ReadAllBytes("source.mp3");
-var result = Mp3File.Read(bytes);
-var mp3 = result.File!;
-mp3.Title = "Modified Copy";
-mp3.SaveToFile("destination.mp3", bytes);
+var inMemory = Mp3File.Read(bytes).File!;
+inMemory.Title = "New Title";
+inMemory.SaveToFile("song.mp3", bytes);
 
 // Pattern 4: Async with cancellation
-var bytes = await File.ReadAllBytesAsync("song.mp3", cancellationToken);
-var result = await Mp3File.ReadFromFileAsync("song.mp3", ct: cancellationToken);
-var mp3 = result.File!;
-mp3.Title = "New Title";
-await mp3.SaveToFileAsync("song.mp3", bytes, cancellationToken);
+var asyncMp3 = (await Mp3File.ReadFromFileAsync("song.mp3", cancellationToken: cancellationToken)).File!;
+asyncMp3.Title = "New Title";
+await asyncMp3.SaveToFileAsync(cancellationToken: cancellationToken);
 ```
 
 ### 4. Async Support
@@ -167,11 +150,11 @@ var file = TagLib.File.Create("song.mp3");  // Blocking
 
 **TagLibSharp2** supports async operations:
 ```csharp
-var result = await Mp3File.ReadFromFileAsync("song.mp3", cancellationToken);
+var result = await Mp3File.ReadFromFileAsync("song.mp3", cancellationToken: cancellationToken);
 if (result.IsSuccess)
 {
     var mp3 = result.File!;
-    await mp3.SaveToFileAsync("song.mp3", originalData, cancellationToken);
+    await mp3.SaveToFileAsync(cancellationToken: cancellationToken);
 }
 ```
 
@@ -191,16 +174,16 @@ if (result.IsSuccess)
 | `Tag.FirstComposer` | `Composers[0]` | Use array indexer |
 | `Tag.Genres` | `Genres` | Same (array) |
 | `Tag.FirstGenre` | `Genres[0]` | Use array indexer |
-| `Tag.Year` | `Year` | Same |
-| `Tag.Track` | `TrackNumber` | Renamed |
-| `Tag.TrackCount` | `TotalTracks` | Renamed |
-| `Tag.Disc` | `DiscNumber` | Renamed |
-| `Tag.DiscCount` | `TotalDiscs` | Renamed |
+| `Tag.Year` | `Year` | `string?` here (`"2024"`); `uint` in TagLib# |
+| `Tag.Track` | `Track` | `uint?` here; `uint` in TagLib# |
+| `Tag.TrackCount` | `TotalTracks` | Renamed; `uint?` |
+| `Tag.Disc` | `DiscNumber` | Renamed; `uint?` |
+| `Tag.DiscCount` | `TotalDiscs` | Renamed; `uint?` |
 | `Tag.Comment` | `Comment` | Same |
 | `Tag.Lyrics` | `Lyrics` | Same |
 | `Tag.Conductor` | `Conductor` | Same |
 | `Tag.Copyright` | `Copyright` | Same |
-| `Tag.BeatsPerMinute` | `BeatsPerMinute` | Same |
+| `Tag.BeatsPerMinute` | `BeatsPerMinute` | `uint?` here; `uint` in TagLib# |
 | `Tag.Pictures` | `Pictures` | Returns `IPicture[]` |
 
 ### MusicBrainz Properties
@@ -211,16 +194,16 @@ if (result.IsSuccess)
 | `Tag.MusicBrainzReleaseId` | `MusicBrainzReleaseId` |
 | `Tag.MusicBrainzArtistId` | `MusicBrainzArtistId` |
 | `Tag.MusicBrainzReleaseGroupId` | `MusicBrainzReleaseGroupId` |
-| `Tag.MusicBrainzReleaseArtistId` | `MusicBrainzAlbumArtistId` |
+| `Tag.MusicBrainzReleaseArtistId` | `MusicBrainzReleaseArtistId` (an alias of `MusicBrainzAlbumArtistId`) |
 
 ### ReplayGain Properties
 
-| TagLib# | TagLibSharp2 |
-|---------|--------------|
-| `Tag.ReplayGainTrackGain` | `ReplayGainTrackGain` |
-| `Tag.ReplayGainTrackPeak` | `ReplayGainTrackPeak` |
-| `Tag.ReplayGainAlbumGain` | `ReplayGainAlbumGain` |
-| `Tag.ReplayGainAlbumPeak` | `ReplayGainAlbumPeak` |
+| TagLib# | TagLibSharp2 | Notes |
+|---------|--------------|-------|
+| `Tag.ReplayGainTrackGain` | `ReplayGainTrackGain` | `string?` as stored (`"-6.50 dB"`); `double` in TagLib# |
+| `Tag.ReplayGainTrackPeak` | `ReplayGainTrackPeak` | `string?` as stored (`"0.988547"`); `double` in TagLib# |
+| `Tag.ReplayGainAlbumGain` | `ReplayGainAlbumGain` | `string?`; `double` in TagLib# |
+| `Tag.ReplayGainAlbumPeak` | `ReplayGainAlbumPeak` | `string?`; `double` in TagLib# |
 
 ## Type Changes
 
@@ -236,7 +219,7 @@ PictureType type = picture.Type;
 
 **TagLibSharp2**:
 ```csharp
-IPicture picture = mp3.Pictures[0];
+IPicture picture = mp3.Tag!.Pictures[0];
 BinaryData data = picture.PictureData;
 byte[] bytes = data.ToArray();          // Or use Span<T>
 string mime = picture.MimeType;
@@ -253,8 +236,8 @@ bool hasId3v2 = (types & TagTypes.Id3v2) != 0;
 
 **TagLibSharp2**:
 ```csharp
-TagTypes type = mp3.TagType;            // Single tag type per object
-bool isId3v2 = type == TagTypes.Id3v2;
+TagTypes types = mp3.Tag!.TagType;      // Every tag the combined view holds
+bool hasId3v2Flag = (types & TagTypes.Id3v2) != 0;
 
 // Or check available tags
 bool hasId3v2 = mp3.Id3v2Tag is not null;
@@ -387,7 +370,7 @@ byte[] bytes = data.Data;
 
 **TagLibSharp2** uses `BinaryData` with `Span<T>` support:
 ```csharp
-BinaryData data = mp3.Pictures[0].PictureData;
+BinaryData data = mp3.Tag!.Pictures[0].PictureData;
 
 // Multiple access patterns
 byte[] bytes = data.ToArray();              // Allocates new array
@@ -412,28 +395,30 @@ file.Save();
 **TagLibSharp2** (ID3v2):
 ```csharp
 var picture = new PictureFrame(
-    PictureType.FrontCover,
     "image/jpeg",
+    PictureType.FrontCover,
     "Album Art",
     new BinaryData(imageBytes));
 
-mp3.Id3v2Tag!.AddPicture(picture);
-mp3.SaveToFile("song.mp3", originalData);
+var id3v2 = mp3.Id3v2Tag ??= new Id3v2Tag();
+id3v2.AddPicture(picture);
+mp3.SaveToFile();
 ```
 
 **TagLibSharp2** (FLAC/Vorbis):
 ```csharp
 var picture = new FlacPicture(
-    PictureType.FrontCover,
     "image/jpeg",
+    PictureType.FrontCover,
     "Album Art",
+    new BinaryData(imageBytes),
     width: 500,
     height: 500,
     colorDepth: 24,
-    colorCount: 0,
-    new BinaryData(imageBytes));
+    colorCount: 0);
 
-flac.VorbisComment.AddPicture(picture);
+flac.AddPicture(picture);  // a FLAC PICTURE metadata block
+flac.SaveToFile();
 ```
 
 ## Common Migration Patterns
@@ -477,7 +462,7 @@ void SetTitle(string path, string title)
 
     var mp3 = result.File!;
     mp3.Title = title;
-    mp3.SaveToFile(path, File.ReadAllBytes(path));
+    mp3.SaveToFile();
 }
 ```
 
@@ -486,17 +471,20 @@ void SetTitle(string path, string title)
 // TagLibSharp2 only - no TagLib# equivalent
 async Task<string?> GetTitleAsync(string path, CancellationToken ct = default)
 {
-    var result = await Mp3File.ReadFromFileAsync(path, ct: ct);
+    var result = await Mp3File.ReadFromFileAsync(path, cancellationToken: ct);
     return result.IsSuccess ? result.File!.Title : null;
 }
 ```
 
 ## What's Not Yet Supported
 
-TagLibSharp2 is under active development. These TagLib# features are planned but not yet implemented:
+These TagLib# 2.3.0 features are not implemented yet:
 
-- **Formats**: Speex, TrueAudio, Tracker formats (MOD/S3M/IT/XM)
-- **Features**: Matroska/WebM non-picture attachments are not written (tag values, chapters, and picture attachments are; WebM has no attachments), MPEG-4 video files, AVI DivX (`IDVX`) and MovieID (`LIST MID `) tags (they are kept unchanged on save)
+- **AVI tags**: DivX (`IDVX`) and MovieID (`LIST MID `) tags are not read; they are kept unchanged on save
+- **Image metadata**: Exif, IPTC and most XMP values are not read
+- **Camera raw images**: TagLib# has file types for CR2, NEF, ARW, PEF and RW2, and opens KDC, ORF, SRF, CRW, MRW, RAF and X3F without metadata. There is no camera raw format here; a raw file with a TIFF header may open as TIFF, with its size only
+
+Also not implemented yet: APEv2 tags in MP3 files; writing Matroska/WebM attachments other than pictures (tag values, chapters, and picture attachments are written; WebM has no attachments); and Speex, TrueAudio and the tracker formats (MOD/S3M/IT/XM), which TagLib# 2.3.0 does not open either. Planned work is tracked in [GitHub issues](https://github.com/decriptor/TagLibSharp2/issues) and on the [project board](https://github.com/users/decriptor/projects/7).
 
 ## Format-Specific Examples
 
@@ -546,7 +534,7 @@ if (result.IsSuccess)
     var wv = result.File!;
 
     // Audio properties
-    Console.WriteLine($"Duration: {wv.Duration}");
+    Console.WriteLine($"Duration: {wv.Properties.Duration}");
     Console.WriteLine($"Sample Rate: {wv.SampleRate}");
     Console.WriteLine($"Bits Per Sample: {wv.BitsPerSample}");
 
@@ -557,8 +545,7 @@ if (result.IsSuccess)
     // APE tags support ReplayGain natively
     wv.ApeTag!.ReplayGainTrackGain = "-6.50 dB";
 
-    var rendered = wv.Render(originalData);
-    wv.SaveToFile("audio.wv");
+    wv.SaveToFile();
 }
 ```
 
@@ -573,7 +560,7 @@ if (result.IsSuccess)
     var ape = result.File!;
 
     // Audio properties
-    Console.WriteLine($"Duration: {ape.Duration}");
+    Console.WriteLine($"Duration: {ape.Properties.Duration}");
     Console.WriteLine($"Compression Level: {ape.CompressionLevel}");
     Console.WriteLine($"Version: {ape.Version}");
 
@@ -581,8 +568,7 @@ if (result.IsSuccess)
     ape.EnsureApeTag().Title = "Track Title";
     ape.EnsureApeTag().Artist = "Artist";
 
-    var rendered = ape.Render(originalData);
-    ape.SaveToFile("audio.ape");
+    ape.SaveToFile();
 }
 ```
 
@@ -624,16 +610,15 @@ if (result.IsSuccess)
     var mpc = result.File!;
 
     // Audio properties
-    Console.WriteLine($"Duration: {mpc.Duration}");
-    Console.WriteLine($"Stream Version: {mpc.StreamVersion}"); // SV7 or SV8
-    Console.WriteLine($"Average Bitrate: {mpc.AverageBitrate} kbps");
+    Console.WriteLine($"Duration: {mpc.Properties.Duration}");
+    Console.WriteLine($"Stream Version: {mpc.StreamVersion}"); // 7 or 8
+    Console.WriteLine($"Bitrate: {mpc.Properties.Bitrate} kbps");
 
     // Metadata via APE tag
     mpc.EnsureApeTag().Title = "Track Title";
     mpc.EnsureApeTag().MusicBrainzTrackId = "guid-here";
 
-    var rendered = mpc.Render(originalData);
-    mpc.SaveToFile("audio.mpc");
+    mpc.SaveToFile();
 }
 ```
 
@@ -655,7 +640,6 @@ if (result.IsSuccess)
     Console.WriteLine($"Format: {aac.Properties.StreamFormat}"); // Adts or Adif
 
     // Writes go to every tag the file has. An untagged file gets ID3v2.
-    aac.EnsureId3v2Tag();
     aac.Tag!.Title = "Track Title";
 
     aac.SaveToFile(); // the AAC frames are copied unchanged
@@ -673,7 +657,7 @@ if (result.IsSuccess)
     var oggFlac = result.File!;
 
     // FLAC audio properties
-    Console.WriteLine($"Duration: {oggFlac.Duration}");
+    Console.WriteLine($"Duration: {oggFlac.Properties.Duration}");
     Console.WriteLine($"Sample Rate: {oggFlac.SampleRate}");
     Console.WriteLine($"Bits Per Sample: {oggFlac.BitsPerSample}");
 
@@ -681,8 +665,7 @@ if (result.IsSuccess)
     oggFlac.EnsureVorbisComment().Title = "Track Title";
     oggFlac.VorbisComment!.ReplayGainTrackGain = "-6.50 dB";
 
-    var rendered = oggFlac.Render(originalData);
-    oggFlac.SaveToFile("audio.oga");
+    oggFlac.SaveToFile();
 }
 ```
 
@@ -697,10 +680,10 @@ if (result.IsSuccess)
     var wma = result.File!;
 
     // Audio properties
-    Console.WriteLine($"Duration: {wma.Duration}");
-    Console.WriteLine($"Sample Rate: {wma.SampleRate}");
-    Console.WriteLine($"Bitrate: {wma.Bitrate} kbps");
-    Console.WriteLine($"Channels: {wma.Channels}");
+    Console.WriteLine($"Duration: {wma.Properties.Duration}");
+    Console.WriteLine($"Sample Rate: {wma.Properties.SampleRate}");
+    Console.WriteLine($"Bitrate: {wma.Properties.Bitrate} kbps");
+    Console.WriteLine($"Channels: {wma.Properties.Channels}");
 
     // Content Description (Title, Artist, Copyright)
     Console.WriteLine($"Title: {wma.Title}");
@@ -723,18 +706,19 @@ if (result.IsSuccess)
 }
 ```
 
+A file whose File Properties Object has the Broadcast Flag set (a capture still being written) has no valid play duration, so `Duration` is 0. `wma.FileProperties?.IsBroadcast` reports the flag; `FileProperties` also gives the file ID, size, creation date, packet counts and bit rate.
+
 ## New Features Not in TagLib#
 
 TagLibSharp2 includes several features not available in TagLib#:
 
-- **Automatic format detection**: `MediaFile.Read()` auto-detects MP3, FLAC, Ogg Vorbis, Ogg Opus, Ogg FLAC, WAV, AIFF, MP4/M4A (including Audible .aax), ASF/WMA, DSF, DFF, WavPack, Monkey's Audio, Musepack, Matroska/WebM, MPEG program streams / video elementary streams, raw AAC (ADTS/ADIF), Audible .aa, and AVI
-- **DSD audio support**: Native DSF and DFF format support for high-resolution DSD audio
-- **Lossless format breadth**: WavPack and Monkey's Audio support with APE tag handling
+- **Format detection from content**: `MediaFile.Read()` identifies the format from the file's bytes, where TagLib#'s `File.Create` goes by the extension or MIME type. It detects MP3, FLAC, Ogg Vorbis, Ogg Opus, Ogg FLAC, WAV, AIFF, MP4/M4A (including Audible .aax), ASF/WMA, DSF, DFF, WavPack, Monkey's Audio, Musepack, Matroska/WebM, MPEG program streams / video elementary streams, raw AAC (ADTS/ADIF), Audible .aa, AVI, and JPEG, PNG, GIF, BMP, PCX, Netpbm, TIFF, DNG and SVG images
+- **DSDIFF**: DFF files, which TagLib# 2.3.0 does not open (it opens DSF, WavPack, Monkey's Audio and Musepack, as this library does)
 - **Async I/O**: Full async support throughout the API with cancellation token support
 - **Result-based error handling**: No exceptions for invalid files, predictable control flow
 
 ## Getting Help
 
 - [GitHub Issues](https://github.com/decriptor/TagLibSharp2/issues)
-- [API Documentation](CORE-TYPES.md)
+- [Core types](CORE-TYPES.md)
 - [Examples](../examples/)
