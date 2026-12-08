@@ -48,13 +48,13 @@ TagLibSharp2 reads and writes tags for the audio and video formats below. JPEG, 
 |------------|----------|-------------|-------|
 | ID3v1 | ✅ | ✅ | Complete |
 | ID3v2.2 | ✅ | Read; saved as ID3v2.3 | 3-character IDs mapped to their ID3v2.3 names. A save writes an ID3v2.3 tag with every frame that was read; a frame with no ID3v2.3 name is skipped |
-| ID3v2.3 | ✅ | ✅ | Big-endian frame sizes, `TYER`. Text lists split on NUL only; the TPE1 "/" rule is not applied |
+| ID3v2.3 | ✅ | ✅ | Big-endian frame sizes, `TYER`. Reads split on NUL only; writes join `TPE1`/`TCOM`/`TEXT`/`TOLY`/`TOPE` with `/` per §4.2 |
 | ID3v2.4 | ✅ | ✅ | Default for a new tag. Syncsafe sizes, UTF-8, `TDRC`. Text lists split on NUL only (frames §4.2) |
 | Vorbis Comment | ✅ | ✅ | Full field mapping |
 | MP4/iTunes | ✅ | ✅ | Apple atom support |
 | APE Tag | ✅ | ✅ | v2 with binary items |
 | ASF Attributes | ✅ | ✅ | Complete with WM/* mappings |
-| RIFF INFO | ✅ | ✅ | For WAV files |
+| RIFF INFO | ✅ | ✅ | For WAV and AVI files |
 
 ---
 
@@ -95,9 +95,9 @@ src/TagLibSharp2/Asf/
 | iTunes ID3v2.3 with syncsafe sizes | ✅ | Syncsafe fallback when big-endian fails |
 | UTF-16 without BOM fallback | ✅ | Falls back to little-endian (Windows default) |
 | Duplicate ID3v2 tags | ✅ | `HasDuplicateTag` detection, auto-removed on save |
-| Apple proprietary v2.3 frames | ✅ | TSOA, TSOT, TSOP, WFED, MVNM, MVIN implemented |
-| MP4 duplicate atoms | ✅ | Multiple data atoms merged with "; " separator |
-| ID3v2 text list separator | ✅ | NUL only, in v2.2, v2.3, and v2.4. A slash stays inside the value. `"(17)"` is still an ID3v1 genre |
+| Apple/MusicBrainz v2.3 sort and podcast frames | ✅ | Reads both `TSOA`/`TSOT`/`TSOP` and `XSOA`/`XSOT`/`XSOP`; writes `XSOA`/`XSOT`/`XSOP` in v2.3 (`#271`) alongside `WFED`, `MVNM`, `MVIN` |
+| MP4 duplicate atoms | ✅ | Each `data` atom is one element of list properties; single-value getters return the first value |
+| ID3v2 text list separator | ✅ | Reads split on NUL only in v2.2/v2.3/v2.4 (a slash stays inside the value); writes join on NUL in v2.4 and `/` in v2.3 for `TPE1`/`TCOM`/`TEXT`/`TOLY`/`TOPE` (§4.2). `"(17)"` is still an ID3v1 genre |
 
 ---
 
@@ -125,20 +125,10 @@ Integration tests with real files (requires env vars):
 
 ## Phase 2: Format Expansion (MEDIUM Priority)
 
-### 2.1 Musepack Support
-**Effort: Small | Business Value: Medium**
+### 2.1 Musepack Support ✅ COMPLETE
+**Status: Implemented**
 
-Musepack uses APE tags (already implemented). Primarily need:
-- Magic byte detection for SV7/SV8 streams
-- Audio properties parsing from stream headers
-- Registration in MediaFile factory
-
-**Files to create:**
-```
-src/TagLibSharp2/Musepack/
-├── MusepackFile.cs
-└── MusepackProperties.cs
-```
+Musepack SV7 and SV8 read/write support with APEv2 tags, audio properties parsing, and `MediaFile` registration is implemented in `src/TagLibSharp2/Musepack/MusepackFile.cs`.
 
 ### 2.2 Speex Support
 **Effort: Small | Business Value: Low**
@@ -183,7 +173,7 @@ Tracker formats (MOD, S3M, IT, XM) have limited tagging capabilities and are low
 
 ### 4.2 Documentation
 - [ ] XML documentation coverage audit
-- [ ] Migration guide from TagLib#
+- [x] Migration guide from TagLib#
 - [ ] API reference generation
 
 ### 4.3 Missing Metadata Fields
