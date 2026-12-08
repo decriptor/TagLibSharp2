@@ -2255,6 +2255,14 @@ internal static class Mp4ChapterCodec
 	}
 
 	/// <summary>
+	/// Where the last chapter ends: the presentation's end, the later of the movie header's duration (mvhd, ISO/IEC
+	/// 14496-12 §8.2.2) and <paramref name="duration"/>, the file's duration. In a muxed file the audio may end before the
+	/// movie; in a fragmented one mvhd covers only the samples in moov, or none, and the fragments add the rest (§8.8.2).
+	/// </summary>
+	public static TimeSpan ChapterEnd (Mp4Box moov, TimeSpan duration) =>
+		MovieDuration (moov) is var movie && movie > duration ? movie : duration;
+
+	/// <summary>
 	/// mvhd duration over its timescale (§8.2.2): 32-bit in version 0 at offset 16, 64-bit in version 1 at 24.
 	/// </summary>
 	public static TimeSpan MovieDuration (Mp4Box moov)

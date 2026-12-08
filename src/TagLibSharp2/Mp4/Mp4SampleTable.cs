@@ -83,21 +83,82 @@ internal static class Mp4SampleTable
 	}
 
 	/// <summary>
-	/// The duration of a track: <paramref name="movie"/>, else <paramref name="media"/> (mdhd), else the sum of
-	/// its movie fragments' sample durations over <paramref name="timescale"/> (the mdhd timescale). A fragmented
-	/// file often has no duration in mvhd or mdhd. The bitrate and the reported duration both come from this.
+	/// The duration of a track, which the reported duration and the bitrate both use (#307).
+	/// <list type="number">
+	/// <item>Movie fragments after samples in moov (a hybrid file, ffmpeg's <c>frag_keyframe</c>): mdhd and mvhd cover
+	/// only the moov samples, so the duration is theirs plus the fragments' (ISO/IEC 14496-12 §8.8.2: without mehd
+	/// the overall duration is found from the fragments). ffprobe reads such a file this way.</item>
+	/// <item>An edit list: <paramref name="presentation"/>, the tkhd duration, which is the sum of the edits
+	/// (§8.3.2.3) and leaves out the priming the edit skips. ffprobe's stream duration and MediaInfo's audio
+	/// duration both report it (an ffmpeg AAC file: tkhd 10.000 s, mdhd 10.031 s).</item>
+	/// <item>Otherwise <paramref name="media"/> (mdhd), else <paramref name="movie"/> (mvhd), else the fragments'
+	/// sample durations over <paramref name="timescale"/> (the mdhd timescale): a fragmented file often has no
+	/// duration in mdhd or mvhd.</item>
+	/// </list>
 	/// </summary>
-	public static TimeSpan Duration (TimeSpan movie, TimeSpan media, FragmentTotals? fragments, uint timescale)
+	public static TimeSpan Duration (TimeSpan media, TimeSpan movie, FragmentTotals? fragments, uint timescale, TimeSpan presentation, bool moovHasSamples)
 	{
-		if (movie > TimeSpan.Zero)
-			return movie;
-		if (media > TimeSpan.Zero)
-			return media;
-
-		return fragments is { Ticks: > 0 } totals && timescale > 0
+		var fragmentDuration = fragments is { Ticks: > 0 } totals && timescale > 0
 			? Mp4AudioPropertiesParser.FromSeconds ((double)totals.Ticks / timescale)
 			: TimeSpan.Zero;
+
+		if (fragmentDuration > TimeSpan.Zero && moovHasSamples) {
+			var moovPart = media > TimeSpan.Zero ? media : movie;
+			// Each part fits a TimeSpan; their sum may not, and then it is unknown like any other.
+			return Durations.FromSeconds (moovPart.TotalSeconds + fragmentDuration.TotalSeconds);
+		}
+		if (fragmentDuration == TimeSpan.Zero && presentation > TimeSpan.Zero)
+			return presentation;
+		if (media > TimeSpan.Zero)
+			return media;
+		if (movie > TimeSpan.Zero)
+			return movie;
+
+		return fragmentDuration;
 	}
+
+	/// <summary>
+	/// The presentation duration of a track with an edit list: its tkhd duration over the movie timescale
+	/// (ISO/IEC 14496-12 §8.3.2.3). Zero when the track has no edit list, the timescale is 0, the box is short, or
+	/// the duration is the all-ones value that means unknown.
+	/// </summary>
+	/// <param name="tkhd">The tkhd box body (version 0 or 1).</param>
+	/// <param name="hasEditList">Whether the track holds an edts/elst box.</param>
+	/// <param name="movieTimescale">The mvhd timescale, which tkhd durations use.</param>
+	public static TimeSpan Presentation (ReadOnlySpan<byte> tkhd, bool hasEditList, uint movieTimescale)
+	{
+		if (!hasEditList || movieTimescale == 0 || tkhd.Length < 4)
+			return TimeSpan.Zero;
+
+		ulong duration;
+		bool sixtyFourBits;
+		if (tkhd[0] == 1) {
+			if (tkhd.Length < 36)
+				return TimeSpan.Zero;
+			duration = BinaryPrimitives.ReadUInt64BigEndian (tkhd.Slice (28));
+			sixtyFourBits = true;
+		} else {
+			if (tkhd.Length < 24)
+				return TimeSpan.Zero;
+			duration = BinaryPrimitives.ReadUInt32BigEndian (tkhd.Slice (20));
+			sixtyFourBits = false;
+		}
+
+		return duration == 0 || Mp4AudioPropertiesParser.IsUnknownDuration (duration, sixtyFourBits)
+			? TimeSpan.Zero
+			: Mp4AudioPropertiesParser.FromSeconds ((double)duration / movieTimescale);
+	}
+
+	/// <summary>
+	/// Whether an elst body (version, flags, entry_count, entries) maps anything: an edit list with no entries is the
+	/// implicit one-to-one mapping of the whole media (ISO/IEC 14496-12 §8.6.6), so the track lasts its media.
+	/// </summary>
+	public static bool HasEdits (ReadOnlySpan<byte> elst) =>
+		elst.Length >= 8 && BinaryPrimitives.ReadUInt32BigEndian (elst.Slice (4)) > 0;
+
+	/// <summary>Whether an stsz box body lists at least one sample (its sample_count is above 0).</summary>
+	public static bool HasSamples (ReadOnlySpan<byte> stsz) =>
+		stsz.Length >= 12 && BinaryPrimitives.ReadUInt32BigEndian (stsz.Slice (8)) > 0;
 
 	/// <summary>The track_ID of a tkhd box body (version 0 or 1), or null when the box is too short.</summary>
 	public static uint? TrackId (ReadOnlySpan<byte> tkhd)

@@ -108,6 +108,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// </summary>
 	public TimeSpan Duration => Properties.Duration;
 
+	// Where the last chapter ends (Mp4ChapterCodec.ChapterEnd), set by the read.
+	TimeSpan _chapterEnd;
+
 	/// <inheritdoc />
 	/// <remarks>
 	/// <see cref="Tag"/>. A file with no <c>ilst</c> has a view whose first write creates the tag, and a write that
@@ -822,7 +825,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 			// Every assignment is a request; the save decides whether it is a no-op (see PlanChapters).
 			var sorted = Mp4ChapterCodec.SortByStart (list);
-			_chapters = Mp4ChapterCodec.WithEndTimes (sorted, Duration);
+			_chapters = Mp4ChapterCodec.WithEndTimes (sorted, _chapterEnd);
 			_chaptersChanged = true;
 		}
 	}
@@ -932,9 +935,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			MetaPlacement = placement,
 			VideoProperties = video
 		};
+		file._chapterEnd = ChapterEnd (moov, properties, video);
 		file._chapters = sampleSource is null
-			? Mp4ChapterCodec.Read (moov, fragments, data, properties.Duration)
-			: Mp4ChapterCodec.Read (moov, fragments, sampleSource, properties.Duration);
+			? Mp4ChapterCodec.Read (moov, fragments, data, file._chapterEnd)
+			: Mp4ChapterCodec.Read (moov, fragments, sampleSource, file._chapterEnd);
 
 		return Mp4FileReadResult.Success (file, offset);
 	}
@@ -1036,11 +1040,13 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				sound = child;
 		}
 
-		var video = picture is null ? (VideoProperties?)null : ReadVideoTrack (picture, durationSeconds);
+		var video = picture is null
+			? (VideoProperties?)null
+			: ReadVideoTrack (picture, TrackDuration (moov, picture, moofs, fileLength, durationSeconds, movieTimescale).Duration);
 		if (sound is null && picture is null)
 			sound = moov.FindChild ("trak");
 		if (sound is null) {
-			var durationOnly = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+			var durationOnly = video?.Duration ?? Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
 			return (new AudioProperties (durationOnly, 0, 0, 0, 0, null), Mp4AudioCodec.Unknown, video, null);
 		}
 
@@ -1049,18 +1055,15 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (mdia is null)
 			return (AudioProperties.Empty, Mp4AudioCodec.Unknown, video, null);
 
-		// Parse mdhd for track-level timescale (used for sample rate if not found in stsd)
-		uint trackTimescale = movieTimescale;
+		// Parse mdhd for the audio track's own duration and timescale (#307).
+		var mediaDuration = TimeSpan.Zero;
+		uint mediaTimescale = 0;
 		var mdhd = mdia.FindChild ("mdhd");
-		if (mdhd is not null && mdhd.Data.Length >= 20) {
-			var mdhdData = mdhd.Data;
-			var mdhdVersion = mdhdData[0];
-			if (mdhdVersion == 0) {
-				trackTimescale = mdhdData.ToUInt32BE (12);
-			} else if (mdhdData.Length >= 28) {
-				trackTimescale = mdhdData.ToUInt32BE (20);
-			}
+		if (mdhd is not null) {
+			mediaDuration = Mp4AudioPropertiesParser.ParseHeaderDuration (mdhd.Data.Span);
+			mediaTimescale = Mp4AudioPropertiesParser.MdhdTimescale (mdhd.Data.Span);
 		}
+		var trackTimescale = mediaTimescale > 0 ? mediaTimescale : movieTimescale;
 
 		// Navigate to moov/trak/mdia/minf/stbl/stsd for codec info
 		var minf = mdia.FindChild ("minf");
@@ -1148,14 +1151,15 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (sampleRate == 0 && trackTimescale > 0)
 			sampleRate = Rates.SampleRate (trackTimescale);
 
-		// One duration for the property and the bitrate: mvhd, else the movie fragments' sample durations
-		var fragments = FragmentSamples (moov, trak, moofs, fileLength);
-		var audioDuration = Mp4SampleTable.Duration (Mp4AudioPropertiesParser.FromSeconds (durationSeconds), TimeSpan.Zero, fragments, trackTimescale);
+		// One duration for the property and the bitrate, shared with Mp4AudioPropertiesParser (#307; see
+		// Mp4SampleTable.Duration). Fragment sample durations are in the track's mdhd timescale (ISO/IEC 14496-12),
+		// not mvhd's movie timescale.
+		var (audioDuration, fragments) = TrackDuration (moov, trak, moofs, fileLength, durationSeconds, movieTimescale);
+		var stsz = stbl?.FindChild ("stsz");
 
 		// The bitrate is the track's sample bytes over its duration, as ffprobe and MediaInfo report it. What the
 		// codec declares (esds avgBitrate, the ALAC cookie's avgBitRate) is often nominal, and absent for codecs
 		// without such a field, so it is the fallback for a missing sample table or a zero duration.
-		var stsz = stbl?.FindChild ("stsz");
 		var bitrate = Mp4SampleTable.Kbps (
 			stsz is null ? default : stsz.Data.Span,
 			fragments,
@@ -1255,9 +1259,36 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	// entry (ISO/IEC 14496-12 §12.1.3), the coded size in pixels, as MPEG-PS, AVI and Matroska report
 	// theirs. The tkhd matrix is returned as the rotation, not applied, and the pixel aspect ratio is
 	// not applied. Those bytes are the audio sample rate when the entry is an AudioSampleEntry.
-	static VideoProperties ReadVideoTrack (Mp4Box trak, double durationSeconds)
+	/// <summary>
+	/// A track's duration, by one rule for audio and video (<see cref="Mp4SampleTable.Duration"/>): its mdhd, its
+	/// presentation under an edit list, its moov samples plus its fragments, else the movie's. Fragment sample durations
+	/// are in the track's mdhd timescale (ISO/IEC 14496-12), not mvhd's. Also returns the fragments, for the bitrate.
+	/// </summary>
+	static (TimeSpan Duration, Mp4SampleTable.FragmentTotals? Fragments) TrackDuration (
+		Mp4Box moov, Mp4Box trak, IReadOnlyList<Mp4Box> moofs, long fileLength, double movieSeconds, uint movieTimescale)
 	{
-		var duration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+		var mdhd = trak.FindChild ("mdia")?.FindChild ("mdhd");
+		var mediaDuration = mdhd is null ? TimeSpan.Zero : Mp4AudioPropertiesParser.ParseHeaderDuration (mdhd.Data.Span);
+		var mediaTimescale = mdhd is null ? 0 : Mp4AudioPropertiesParser.MdhdTimescale (mdhd.Data.Span);
+		var fragments = FragmentSamples (moov, trak, moofs, fileLength);
+		var stsz = trak.FindChild ("mdia")?.FindChild ("minf")?.FindChild ("stbl")?.FindChild ("stsz");
+		var tkhd = trak.FindChild ("tkhd");
+		var presentation = Mp4SampleTable.Presentation (
+			tkhd is null ? default : tkhd.Data.Span,
+			trak.FindChild ("edts")?.FindChild ("elst") is { } elst && Mp4SampleTable.HasEdits (elst.Data.Span),
+			movieTimescale);
+		var duration = Mp4SampleTable.Duration (
+			mediaDuration,
+			Mp4AudioPropertiesParser.FromSeconds (movieSeconds),
+			fragments,
+			mediaTimescale,
+			presentation,
+			stsz is not null && Mp4SampleTable.HasSamples (stsz.Data.Span));
+		return (duration, fragments);
+	}
+
+	static VideoProperties ReadVideoTrack (Mp4Box trak, TimeSpan duration)
+	{
 		var stsd = trak.FindChild ("mdia")?.FindChild ("minf")?.FindChild ("stbl")?.FindChild ("stsd");
 		if (stsd is null || stsd.Data.Length < 8 + 36)
 			return new VideoProperties (duration, 0, 0, 0, 0, null);
@@ -1337,11 +1368,14 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 	/// <summary>
 	/// The sample bytes and durations of <paramref name="trak"/> in the movie fragments, or null: the track's tkhd
-	/// track_ID names its tfhd, and its trex (<c>moov/mvex</c>) gives the defaults a tfhd or trun leaves out.
+	/// track_ID names its tfhd, and its trex (<c>moov/mvex</c>) gives the defaults a tfhd or trun leaves out. A movie
+	/// with no mvex has no fragments to scan (ISO/IEC 14496-12 §8.8.1; ffprobe 9.1 refuses such a file), as
+	/// <see cref="Mp4AudioPropertiesParser"/> reads it.
 	/// </summary>
 	static Mp4SampleTable.FragmentTotals? FragmentSamples (Mp4Box moov, Mp4Box trak, IReadOnlyList<Mp4Box> moofs, long fileLength)
 	{
-		if (moofs.Count == 0)
+		var mvex = moov.FindChild ("mvex");
+		if (moofs.Count == 0 || mvex is null)
 			return null;
 
 		var tkhd = trak.FindChild ("tkhd");
@@ -1350,7 +1384,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		uint defaultDuration = 0;
 		uint defaultSize = 0;
-		foreach (var trex in moov.FindChild ("mvex")?.Children ?? []) {
+		foreach (var trex in mvex.Children) {
 			if (trex.Type == "trex")
 				Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
 		}
@@ -2659,6 +2693,12 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		return PlanChapterEdit (moov, fragments, ftyp, new Mp4ChapterCodec.FileBytes (originalData));
 	}
 
+	// Where the last chapter ends, for a read and for a save alike: the later of the audio and video durations, as a
+	// muxed file's video can run past its audio and the presentation ends with the later track (ISO/IEC 14496-12 §8.8.2
+	// for the fragments either one has), and mvhd (Mp4ChapterCodec.ChapterEnd).
+	static TimeSpan ChapterEnd (Mp4Box moov, AudioProperties audio, VideoProperties? video) =>
+		Mp4ChapterCodec.ChapterEnd (moov, video is { Duration: var shown } && shown > audio.Duration ? shown : audio.Duration);
+
 	/// <summary>
 	/// The chapter rewrite, or null when the list was not set or matches the file. Sample bytes come from
 	/// <paramref name="file"/>, a span or a stream window, so a path save does not load the media.
@@ -2672,7 +2712,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (!_chaptersChanged)
 			return null;
 
-		var duration = Mp4ChapterCodec.MovieDuration (moov);
+		var duration = ChapterEnd (moov, Properties, VideoProperties);
 		// The list the file already reads is a no-op, unless another title track would still show old titles.
 		if (SameChapters (Mp4ChapterCodec.Read (moov, fragments, file, duration), _chapters)
 			&& !Mp4ChapterCodec.HasExtraTitleTracks (moov, file))
@@ -2722,9 +2762,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				replacedMeta = true;
 				var (ilst, keys) = inMovieMeta ? RenderTag (child, tag) : movieSource!.RenderMovie ();
 				var rebuilt = RebuildMeta (child, ilst, keys, tag?.DropsUnreadKeys == true);
-				if (!rebuilt.IsEmpty)
+				if (!rebuilt.IsEmpty) {
 					moovContent.Add (rebuilt);
-				emittedChild = true;
+					emittedChild = true;
+				}
 				continue;
 			}
 

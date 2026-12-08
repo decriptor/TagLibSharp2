@@ -60,8 +60,8 @@ public sealed class DurationUnknownTests
 		[".ogg"] = () => [.. TestBuilders.Ogg.CreateMinimalFile (), .. LastPage (HugeGranule)],
 		// An Ogg FLAC stream without a STREAMINFO total takes the granule (#184).
 		[".oga"] = () => TagLibSharp2.Tests.Ogg.OggDurationTests.OggFlacWithoutATotal (HugeGranule),
-		// mvhd v1 with timescale 1 and a duration of 2^64 - 1 (ISO 14496-12 §8.2.2).
-		[".m4a"] = Mp4MalformedInputTests.FileWithHugeMovieDuration,
+		// mvhd and mdhd v1 with timescale 1 and a duration of 2^64 - 1 (ISO 14496-12 §8.2.2, §8.4.2).
+		[".m4a"] = () => WithV1Durations (Mp4ChapterTestBuilder.Build (new ()), 1, ulong.MaxValue),
 		// File Properties Play and Send Duration of 1e19 (100 ns units), 1e12 s: past 2^63 ticks.
 		[".wma"] = () => WithPlayDuration (AsfTestBuilder.CreateMinimalWma (), 10_000_000_000_000_000_000UL),
 		// Info/Duration of 1e20 ticks at the default TimestampScale of 1 ms: 1e17 s.
@@ -85,9 +85,9 @@ public sealed class DurationUnknownTests
 	internal static readonly Dictionary<string, Func<byte[]>> UnknownMarker = new () {
 		// mvhd and mdhd version 0, duration 2^32 - 1: at the builder's timescale a fake 27 hours.
 		[".v0.m4a"] = () => WithAllOnesDurations (Mp4ChapterTestBuilder.Build (new ())),
-		// mvhd version 1, duration 2^64 - 1 at timescale 2^32 - 1: 4.3e9 s, a value TimeSpan holds. Its track's
-		// mdhd keeps its own 10 s.
-		[".v1.m4a"] = () => Mp4MalformedInputTests.FileWithHugeMovieDuration (uint.MaxValue),
+		// mvhd and mdhd version 1, duration 2^64 - 1 at timescale 2^32 - 1: 4.3e9 s, a value TimeSpan holds,
+		// marked unknown by all 1s (ISO 14496-12 §8.2.2.3, §8.4.2.3).
+		[".v1.m4a"] = () => WithV1Durations (Mp4ChapterTestBuilder.Build (new ()), uint.MaxValue, ulong.MaxValue),
 		// A one-second file with the Broadcast Flag (bit 0 of Flags, 88 bytes into the object) set.
 		[".broadcast.wma"] = () => {
 			var wma = AsfTestBuilder.CreateMinimalWma ();
@@ -132,12 +132,8 @@ public sealed class DurationUnknownTests
 	{
 		var file = Open (UnknownMarker[extension] (), extension, entry);
 
-		foreach (var (name, value, nullable) in Durations (file)) {
-			// The v1 file's track states its own duration, which the audio properties take.
-			if (extension == ".v1.m4a" && value == TimeSpan.FromSeconds (10) && name != "Duration")
-				continue;
+		foreach (var (name, value, nullable) in Durations (file))
 			AssertUnknown (value, nullable, $"{extension} {entry} {name}");
-		}
 	}
 
 	// Mp4AudioPropertiesParser reads mdhd, then mvhd: both markers are unknown.
@@ -187,6 +183,29 @@ public sealed class DurationUnknownTests
 		}
 
 		return mp4;
+	}
+
+	// Replaces both mvhd and mdhd with version 1 boxes holding the given timescale and 64-bit duration.
+	static byte[] WithV1Durations (byte[] mp4, uint timescale, ulong duration)
+	{
+		var mvhd = TestBuilders.Mp4.CreateMvhd (duration, timescale, version: 1);
+		var mdhd = TestBuilders.Mp4.CreateMdhd (timescale, duration, version: 1);
+		var moov = Mp4ChapterTestBuilder.Moov (mp4);
+		var children = moov.Children.Select (c => {
+			if (c.Type == "mvhd")
+				return mvhd;
+			if (c.Type != "trak")
+				return c.Render ().ToArray ();
+			var trakChildren = c.Children.Select (tc => {
+				if (tc.Type != "mdia")
+					return tc.Render ().ToArray ();
+				var mdiaChildren = tc.Children.Select (mc =>
+					mc.Type == "mdhd" ? mdhd : mc.Render ().ToArray ()).ToArray ();
+				return Mp4TestBuilder.CreateBox ("mdia", [.. mdiaChildren.SelectMany (b => b)]);
+			}).ToArray ();
+			return Mp4TestBuilder.CreateBox ("trak", [.. trakChildren.SelectMany (b => b)]);
+		}).ToArray ();
+		return [.. Mp4TestBuilder.CreateFtypBox (), .. Mp4TestBuilder.CreateMoovBox (children)];
 	}
 
 	public static IEnumerable<object[]> Rows () =>
