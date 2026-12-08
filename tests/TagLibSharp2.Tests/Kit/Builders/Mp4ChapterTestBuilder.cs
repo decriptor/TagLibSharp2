@@ -272,7 +272,7 @@ internal static class Mp4ChapterTestBuilder
 			.. options.ChapSoundTrack ? [SoundTrackId] : Array.Empty<uint> (),
 		];
 		uint[] chap = hasTrack ? [TextTrackId, .. extra] : extra;
-		children.Add (AudioTrak (audioAt, chap, options.AudioSampleSize));
+		children.Add (AudioTrak (audioAt, chap, options.AudioSampleSize, options.Fragment is null ? MovieDuration : 0));
 		if (hasTrack) {
 			var durations = options.Track?.Select (t => t.Duration).ToArray ()
 				?? [.. textSizes.Select (_ => 600u)];
@@ -319,7 +319,7 @@ internal static class Mp4ChapterTestBuilder
 		return Mp4TestBuilder.CreateFullBox ("chpl", version, 0, body.ToArray ());
 	}
 
-	static byte[] AudioTrak (uint chunkOffset, uint[] chap, int sampleSize)
+	static byte[] AudioTrak (uint chunkOffset, uint[] chap, int sampleSize, uint duration)
 	{
 		var stsd = TestBuilders.Mp4.CreateEntryListBox ("stsd", TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, []));
 		var stbl = TestBuilders.Mp4.CreateContainerBox (
@@ -330,10 +330,10 @@ internal static class Mp4ChapterTestBuilder
 			TestBuilders.Mp4.CreateSampleSizeBox (0, [.. Enumerable.Repeat ((uint)sampleSize, AudioSampleCount)]),
 			TestBuilders.Mp4.CreateChunkOffsetBox (chunkOffset));
 		var minf = TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateSmhd (), TestBuilders.Mp4.CreateDinf (), stbl);
-		var mdia = TestBuilders.Mp4.CreateContainerBox ("mdia", TestBuilders.Mp4.CreateMdhd (1000, MovieDuration), TestBuilders.Mp4.CreateHdlr ("soun"), minf);
+		var mdia = TestBuilders.Mp4.CreateContainerBox ("mdia", TestBuilders.Mp4.CreateMdhd (1000, duration), TestBuilders.Mp4.CreateHdlr ("soun"), minf);
 		return TestBuilders.Mp4.CreateContainerBox (
 			"trak",
-			TestBuilders.Mp4.CreateTkhd (AudioTrackId, MovieDuration),
+			TestBuilders.Mp4.CreateTkhd (AudioTrackId, duration),
 			chap.Length > 0 ? TestBuilders.Mp4.CreateTrackReferenceBox ("chap", chap) : [],
 			mdia);
 	}

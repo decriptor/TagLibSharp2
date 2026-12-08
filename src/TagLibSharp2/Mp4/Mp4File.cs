@@ -1049,18 +1049,15 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (mdia is null)
 			return (AudioProperties.Empty, Mp4AudioCodec.Unknown, video, null);
 
-		// Parse mdhd for track-level timescale (used for sample rate if not found in stsd)
-		uint trackTimescale = movieTimescale;
+		// Parse mdhd for the audio track's own duration and timescale (#307).
+		var mediaDuration = TimeSpan.Zero;
+		uint mediaTimescale = 0;
 		var mdhd = mdia.FindChild ("mdhd");
-		if (mdhd is not null && mdhd.Data.Length >= 20) {
-			var mdhdData = mdhd.Data;
-			var mdhdVersion = mdhdData[0];
-			if (mdhdVersion == 0) {
-				trackTimescale = mdhdData.ToUInt32BE (12);
-			} else if (mdhdData.Length >= 28) {
-				trackTimescale = mdhdData.ToUInt32BE (20);
-			}
+		if (mdhd is not null) {
+			mediaDuration = Mp4AudioPropertiesParser.ParseMdhdDuration (mdhd.Data.Span);
+			mediaTimescale = Mp4AudioPropertiesParser.MdhdTimescale (mdhd.Data.Span);
 		}
+		var trackTimescale = mediaTimescale > 0 ? mediaTimescale : movieTimescale;
 
 		// Navigate to moov/trak/mdia/minf/stbl/stsd for codec info
 		var minf = mdia.FindChild ("minf");
@@ -1148,9 +1145,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (sampleRate == 0 && trackTimescale > 0)
 			sampleRate = Rates.SampleRate (trackTimescale);
 
-		// One duration for the property and the bitrate: mvhd, else the movie fragments' sample durations
+		// One duration for the property and the bitrate: mdhd, else mvhd, else the movie fragments' sample durations (#307).
+		// Fragment sample durations are in the track's mdhd timescale (ISO/IEC 14496-12), not mvhd's movie timescale.
 		var fragments = FragmentSamples (moov, trak, moofs, fileLength);
-		var audioDuration = Mp4SampleTable.Duration (Mp4AudioPropertiesParser.FromSeconds (durationSeconds), TimeSpan.Zero, fragments, trackTimescale);
+		var audioDuration = Mp4SampleTable.Duration (mediaDuration, Mp4AudioPropertiesParser.FromSeconds (durationSeconds), fragments, mediaTimescale);
 
 		// The bitrate is the track's sample bytes over its duration, as ffprobe and MediaInfo report it. What the
 		// codec declares (esds avgBitrate, the ALAC cookie's avgBitRate) is often nominal, and absent for codecs
@@ -2722,9 +2720,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				replacedMeta = true;
 				var (ilst, keys) = inMovieMeta ? RenderTag (child, tag) : movieSource!.RenderMovie ();
 				var rebuilt = RebuildMeta (child, ilst, keys, tag?.DropsUnreadKeys == true);
-				if (!rebuilt.IsEmpty)
+				if (!rebuilt.IsEmpty) {
 					moovContent.Add (rebuilt);
-				emittedChild = true;
+					emittedChild = true;
+				}
 				continue;
 			}
 

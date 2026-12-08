@@ -63,9 +63,9 @@ public static class Mp4AudioPropertiesParser
 			}
 		}
 
-		// One duration for the property and the bitrate: mdhd, else mvhd, else the movie fragments' sample durations
+		// One duration for the property and the bitrate: mdhd, else mvhd, else the movie fragments' sample durations (#307).
 		var fragments = FragmentSamples (data, moovBox, audioTrack);
-		duration = Mp4SampleTable.Duration (mediaDuration > TimeSpan.Zero ? mediaDuration : duration, TimeSpan.Zero, fragments, mediaTimescale);
+		duration = Mp4SampleTable.Duration (mediaDuration, duration, fragments, mediaTimescale);
 
 		// Navigate to sample description
 		var minfBox = FindBox (mdiaBox, "minf");
@@ -85,9 +85,9 @@ public static class Mp4AudioPropertiesParser
 	}
 
 	/// <summary>The media timescale of an mdhd box body, or 0 when the box is too short.</summary>
-	static uint MdhdTimescale (ReadOnlySpan<byte> mdhd) => mdhd.Length switch {
-		>= 24 when mdhd[0] == 0 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (12, 4)),
-		>= 36 when mdhd[0] == 1 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (20, 4)),
+	internal static uint MdhdTimescale (ReadOnlySpan<byte> mdhd) => mdhd.Length switch {
+		>= 16 when mdhd[0] == 0 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (12, 4)),
+		>= 24 when mdhd[0] == 1 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (20, 4)),
 		_ => 0
 	};
 
@@ -210,25 +210,31 @@ public static class Mp4AudioPropertiesParser
 	}
 
 	/// <summary>
-	/// Parses duration from mvhd (movie header) box.
+	/// Parses duration from an mvhd (movie header) box body (including the FullBox header).
 	/// </summary>
-	/// <param name="mvhdData">The mvhd box data (after FullBox header).</param>
+	/// <param name="mvhdData">The mvhd box body (including the FullBox header).</param>
 	/// <returns>The duration, or TimeSpan.Zero if parsing failed.</returns>
-	private static TimeSpan ParseMvhdDuration (ReadOnlySpan<byte> mvhdData)
+	private static TimeSpan ParseMvhdDuration (ReadOnlySpan<byte> mvhdData) =>
+		ParseHeaderDuration (mvhdData);
+
+	/// <summary>
+	/// Parses duration from an mvhd or mdhd box body (ISO/IEC 14496-12 §8.2.2 and §8.4.2 share the same v0/v1 layout).
+	/// </summary>
+	private static TimeSpan ParseHeaderDuration (ReadOnlySpan<byte> body)
 	{
-		if (mvhdData.Length < 4)
+		if (body.Length < 4)
 			return TimeSpan.Zero;
 
 		// FullBox: version(1) + flags(3)
-		var version = mvhdData[0];
+		var version = body[0];
 
 		if (version == 0) {
 			// Version 0: creation_time(4) + modification_time(4) + timescale(4) + duration(4)
-			if (mvhdData.Length < 20)
+			if (body.Length < 20)
 				return TimeSpan.Zero;
 
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (12, 4));
-			var duration = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (16, 4));
+			var timescale = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (12, 4));
+			var duration = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (16, 4));
 
 			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: false))
 				return TimeSpan.Zero;
@@ -236,11 +242,11 @@ public static class Mp4AudioPropertiesParser
 			return FromSeconds ((double)duration / timescale);
 		} else if (version == 1) {
 			// Version 1: creation_time(8) + modification_time(8) + timescale(4) + duration(8)
-			if (mvhdData.Length < 32)
+			if (body.Length < 32)
 				return TimeSpan.Zero;
 
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (20, 4));
-			var duration = BinaryPrimitives.ReadUInt64BigEndian (mvhdData.Slice (24, 8));
+			var timescale = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (20, 4));
+			var duration = BinaryPrimitives.ReadUInt64BigEndian (body.Slice (24, 8));
 
 			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: true))
 				return TimeSpan.Zero;
@@ -266,43 +272,12 @@ public static class Mp4AudioPropertiesParser
 		duration == (sixtyFourBits ? ulong.MaxValue : uint.MaxValue);
 
 	/// <summary>
-	/// Parses duration from mdhd (media header) box.
+	/// Parses duration from an mdhd (media header) box body (including the FullBox header).
 	/// </summary>
-	/// <param name="mdhdData">The mdhd box data (after FullBox header).</param>
+	/// <param name="mdhdData">The mdhd box body (including the FullBox header).</param>
 	/// <returns>The duration, or TimeSpan.Zero if parsing failed.</returns>
-	private static TimeSpan ParseMdhdDuration (ReadOnlySpan<byte> mdhdData)
-	{
-		if (mdhdData.Length < 4)
-			return TimeSpan.Zero;
-
-		var version = mdhdData[0];
-
-		if (version == 0) {
-			if (mdhdData.Length < 24)
-				return TimeSpan.Zero;
-
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (12, 4));
-			var duration = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (16, 4));
-
-			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: false))
-				return TimeSpan.Zero;
-
-			return FromSeconds ((double)duration / timescale);
-		} else if (version == 1) {
-			if (mdhdData.Length < 36)
-				return TimeSpan.Zero;
-
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (20, 4));
-			var duration = BinaryPrimitives.ReadUInt64BigEndian (mdhdData.Slice (24, 8));
-
-			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: true))
-				return TimeSpan.Zero;
-
-			return FromSeconds ((double)duration / timescale);
-		}
-
-		return TimeSpan.Zero;
-	}
+	internal static TimeSpan ParseMdhdDuration (ReadOnlySpan<byte> mdhdData) =>
+		ParseHeaderDuration (mdhdData);
 
 	/// <summary>
 	/// Parses the sample description box to extract codec and audio properties.

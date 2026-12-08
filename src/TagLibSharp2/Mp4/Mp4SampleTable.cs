@@ -75,16 +75,16 @@ internal static class Mp4SampleTable
 	}
 
 	/// <summary>
-	/// The duration of a track: <paramref name="movie"/>, else <paramref name="media"/> (mdhd), else the sum of
-	/// its movie fragments' sample durations over <paramref name="timescale"/> (the mdhd timescale). A fragmented
-	/// file often has no duration in mvhd or mdhd. The bitrate and the reported duration both come from this.
+	/// The duration of a track: <paramref name="media"/> (mdhd), else <paramref name="movie"/> (mvhd), else the sum
+	/// of its movie fragments' sample durations over <paramref name="timescale"/> (the mdhd timescale). A fragmented
+	/// file often has no duration in mdhd or mvhd. The bitrate and the reported duration both come from this (#307).
 	/// </summary>
-	public static TimeSpan Duration (TimeSpan movie, TimeSpan media, FragmentTotals? fragments, uint timescale)
+	public static TimeSpan Duration (TimeSpan media, TimeSpan movie, FragmentTotals? fragments, uint timescale)
 	{
-		if (movie > TimeSpan.Zero)
-			return movie;
 		if (media > TimeSpan.Zero)
 			return media;
+		if (movie > TimeSpan.Zero)
+			return movie;
 
 		return fragments is { Ticks: > 0 } totals && timescale > 0
 			? Mp4AudioPropertiesParser.FromSeconds ((double)totals.Ticks / timescale)

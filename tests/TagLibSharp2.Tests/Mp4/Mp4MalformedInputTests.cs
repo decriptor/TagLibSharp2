@@ -362,20 +362,47 @@ public class Mp4MalformedInputTests
 
 	// A duration TimeSpan cannot hold is unknown, not TimeSpan.MaxValue (#181; #175 saturated).
 	[TestMethod]
-	public void Read_MovieDurationPastTimeSpan_IsUnknown ()
+	public void Read_MovieDurationPastTimeSpan_TakesTheTrackDuration ()
 	{
-		var result = Mp4File.Read (FileWithHugeMovieDuration ());
+		// Both Mp4File and Mp4AudioPropertiesParser prefer mdhd over mvhd (#307); the huge mvhd does not throw.
+		var data = FileWithHugeMovieDuration ();
+		var result = Mp4File.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (TimeSpan.Zero, result.File!.Duration);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), result.File!.Duration);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), Mp4AudioPropertiesParser.Parse (data).Duration);
 	}
 
 	[TestMethod]
-	public void AudioPropertiesParser_MovieDurationPastTimeSpan_TakesTheTrackDuration ()
+	public void Read_MovieAndMediaDurationPastTimeSpan_IsUnknown ()
 	{
-		// The mvhd duration does not throw; the audio track's mdhd duration (10 s) wins as before.
-		var properties = Mp4AudioPropertiesParser.Parse (FileWithHugeMovieDuration ());
+		// When mdhd also has an unknown/unrepresentable duration, both Mp4File and Mp4AudioPropertiesParser report zero.
+		var mdhd = new BinaryDataBuilder ();
+		mdhd.Add ((byte)1);
+		mdhd.AddZeros (3 + 16);
+		mdhd.AddUInt32BE (1);
+		mdhd.AddUInt64BE (ulong.MaxValue - 1);
+		mdhd.AddZeros (4);
 
-		Assert.AreEqual (TimeSpan.FromSeconds (10), properties.Duration);
+		var data = FileWithHugeMovieDuration ();
+		var moov = Mp4ChapterTestBuilder.Moov (data);
+		var children = moov.Children.Select (c => {
+			if (c.Type != "trak")
+				return c.Render ().ToArray ();
+			var trakChildren = c.Children.Select (tc => {
+				if (tc.Type != "mdia")
+					return tc.Render ().ToArray ();
+				var mdiaChildren = tc.Children.Select (mc =>
+					mc.Type == "mdhd" ? Mp4TestBuilder.CreateBox ("mdhd", mdhd.ToArray ()) : mc.Render ().ToArray ()).ToArray ();
+				return Mp4TestBuilder.CreateBox ("mdia", [.. mdiaChildren.SelectMany (b => b)]);
+			}).ToArray ();
+			return Mp4TestBuilder.CreateBox ("trak", [.. trakChildren.SelectMany (b => b)]);
+		}).ToArray ();
+		byte[] hugeBoth = [.. Mp4TestBuilder.CreateFtypBox (), .. Mp4TestBuilder.CreateMoovBox (children)];
+
+		var result = Mp4File.Read (hugeBoth);
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (TimeSpan.Zero, result.File!.Duration);
+		Assert.AreEqual (TimeSpan.Zero, Mp4AudioPropertiesParser.Parse (hugeBoth).Duration);
 	}
 }
