@@ -46,11 +46,7 @@ public sealed class SaveSequenceTests
 	/// a seed that reaches another bug is not hidden, and <see cref="KnownSequenceFailures_EachStillHappens"/> fails
 	/// an entry once its bug is fixed.
 	/// </summary>
-	internal static readonly KnownSequenceFailure[] Known = [
-		// The saved files that are malformed (SavedOutput), by what the problem says: any step whose save writes a
-		// v2.4-only frame (#271) in a v2.3 tag.
-		new (271, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.V24FramesWhy) { Expect = KnownIssues.V24Frames },
-	];
+	internal static readonly KnownSequenceFailure[] Known = [];
 
 	// The formats whose stored ID3v2 tag the sequences write, built and from the corpus.
 	const string Id3v2Carriers = KnownIssues.Id3v2CarrierFamilies + "|" + KnownIssues.CorpusId3v2;

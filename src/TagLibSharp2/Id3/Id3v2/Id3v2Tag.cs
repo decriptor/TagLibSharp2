@@ -655,8 +655,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? DiscSubtitle {
-		get => GetTextFrame ("TSST");
-		set => SetTextFrameProperty ("TSST", value, DiscSubtitle);
+		get => GetVersionedTextOrUserText ("TSST", "DISCSUBTITLE");
+		set => SetVersionedTextOrUserText ("TSST", "DISCSUBTITLE", value, DiscSubtitle);
 	}
 
 	/// <inheritdoc/>
@@ -673,8 +673,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? Mood {
-		get => GetTextFrame ("TMOO");
-		set => SetTextFrameProperty ("TMOO", value, Mood);
+		get => GetVersionedTextOrUserText ("TMOO", "MOOD");
+		set => SetVersionedTextOrUserText ("TMOO", "MOOD", value, Mood);
 	}
 
 	/// <inheritdoc/>
@@ -703,20 +703,20 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? AlbumSort {
-		get => GetTextFrame ("TSOA");
-		set => SetTextFrameProperty ("TSOA", value, AlbumSort);
+		get => GetVersionedTextFrame ("TSOA", "XSOA");
+		set => SetVersionedTextFrame ("TSOA", "XSOA", value, AlbumSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? ArtistSort {
-		get => GetTextFrame ("TSOP");
-		set => SetTextFrameProperty ("TSOP", value, ArtistSort);
+		get => GetVersionedTextFrame ("TSOP", "XSOP");
+		set => SetVersionedTextFrame ("TSOP", "XSOP", value, ArtistSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? TitleSort {
-		get => GetTextFrame ("TSOT");
-		set => SetTextFrameProperty ("TSOT", value, TitleSort);
+		get => GetVersionedTextFrame ("TSOT", "XSOT");
+		set => SetVersionedTextFrame ("TSOT", "XSOT", value, TitleSort);
 	}
 
 	/// <inheritdoc/>
@@ -727,22 +727,30 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TSOP (Performer sort order) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses TSOP in ID3v2.4 and XSOP in ID3v2.3 (falling back to the other on read). Multiple values are stored
+	/// with null separators.
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[]? PerformersSort {
 		get {
-			var values = GetTextFrameValues ("TSOP");
+			var primary = Version >= 4 ? "TSOP" : "XSOP";
+			var fallback = Version >= 4 ? "XSOP" : "TSOP";
+			var values = GetTextFrameValues (primary);
+			if (values.Count == 0)
+				values = GetTextFrameValues (fallback);
 			return values.Count > 0 ? [.. values] : null;
 		}
 		set {
+			var primary = Version >= 4 ? "TSOP" : "XSOP";
+			var fallback = Version >= 4 ? "XSOP" : "TSOP";
 			if (value is null || value.Length == 0) {
-				SetTextFrame ("TSOP", null);
+				SetTextFrame (primary, null);
+				SetTextFrame (fallback, null);
 				return;
 			}
-			// Join with null separator for ID3v2.4 multi-value support
-			SetTextFrame ("TSOP", string.Join ("\0", value));
+			SetTextFrame (fallback, null);
+			// Join with null separator for multi-value support
+			SetTextFrame (primary, string.Join ("\0", value));
 		}
 	}
 
@@ -956,11 +964,11 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TDTG (Tagging Time) frame which is ID3v2.4 only.
+	/// Uses TDTG in ID3v2.4 and TXXX:DATETAGGED in ID3v2.3 (falling back to the other on read) (#271).
 	/// </remarks>
 	public override string? DateTagged {
-		get => GetTextFrame ("TDTG");
-		set => SetTextFrameProperty ("TDTG", value, DateTagged);
+		get => GetVersionedTextOrUserText ("TDTG", "DATETAGGED");
+		set => SetVersionedTextOrUserText ("TDTG", "DATETAGGED", value, DateTagged);
 	}
 
 	/// <inheritdoc/>
@@ -1259,9 +1267,9 @@ public sealed partial class Id3v2Tag : Tag
 	bool ReadFrame (string frameId, ReadOnlySpan<byte> content, Id3v2Version version, InflateBudget budget)
 	{
 		// Handle text frames (T***) - exclude TXXX (user text) and TIPL/TMCL (involved people)
-		// Also handle Apple proprietary text frames: MVNM (movement name), MVIN (movement index/total)
+		// Also handle Apple proprietary text frames (MVNM, MVIN) and ID3v2.3 experimental sort frames (XSOA, XSOP, XSOT) (#271).
 		if ((frameId[0] == 'T' && frameId != "TXXX" && frameId != "TIPL" && frameId != "TMCL") ||
-			frameId == "MVNM" || frameId == "MVIN") {
+			frameId is "MVNM" or "MVIN" or "XSOA" or "XSOP" or "XSOT") {
 			var frameResult = TextFrame.Read (frameId, content, version);
 			if (frameResult.IsSuccess)
 				_frames.Add (frameResult.Frame!);
@@ -1812,6 +1820,42 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		if (!IsWriteBack (value, current))
 			SetTextFrame (frameId, value);
+	}
+
+	string? GetVersionedTextOrUserText (string v24FrameId, string v23UserTextDescription) =>
+		Version >= 4
+			? GetTextFrame (v24FrameId) ?? GetUserText (v23UserTextDescription)
+			: GetUserText (v23UserTextDescription) ?? GetTextFrame (v24FrameId);
+
+	void SetVersionedTextOrUserText (string v24FrameId, string v23UserTextDescription, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		if (Version >= 4) {
+			SetUserText (v23UserTextDescription, null);
+			SetTextFrame (v24FrameId, value);
+		} else {
+			SetTextFrame (v24FrameId, null);
+			SetUserText (v23UserTextDescription, value);
+		}
+	}
+
+	string? GetVersionedTextFrame (string v24FrameId, string v23FrameId) =>
+		Version >= 4
+			? GetTextFrame (v24FrameId) ?? GetTextFrame (v23FrameId)
+			: GetTextFrame (v23FrameId) ?? GetTextFrame (v24FrameId);
+
+	void SetVersionedTextFrame (string v24FrameId, string v23FrameId, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		if (Version >= 4) {
+			SetTextFrame (v23FrameId, null);
+			SetTextFrame (v24FrameId, value);
+		} else {
+			SetTextFrame (v24FrameId, null);
+			SetTextFrame (v23FrameId, value);
+		}
 	}
 
 	/// <summary>

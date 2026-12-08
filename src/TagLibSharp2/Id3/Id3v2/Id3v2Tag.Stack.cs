@@ -267,7 +267,7 @@ public sealed partial class Id3v2Tag
 			Take (inner._frames, _tag._frames, f => Single (f.Id));
 			Take (inner._pictures, _tag._pictures, PictureKeys);
 			Take (inner._comments, _tag._comments, f => ["COMM:" + f.Language + "\0" + f.Description]);
-			Take (inner._userTextFrames, _tag._userTextFrames, f => ["TXXX:" + f.Description]);
+			Take (inner._userTextFrames, _tag._userTextFrames, UserTextKeys);
 			Take (inner._lyricsFrames, _tag._lyricsFrames, f => ["USLT:" + f.Language + "\0" + f.Description]);
 			Take (inner._uniqueFileIdFrames, _tag._uniqueFileIdFrames, f => ["UFID:" + f.Owner]);
 			Take (inner._involvedPeopleFrames, _tag._involvedPeopleFrames, f => Single (f.Id));
@@ -293,7 +293,7 @@ public sealed partial class Id3v2Tag
 			Remember (tag._frames, f => Single (f.Id));
 			Remember (tag._pictures, PictureKeys);
 			Remember (tag._comments, f => ["COMM:" + f.Language + "\0" + f.Description]);
-			Remember (tag._userTextFrames, f => ["TXXX:" + f.Description]);
+			Remember (tag._userTextFrames, UserTextKeys);
 			Remember (tag._lyricsFrames, f => ["USLT:" + f.Language + "\0" + f.Description]);
 			Remember (tag._uniqueFileIdFrames, f => ["UFID:" + f.Owner]);
 			Remember (tag._involvedPeopleFrames, f => Single (f.Id));
@@ -340,6 +340,11 @@ public sealed partial class Id3v2Tag
 				"IPLS" => "TIPL",
 				_ => id
 			}];
+
+		static string[] UserTextKeys (UserTextFrame f) =>
+			CanonicalV24IdForUserText (f.Description) is { } v24Id
+				? ["ID:" + v24Id]
+				: ["TXXX:" + f.Description];
 
 		static string[] PictureKeys (PictureFrame f) =>
 			f.PictureType is PictureType.FileIcon or PictureType.OtherFileIcon
@@ -397,23 +402,28 @@ public sealed partial class Id3v2Tag
 	/// Writes the frames of <paramref name="inner"/>, read as a tag of another version, as frames of version
 	/// <paramref name="to"/> (3 or 4), as a stack merge takes them (#195). A tag of the same written version is left as
 	/// it is: a v2.2 tag is one of version 3 (<see cref="Version"/>). Frames this library reads render in any version, so
-	/// only the frames whose ID changes between versions (id3v2.4.0-changes) are rewritten: TYER, TDAT and TIME are one
-	/// TDRC timestamp, and back; TORY is TDOR, and back, as a year; IPLS is TIPL, and TIPL and TMCL are one IPLS. TRDA, a
-	/// free-text date with no v2.4 form, and TSIZ, which v2.4 dropped, are not written into a v2.4 tag. A frame this
-	/// library does not read is written as the outer tag's version writes a frame it carries from another version
-	/// (<see cref="AddConverted"/>): its content as its format flags give it, with no flags; one that is encrypted or does
-	/// not decompress, an ID the other version does not define (RVAD, EQUA into v2.4; RVA2, EQU2, ASPI, SEEK, SIGN into
-	/// v2.3), and a v2.2 LINK or PIC, which name 3-character IDs and formats, are not written. A frame that fits the outer
-	/// version as stored (<see cref="UnreadFrame.FitsVersion"/>) is kept as stored, as a tag of that version keeps it.
+	/// only the frames whose ID or representation changes between versions (id3v2.4.0-changes, #271) are rewritten: TYER,
+	/// TDAT and TIME are one TDRC timestamp, and back; TORY is TDOR, and back, as a year; IPLS is TIPL, and TIPL and TMCL
+	/// are one IPLS; TSOA/TSOP/TSOT are XSOA/XSOP/XSOT, and back; TSST/TMOO/TDTG are TXXX:DISCSUBTITLE/MOOD/DATETAGGED,
+	/// and back. TRDA, a free-text date with no v2.4 form, and TSIZ, which v2.4 dropped, are not written into a v2.4 tag.
+	/// A frame this library does not read is written as the outer tag's version writes a frame it carries from another
+	/// version (<see cref="AddConverted"/>): its content as its format flags give it, with no flags; one that is
+	/// encrypted or does not decompress, an ID the other version does not define (RVAD, EQUA into v2.4; RVA2, EQU2, ASPI,
+	/// SEEK, SIGN into v2.3), and a v2.2 LINK or PIC, which name 3-character IDs and formats, are not written. A frame
+	/// that fits the outer version as stored (<see cref="UnreadFrame.FitsVersion"/>) is kept as stored, as a tag of that
+	/// version keeps it.
 	/// </summary>
 	static void ConvertToVersion (Id3v2Tag inner, int to, InflateBudget budget)
 	{
 		var from = inner.WrittenVersion;
 		if (from != to) {
-			if (to == 4)
+			if (to == 4) {
 				DatesToV24 (inner);
-			else
+				VersionedFramesToV24 (inner);
+			} else {
 				DatesToV23 (inner);
+				VersionedFramesToV23 (inner);
+			}
 			for (var i = 0; i < inner._involvedPeopleFrames.Count; i++) {
 				var people = inner._involvedPeopleFrames[i];
 				if (to == 4 && people.Id == "IPLS")
@@ -478,6 +488,234 @@ public sealed partial class Id3v2Tag
 		if (TakeText (tag, "TDOR") is { Text: { Length: >= 4 } original } frame)
 			tag._frames.Add (new TextFrame ("TORY", original.Substring (0, 4), frame.Encoding));
 	}
+
+	// TSOA/TSOP/TSOT -> XSOA/XSOP/XSOT and TSST/TMOO/TDTG -> TXXX:DISCSUBTITLE/MOOD/DATETAGGED (#271).
+	// Primary (v2.4) wins over fallback (v2.3) unless the first primary is empty and the first fallback is non-empty,
+	// matching FirstNonEmptyOrFallback in Id3v2Tag.
+	static void VersionedFramesToV23 (Id3v2Tag tag)
+	{
+		Span<bool> hasPrimary = stackalloc bool[6];
+		Span<bool> primaryNonEmpty = stackalloc bool[6];
+		Span<bool> fallbackNonEmpty = stackalloc bool[6];
+		Span<bool> hasFallback = stackalloc bool[6];
+
+		for (var i = 0; i < tag._frames.Count; i++) {
+			var frame = tag._frames[i];
+			var v24Slot = V24Slot (frame.Id);
+			if (v24Slot >= 0) {
+				if (!hasPrimary[v24Slot]) {
+					hasPrimary[v24Slot] = true;
+					primaryNonEmpty[v24Slot] = HasNonEmptyText (frame.Text);
+				}
+				continue;
+			}
+
+			var v23SortSlot = V23SortSlot (frame.Id);
+			if (v23SortSlot >= 0 && !hasFallback[v23SortSlot]) {
+				hasFallback[v23SortSlot] = true;
+				fallbackNonEmpty[v23SortSlot] = HasNonEmptyText (frame.Text);
+			}
+		}
+
+		for (var i = 0; i < tag._userTextFrames.Count; i++) {
+			var frame = tag._userTextFrames[i];
+			var slot = V23UserTextSlot (frame.Description);
+			if (slot >= 0 && !hasFallback[slot]) {
+				hasFallback[slot] = true;
+				fallbackNonEmpty[slot] = HasNonEmptyText (frame.Value);
+			}
+		}
+
+		Span<bool> usePrimary = stackalloc bool[6];
+		for (var s = 0; s < 6; s++)
+			usePrimary[s] = hasPrimary[s] && (primaryNonEmpty[s] || !fallbackNonEmpty[s]);
+
+		// Drop fallback TXXX frames superseded by a winning v2.4 frame before appending converted ones.
+		var userWrite = 0;
+		for (var i = 0; i < tag._userTextFrames.Count; i++) {
+			var frame = tag._userTextFrames[i];
+			var slot = V23UserTextSlot (frame.Description);
+			if (slot >= 0 && usePrimary[slot])
+				continue;
+			tag._userTextFrames[userWrite++] = frame;
+		}
+		if (userWrite < tag._userTextFrames.Count)
+			tag._userTextFrames.RemoveRange (userWrite, tag._userTextFrames.Count - userWrite);
+
+		Span<bool> emittedPrimary = stackalloc bool[6];
+		var frameWrite = 0;
+		for (var i = 0; i < tag._frames.Count; i++) {
+			var frame = tag._frames[i];
+			var v23SortSlot = V23SortSlot (frame.Id);
+			if (v23SortSlot >= 0) {
+				if (!usePrimary[v23SortSlot])
+					tag._frames[frameWrite++] = frame;
+				continue;
+			}
+
+			var v24Slot = V24Slot (frame.Id);
+			if (v24Slot < 0) {
+				tag._frames[frameWrite++] = frame;
+				continue;
+			}
+
+			if (!usePrimary[v24Slot] || emittedPrimary[v24Slot])
+				continue;
+			emittedPrimary[v24Slot] = true;
+
+			switch (v24Slot) {
+				case 0: tag._frames[frameWrite++] = new TextFrame ("XSOA", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }; break;
+				case 1: tag._frames[frameWrite++] = new TextFrame ("XSOP", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }; break;
+				case 2: tag._frames[frameWrite++] = new TextFrame ("XSOT", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }; break;
+				case 3: tag._userTextFrames.Add (new UserTextFrame ("DISCSUBTITLE", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }); break;
+				case 4: tag._userTextFrames.Add (new UserTextFrame ("MOOD", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }); break;
+				case 5: tag._userTextFrames.Add (new UserTextFrame ("DATETAGGED", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }); break;
+			}
+		}
+
+		if (frameWrite < tag._frames.Count)
+			tag._frames.RemoveRange (frameWrite, tag._frames.Count - frameWrite);
+	}
+
+	// XSOA/XSOP/XSOT -> TSOA/TSOP/TSOT and TXXX:DISCSUBTITLE/MOOD/DATETAGGED -> TSST/TMOO/TDTG (#271).
+	// Primary (v2.3) wins over fallback (v2.4) unless the first primary is empty and the first fallback is non-empty,
+	// matching FirstNonEmptyOrFallback in Id3v2Tag.
+	static void VersionedFramesToV24 (Id3v2Tag tag)
+	{
+		Span<bool> hasPrimary = stackalloc bool[6];
+		Span<bool> primaryNonEmpty = stackalloc bool[6];
+		Span<bool> hasFallback = stackalloc bool[6];
+		Span<bool> fallbackNonEmpty = stackalloc bool[6];
+
+		for (var i = 0; i < tag._frames.Count; i++) {
+			var frame = tag._frames[i];
+			var v23SortSlot = V23SortSlot (frame.Id);
+			if (v23SortSlot >= 0) {
+				if (!hasPrimary[v23SortSlot]) {
+					hasPrimary[v23SortSlot] = true;
+					primaryNonEmpty[v23SortSlot] = HasNonEmptyText (frame.Text);
+				}
+				continue;
+			}
+
+			var v24Slot = V24Slot (frame.Id);
+			if (v24Slot >= 0 && !hasFallback[v24Slot]) {
+				hasFallback[v24Slot] = true;
+				fallbackNonEmpty[v24Slot] = HasNonEmptyText (frame.Text);
+			}
+		}
+
+		for (var i = 0; i < tag._userTextFrames.Count; i++) {
+			var frame = tag._userTextFrames[i];
+			var slot = V23UserTextSlot (frame.Description);
+			if (slot >= 0 && !hasPrimary[slot]) {
+				hasPrimary[slot] = true;
+				primaryNonEmpty[slot] = HasNonEmptyText (frame.Value);
+			}
+		}
+
+		Span<bool> usePrimary = stackalloc bool[6];
+		for (var s = 0; s < 6; s++)
+			usePrimary[s] = hasPrimary[s] && (primaryNonEmpty[s] || !fallbackNonEmpty[s]);
+
+		Span<bool> emittedPrimary = stackalloc bool[6];
+		var frameWrite = 0;
+		for (var i = 0; i < tag._frames.Count; i++) {
+			var frame = tag._frames[i];
+			var v24Slot = V24Slot (frame.Id);
+			if (v24Slot >= 0) {
+				if (!usePrimary[v24Slot])
+					tag._frames[frameWrite++] = frame;
+				continue;
+			}
+
+			var v23SortSlot = V23SortSlot (frame.Id);
+			if (v23SortSlot < 0) {
+				tag._frames[frameWrite++] = frame;
+				continue;
+			}
+
+			if (!usePrimary[v23SortSlot] || emittedPrimary[v23SortSlot])
+				continue;
+			emittedPrimary[v23SortSlot] = true;
+
+			switch (v23SortSlot) {
+				case 0: tag._frames[frameWrite++] = new TextFrame ("TSOA", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }; break;
+				case 1: tag._frames[frameWrite++] = new TextFrame ("TSOP", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }; break;
+				case 2: tag._frames[frameWrite++] = new TextFrame ("TSOT", frame.Text, frame.Encoding) { Utf16Layout = frame.Utf16Layout }; break;
+			}
+		}
+
+		if (frameWrite < tag._frames.Count)
+			tag._frames.RemoveRange (frameWrite, tag._frames.Count - frameWrite);
+
+		var userWrite = 0;
+		for (var i = 0; i < tag._userTextFrames.Count; i++) {
+			var frame = tag._userTextFrames[i];
+			var slot = V23UserTextSlot (frame.Description);
+			if (slot < 0) {
+				tag._userTextFrames[userWrite++] = frame;
+				continue;
+			}
+
+			if (!usePrimary[slot] || emittedPrimary[slot])
+				continue;
+			emittedPrimary[slot] = true;
+
+			switch (slot) {
+				case 3: tag._frames.Add (new TextFrame ("TSST", frame.Value, frame.Encoding) { Utf16Layout = frame.Utf16Layout }); break;
+				case 4: tag._frames.Add (new TextFrame ("TMOO", frame.Value, frame.Encoding) { Utf16Layout = frame.Utf16Layout }); break;
+				case 5: tag._frames.Add (new TextFrame ("TDTG", frame.Value, frame.Encoding) { Utf16Layout = frame.Utf16Layout }); break;
+			}
+		}
+
+		if (userWrite < tag._userTextFrames.Count)
+			tag._userTextFrames.RemoveRange (userWrite, tag._userTextFrames.Count - userWrite);
+	}
+
+	static int V24Slot (string id) => id switch {
+		"TSOA" => 0,
+		"TSOP" => 1,
+		"TSOT" => 2,
+		"TSST" => 3,
+		"TMOO" => 4,
+		"TDTG" => 5,
+		_ => -1,
+	};
+
+	static int V23SortSlot (string id) => id switch {
+		"XSOA" => 0,
+		"XSOP" => 1,
+		"XSOT" => 2,
+		_ => -1,
+	};
+
+	static int V23UserTextSlot (string description)
+	{
+		if (string.Equals (description, "DISCSUBTITLE", StringComparison.OrdinalIgnoreCase))
+			return 3;
+		if (string.Equals (description, "MOOD", StringComparison.OrdinalIgnoreCase))
+			return 4;
+		if (string.Equals (description, "DATETAGGED", StringComparison.OrdinalIgnoreCase))
+			return 5;
+		return -1;
+	}
+
+	static bool HasNonEmptyText (string text)
+	{
+		for (var i = 0; i < text.Length; i++) {
+			if (text[i] != '\0')
+				return true;
+		}
+		return false;
+	}
+
+	static string? CanonicalV24IdForUserText (string description) => V23UserTextSlot (description) switch {
+		3 => "TSST",
+		4 => "TMOO",
+		5 => "TDTG",
+		_ => null,
+	};
 
 	// TIPL and TMCL are one IPLS in v2.3 (id3v2.4.0-changes), the involvement list first.
 	static void PeopleToV23 (Id3v2Tag tag)

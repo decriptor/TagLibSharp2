@@ -51,8 +51,11 @@ public sealed class ContractKitTests
 		Assert.IsFalse (new KnownFailureAttribute (1, "a", "b").Matches (["a"]));
 
 	[TestMethod]
-	public void KnownFailure_DoesNotMatchAnEmptyArgumentList () =>
-		Assert.IsFalse (new KnownFailureAttribute (1) { Listed = "TwoValues.263.271" }.Matches ([]));
+	public void KnownFailure_DoesNotMatchAnEmptyArgumentList ()
+	{
+		using var _ = KnownFailureRows.WithTemporary ("Test.Empty", "aac Id3v2Tag.v3");
+		Assert.IsFalse (new KnownFailureAttribute (1) { Listed = "Test.Empty" }.Matches ([]));
+	}
 
 	[TestMethod]
 	public void KnownFailure_AnEmptyAlternativeExplainsNothing ()
@@ -298,8 +301,9 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void KnownFailure_Listed_CoversOnlyTheListedBuiltRows_AndCorpusRowsByPattern ()
 	{
-		var entry = new KnownFailureAttribute (263, "aac|aac.*|corpus:*.aac", "*") { Listed = "TwoValues.263.271" };
-		var listed = KnownFailureRows.Rows ("TwoValues.263.271").First ().Split (' ');
+		using var _ = KnownFailureRows.WithTemporary ("Test.Listed", "aac Id3v2Tag.v3");
+		var entry = new KnownFailureAttribute (263, "aac|aac.*|corpus:*.aac", "*") { Listed = "Test.Listed" };
+		var listed = KnownFailureRows.Rows ("Test.Listed").First ().Split (' ');
 
 		Assert.IsTrue (entry.Matches (listed));
 		Assert.IsFalse (entry.Matches (["aac", "view"]));
