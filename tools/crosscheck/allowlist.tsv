@@ -1,0 +1,89 @@
+# A finding is `<input>|<edit>|<tool>|<kind>|<field or message>`; patterns use `*` and `?` globs over it. Every entry needs a reason: a library issue, or why the tool cannot be expected to agree. Reasons below that say "observed" were checked by running the tool on the saved file (tools/README.md, crosscheck/).
+fixture:aa|*|ffprobe|missing|album	Audible's header has no album key: ffprobe lists only the header's own keys (title, author, ...) and the library accepts an album assignment without storing it
+fixture:aa|*|ffprobe|missing|track	Audible's header has no track key (see above)
+fixture:aa|*|exiftool|missing|album	Audible's header has no album key (see above); exiftool's Audible group lists none
+fixture:aa|*|exiftool|missing|track	Audible's header has no track key (see above)
+fixture:aa.bare|*|exiftool|missing|album	Audible's header has no album key (see above)
+fixture:aa.bare|*|exiftool|missing|track	Audible's header has no track key (see above)
+fixture:aac.bare|*|exiftool|warning|Warning: File has wrong extension (should be MP3, not AAC)	An ADTS stream with an ID3v2 tag in front: exiftool takes the ID3 header for MP3 and warns about the .aac extension; ffprobe reads it as AAC. Observed on the title edit.
+fixture:avi|*|exiftool|warning|Warning: Unsupported character set (65001)	exiftool does not support the UTF-8 code page that the CSET chunk the library writes names; the same chunk is what tells readers the INFO text is UTF-8
+fixture:avi|unicode|mediainfo|wrong|title	mediainfo decodes RIFF INFO text as Windows-1252 and ignores the CSET chunk: the title shows as mojibake. Observed.
+fixture:avi|*|ffprobe|missing|album	RIFF INFO stores the album as IPRD (Product): ffprobe reports it as product, exiftool as Product and mediainfo as its source name, none as album. Observed.
+fixture:avi|*|exiftool|missing|album	IPRD is reported as Product (see above)
+fixture:avi|*|mediainfo|missing|album	IPRD is reported as Original source form/Name (see above)
+fixture:avi|*|mediainfo|missing|artist	mediainfo reports IART as Director. Observed.
+fixture:avi|*|mediainfo|missing|track	mediainfo does not report the INFO track number (ITRK) as a track position. Observed.
+fixture:wav.info|unicode|exiftool|wrong|title	The library writes UTF-8 INFO text with no CSET chunk, which RIFF does not require, and exiftool reads INFO as Windows-1252 unless told otherwise: `exiftool -charset riff=utf8` shows the title correctly. Library issue #300 (a CSET chunk, as the AVI save writes).
+fixture:wav.info|unicode|mediainfo|wrong|title	Same as exiftool above (#300): mediainfo decodes INFO text as Windows-1252. Observed.
+fixture:wav.info|*|exiftool|missing|album	RIFF INFO stores the album as IPRD (Product), reported under that name (see the AVI entries)
+fixture:wav.info|*|mediainfo|missing|album	IPRD is reported as Original source form/Name
+fixture:wav.info|*|mediainfo|missing|artist	mediainfo reports IART as Director. Observed.
+fixture:wav.info|*|mediainfo|missing|track	mediainfo does not report the INFO track number (ITRK) as a track position. Observed.
+fixture:mkv*|*|mediainfo|missing|album	mediainfo lists the Matroska ALBUM tag under its own name (ALBUM), not as Album, though exiftool reads it as the album at target level 50. Observed.
+fixture:png|*|exiftool|missing|album	ImageTag.Album is a no-op: still images have no album field
+fixture:png|*|exiftool|missing|track	ImageTag.Track is a no-op: still images have no track field
+fixture:png|*|mediainfo|missing|album	ImageTag.Album is a no-op
+fixture:png|*|mediainfo|missing|track	ImageTag.Track is a no-op
+fixture:jpg|*|exiftool|missing|album	ImageTag.Album is a no-op: still images have no album field
+fixture:jpg|*|mediainfo|missing|album	ImageTag.Album is a no-op: still images have no album field
+fixture:jpg|*|exiftool|missing|track	ImageTag.Track is a no-op: still images have no track field
+fixture:jpg|*|mediainfo|missing|track	ImageTag.Track is a no-op: still images have no track field
+fixture:jpg|*|exiftool|missing|artist	The JPEG save stores the title (XMP dc:title) only: JpegRewriter reads and writes no other field (library issue #167, JPEG Artist/Copyright not mapped). Observed: exiftool shows no artist after the edit.
+fixture:jpg|*|mediainfo|missing|artist	The JPEG save stores the title (XMP dc:title) only: JpegRewriter reads and writes no other field (library issue #167, JPEG Artist/Copyright not mapped). Observed: exiftool shows no artist after the edit.
+fixture:gif|-|reader|none|-	The GIF comment extension is the only text the library writes and no reader reports it as a title, artist, album or track. Observed.
+fixture:mpc|-|reader|none|-	The built Musepack SV8 fixture is a stub stream: ffprobe rejects it, and exiftool and mediainfo report no field from it even before the edit
+fixture:mpc.bare|-|reader|none|-	Same stub stream as fixture:mpc
+fixture:wv|clear|ffprobe|unread|-	The built WavPack fixture is one 32-byte block with no audio data and ffprobe accepts it only with the APE tag after it; the cleared output is the input without the tag, byte for byte, so the library removed the tag and nothing else. Observed (xxd).
+fixture:wv.riff|*|exiftool|warning|Warning: File has wrong extension (should be WAV, not WV)	The fixture is a RIFF/WAVE wrapper stored as .wv, which exiftool identifies as WAV
+fixture:wv.riff|-|reader|none|-	The fixture is a RIFF/WAVE wrapper with no audio data stored as .wv: ffprobe, exiftool and mediainfo report no field from it
+# A blind pair is a tool that reports none of title, artist, album and track for an input or any edit of it; the fields are not judged there. Key `<id>|-|<tool>|blind|-`.
+fixture:aa|-|mediainfo|blind|-	mediainfo takes the Audible file for plain MPEG Audio and reads no header tags (observed on the saved file: Format MPEG Audio, no Title)
+fixture:aa.bare|-|ffprobe|blind|-	The bare Audible fixture has no audio codec: ffprobe fails with 'unknown codec' and lists no tags (observed)
+fixture:aa.bare|-|mediainfo|blind|-	As fixture:aa, mediainfo reads it as MPEG Audio with no tags
+fixture:aac.ape|-|exiftool|blind|-	exiftool reads no APE tag on an ADTS stream (observed: FileType AAC and no tag fields); ffprobe reads the title
+fixture:aac.ape|-|mediainfo|blind|-	mediainfo reads the stream as ADTS and reports no APE tag (observed)
+fixture:ape|-|ffprobe|blind|-	The built Monkey's Audio fixture is a stub with no frames: ffprobe stops at 'Number of seek entries is less than number of frames' and lists no tags (observed); exiftool reads the title
+fixture:ape|-|mediainfo|blind|-	mediainfo does not recognise the stub Monkey's Audio fixture (no Format; observed); exiftool reads the title
+fixture:ape.bare|-|ffprobe|blind|-	Same stub Monkey's Audio stream as fixture:ape
+fixture:ape.bare|-|mediainfo|blind|-	Same stub Monkey's Audio stream as fixture:ape
+fixture:dff|-|exiftool|blind|-	exiftool has no DSDIFF reader ('Unknown file type', observed); mediainfo reads the tag
+fixture:dff|-|ffprobe|blind|-	ffprobe reads the DSDIFF container (dsd_msbf, iff) and lists no tags (observed)
+fixture:dff.bare|-|exiftool|blind|-	Same as fixture:dff: exiftool has no DSDIFF reader
+fixture:dff.bare|-|ffprobe|blind|-	Same as fixture:dff: ffprobe lists no tags
+fixture:gif|-|exiftool|blind|-	The only text the library writes to a GIF is a comment, which exiftool reports as Comment, not Title/Artist/Album/Track (observed: Comment : Old)
+fixture:gif|-|ffprobe|blind|-	ffprobe reports the GIF comment under its own key, not as one of the four fields (observed)
+fixture:gif|-|mediainfo|blind|-	mediainfo reports no GIF comment (observed: Format GIF, no tags)
+fixture:jpg|-|ffprobe|blind|-	ffprobe reads a JPEG as a bare image stream (mjpeg, jpeg_pipe) and lists no XMP tags (observed); exiftool reads the title
+fixture:mkv.bare|-|ffprobe|blind|-	The bare Matroska fixture is a 68-byte header with no Segment content: ffprobe stops at 'End of file' and lists no tags (observed); exiftool reads the title
+fixture:mpc|-|exiftool|blind|-	The built Musepack SV8 fixture is a stub stream: exiftool reports 'File format error' (observed)
+fixture:mpc|-|ffprobe|blind|-	The stub Musepack SV8 stream: ffprobe says 'Not a Musepack file' (observed)
+fixture:mpc|-|mediainfo|blind|-	mediainfo identifies the stub Musepack SV8 stream (Format Musepack SV8) and reports no tag (observed)
+fixture:mpc.bare|-|exiftool|blind|-	Same stub Musepack SV8 stream as fixture:mpc
+fixture:mpc.bare|-|ffprobe|blind|-	Same stub Musepack SV8 stream as fixture:mpc
+fixture:mpc.bare|-|mediainfo|blind|-	Same stub Musepack SV8 stream as fixture:mpc
+fixture:mpc.sv7|-|ffprobe|blind|-	The built Musepack SV7 fixture has no valid frames: ffprobe reports 'Invalid last frame length' and lists no tags (observed); exiftool reads the title
+fixture:mpg|-|ffprobe|blind|-	ffprobe reads no ID3v2 tag in front of an MPEG program stream (observed: mpeg, mpeg1video, no tags); exiftool reads the title
+fixture:mpg|-|mediainfo|blind|-	mediainfo reads no ID3v2 tag in front of an MPEG program stream (observed: Format MPEG-PS, no Title)
+fixture:mpg.bare|-|ffprobe|blind|-	Same as fixture:mpg
+fixture:mpg.bare|-|mediainfo|blind|-	Same as fixture:mpg
+fixture:oga|-|mediainfo|blind|-	mediainfo reads the built Ogg FLAC fixture as Ogg and reports no comment (observed); ffprobe and exiftool read the title
+fixture:oga.headers|-|ffprobe|blind|-	ffprobe fails with 'End of file' on the header-only Ogg FLAC stream, the unedited fixture included (observed): it has no audio page to probe; exiftool reads the title
+fixture:oga.headers|-|mediainfo|blind|-	As fixture:oga, mediainfo reads the header-only Ogg FLAC as Ogg and FLAC and reports no comment (observed)
+fixture:ogg|-|ffprobe|blind|-	ffprobe cannot parse the built Ogg Vorbis setup header ('Invalid Setup header', observed); exiftool reads the comments
+fixture:ogg.headers|-|ffprobe|blind|-	As fixture:ogg, ffprobe cannot parse the built Vorbis setup header ('Invalid Setup header', observed); exiftool reads the comments
+fixture:ogg.empty|-|ffprobe|blind|-	Same built Ogg Vorbis setup header as fixture:ogg
+fixture:png|-|ffprobe|blind|-	ffprobe lists no PNG text chunks as tags (observed: png_pipe) and fails to inflate the built stub image data; exiftool reads the title
+fixture:wv|-|mediainfo|blind|-	The built WavPack fixture is one 32-byte block with no audio: mediainfo reports no format (observed); ffprobe and exiftool read the title
+fixture:wv.bare|-|mediainfo|blind|-	Same stub WavPack block as fixture:wv
+fixture:wv.riff|-|exiftool|blind|-	The fixture is a RIFF/WAVE wrapper stored as .wv with no audio: exiftool reads it as a WAV with no tag fields (observed)
+fixture:wv.riff|-|ffprobe|blind|-	Same RIFF/WAVE wrapper as above: ffprobe reads it as wav and lists no tags (observed)
+fixture:wv.riff|-|mediainfo|blind|-	Same RIFF/WAVE wrapper as above: mediainfo reads it as Wave and reports no tags (observed)
+# A save that is refused, throws, or is skipped fails the run unless declared here.
+# Key `<id>|<edit>|save|refused|-`, `|threw|-`, `|skipped|-` (the file did not read), or `|notag|-` (exactly "skipped: no tag").
+fixture:mp3.v1|unicode|save|refused|-	By design: an MP3 whose only tag is ID3v1 cannot hold the unicode edit (ID3v1 text is Latin-1), so the save refuses with an error that names Mp3File.Id3v2Tag as the place to store it
+fixture:bmp|*|save|notag|-	The built BMP fixture has no tag to edit, so the save is skipped
+fixture:pcx|*|save|notag|-	The built PCX fixture has no tag to edit, so the save is skipped
+fixture:pgm|*|save|notag|-	The built Netpbm fixture has no tag to edit, so the save is skipped
+fixture:tif|*|save|notag|-	The built TIFF fixture has no tag to edit, so the save is skipped
+fixture:dng|*|save|notag|-	The built DNG fixture has no tag to edit, so the save is skipped
+fixture:svg|*|save|notag|-	The built SVG fixture has no tag to edit, so the save is skipped
