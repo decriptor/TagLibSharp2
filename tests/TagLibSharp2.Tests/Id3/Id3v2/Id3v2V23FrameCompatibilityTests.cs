@@ -203,12 +203,32 @@ public sealed class Id3v2V23FrameCompatibilityTests
 		CollectionAssert.AreEqual (ExpectedMigratedV24Ids, ids);
 	}
 
+	// Writing back the value read changes nothing (Tag.IsWriteBack, #136): a v2.3 file whose artist sort is in XSOP,
+	// the fallback, keeps that frame when an editor writes PerformersSort back, as it does for ArtistSort.
+	[TestMethod]
+	[DataRow ("PerformersSort")]
+	[DataRow ("ArtistSort")]
+	public void SortWrittenBack_KeepsTheFallbackFrame (string member)
+	{
+		var raw = TestBuilders.Id3v2.CreateTagWithFrames (3, ("XSOP", "Beatles, The"));
+		var tag = Id3v2Tag.Read (raw).Tag!;
+		var property = typeof (Id3v2Tag).GetProperty (member)!;
+
+		property.SetValue (tag, property.GetValue (tag));
+
+		var ids = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ()).Select (f => f.Id).ToArray ();
+		CollectionAssert.AreEqual (XsopOnly, ids);
+	}
+
+	static readonly string[] XsopOnly = ["XSOP"];
+
+	// TSOP is the sort frame in every version, XSOP the v2.3 fallback (#271): an empty TSOP falls back to XSOP.
 	[TestMethod]
 	public void EmptyPrimarySortFrame_FallsBackToNonEmptyAlternateFrame ()
 	{
 		var frames = new[] {
-			TestBuilders.Id3v2.CreateTextFrame ("XSOP", "", 3),
-			TestBuilders.Id3v2.CreateTextFrame ("TSOP", "Beatles, The", 3),
+			TestBuilders.Id3v2.CreateTextFrame ("TSOP", "", 3),
+			TestBuilders.Id3v2.CreateTextFrame ("XSOP", "Beatles, The", 3),
 		};
 		var total = frames.Sum (f => f.Length);
 		byte[] raw = [.. TestBuilders.Id3v2.CreateHeader (3, (uint)total), .. frames.SelectMany (f => f)];

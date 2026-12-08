@@ -125,7 +125,7 @@ public sealed class ContainerSizesGuardTests
 		new (ContainerSizes.Checks.Id3v2EmptyFrame, () => Mp3 (4, Text ("TIT2", 4)), _ => Mp3 (4, Frame ("TIT2", 4, []), Text ("TPE1", 4))),
 		new (ContainerSizes.Checks.Id3v2V23FrameFlags, () => Fixture ("mp3.v23"), mp3 => Set (mp3, 18, 0x01)),
 		new (ContainerSizes.Checks.Id3v2V24FrameFlags, () => Fixture ("mp3.v24"), mp3 => Set (mp3, 18, 0x01)),
-		new (ContainerSizes.Checks.Id3v2V24OnlyFrame, () => Fixture ("mp3.v23"), mp3 => Ascii (mp3, 10, "TSOT")),
+		new (ContainerSizes.Checks.Id3v2V24OnlyFrame, () => Fixture ("mp3.v23"), mp3 => Ascii (mp3, 10, "TMOO")),
 		new (ContainerSizes.Checks.Id3v2V23OnlyFrame, () => Fixture ("mp3.v24"), mp3 => Ascii (mp3, 10, "TYER")),
 		new (ContainerSizes.Checks.Id3v2RepeatedFrame, () => Mp3 (4, Text ("TIT2", 4)), _ => Mp3 (4, Text ("TIT2", 4), Text ("TIT2", 4))),
 		new (ContainerSizes.Checks.Id3v2NoFrame, () => Mp3 (4, Text ("TIT2", 4)), _ => Mp3 (4)),

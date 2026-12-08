@@ -295,22 +295,7 @@ public sealed partial class Id3v2Tag
 		public void Add (Id3v2Tag inner)
 		{
 			ConvertToVersion (inner, _tag.WrittenVersion, _budget);
-			Take (inner._frames, _tag._frames, f => Single (f.Id));
-			Take (inner._pictures, _tag._pictures, PictureKeys);
-			Take (inner._comments, _tag._comments, f => ["COMM:" + f.Language + "\0" + f.Description]);
-			Take (inner._userTextFrames, _tag._userTextFrames, f => ["TXXX:" + f.Description]);
-			Take (inner._lyricsFrames, _tag._lyricsFrames, f => ["USLT:" + f.Language + "\0" + f.Description]);
-			Take (inner._uniqueFileIdFrames, _tag._uniqueFileIdFrames, f => ["UFID:" + f.Owner]);
-			Take (inner._involvedPeopleFrames, _tag._involvedPeopleFrames, f => Single (f.Id));
-			Take (inner._popularimeterFrames, _tag._popularimeterFrames, f => ["POPM:" + f.Email]);
-			Take (inner._urlFrames, _tag._urlFrames, UrlKeys);
-			Take (inner._userUrlFrames, _tag._userUrlFrames, f => ["WXXX:" + f.Description]);
-			Take (inner._syncLyricsFrames, _tag._syncLyricsFrames, f => ["SYLT:" + f.Language + "\0" + f.Description]);
-			Take (inner._generalObjectFrames, _tag._generalObjectFrames, f => ["GEOB:" + f.Description]);
-			Take (inner._privateFrames, _tag._privateFrames, PrivateKeys);
-			Take (inner._chapterFrames, _tag._chapterFrames, f => ["CHAP:" + f.ElementId]);
-			Take (inner._tableOfContentsFrames, _tag._tableOfContentsFrames, f => ["CTOC:" + f.ElementId]);
-			Take (inner._unreadFrames, _tag._unreadFrames, UnreadKeys);
+			Each (inner, _tag);
 
 			// This tag's keys hold for the tags after it.
 			foreach (var key in _added)
@@ -319,36 +304,39 @@ public sealed partial class Id3v2Tag
 			_tag._performersRoleCacheValid = false;
 		}
 
-		void Note (Id3v2Tag tag)
+		// Every frame list with its identity: with into null the frames of from are noted as held, else each frame none of
+		// whose keys is held is moved into into, its keys holding for the tags after this one.
+		void Each (Id3v2Tag from, Id3v2Tag? into)
 		{
-			Remember (tag._frames, f => Single (f.Id));
-			Remember (tag._pictures, PictureKeys);
-			Remember (tag._comments, f => ["COMM:" + f.Language + "\0" + f.Description]);
-			Remember (tag._userTextFrames, f => ["TXXX:" + f.Description]);
-			Remember (tag._lyricsFrames, f => ["USLT:" + f.Language + "\0" + f.Description]);
-			Remember (tag._uniqueFileIdFrames, f => ["UFID:" + f.Owner]);
-			Remember (tag._involvedPeopleFrames, f => Single (f.Id));
-			Remember (tag._popularimeterFrames, f => ["POPM:" + f.Email]);
-			Remember (tag._urlFrames, UrlKeys);
-			Remember (tag._userUrlFrames, f => ["WXXX:" + f.Description]);
-			Remember (tag._syncLyricsFrames, f => ["SYLT:" + f.Language + "\0" + f.Description]);
-			Remember (tag._generalObjectFrames, f => ["GEOB:" + f.Description]);
-			Remember (tag._privateFrames, PrivateKeys);
-			Remember (tag._chapterFrames, f => ["CHAP:" + f.ElementId]);
-			Remember (tag._tableOfContentsFrames, f => ["CTOC:" + f.ElementId]);
-			Remember (tag._unreadFrames, UnreadKeys);
+			Step (from._frames, into?._frames, f => Single (f.Id));
+			Step (from._pictures, into?._pictures, PictureKeys);
+			Step (from._comments, into?._comments, CommKeys);
+			Step (from._userTextFrames, into?._userTextFrames, UserTextKeys);
+			Step (from._lyricsFrames, into?._lyricsFrames, LyricsKeys);
+			Step (from._uniqueFileIdFrames, into?._uniqueFileIdFrames, UfidKeys);
+			Step (from._involvedPeopleFrames, into?._involvedPeopleFrames, f => Single (f.Id));
+			Step (from._popularimeterFrames, into?._popularimeterFrames, PopmKeys);
+			Step (from._urlFrames, into?._urlFrames, UrlKeys);
+			Step (from._userUrlFrames, into?._userUrlFrames, UserUrlKeys);
+			Step (from._syncLyricsFrames, into?._syncLyricsFrames, SyncLyricsKeys);
+			Step (from._generalObjectFrames, into?._generalObjectFrames, GeobKeys);
+			Step (from._privateFrames, into?._privateFrames, PrivateKeys);
+			Step (from._chapterFrames, into?._chapterFrames, ChapterKeys);
+			Step (from._tableOfContentsFrames, into?._tableOfContentsFrames, TocKeys);
+			Step (from._unreadFrames, into?._unreadFrames, UnreadKeys);
 		}
 
-		void Remember<T> (List<T> frames, Func<T, string[]> keys)
-		{
-			foreach (var frame in frames)
-				foreach (var key in keys (frame))
-					_keys.Add (key);
-		}
+		void Note (Id3v2Tag tag) => Each (tag, null);
 
-		// A frame is taken when none of its keys is held by the tags before this one; its keys then hold for the tags after.
-		void Take<T> (List<T> from, List<T> into, Func<T, string[]> keys)
+		void Step<T> (List<T> from, List<T>? into, Func<T, string[]> keys) where T : class
 		{
+			if (into is null) {
+				foreach (var frame in from)
+					foreach (var key in keys (frame))
+						_keys.Add (key);
+				return;
+			}
+
 			foreach (var frame in from) {
 				var frameKeys = keys (frame);
 				var held = false;
@@ -371,6 +359,25 @@ public sealed partial class Id3v2Tag
 				"IPLS" => "TIPL",
 				_ => id
 			}];
+
+		// The API matches TXXX, WXXX and GEOB descriptions, UFID owners and POPM e-mails without case, so the merge does:
+		// two frames left for one such field read differently in every reader.
+		static string Folded (string text) => text.ToUpperInvariant ();
+
+		static string[] UserTextKeys (UserTextFrame f) =>
+			CanonicalV24IdForUserText (f.Description) is { } v24Id
+				? ["ID:" + v24Id]
+				: ["TXXX:" + Folded (f.Description)];
+
+		static string[] UserUrlKeys (UserUrlFrame f) => ["WXXX:" + Folded (f.Description)];
+		static string[] GeobKeys (GeneralObjectFrame f) => ["GEOB:" + Folded (f.Description)];
+		static string[] UfidKeys (UniqueFileIdFrame f) => ["UFID:" + Folded (f.Owner)];
+		static string[] PopmKeys (PopularimeterFrame f) => ["POPM:" + Folded (f.Email)];
+		static string[] CommKeys (CommentFrame f) => ["COMM:" + f.Language + "\0" + f.Description];
+		static string[] LyricsKeys (LyricsFrame f) => ["USLT:" + f.Language + "\0" + f.Description];
+		static string[] SyncLyricsKeys (SyncLyricsFrame f) => ["SYLT:" + f.Language + "\0" + f.Description];
+		static string[] ChapterKeys (ChapterFrame f) => ["CHAP:" + f.ElementId];
+		static string[] TocKeys (TableOfContentsFrame f) => ["CTOC:" + f.ElementId];
 
 		static string[] PictureKeys (PictureFrame f) =>
 			f.PictureType is PictureType.FileIcon or PictureType.OtherFileIcon
@@ -428,18 +435,25 @@ public sealed partial class Id3v2Tag
 	/// Writes the frames of <paramref name="inner"/>, read as a tag of another version, as frames of version
 	/// <paramref name="to"/> (3 or 4), as a stack merge takes them (#195). A tag of the same written version is left as
 	/// it is: a v2.2 tag is one of version 3 (<see cref="Version"/>). Frames this library reads render in any version, so
-	/// only the frames whose ID changes between versions (id3v2.4.0-changes) are rewritten: TYER, TDAT and TIME are one
-	/// TDRC timestamp, and back; TORY is TDOR, and back, as a year; IPLS is TIPL, and TIPL and TMCL are one IPLS. TRDA, a
-	/// free-text date with no v2.4 form, and TSIZ, which v2.4 dropped, are not written into a v2.4 tag. A frame this
-	/// library does not read is written as the outer tag's version writes a frame it carries from another version
-	/// (<see cref="AddConverted"/>): its content as its format flags give it, with no flags; one that is encrypted or does
-	/// not decompress, an ID the other version does not define (RVAD, EQUA into v2.4; RVA2, EQU2, ASPI, SEEK, SIGN into
-	/// v2.3), and a v2.2 LINK or PIC, which name 3-character IDs and formats, are not written. A frame that fits the outer
-	/// version as stored (<see cref="UnreadFrame.FitsVersion"/>) is kept as stored, as a tag of that version keeps it.
+	/// only the frames whose ID or representation changes between versions (id3v2.4.0-changes, #271) are rewritten: TYER,
+	/// TDAT and TIME are one TDRC timestamp, and back; TORY is TDOR, and back, as a year; IPLS is TIPL, and TIPL and TMCL
+	/// are one IPLS; TSST/TMOO/TDTG are TXXX:DISCSUBTITLE/MOOD/DATETAGGED, and back. TSOA/TSOP/TSOT stay in both
+	/// versions (iTunes writes them in v2.3, and readers show them there); into v2.4 an XSOA/XSOP/XSOT fallback becomes
+	/// the TSO* frame when there is none. A list in TPE1, TPE2, TCOM, TEXT, TOLY or TOPE is written into a v2.3 tag with
+	/// "/" between its values (ID3v2.3.0 §4.2, #286). TRDA, a free-text date with no v2.4 form, and TSIZ, which v2.4 dropped, are not written into a v2.4 tag.
+	/// The v2.4 text frames v2.3 does not define, TDRL, TDEN and TPRO, are kept in a v2.3 tag: ffprobe 9.1 and MediaInfo
+	/// 26.10 show them there (exiftool 13.55 does not), and no v2.3 frame holds their value.
+	/// A frame this library does not read is written as the outer tag's version writes a frame it carries from another
+	/// version (<see cref="AddConverted"/>): its content as its format flags give it, with no flags; one that is
+	/// encrypted or does not decompress, an ID the other version does not define (RVAD, EQUA into v2.4; RVA2, EQU2, ASPI,
+	/// SEEK, SIGN into v2.3), and a v2.2 LINK or PIC, which name 3-character IDs and formats, are not written. A frame
+	/// that fits the outer version as stored (<see cref="UnreadFrame.FitsVersion"/>) is kept as stored, as a tag of that
+	/// version keeps it.
 	/// </summary>
 	static void ConvertToVersion (Id3v2Tag inner, int to, InflateBudget budget)
 	{
 		var from = inner.WrittenVersion;
+		// A tag of the same version keeps its own date frames (a v2.4 tag dates by TDRC even beside a TYER it holds).
 		if (from != to) {
 			if (to == 4)
 				DatesToV24 (inner);
@@ -451,14 +465,19 @@ public sealed partial class Id3v2Tag
 					inner._involvedPeopleFrames[i] = people.WithId ("TIPL");
 			}
 
-			if (to == 3) {
+			if (to == 3)
 				PeopleToV23 (inner);
-				// A v2.4 list is NUL-separated; these v2.3 frames separate values with "/" (ID3v2.3.0 §4.2, #286).
-				for (var i = 0; i < inner._frames.Count; i++) {
-					var text = inner._frames[i];
-					if (IsV23SlashFrame (text.Id) && text.Text.AsSpan ().IndexOf ('\0') >= 0)
-						inner._frames[i] = SlashJoined (inner, text);
-				}
+		}
+
+		// The fields the versions write in different forms are written in the merged tag's form whatever the inner
+		// tag's version, so a v2.3 inner's XSO* becomes TSO* as a v2.4 inner's would (#271).
+		VersionedFieldsTo (inner, from, to);
+		if (to == 3) {
+			// A NUL-separated list in these v2.3 frames is joined with "/" (ID3v2.3.0 §4.2, #286), from either version.
+			for (var i = 0; i < inner._frames.Count; i++) {
+				var text = inner._frames[i];
+				if (IsV23SlashFrame (text.Id) && text.Text.AsSpan ().IndexOf ('\0') >= 0)
+					inner._frames[i] = SlashJoined (inner, text);
 			}
 		}
 
@@ -588,6 +607,110 @@ public sealed partial class Id3v2Tag
 			tag._frames.RemoveAll (f => f.Id == "TORY");
 			tag._frames.Add (new TextFrame ("TORY", original.Substring (0, 4), frame.Encoding));
 		}
+	}
+
+	// The fields the two versions write in different forms (#271). A sort field is TSO* in both versions, the XSO* frame
+	// a v2.3 fallback; TSST/TMOO/TDTG are TXXX:DISCSUBTITLE/MOOD/DATETAGGED in v2.3.
+	static readonly (string Frame, string Fallback)[] SortFields = [("TSOA", "XSOA"), ("TSOP", "XSOP"), ("TSOT", "XSOT")];
+	static readonly (string V24Frame, string V23Description)[] UserTextFields =
+		[("TSST", "DISCSUBTITLE"), ("TMOO", "MOOD"), ("TDTG", "DATETAGGED")];
+
+	// One form of a field: a text frame ID, or a TXXX description when UserText.
+	readonly record struct FieldForm (string Name, bool UserText);
+
+	// Each versioned field of a tag read as version from, as written into a tag of version to.
+	static void VersionedFieldsTo (Id3v2Tag tag, int from, int to)
+	{
+		foreach (var (frame, fallback) in SortFields)
+			ConvertField (tag, new (frame, false), new (fallback, false), new (frame, false));
+		foreach (var (v24Frame, v23Description) in UserTextFields) {
+			FieldForm v24 = new (v24Frame, false), v23 = new (v23Description, true);
+			ConvertField (tag, from >= 4 ? v24 : v23, from >= 4 ? v23 : v24, to >= 4 ? v24 : v23);
+		}
+	}
+
+	// The field's value as the getters of the source version read it, the first primary frame unless it is empty and the
+	// first fallback is not (FirstNonEmptyOrFallback), written in the target version's form: the losing form's frames
+	// go, and a winner of another form than the target's becomes one frame of the target's form, in the winner's place
+	// when both are text frames.
+	static void ConvertField (Id3v2Tag tag, FieldForm primary, FieldForm fallback, FieldForm target)
+	{
+		var first = FirstOf (tag, primary);
+		var second = FirstOf (tag, fallback);
+		if (first is null && second is null)
+			return;
+		var usePrimary = first is { } p && (HasText (p.Text) || second is null || !HasText (second.Value.Text));
+		var (winnerForm, loserForm) = usePrimary ? (primary, fallback) : (fallback, primary);
+		var winner = (usePrimary ? first : second)!.Value;
+		RemoveAll (tag, loserForm);
+		if (winnerForm == target)
+			return;
+
+		if (!winnerForm.UserText && !target.UserText) {
+			var replaced = false;
+			var write = 0;
+			for (var i = 0; i < tag._frames.Count; i++) {
+				var frame = tag._frames[i];
+				if (frame.Id != winnerForm.Name)
+					tag._frames[write++] = frame;
+				else if (!replaced) {
+					tag._frames[write++] = new TextFrame (target.Name, winner.Text, winner.Encoding) { Utf16Layout = winner.Layout };
+					replaced = true;
+				}
+			}
+
+			tag._frames.RemoveRange (write, tag._frames.Count - write);
+			return;
+		}
+
+		RemoveAll (tag, winnerForm);
+		if (target.UserText)
+			tag._userTextFrames.Add (new UserTextFrame (target.Name, winner.Text, winner.Encoding) { Utf16Layout = winner.Layout });
+		else
+			tag._frames.Add (new TextFrame (target.Name, winner.Text, winner.Encoding) { Utf16Layout = winner.Layout });
+	}
+
+	// A value with a character other than NUL: a list of empty values is empty.
+	static bool HasText (string text)
+	{
+		foreach (var c in text)
+			if (c != '\0')
+				return true;
+		return false;
+	}
+
+	readonly record struct FieldValue (string Text, TextEncodingType Encoding, Utf16Layout Layout);
+
+	static FieldValue? FirstOf (Id3v2Tag tag, FieldForm form)
+	{
+		if (form.UserText) {
+			foreach (var frame in tag._userTextFrames)
+				if (string.Equals (frame.Description, form.Name, StringComparison.OrdinalIgnoreCase))
+					return new (frame.Value, frame.Encoding, frame.Utf16Layout);
+			return null;
+		}
+
+		foreach (var frame in tag._frames)
+			if (frame.Id == form.Name)
+				return new (frame.Text, frame.Encoding, frame.Utf16Layout);
+		return null;
+	}
+
+	static void RemoveAll (Id3v2Tag tag, FieldForm form)
+	{
+		if (form.UserText)
+			tag._userTextFrames.RemoveAll (f => string.Equals (f.Description, form.Name, StringComparison.OrdinalIgnoreCase));
+		else
+			tag._frames.RemoveAll (f => f.Id == form.Name);
+	}
+
+	// The v2.4 frame a v2.3 TXXX description stands for, or null.
+	static string? CanonicalV24IdForUserText (string description)
+	{
+		foreach (var (v24Frame, v23Description) in UserTextFields)
+			if (string.Equals (description, v23Description, StringComparison.OrdinalIgnoreCase))
+				return v24Frame;
+		return null;
 	}
 
 	// TIPL and TMCL are one IPLS in v2.3 (id3v2.4.0-changes), the involvement list first.

@@ -655,8 +655,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? DiscSubtitle {
-		get => GetTextFrame ("TSST");
-		set => SetTextFrameProperty ("TSST", value, DiscSubtitle);
+		get => GetVersionedTextOrUserText ("TSST", "DISCSUBTITLE");
+		set => SetVersionedTextOrUserText ("TSST", "DISCSUBTITLE", value, DiscSubtitle);
 	}
 
 	/// <inheritdoc/>
@@ -673,8 +673,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? Mood {
-		get => GetTextFrame ("TMOO");
-		set => SetTextFrameProperty ("TMOO", value, Mood);
+		get => GetVersionedTextOrUserText ("TMOO", "MOOD");
+		set => SetVersionedTextOrUserText ("TMOO", "MOOD", value, Mood);
 	}
 
 	/// <inheritdoc/>
@@ -702,21 +702,24 @@ public sealed partial class Id3v2Tag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The TSOA frame in every version, XSOA read as a fallback (see <see cref="GetSortFrame"/>).</remarks>
 	public override string? AlbumSort {
-		get => GetTextFrame ("TSOA");
-		set => SetTextFrameProperty ("TSOA", value, AlbumSort);
+		get => GetSortFrame ("TSOA", "XSOA");
+		set => SetSortFrame ("TSOA", "XSOA", value, AlbumSort);
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The TSOP frame in every version, XSOP read as a fallback (see <see cref="GetSortFrame"/>).</remarks>
 	public override string? ArtistSort {
-		get => GetTextFrame ("TSOP");
-		set => SetTextFrameProperty ("TSOP", value, ArtistSort);
+		get => GetSortFrame ("TSOP", "XSOP");
+		set => SetSortFrame ("TSOP", "XSOP", value, ArtistSort);
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The TSOT frame in every version, XSOT read as a fallback (see <see cref="GetSortFrame"/>).</remarks>
 	public override string? TitleSort {
-		get => GetTextFrame ("TSOT");
-		set => SetTextFrameProperty ("TSOT", value, TitleSort);
+		get => GetSortFrame ("TSOT", "XSOT");
+		set => SetSortFrame ("TSOT", "XSOT", value, TitleSort);
 	}
 
 	/// <inheritdoc/>
@@ -727,22 +730,34 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TSOP (Performer sort order) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses TSOP in every version, XSOP read as a fallback (see <see cref="GetSortFrame"/>). Multiple values are
+	/// stored with null separators.
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[]? PerformersSort {
 		get {
-			var values = GetTextFrameValues ("TSOP");
+			const string primary = "TSOP";
+			const string fallback = "XSOP";
+			var values = GetTextFrameValues (primary);
+			if (values.Count == 0)
+				values = GetTextFrameValues (fallback);
 			return values.Count > 0 ? [.. values] : null;
 		}
 		set {
+			const string primary = "TSOP";
+			const string fallback = "XSOP";
 			if (value is null || value.Length == 0) {
-				SetTextFrame ("TSOP", null);
+				SetTextFrame (primary, null);
+				SetTextFrame (fallback, null);
 				return;
 			}
-			// Join with null separator for ID3v2.4 multi-value support
-			SetTextFrame ("TSOP", string.Join ("\0", value));
+			// Writing back the list read changes nothing (Tag.IsWriteBack, #136), so XSOP stays where a file has it.
+			if (!IsCopying && PerformersSort is { } held && held.SequenceEqual (value, StringComparer.Ordinal))
+				return;
+			var fallbackPlace = FirstPlace (_frames, f => f.Id == fallback);
+			SetTextFrame (fallback, null);
+			// Join with null separator for multi-value support
+			SetTextFrame (primary, string.Join ("\0", value));
 		}
 	}
 
@@ -956,11 +971,11 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TDTG (Tagging Time) frame which is ID3v2.4 only.
+	/// Uses TDTG in ID3v2.4 and TXXX:DATETAGGED in ID3v2.3 (falling back to the other on read) (#271).
 	/// </remarks>
 	public override string? DateTagged {
-		get => GetTextFrame ("TDTG");
-		set => SetTextFrameProperty ("TDTG", value, DateTagged);
+		get => GetVersionedTextOrUserText ("TDTG", "DATETAGGED");
+		set => SetVersionedTextOrUserText ("TDTG", "DATETAGGED", value, DateTagged);
 	}
 
 	/// <inheritdoc/>
@@ -1259,9 +1274,9 @@ public sealed partial class Id3v2Tag : Tag
 	bool ReadFrame (string frameId, ReadOnlySpan<byte> content, Id3v2Version version, InflateBudget budget)
 	{
 		// Handle text frames (T***) - exclude TXXX (user text) and TIPL/TMCL (involved people)
-		// Also handle Apple proprietary text frames: MVNM (movement name), MVIN (movement index/total)
+		// Also handle Apple proprietary text frames (MVNM, MVIN) and ID3v2.3 experimental sort frames (XSOA, XSOP, XSOT) (#271).
 		if ((frameId[0] == 'T' && frameId != "TXXX" && frameId != "TIPL" && frameId != "TMCL") ||
-			frameId == "MVNM" || frameId == "MVIN") {
+			frameId is "MVNM" or "MVIN" or "XSOA" or "XSOP" or "XSOT") {
 			var frameResult = TextFrame.Read (frameId, content, version);
 			if (frameResult.IsSuccess)
 				_frames.Add (frameResult.Frame!);
@@ -1830,6 +1845,42 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		if (!IsWriteBack (value, current))
 			SetTextFrame (frameId, value);
+	}
+
+	string? GetVersionedTextOrUserText (string v24FrameId, string v23UserTextDescription) =>
+		Version >= 4
+			? GetTextFrame (v24FrameId) ?? GetUserText (v23UserTextDescription)
+			: GetUserText (v23UserTextDescription) ?? GetTextFrame (v24FrameId);
+
+	void SetVersionedTextOrUserText (string v24FrameId, string v23UserTextDescription, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		if (Version >= 4) {
+			SetUserText (v23UserTextDescription, null);
+			SetTextFrame (v24FrameId, value);
+		} else {
+			SetTextFrame (v24FrameId, null);
+			SetUserText (v23UserTextDescription, value);
+		}
+	}
+
+	/// <summary>
+	/// A sort-order frame: TSOA, TSOP or TSOT in every version, else the XSOA, XSOP or XSOT fallback (#271). ID3v2.3
+	/// does not define TSOA/TSOP/TSOT, but iTunes, Mp3tag and Picard write them in v2.3 tags, and they are what
+	/// readers show: ffprobe 9.1, MediaInfo 26.10 and exiftool 13.55 read a v2.3 TSOP as the artist sort and show
+	/// nothing for XSOP (exiftool: "Don't know how to handle XSOP frame").
+	/// </summary>
+	string? GetSortFrame (string frameId, string fallbackId) =>
+		GetTextFrame (frameId) ?? GetTextFrame (fallbackId);
+
+	// Writes the TSO* frame, in the place of an XSO* fallback when there is no TSO* yet, and drops the fallback.
+	void SetSortFrame (string frameId, string fallbackId, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		SetTextFrame (fallbackId, null);
+		SetTextFrame (frameId, value);
 	}
 
 	/// <summary>
