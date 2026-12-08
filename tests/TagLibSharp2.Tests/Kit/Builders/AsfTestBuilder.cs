@@ -24,13 +24,20 @@ public static class AsfTestBuilder
 		uint bitrate = 128000,
 		uint sampleRate = 44100,
 		ushort channels = 2,
-		ushort bitsPerSample = 16)
+		ushort bitsPerSample = 16,
+		bool headerExtension = false)
 	{
 		// Build header child objects
 		var fileProps = CreateFilePropertiesObject (durationMs, bitrate);
 		var streamProps = CreateAudioStreamPropertiesObject (sampleRate, channels, bitsPerSample);
 
 		var children = new List<byte[]> { fileProps, streamProps };
+
+		// ASF spec rev. 01.20.03 §3.4: the Header Extension Object is mandatory, exactly one.
+		// ffmpeg 9.1 (`ffmpeg -f lavfi -i sine=duration=1 -c:a wmav2 out.wma`) writes an empty 46-byte one:
+		// GUID, size 46, Reserved Field 1, Reserved Field 2 = 6, Header Extension Data Size 0.
+		if (headerExtension)
+			children.Add (CreateEmptyHeaderExtension ());
 
 		if (title is not null || artist is not null)
 			children.Add (CreateContentDescriptionObject (title, artist));
@@ -65,6 +72,21 @@ public static class AsfTestBuilder
 		}
 
 		return file;
+	}
+
+	/// <summary>
+	/// An empty Header Extension Object, 46 bytes, as ffmpeg 9.1 writes it (ASF spec rev. 01.20.03 §3.4).
+	/// </summary>
+	public static byte[] CreateEmptyHeaderExtension ()
+	{
+		var result = new byte[46];
+		WriteGuid (result.AsSpan (0), AsfGuids.HeaderExtensionObject);
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (16), 46);
+		// Reserved Field 1, the GUID ffmpeg wrote (11 D2 D3 AB BA A9 CF 11 8E E6 00 C0 0C 20 53 65).
+		new byte[] { 0x11, 0xD2, 0xD3, 0xAB, 0xBA, 0xA9, 0xCF, 0x11, 0x8E, 0xE6, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65 }
+			.CopyTo (result, 24);
+		BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (40), 6);
+		return result;
 	}
 
 	/// <summary>

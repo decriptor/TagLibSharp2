@@ -97,8 +97,10 @@ public static class FormatRegistry
 		new ("mkv", ".mkv", () => Edited (".mkv", MatroskaWithCluster, file => file.Tag!.Title = "Title")),
 		new ("mkv.bare", ".mkv", Matroska),
 		new ("mkv.picture", ".mkv", MatroskaWithCover),
-		new ("wma", ".wma", () => ExtendDataObject (AsfTestBuilder.CreateMinimalWma (title: "Title"))),
-		new ("wma.bare", ".wma", () => ExtendDataObject (AsfTestBuilder.CreateMinimalWma ())),
+		// Every real WMA header holds a Header Extension Object, which ASF §3.4 makes mandatory; ffmpeg writes an empty
+		// 46-byte one, so these do too (#308).
+		new ("wma", ".wma", () => ExtendDataObject (AsfTestBuilder.CreateMinimalWma (title: "Title", headerExtension: true))),
+		new ("wma.bare", ".wma", () => ExtendDataObject (AsfTestBuilder.CreateMinimalWma (headerExtension: true))),
 		new ("aa", ".aa", () => AudibleTestBuilder.Create (audio: AudibleAudio ())),
 		new ("aa.bare", ".aa", () => AudibleTestBuilder.Create ([], AudibleAudio ())),
 		// Still images, each with bytes after the headers a save must keep.

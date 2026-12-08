@@ -319,10 +319,11 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 
 	/// <summary>
 	/// Rebuilds a Header Extension Object with the tag's Metadata and Metadata Library records in place of the
-	/// old objects. Other children keep their bytes and order. Null <paramref name="original"/> builds a new
+	/// old objects, dropping emptied metadata objects and returning null when no child objects remain (#308).
+	/// Other children keep their bytes and order. Null <paramref name="original"/> builds a new
 	/// object holding only the records.
 	/// </summary>
-	static byte[] RenderHeaderExtension (byte[]? original, AsfTag tag)
+	static byte[]? RenderHeaderExtension (byte[]? original, AsfTag tag)
 	{
 		var reserved1 = HeaderExtensionReserved1.Render ().ToArray ();
 		ushort reserved2 = 6;
@@ -335,11 +336,11 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			reserved2 = BinaryPrimitives.ReadUInt16LittleEndian (content.Slice (16));
 			foreach (var (guid, _, whole) in HeaderExtensionChildren (content, out _)) {
 				if (guid == AsfGuids.MetadataObject) {
-					if (!wroteMetadata && tag.MetadataRecords is { } metadata)
+					if (!wroteMetadata && tag.MetadataRecords is { Count: > 0 } metadata)
 						children.Add (AsfMetadataRecord.RenderObject (AsfGuids.MetadataObject, metadata));
 					wroteMetadata = true;
 				} else if (guid == AsfGuids.MetadataLibraryObject) {
-					if (!wroteLibrary && tag.LibraryRecords is { } library)
+					if (!wroteLibrary && tag.LibraryRecords is { Count: > 0 } library)
 						children.Add (AsfMetadataRecord.RenderObject (AsfGuids.MetadataLibraryObject, library));
 					wroteLibrary = true;
 				} else {
@@ -349,6 +350,11 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 		}
 		if (!wroteLibrary && tag.LibraryRecords is { Count: > 0 } added)
 			children.Add (AsfMetadataRecord.RenderObject (AsfGuids.MetadataLibraryObject, added));
+
+		// The Header Extension Object is mandatory, one only (ASF specification §3.4), so a file that had one keeps it
+		// with no children, 46 bytes, as ffmpeg writes it; only a header that had none gets none (#308).
+		if (children.Count == 0 && original is null)
+			return null;
 
 		var dataSize = 0;
 		foreach (var child in children)
@@ -579,14 +585,16 @@ public sealed class AsfFile : IMediaFile, IPictureSkippable
 			}
 
 			if (guid == AsfGuids.HeaderExtensionObject && Tag.HeaderExtensionChanged && !wroteExtension) {
-				childObjects.Add (RenderHeaderExtension (obj, Tag));
+				if (RenderHeaderExtension (obj, Tag) is { } renderedExtension)
+					childObjects.Add (renderedExtension);
 				wroteExtension = true;
 				continue;
 			}
 			childObjects.Add (obj);
 		}
-		if (!wroteExtension && Tag.HeaderExtensionChanged && Tag.LibraryRecords is { Count: > 0 })
-			childObjects.Add (RenderHeaderExtension (null, Tag));
+		if (!wroteExtension && Tag.HeaderExtensionChanged && Tag.LibraryRecords is { Count: > 0 }
+			&& RenderHeaderExtension (null, Tag) is { } addedExtension)
+			childObjects.Add (addedExtension);
 
 		// A description object the file did not have goes after the others.
 		if (!placedDescription && hasDescription)
