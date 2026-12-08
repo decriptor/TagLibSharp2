@@ -616,7 +616,10 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	/// <item>Audio data (unchanged)</item>
 	/// </list>
 	/// </remarks>
-	public BinaryData Render (ReadOnlySpan<byte> originalData)
+	public BinaryData Render (ReadOnlySpan<byte> originalData) =>
+		RenderCore (originalData, checkEndOfStream: true);
+
+	BinaryData RenderCore (ReadOnlySpan<byte> originalData, bool checkEndOfStream)
 	{
 		// Parse original to extract header packets and find where audio starts
 		var headerInfo = ExtractHeaderInfo (originalData);
@@ -659,8 +662,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			headerInfo.SerialNumber,
 			1); // Start at sequence 1
 
-		// A first link with no audio page ends on its last header page, before the next link (#298).
-		if (OggPageHelper.BeginsLinkAt (originalData, headerInfo.AudioDataStart))
+		// A stream or first link with no audio page ends on its last header page (#298, #299).
+		if (checkEndOfStream && OggPageHelper.EndsStreamAt (originalData, headerInfo.AudioDataStart))
 			OggPageHelper.EndStream (tagsPages[^1]);
 		foreach (var page in tagsPages)
 			builder.Add (page);
@@ -770,7 +773,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			fs,
 			OggHeaderKind.Opus,
 			headers => {
-				var rendered = Render (headers);
+				var rendered = RenderCore (headers, checkEndOfStream: false);
 				return rendered.IsEmpty ? null : rendered.ToArray ();
 			},
 			"Failed to render Ogg Opus file",

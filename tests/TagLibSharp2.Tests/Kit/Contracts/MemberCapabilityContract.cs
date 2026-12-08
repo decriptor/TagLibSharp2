@@ -200,7 +200,6 @@ public sealed class MemberCapabilityContract
 	[DynamicData (nameof (ListRows))]
 	[KnownFailure (263, KnownIssues.Id3v2Carriers, "Id3v2Tag|Id3v2Tag.v3|view", Listed = "TwoValues.263.271", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
 	[KnownFailure (271, KnownIssues.Id3v2Carriers, "Id3v2Tag|Id3v2Tag.v3|view", Listed = "TwoValues.263.271", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void TwoValues_SurviveASave (string fixtureName, string variantName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
