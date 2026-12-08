@@ -564,7 +564,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 	/// The rendered file, or an empty array when packets cannot be reassembled or a metadata
 	/// block is longer than the 24-bit length field.
 	/// </returns>
-	public byte[] Render (ReadOnlySpan<byte> originalData)
+	public byte[] Render (ReadOnlySpan<byte> originalData) =>
+		RenderCore (originalData, checkEndOfStream: true);
+
+	byte[] RenderCore (ReadOnlySpan<byte> originalData, bool checkEndOfStream)
 	{
 		// Do not splice metadata in front of a continuation we failed to reassemble.
 		var headerInfo = ExtractHeaderInfo (originalData);
@@ -649,8 +652,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 			nextSequence = next;
 		}
 
-		// A first link with no audio page ends on its last header page, before the next link (#298).
-		if (OggPageHelper.BeginsLinkAt (originalData, headerInfo.AudioDataStart))
+		// A stream or first link with no audio page ends on its last header page (#298, #299).
+		if (checkEndOfStream && OggPageHelper.EndsStreamAt (originalData, headerInfo.AudioDataStart))
 			OggPageHelper.EndStream (builder.GetBuffer ().AsSpan (lastPage.At, lastPage.Length));
 
 		// Remaining pages: Audio data (renumbered)
@@ -967,7 +970,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 			fileSystem,
 			OggHeaderKind.Flac,
 			headers => {
-				var rendered = Render (headers);
+				var rendered = RenderCore (headers, checkEndOfStream: false);
 				return rendered.Length == 0 ? null : rendered;
 			},
 			"Failed to render Ogg FLAC file",

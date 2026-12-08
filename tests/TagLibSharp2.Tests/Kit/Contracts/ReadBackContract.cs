@@ -55,7 +55,6 @@ public sealed class ReadBackContract
 		Listed = "ReadBack.263.271", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
 	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
 		Expect = "has a character Latin-1 cannot hold", Why = "an MP3 with only an ID3v1 tag refuses a save of a value ID3v1 cannot hold")]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
@@ -101,7 +100,6 @@ public sealed class ReadBackContract
 		Why = "after a save over the source, a Clear leaves an empty udta, meta and hdlr in moov (53 bytes)")]
 	[KnownFailure (308, "wma.bare", "inplace|inplace-async|path|path-async|span|span-async", "path|async-path|format-path|format-async-path", Expect = ClearLeftBytes,
 		Why = "after a save over the source that wrote a picture, a Clear leaves a Header Extension holding an empty Metadata Library Object")]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void Clear_LeavesNothingToReadBack (string fixtureName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

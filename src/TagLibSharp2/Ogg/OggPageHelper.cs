@@ -522,15 +522,44 @@ internal static class OggPageHelper
 	/// section 4: each logical stream has one EOS page) (#298). The next link's first page may be cut short: the source's
 	/// first link still ended there, and its bytes are written as they were.
 	/// </summary>
-	internal static bool BeginsLink (ReadOnlySpan<byte> head) =>
+	static bool BeginsLink (ReadOnlySpan<byte> head) =>
 		head.Length >= LinkHeadBytes && head[..4].SequenceEqual ("OggS"u8) && BeginsStream (head);
 
-	/// <summary>The bytes <see cref="BeginsLink"/> reads: the capture pattern, the version and the header type flags.</summary>
-	internal const int LinkHeadBytes = 6;
+	const int LinkHeadBytes = 6;
 
-	/// <summary><see cref="BeginsLink"/> for the bytes at <paramref name="at"/> in <paramref name="file"/>.</summary>
-	internal static bool BeginsLinkAt (ReadOnlySpan<byte> file, int at) =>
-		at >= 0 && at < file.Length && BeginsLink (file[at..]);
+	/// <summary>
+	/// Whether the first link ends on its last header page, with no audio page of its own after
+	/// <paramref name="after"/> (<paramref name="left"/> bytes to the end of the file): at the end of the file (#299),
+	/// before the next link's beginning-of-stream page (#298), or before trailing bytes that are neither a whole page
+	/// nor a page cut short. A cut-short audio page ends the stream as in the source (#215), so the header page before
+	/// it is not marked.
+	/// </summary>
+	internal static bool EndsStreamBefore (ReadOnlySpan<byte> after, long left)
+	{
+		if (left <= 0 || after.IsEmpty)
+			return true;
+		if (BeginsLink (after))
+			return true;
+		if (IsPageAt (after, left) || IsPageCutShort (after, left))
+			return false;
+		return true;
+	}
+
+	/// <summary><see cref="EndsStreamBefore(ReadOnlySpan{byte}, long)"/> for the bytes at <paramref name="at"/> in <paramref name="file"/>.</summary>
+	internal static bool EndsStreamAt (ReadOnlySpan<byte> file, int at) =>
+		at < 0 || at >= file.Length || EndsStreamBefore (file[at..], file.Length - at);
+
+	/// <summary><see cref="EndsStreamBefore(ReadOnlySpan{byte}, long)"/> at the current position of <paramref name="source"/>, leaving the stream where it was.</summary>
+	internal static bool EndsStreamAt (Stream source)
+	{
+		var at = source.Position;
+		var left = source.Length - at;
+		if (left <= 0)
+			return true;
+		var head = StreamBytes.ReadAtMost (source, 27 + MaxSegmentsPerPage);
+		source.Position = at;
+		return EndsStreamBefore (head, left);
+	}
 
 	/// <summary>Marks <paramref name="page"/>, one whole page, as the end of its stream, and sets its CRC again.</summary>
 	internal static void EndStream (Span<byte> page)
@@ -660,7 +689,7 @@ internal static class OggPageHelper
 	// in the <paramref name="left"/> bytes from there to the end.
 	static bool IsPageAt (ReadOnlySpan<byte> header, long left)
 	{
-		if (header.Length < 27 || header[4] != 0)
+		if (header.Length < 27 || !header[..4].SequenceEqual ("OggS"u8) || header[4] != 0)
 			return false;
 		var segmentCount = header[26];
 		if (header.Length < 27 + segmentCount)

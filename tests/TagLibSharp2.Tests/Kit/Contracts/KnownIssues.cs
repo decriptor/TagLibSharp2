@@ -27,15 +27,6 @@ internal static class KnownIssues
 	/// <summary>#271.</summary>
 	public const string V24FramesWhy = "an ID3v2.3 tag is written with v2.4-only frames (TSST, TMOO, TDTG and the sort frames)";
 
-	/// <summary>#299: a header-only Ogg stream saved with no page flagged EOS (<see cref="SavedOutput"/>).</summary>
-	public const string EosLost = "has no page with the EOS flag";
-
-	/// <summary>#299.</summary>
-	public const string EosLostWhy = "a save of a stream whose last page is a header page clears that page's EOS flag, so no page ends the stream";
-
-	/// <summary>#299's fixtures: the header-only Ogg Vorbis and Ogg FLAC streams.</summary>
-	public const string HeaderOnlyOgg = "ogg.headers|oga.headers";
-
 	/// <summary>
 	/// #263 and #271's fixtures: the built files that carry an ID3v2 tag the view or a variant writes at v2.3.
 	/// </summary>

@@ -105,7 +105,6 @@ public sealed class ScalingContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void Operation_GrowsLinearly_InTheItemCount (string fixtureName, string kind, string operation)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

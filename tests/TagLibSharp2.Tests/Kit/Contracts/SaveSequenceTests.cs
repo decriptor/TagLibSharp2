@@ -51,8 +51,6 @@ public sealed class SaveSequenceTests
 		// performer-role frame (#263; a step can set PerformersRole) or another v2.4-only frame (#271) in a v2.3 tag.
 		new (263, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.PerformerRoleFramesWhy) { Expect = KnownIssues.PerformerRoleFrames },
 		new (271, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.V24FramesWhy) { Expect = KnownIssues.V24Frames },
-		// #299: every save of a header-only Ogg stream, the fresh read's first among them, clears its EOS flag.
-		new (299, KnownIssues.HeaderOnlyOgg, "*", "*", SequenceProperty.SavedOutput, KnownIssues.EosLostWhy) { Expect = KnownIssues.EosLost },
 	];
 
 	// The formats whose stored ID3v2 tag the sequences write, built and from the corpus.
