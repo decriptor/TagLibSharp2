@@ -275,6 +275,22 @@ internal sealed class Mp4QuickTimeKeys
 	}
 
 	/// <summary>
+	/// Creates an independent copy of these keys so a render can assign indexes for new fields
+	/// without mutating the tag's own key table (#278).
+	/// </summary>
+	public Mp4QuickTimeKeys Clone ()
+	{
+		var copy = new Mp4QuickTimeKeys (_versionAndFlags) {
+			_readCount = _readCount,
+			AppleStyle = AppleStyle,
+		};
+		copy._keys.AddRange (_keys);
+		foreach (var pair in _indexByKey)
+			copy._indexByKey[pair.Key] = pair.Value;
+		return copy;
+	}
+
+	/// <summary>
 	/// Renders the keys atom payload: version and flags, entry count, then the entries.
 	/// </summary>
 	public BinaryData Render ()
