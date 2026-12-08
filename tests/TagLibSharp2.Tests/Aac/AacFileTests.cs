@@ -4,8 +4,9 @@
 using TagLibSharp2.Aac;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
-
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Aac.AacTestBuilder;
+using Nesting = TagLibSharp2.Tests.Kit.Nesting;
 
 namespace TagLibSharp2.Tests.Aac;
 
@@ -190,7 +191,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Read_TruncatedLastFrame_IsNotCounted ()
 	{
-		var data = Concat (Adts (20, length: 100), AdtsFrame (100)[..60]);
+		var data = Nesting.Concat (Adts (20, length: 100), AdtsFrame (100)[..60]);
 
 		Assert.AreEqual (20, Properties (data).FrameCount);
 	}
@@ -199,7 +200,7 @@ public class AacFileTests
 	public void Read_FrameCutShortByTheId3v1Tag_IsNotCounted ()
 	{
 		// The last frame claims 200 bytes and only 100 precede ID3v1. The tag bytes are not audio.
-		var data = Concat (Adts (20, length: 100), AdtsFrame (200)[..100], Id3v1Bytes ("Back"));
+		var data = Nesting.Concat (Adts (20, length: 100), AdtsFrame (200)[..100], TestBuilders.Id3v1.CreateTag ("Back"));
 
 		Assert.AreEqual (20, Properties (data).FrameCount);
 	}
@@ -208,7 +209,7 @@ public class AacFileTests
 	public void Read_FrameCutShortByTheApeTag_IsNotCounted ()
 	{
 		var ape = ApeBytes ("Ape");
-		var data = Concat (Adts (20, length: 100), AdtsFrame (100 + ape.Length)[..100], ape);
+		var data = Nesting.Concat (Adts (20, length: 100), AdtsFrame (100 + ape.Length)[..100], ape);
 
 		Assert.AreEqual (20, Properties (data).FrameCount);
 	}
@@ -219,7 +220,7 @@ public class AacFileTests
 		var junk = new byte[333];
 		for (var i = 0; i < junk.Length; i++)
 			junk[i] = (byte)(i % 2 == 0 ? 0xFF : 0xF1); // false syncs that do not parse or confirm
-		var data = Concat (Adts (10), junk, Adts (15));
+		var data = Nesting.Concat (Adts (10), junk, Adts (15));
 
 		Assert.AreEqual (25, Properties (data).FrameCount);
 	}
@@ -227,7 +228,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Read_GarbageLongerThanASearchChunk_StillResynchronizes ()
 	{
-		var data = Concat (Adts (10), new byte[20_000], Adts (15));
+		var data = Nesting.Concat (Adts (10), new byte[20_000], Adts (15));
 
 		Assert.AreEqual (25, Properties (data).FrameCount);
 	}
@@ -242,13 +243,13 @@ public class AacFileTests
 		var region = new byte[1024 * 1024];
 		for (var at = 0; at + 10 <= region.Length; at += 10)
 			fake.CopyTo (region, at);
-		var data = Concat (Adts (5), new byte[3], region, Adts (5));
-		using var stream = new CountingStream (data);
+		var data = Nesting.Concat (Adts (5), new byte[3], region, Adts (5));
+		using var stream = new CountingStream (new MemoryStream (data, writable: false));
 
 		var result = AacFile.Read (stream, null, null);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsTrue (stream.Reads < 1000, $"{stream.Reads} reads for {data.Length} bytes");
+		Assert.IsTrue (stream.ReadCalls < 1000, $"{stream.ReadCalls} reads for {data.Length} bytes");
 		Assert.IsTrue (stream.BytesRead < 4L * data.Length, $"{stream.BytesRead} bytes read for {data.Length}");
 	}
 
@@ -257,8 +258,8 @@ public class AacFileTests
 	{
 		// A clean file decides its start at the first byte and walks 7 bytes a frame. The resync buffer
 		// is never needed, so it is never allocated.
-		var data = Concat (Id3v2Bytes ("Front"), Adts (200, length: 400), Id3v1Bytes ("Back"));
-		using var stream = new CountingStream (data);
+		var data = Nesting.Concat (Id3v2Bytes ("Front"), Adts (200, length: 400), TestBuilders.Id3v1.CreateTag ("Back"));
+		using var stream = new CountingStream (new MemoryStream (data, writable: false));
 		_ = AacFile.Read (stream, null, null); // JIT warm-up
 		stream.Reset ();
 
@@ -282,11 +283,11 @@ public class AacFileTests
 		var frames = Adts (3, length: 300);
 		var padding = new byte[200];
 		item.CopyTo (padding, padding.Length - item.Length);
-		var id3 = Concat ("ID3"u8.ToArray (), [4, 0, 0, 0, 0, 1, 0x48], padding); // syncsafe 200
+		var id3 = Nesting.Concat ("ID3"u8.ToArray (), [4, 0, 0, 0, 0, 1, 0x48], padding); // syncsafe 200
 		var footer = new TagLibSharp2.Ape.ApeTag { Title = "Hidden" }.Render ().ToArray ()[^32..];
 		var tagSize = (uint)(item.Length + frames.Length + 32);
 		BitConverter.GetBytes (tagSize).CopyTo (footer, 12);
-		var data = Concat (id3, frames, footer);
+		var data = Nesting.Concat (id3, frames, footer);
 
 		var file = AacFile.Read (data).File!;
 		Assert.IsNull (file.ApeTag);
@@ -304,7 +305,7 @@ public class AacFileTests
 		var ape = new TagLibSharp2.Ape.ApeTag ();
 		ape.SetValue (key, "value");
 		var tag = ape.RenderWithOptions (includeHeader: true).ToArray ();
-		var data = Concat (Id3v2Bytes ("Front"), Adts (11, length: 300), tag);
+		var data = Nesting.Concat (Id3v2Bytes ("Front"), Adts (11, length: 300), tag);
 
 		var file = AacFile.Read (data).File!;
 		Assert.AreEqual (11, file.Properties!.FrameCount);
@@ -322,7 +323,7 @@ public class AacFileTests
 	public void Read_HeaderForAnotherStream_IsSkippedNotCounted ()
 	{
 		// The fixed header does not change from frame to frame (ISO/IEC 13818-7 §6.2.1).
-		var data = Concat (Adts (10), AdtsFrame (sampleRateIndex: 3), Adts (5));
+		var data = Nesting.Concat (Adts (10), AdtsFrame (sampleRateIndex: 3), Adts (5));
 
 		var props = Properties (data);
 		Assert.AreEqual (15, props.FrameCount);
@@ -332,7 +333,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Read_PaddingBeforeTheFirstFrame_IsSkipped ()
 	{
-		var data = Concat (Id3v2Bytes ("T"), new byte[1000], Adts (10));
+		var data = Nesting.Concat (Id3v2Bytes ("T"), new byte[1000], Adts (10));
 
 		Assert.AreEqual (10, Properties (data).FrameCount);
 	}
@@ -340,7 +341,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Read_FirstFramePastTheSearchWindow_Fails ()
 	{
-		var data = Concat (Id3v2Bytes ("T"), new byte[AacStream.FirstFrameSearchBytes + 10], Adts (10));
+		var data = Nesting.Concat (Id3v2Bytes ("T"), new byte[AacStream.FirstFrameSearchBytes + 10], Adts (10));
 
 		var result = AacFile.Read (data);
 		Assert.IsFalse (result.IsSuccess);
@@ -414,7 +415,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Read_Adif_TagsAreNotPayload ()
 	{
-		var data = Concat (Id3v2Bytes ("Front"), Adif (8_000, payloadBytes: 1000), ApeBytes ("Ape"), Id3v1Bytes ("Back"));
+		var data = Nesting.Concat (Id3v2Bytes ("Front"), Adif (8_000, payloadBytes: 1000), ApeBytes ("Ape"), TestBuilders.Id3v1.CreateTag ("Back"));
 
 		var props = Properties (data);
 		Assert.AreEqual (TimeSpan.FromSeconds (1), props.Duration);
@@ -452,7 +453,7 @@ public class AacFileTests
 	public void Read_Id3v2InFront_IsTheTag ()
 	{
 		var tag = Id3v2Bytes ("Front");
-		var file = AacFile.Read (Concat (tag, Adts (10))).File!;
+		var file = AacFile.Read (Nesting.Concat (tag, Adts (10))).File!;
 
 		Assert.AreEqual ("Front", file.Tag!.Title);
 		Assert.AreEqual (tag.Length, file.Id3v2Size);
@@ -462,7 +463,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Read_ApeAndId3v1AtTheEnd_AreTagsNotFrames ()
 	{
-		var file = AacFile.Read (Concat (Adts (10), ApeBytes ("Ape"), Id3v1Bytes ("Back"))).File!;
+		var file = AacFile.Read (Nesting.Concat (Adts (10), ApeBytes ("Ape"), TestBuilders.Id3v1.CreateTag ("Back"))).File!;
 
 		Assert.AreEqual ("Ape", file.ApeTag!.Title);
 		Assert.AreEqual ("Back", file.Id3v1Tag!.Title);
@@ -474,7 +475,7 @@ public class AacFileTests
 	{
 		var ape = new TagLibSharp2.Ape.ApeTag { Title = "Ape", Album = "ApeAlbum" };
 		var id3v1 = new TagLibSharp2.Id3.Id3v1Tag { Title = "V1", Album = "V1Album", Comment = "V1Comment" };
-		var data = Concat (Id3v2Bytes ("Front"), Adts (10), ape.Render ().ToArray (), id3v1.Render ().ToArray ());
+		var data = Nesting.Concat (Id3v2Bytes ("Front"), Adts (10), ape.Render ().ToArray (), id3v1.Render ().ToArray ());
 
 		var tag = AacFile.Read (data).File!.Tag!;
 		Assert.AreEqual ("Front", tag.Title);
@@ -509,7 +510,7 @@ public class AacFileTests
 	[TestMethod]
 	public void Dispose_ClearsTheTagsAndIsIdempotent ()
 	{
-		var file = AacFile.Read (Concat (Id3v2Bytes ("Front"), Adts (2), ApeBytes ("A"), Id3v1Bytes ("B"))).File!;
+		var file = AacFile.Read (Nesting.Concat (Id3v2Bytes ("Front"), Adts (2), ApeBytes ("A"), TestBuilders.Id3v1.CreateTag ("B"))).File!;
 
 		file.Dispose ();
 		file.Dispose ();
@@ -531,15 +532,15 @@ public class AacFileTests
 	{
 		Assert.IsTrue (AacFile.IsValidFormat (Adts (2)));
 		Assert.IsTrue (AacFile.IsValidFormat (Adif (64_000)));
-		Assert.IsTrue (AacFile.IsValidFormat (Concat (Id3v2Bytes ("T"), Adts (2))));
-		Assert.IsTrue (AacFile.IsValidFormat (Concat (Id3v2Bytes ("T"), Adif (64_000))));
+		Assert.IsTrue (AacFile.IsValidFormat (Nesting.Concat (Id3v2Bytes ("T"), Adts (2))));
+		Assert.IsTrue (AacFile.IsValidFormat (Nesting.Concat (Id3v2Bytes ("T"), Adif (64_000))));
 	}
 
 	[TestMethod]
 	public void IsValidFormat_RejectsMpegAudioAndNoise ()
 	{
 		Assert.IsFalse (AacFile.IsValidFormat (Mp3Frames (3)));
-		Assert.IsFalse (AacFile.IsValidFormat (Concat (Id3v2Bytes ("T"), Mp3Frames (3))));
+		Assert.IsFalse (AacFile.IsValidFormat (Nesting.Concat (Id3v2Bytes ("T"), Mp3Frames (3))));
 		Assert.IsFalse (AacFile.IsValidFormat ([0xFF, 0xFE, 0x41, 0x00, 0x42, 0x00, 0x43, 0x00])); // UTF-16 LE BOM
 		Assert.IsFalse (AacFile.IsValidFormat ([]));
 		Assert.IsFalse (AacFile.IsValidFormat (Id3v2Bytes ("Only a tag")));
@@ -548,7 +549,7 @@ public class AacFileTests
 	[TestMethod]
 	public void IsValidFormat_AdtsHeaderTheNextFrameContradicts_IsFalse ()
 	{
-		var data = Concat (AdtsFrame (64), new byte[64]);
+		var data = Nesting.Concat (AdtsFrame (64), new byte[64]);
 
 		Assert.IsFalse (AacFile.IsValidFormat (data));
 	}
@@ -571,7 +572,7 @@ public class AacFileTests
 	public void ReadFromFile_SetsSourcePath ()
 	{
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/a.aac", Concat (Id3v2Bytes ("Disk"), Adts (5)));
+		fs.AddFile ("/a.aac", Nesting.Concat (Id3v2Bytes ("Disk"), Adts (5)));
 
 		var result = AacFile.ReadFromFile ("/a.aac", fs);
 
@@ -584,7 +585,7 @@ public class AacFileTests
 	public async Task ReadFromFileAsync_SetsSourcePath ()
 	{
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/a.aac", Concat (Id3v2Bytes ("Disk"), Adts (5)));
+		fs.AddFile ("/a.aac", Nesting.Concat (Id3v2Bytes ("Disk"), Adts (5)));
 
 		var result = await AacFile.ReadFromFileAsync ("/a.aac", fs);
 

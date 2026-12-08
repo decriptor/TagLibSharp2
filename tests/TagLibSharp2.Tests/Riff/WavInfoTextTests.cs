@@ -73,24 +73,10 @@ public class WavInfoTextTests
 	}
 
 	// A WAV built from raw INFO fields: each value's bytes and a NUL, padded to even.
-	static byte[] WavWithInfo (params (string Id, byte[] Value)[] fields)
-	{
-		using var list = new BinaryDataBuilder ();
-		list.AddStringLatin1 ("INFO");
-		foreach (var (id, value) in fields) {
-			list.AddStringLatin1 (id);
-			list.AddUInt32LE ((uint)value.Length + 1);
-			list.Add (value);
-			list.Add (0);
-			if ((value.Length & 1) == 0)
-				list.Add (0);
-		}
-
-		var body = list.ToArray ();
-		byte[] wav = [.. TestBuilders.Wav.CreateMinimal (soundBytes: 64), .. "LIST"u8, .. BitConverter.GetBytes ((uint)body.Length), .. body];
-		BitConverter.GetBytes ((uint)(wav.Length - 8)).CopyTo (wav, 4);
-		return wav;
-	}
+	static byte[] WavWithInfo (params (string Id, byte[] Value)[] fields) =>
+		TestBuilders.Riff.AppendChunk (
+			TestBuilders.Wav.CreateMinimal (soundBytes: 64),
+			TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (fields)));
 
 	static byte[] Utf8 (string text) => System.Text.Encoding.UTF8.GetBytes (text);
 

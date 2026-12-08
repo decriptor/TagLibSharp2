@@ -8,6 +8,7 @@ using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -33,7 +34,7 @@ static class GainMapTestData
 		""";
 
 	internal static byte[] JpegXmpBytes (string packet, byte[]? tail = null) =>
-		JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), Encoding.UTF8.GetBytes (packet), tail ?? []));
+		JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), Encoding.UTF8.GetBytes (packet), tail ?? []));
 
 	internal static byte[] GpsExif () => JpegExif (ExifTiff ([(0x010F, "Canon"), (0x013B, "Jane Private")], [(0x8827, "GPS")]));
 

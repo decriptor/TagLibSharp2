@@ -445,7 +445,7 @@ public sealed class AviTestBuilder
 	static string Id (ReadOnlySpan<byte> data, long offset) =>
 		offset < 0 || offset + 4 > data.Length ? "" : Encoding.Latin1.GetString (data.Slice ((int)offset, 4));
 
-	/// <summary>Offsets of every top-level chunk of every RIFF form, as "form/fourcc[listtype]@offset".</summary>
+	/// <summary>Every top-level chunk of every RIFF form, as <c>(Name, Offset, Size)</c> where LIST chunks are named <c>"LIST &lt;type&gt;"</c>.</summary>
 	public static List<(string Name, long Offset, uint Size)> TopLevel (byte[] file)
 	{
 		var chunks = new List<(string Name, long Offset, uint Size)> ();
@@ -541,14 +541,7 @@ public sealed class AviTestBuilder
 
 		public void EndList (long at) => Patch32 (at + 4, (uint)(Position - at - 8));
 
-		public void Chunk (string id, byte[] data)
-		{
-			FourCC (id);
-			U32 ((uint)data.Length);
-			_stream.Write (data);
-			if ((data.Length & 1) != 0)
-				U8 (0);
-		}
+		public void Chunk (string id, byte[] data) => _stream.Write (TestBuilders.Riff.Chunk (id, data));
 
 		public byte[] ToArray () => _stream.ToArray ();
 

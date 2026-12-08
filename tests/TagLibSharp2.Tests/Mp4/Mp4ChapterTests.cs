@@ -1334,7 +1334,7 @@ public class Mp4ChapterTests
 		var trakLength = (int)BinaryPrimitives.ReadUInt32BigEndian (edited.AsSpan (trakAt));
 		var stblEnd = stblAt + (int)BinaryPrimitives.ReadUInt32BigEndian (edited.AsSpan (stblAt));
 		var moovEnd = moovAt + (int)BinaryPrimitives.ReadUInt32BigEndian (edited.AsSpan (moovAt));
-		var hdlr = Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. "pict"u8, .. new byte[13]]);
+		var hdlr = TestBuilders.Mp4.CreateHdlr ("pict");
 		const int count = Mp4ChapterTestBuilder.AudioSampleCount;
 		byte[] stz2 = variant switch {
 			19 or 20 => Mp4TestBuilder.CreateFullBox ("stz2", 0, 0, [0, 0, 0, 16, 0, 0, 0, count,
@@ -1351,19 +1351,19 @@ public class Mp4ChapterTests
 			1 => (stcoAt, 0, bad, inStbl),
 			2 => (mdiaAt, 0, bad, new[] { moovAt, trakAt }),
 			3 or 16 => (moovEnd, 0, new byte[(variant == 3 ? 8 : 0) + trakLength], new[] { moovAt }),
-			5 or 18 => (moovEnd, 0, Meta (hdlr, Iloc (variant == 18 ? 1 : 0, 0)), new[] { moovAt }),
+			5 or 18 => (moovEnd, 0, TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (variant == 18 ? 1 : 0, 0)), new[] { moovAt }),
 			6 => (stblEnd, 0, new byte[8 + 24], inStbl),
-			10 => (moovEnd, 0, Meta (hdlr), new[] { moovAt }),
-			11 => (moovEnd, 0, Meta (hdlr, bad, Iloc (0, 0)), new[] { moovAt }),
-			23 => (moovEnd, 0, Meta (hdlr, bad, Mp4TestBuilder.CreateBox ("free", [1, 2, 3, 4])), new[] { moovAt }),
-			12 => (edited.Length, 0, Meta (hdlr), Array.Empty<int> ()),
-			13 => (edited.Length, 0, Meta (hdlr, Iloc (0, 0)), Array.Empty<int> ()),
+			10 => (moovEnd, 0, TestBuilders.Mp4.CreateMetaBox (hdlr), new[] { moovAt }),
+			11 => (moovEnd, 0, TestBuilders.Mp4.CreateMetaBox (hdlr, bad, TestBuilders.Mp4.CreateIlocBox (0, 0)), new[] { moovAt }),
+			23 => (moovEnd, 0, TestBuilders.Mp4.CreateMetaBox (hdlr, bad, Mp4TestBuilder.CreateBox ("free", [1, 2, 3, 4])), new[] { moovAt }),
+			12 => (edited.Length, 0, TestBuilders.Mp4.CreateMetaBox (hdlr), Array.Empty<int> ()),
+			13 => (edited.Length, 0, TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (0, 0)), Array.Empty<int> ()),
 			14 or 15 or 19 or 20 or 21 or 22 or 26 => (stszAt, stszLength, stz2, inStbl),
-			24 => (edited.Length, 0, [.. bad, .. Meta (hdlr, Iloc (0, 0))], Array.Empty<int> ()),
-			25 => (edited.Length, 0, Meta (hdlr, Iloc (0, 100, 0)), Array.Empty<int> ()),
-			27 or 28 => (stblEnd, 0, new byte[Saiz ().Length + Saio (0).Length], inStbl),
-			29 => (stblEnd, 0, new byte[Saiz ().Length + Saio64 (0).Length], inStbl),
-			30 => (stblEnd, 0, Saio (120), inStbl),
+			24 => (edited.Length, 0, [.. bad, .. TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (0, 0))], Array.Empty<int> ()),
+			25 => (edited.Length, 0, TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (0, 100, 0)), Array.Empty<int> ()),
+			27 or 28 => (stblEnd, 0, new byte[TestBuilders.Mp4.CreateSaizBox ().Length + TestBuilders.Mp4.CreateSaioBox ((uint)(0)).Length], inStbl),
+			29 => (stblEnd, 0, new byte[TestBuilders.Mp4.CreateSaizBox ().Length + TestBuilders.Mp4.CreateSaio64Box ((ulong)(0)).Length], inStbl),
+			30 => (stblEnd, 0, TestBuilders.Mp4.CreateSaioBox ((uint)(120)), inStbl),
 			_ => (moovEnd, 0, Array.Empty<byte> (), new[] { moovAt }),
 		};
 
@@ -1407,10 +1407,10 @@ public class Mp4ChapterTests
 			case 13:
 			case 18:
 				inserted = variant switch {
-					5 => Meta (hdlr, Iloc (0, chapterPayload)),
-					11 => Meta (hdlr, bad, Iloc (0, chapterPayload)),
-					13 => Meta (hdlr, Iloc (0, chapterPayload)),
-					_ => Meta (hdlr, Iloc (1, chapterPayload)),
+					5 => TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (0, chapterPayload)),
+					11 => TestBuilders.Mp4.CreateMetaBox (hdlr, bad, TestBuilders.Mp4.CreateIlocBox (0, chapterPayload)),
+					13 => TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (0, chapterPayload)),
+					_ => TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (1, chapterPayload)),
 				};
 				break;
 			case 6: {
@@ -1429,7 +1429,7 @@ public class Mp4ChapterTests
 				BinaryPrimitives.WriteUInt32BigEndian (edited.AsSpan (stszAt + 16), Mp4ChapterTestBuilder.AudioSampleCount + 1);
 				break;
 			case 24:
-				inserted = [.. bad, .. Meta (hdlr, Iloc (0, chapterPayload))];
+				inserted = [.. bad, .. TestBuilders.Mp4.CreateMetaBox (hdlr, TestBuilders.Mp4.CreateIlocBox (0, chapterPayload))];
 				break;
 			case 26:
 				// One sample per chunk: the single chunk holds entry 0 only.
@@ -1437,10 +1437,10 @@ public class Mp4ChapterTests
 				break;
 			case 27:
 			case 28:
-				inserted = [.. Saiz (), .. Saio (variant == 27 ? chapterPayload : 120)];
+				inserted = [.. TestBuilders.Mp4.CreateSaizBox (), .. TestBuilders.Mp4.CreateSaioBox ((uint)(variant == 27 ? chapterPayload : 120))];
 				break;
 			case 29:
-				inserted = [.. Saiz (), .. Saio64 (chapterPayload)];
+				inserted = [.. TestBuilders.Mp4.CreateSaizBox (), .. TestBuilders.Mp4.CreateSaio64Box ((ulong)(chapterPayload))];
 				break;
 			case 17:
 				BinaryPrimitives.WriteUInt32BigEndian (edited.AsSpan (stszAt + 12), uint.MaxValue);
@@ -1483,8 +1483,8 @@ public class Mp4ChapterTests
 			BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (4 + (i * 8) + 6), ushort.MaxValue);
 		}
 
-		var hdlr = Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. "pict"u8, .. new byte[13]]);
-		byte[] file = [.. edited, .. Meta (hdlr, Mp4TestBuilder.CreateFullBox ("iloc", 1, 0, body))];
+		var hdlr = TestBuilders.Mp4.CreateHdlr ("pict");
+		byte[] file = [.. edited, .. TestBuilders.Mp4.CreateMetaBox (hdlr, Mp4TestBuilder.CreateFullBox ("iloc", 1, 0, body))];
 		var parsed = Mp4ChapterTestBuilder.ReadFile (file);
 		parsed.Chapters = Edit (2);
 
@@ -1753,7 +1753,7 @@ public class Mp4ChapterTests
 		var data = Mp4ChapterTestBuilder.Build (options);
 		var moovAt = data.AsSpan ().IndexOf ("moov"u8) - 4;
 		Assert.AreEqual (data.Length, moovAt + (int)BinaryPrimitives.ReadUInt32BigEndian (data.AsSpan (moovAt)), "moov is last");
-		var hdlr = Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. "mdir"u8, .. "appl"u8, .. new byte[9]]);
+		var hdlr = TestBuilders.Mp4.CreateMetaHdlr ();
 		var value = Mp4TestBuilder.CreateBox ("data", [0, 0, 0, 1, 0, 0, 0, 0, .. "Movie"u8]);
 		byte[] item = [0, 0, 0, (byte)(8 + value.Length), 0xA9, (byte)'n', (byte)'a', (byte)'m', .. value];
 		var meta = Mp4TestBuilder.CreateBox ("meta", [0, 0, 0, 0, .. hdlr, .. Mp4TestBuilder.CreateBox ("ilst", item)]);
@@ -1827,7 +1827,7 @@ public class Mp4ChapterTests
 		var original = MovieMetaChapters ();
 		var moovAt = original.AsSpan ().IndexOf ("moov"u8) - 4;
 		var udtaAt = moovAt + original.AsSpan (moovAt).IndexOf ("udta"u8) - 4;
-		var hdlr = Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. "mdir"u8, .. "appl"u8, .. new byte[9]]);
+		var hdlr = TestBuilders.Mp4.CreateMetaHdlr ();
 		var udtaMeta = Mp4TestBuilder.CreateBox ("meta", [0, 0, 0, 0, .. hdlr, 0, 0, 0, 3, 1, 2, 3]);
 		var at = udtaAt + 8;
 		byte[] file = [.. original.AsSpan (0, at), .. udtaMeta, .. original.AsSpan (at)];
@@ -2252,47 +2252,13 @@ public class Mp4ChapterTests
 		var tfhd = Mp4TestBuilder.CreateFullBox ("tfhd", 0, 1, [0, 0, 0, (byte)Mp4ChapterTestBuilder.AudioTrackId, 0, 0, 0, 0, 0, 0, 0, runAt]);
 		var trun = Mp4TestBuilder.CreateFullBox ("trun", 0, 0x200, [0, 0, 0, 1, 0, 0, 0, 4]);
 		var auxAt = intoChapterData ? chapterPayload - runAt : 0;
-		var traf = Mp4TestBuilder.CreateBox ("traf", [.. tfhd, .. trun, .. Saiz (), .. Saio (auxAt)]);
+		var traf = Mp4TestBuilder.CreateBox ("traf", [.. tfhd, .. trun, .. TestBuilders.Mp4.CreateSaizBox (), .. TestBuilders.Mp4.CreateSaioBox ((uint)(auxAt))]);
 		byte[] file = [.. edited, .. Mp4TestBuilder.CreateBox ("moof", traf)];
 
 		var again = EditChapters (file, 2);
 
 		Assert.AreEqual (intoChapterData ? 3 : 2, Mp4ChapterTestBuilder.TopLevelTypes (again).Count (t => t == "mdat"));
 	}
-
-	static byte[] Meta (params byte[][] children) => Mp4TestBuilder.CreateFullBox ("meta", 0, 0, [.. children.SelectMany (c => c)]);
-
-	/// <summary>
-	/// iloc (§8.11.3) version 1, 4-byte offsets and lengths, no base or index: one item, one 4-byte extent at
-	/// <paramref name="offset"/>, with <paramref name="method"/> as its construction method.
-	/// </summary>
-	static byte[] Iloc (int method, int offset, int length = 4)
-	{
-		var body = new byte[2 + 2 + 2 + 2 + 2 + 2 + 4 + 4];
-		body[0] = 0x44;
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (2), 1);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (4), 1);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (6), (ushort)method);
-		BinaryPrimitives.WriteUInt16BigEndian (body.AsSpan (10), 1);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (12), (uint)offset);
-		BinaryPrimitives.WriteUInt32BigEndian (body.AsSpan (16), (uint)length);
-		return Mp4TestBuilder.CreateFullBox ("iloc", 1, 0, body);
-	}
-
-	/// <summary>saiz (§8.7.8): every sample's aux info is 4 bytes, one sample.</summary>
-	static byte[] Saiz () => Mp4TestBuilder.CreateFullBox ("saiz", 0, 0, [4, 0, 0, 0, 1]);
-
-	/// <summary>saio (§8.7.9) version 1: one 64-bit offset.</summary>
-	static byte[] Saio64 (int offset)
-	{
-		var body = new byte[12];
-		BinaryPrimitives.WriteUInt32BigEndian (body, 1);
-		BinaryPrimitives.WriteUInt64BigEndian (body.AsSpan (4), (ulong)offset);
-		return Mp4TestBuilder.CreateFullBox ("saio", 1, 0, body);
-	}
-
-	/// <summary>saio (§8.7.9) version 0: one 32-bit offset.</summary>
-	static byte[] Saio (int offset) => Mp4TestBuilder.CreateFullBox ("saio", 0, 0, [0, 0, 0, 1, (byte)(offset >> 24), (byte)(offset >> 16), (byte)(offset >> 8), (byte)offset]);
 
 	[TestMethod]
 	public void Save_ChapterSamplesShareMdatWithAudio_LeavesThatMdatAlone ()

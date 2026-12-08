@@ -3,6 +3,8 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -21,8 +23,8 @@ public partial class MatroskaFileTests
 	{
 		var tags = new byte[count][];
 		Array.Fill (tags, EmptyTag);
-		return Matroska (WideElement (0x18538067, Concat (
-			WideElement (0x1254C367, Concat (Untargeted (Simple ("TITLE", OldTitle)), Concat (tags))),
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (
+			Nesting.EbmlElement (0x1254C367, Nesting.Concat (Untargeted (SimpleTag ("TITLE", OldTitle)), Nesting.Concat (tags))),
 			Master (0x1F43B675, new byte[] { 1 }))));
 	}
 
@@ -80,7 +82,7 @@ public partial class MatroskaFileTests
 		var tags = FnvMulticollision (Fnv (prefix), doublings).Select (suffix => (byte[])[.. prefix, .. suffix]).ToArray ();
 		Assert.AreEqual (1, tags.Select (tag => Fnv (tag)).Distinct ().Count (), "the empty Tags collide under FNV-1a");
 		Assert.AreEqual (tags.Length, tags.Select (Convert.ToHexString).Distinct ().Count (), "and differ");
-		return (Matroska (WideElement (0x18538067, Concat (WideElement (0x1254C367, Concat (tags)), Master (0x1F43B675, new byte[] { 1 })))), prefix);
+		return (Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1254C367, Nesting.Concat (tags)), Master (0x1F43B675, new byte[] { 1 })))), prefix);
 	}
 
 	[TestMethod]
@@ -111,9 +113,9 @@ public partial class MatroskaFileTests
 	static byte[] EmptyAndTrackTags (int count)
 	{
 		var tags = new byte[2 * count][];
-		Array.Fill (tags, Tag (30, Simple ("COMMENT", "c")), 0, count);
+		Array.Fill (tags, TagElement (30, SimpleTag ("COMMENT", "c")), 0, count);
 		Array.Fill (tags, EmptyTag, count, count);
-		return Matroska (WideElement (0x18538067, Concat (WideElement (0x1254C367, Concat (tags)), Master (0x1F43B675, new byte[] { 1 }))));
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1254C367, Nesting.Concat (tags)), Master (0x1F43B675, new byte[] { 1 }))));
 	}
 
 	[TestMethod]
@@ -129,7 +131,7 @@ public partial class MatroskaFileTests
 			var saved = file.Render (bytes).ToArray ();
 			var steps = MatroskaTag.LevelSteps;
 			Assert.AreEqual (count, CountOf (saved, EmptyTag), "every empty Tag the file holds is kept");
-			Assert.AreEqual (0, CountOf (saved, Tag (30, Array.Empty<byte> ())), "every emptied track Tag goes");
+			Assert.AreEqual (0, CountOf (saved, TagElement (30, Array.Empty<byte> ())), "every emptied track Tag goes");
 			Assert.IsNull (MatroskaFile.Read (saved).File!.Tag.Comment);
 			return steps;
 		}
@@ -147,9 +149,9 @@ public partial class MatroskaFileTests
 		var files = new byte[count][];
 		for (var i = 0; i < count; i++)
 			files[i] = identical
-				? Picture ("img.png", "image/png", null, [0x89, 0x50, 0x4E, 0x47], 1)
-				: Picture ($"img{i}.png", "image/png", null, [0x89, 0x50, 0x4E, 0x47, (byte)i, (byte)(i >> 8), (byte)(i >> 16)], 1);
-		return Matroska (WideElement (0x18538067, Concat (Master (0x1F43B675, new byte[] { 1 }), WideElement (MatroskaIds.Attachments, Concat (files)))));
+				? AttachedFile ("img.png", "image/png", null, [0x89, 0x50, 0x4E, 0x47], 1)
+				: AttachedFile ($"img{i}.png", "image/png", null, [0x89, 0x50, 0x4E, 0x47, (byte)i, (byte)(i >> 8), (byte)(i >> 16)], 1);
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Master (0x1F43B675, new byte[] { 1 }), Nesting.EbmlElement (MatroskaIds.Attachments, Nesting.Concat (files)))));
 	}
 
 	// Pictures of one name, type and size whose data collide under FNV-1a.
@@ -158,8 +160,8 @@ public partial class MatroskaFileTests
 		byte[] prefix = [0x89, 0x50, 0x4E, 0x47];
 		var data = FnvMulticollision (Fnv (prefix), doublings).Select (suffix => (byte[])[.. prefix, .. suffix]).ToArray ();
 		Assert.AreEqual (1, data.Select (bytes => Fnv (bytes)).Distinct ().Count (), "the pictures collide under FNV-1a");
-		var files = data.Select (bytes => Picture ("img.png", "image/png", null, bytes, 1)).ToArray ();
-		return Matroska (WideElement (0x18538067, Concat (Master (0x1F43B675, new byte[] { 1 }), WideElement (MatroskaIds.Attachments, Concat (files)))));
+		var files = data.Select (bytes => AttachedFile ("img.png", "image/png", null, bytes, 1)).ToArray ();
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Master (0x1F43B675, new byte[] { 1 }), Nesting.EbmlElement (MatroskaIds.Attachments, Nesting.Concat (files)))));
 	}
 
 	[TestMethod]
@@ -195,14 +197,14 @@ public partial class MatroskaFileTests
 			for (var i = 0; i < count; i++) {
 				var half = (ulong)(uint)(i + 1);
 				var uid = (half << 32) | half;
-				files[i] = Master (MatroskaIds.AttachedFile, Concat (
+				files[i] = Master (MatroskaIds.AttachedFile, Nesting.Concat (
 					Element (MatroskaIds.FileName, System.Text.Encoding.UTF8.GetBytes ($"font{i}.ttf")),
 					Element (MatroskaIds.FileMimeType, "application/x-truetype-font"u8),
 					Element (MatroskaIds.FileData, FontBytes),
-					UInt (MatroskaIds.FileUid, uid)));
+					UnsignedElement (MatroskaIds.FileUid, uid)));
 			}
 
-			var bytes = Matroska (WideElement (0x18538067, Concat (Master (0x1F43B675, new byte[] { 1 }), WideElement (MatroskaIds.Attachments, Concat (files)))));
+			var bytes = Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Master (0x1F43B675, new byte[] { 1 }), Nesting.EbmlElement (MatroskaIds.Attachments, Nesting.Concat (files)))));
 			var file = MatroskaFile.Read (bytes).File!;
 			file.Tag.Pictures = [new TestPicture ("image/png", PictureType.FrontCover, "", Png)];
 			MatroskaAttachments.Steps = 0;
@@ -225,13 +227,13 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_OfTwoAlikeAttachments_TheFirstIsKept ()
 	{
-		static byte[] Copy (string name, byte uid) => Master (MatroskaIds.AttachedFile, Concat (
+		static byte[] Copy (string name, byte uid) => Master (MatroskaIds.AttachedFile, Nesting.Concat (
 			Element (MatroskaIds.FileDescription, "Same"u8),
 			Element (MatroskaIds.FileName, System.Text.Encoding.UTF8.GetBytes (name)),
 			Element (MatroskaIds.FileMimeType, "image/png"u8),
 			Element (MatroskaIds.FileData, Png),
 			Element (MatroskaIds.FileUid, new[] { uid })));
-		var bytes = Matroska (WideElement (0x18538067, Concat (Master (0x1F43B675, new byte[] { 1 }), WideElement (MatroskaIds.Attachments, Concat (Copy ("first.png", 1), Copy ("second.png", 2))))));
+		var bytes = Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Master (0x1F43B675, new byte[] { 1 }), Nesting.EbmlElement (MatroskaIds.Attachments, Nesting.Concat (Copy ("first.png", 1), Copy ("second.png", 2))))));
 		var file = MatroskaFile.Read (bytes).File!;
 		file.Tag.Pictures = [file.Tag.Pictures[0]];
 
@@ -272,7 +274,7 @@ public partial class MatroskaFileTests
 	{
 		static long Steps (int count)
 		{
-			var bytes = Matroska (WideElement (0x18538067, Master (0x1F43B675, new byte[] { 1 })));
+			var bytes = Document (Nesting.EbmlElement (0x18538067, Master (0x1F43B675, new byte[] { 1 })));
 			var file = MatroskaFile.Read (bytes).File!;
 			var pictures = new IPicture[count];
 			for (var i = 0; i < count; i++)
@@ -297,8 +299,8 @@ public partial class MatroskaFileTests
 	{
 		var tags = new byte[MatroskaTag.MaxEntries + 1][];
 		Array.Fill (tags, EmptyTag, 0, MatroskaTag.MaxEntries);
-		tags[^1] = Tag (30, Simple ("TITLE", "Past"));
-		var bytes = Matroska (WideElement (0x18538067, Concat (WideElement (0x1254C367, Concat (tags)), Master (0x1F43B675, new byte[] { 1 }))));
+		tags[^1] = TagElement (30, SimpleTag ("TITLE", "Past"));
+		var bytes = Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1254C367, Nesting.Concat (tags)), Master (0x1F43B675, new byte[] { 1 }))));
 		var file = MatroskaFile.Read (bytes).File!;
 		Assert.IsNull (file.Tag.Title);
 		CollectionAssert.AreEqual (bytes, file.Render (bytes).ToArray (), "a save with no edit keeps it as it was");
@@ -310,9 +312,9 @@ public partial class MatroskaFileTests
 	public void Read_ATagPastTheBudgetOfSimpleTags_IsNotRead ()
 	{
 		var simples = new byte[MatroskaTag.MaxEntries - 1][];
-		Array.Fill (simples, Simple ("COMMENT", "c"));
-		var bytes = Matroska (WideElement (0x18538067, Concat (
-			WideElement (0x1254C367, Concat (WideElement (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Concat (simples))), Tag (30, Simple ("TITLE", "Past")))),
+		Array.Fill (simples, SimpleTag ("COMMENT", "c"));
+		var bytes = Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (
+			Nesting.EbmlElement (0x1254C367, Nesting.Concat (Nesting.EbmlElement (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), Nesting.Concat (simples))), TagElement (30, SimpleTag ("TITLE", "Past")))),
 			Master (0x1F43B675, new byte[] { 1 }))));
 
 		Assert.IsNull (MatroskaFile.Read (bytes).File!.Tag.Title);
@@ -336,7 +338,7 @@ public partial class MatroskaFileTests
 	}
 
 	// A Tag of one SimpleTag that no getter reads: it targets an attachment.
-	static readonly byte[] FillerTag = Master (0x7373, Concat (Master (0x63C0, Element (0x63C6, new byte[] { 9 })), Simple ("COMMENT", "f")));
+	static readonly byte[] FillerTag = Master (0x7373, Nesting.Concat (Master (0x63C0, Element (0x63C6, new byte[] { 9 })), SimpleTag ("COMMENT", "f")));
 
 	// A first Tag, then fillers up to exactly the budget, then one Tag past it.
 	static byte[] AtTheBudget (byte[] first, byte[] past)
@@ -345,7 +347,7 @@ public partial class MatroskaFileTests
 		Array.Fill (tags, FillerTag);
 		tags[0] = first;
 		tags[^1] = past;
-		return Matroska (WideElement (0x18538067, Concat (WideElement (0x1254C367, Concat (tags)), Master (0x1F43B675, new byte[] { 1 }))));
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1254C367, Nesting.Concat (tags)), Master (0x1F43B675, new byte[] { 1 }))));
 	}
 
 	// A save writes the Tags a read of the saved file models in full, or fails: an edit that would put a value past the
@@ -360,7 +362,7 @@ public partial class MatroskaFileTests
 		// The first Tag is an album's ARTIST, so a title needs a Tag at 30 of its own; or a track's TITLE, which an
 		// artist joins.
 		var newTag = edit == "a TITLE in a new Tag";
-		var bytes = AtTheBudget (newTag ? Tag (50, Simple ("ARTIST", "Band")) : Tag (30, Simple ("TITLE", OldTitle)), Untargeted (Simple ("TITLE", "Past")));
+		var bytes = AtTheBudget (newTag ? TagElement (50, SimpleTag ("ARTIST", "Band")) : TagElement (30, SimpleTag ("TITLE", OldTitle)), Untargeted (SimpleTag ("TITLE", "Past")));
 		var fs = new TagLibSharp2.Tests.Core.MockFileSystem ();
 		fs.AddFile ("/in.mka", bytes);
 		var file = (MatroskaFile)TagLibSharp2.Core.MediaFile.Read ("/in.mka", fs).File!;
@@ -382,7 +384,7 @@ public partial class MatroskaFileTests
 	[Timeout (60_000)]
 	public async Task Save_AValueReplacedInPlaceAtTheTagsBudget_IsSaved ()
 	{
-		var bytes = AtTheBudget (Tag (30, Simple ("TITLE", OldTitle)), Untargeted (Simple ("ARTIST", "Past")));
+		var bytes = AtTheBudget (TagElement (30, SimpleTag ("TITLE", OldTitle)), Untargeted (SimpleTag ("ARTIST", "Past")));
 		foreach (var save in MatroskaSaves) {
 			var fs = new TagLibSharp2.Tests.Core.MockFileSystem ();
 			fs.AddFile ("/in.mka", bytes);
@@ -405,8 +407,8 @@ public partial class MatroskaFileTests
 		// An EditionEntry, then atoms of five entries each (the atom, its UID, start, display and string) past the budget.
 		var atoms = new byte[MatroskaChapters.MaxEntries / 5 + 10][];
 		for (var i = 0; i < atoms.Length; i++)
-			atoms[i] = Atom ((ulong)i + 1, (ulong)i, null, Display ($"c{i}"));
-		return Matroska (WideElement (0x18538067, Concat (WideElement (0x1043A770, WideElement (0x45B9, Concat (atoms))), Master (0x1F43B675, new byte[] { 1 }))));
+			atoms[i] = ChapterAtom ((ulong)i + 1, (ulong)i, null, ChapterDisplay ($"c{i}"));
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1043A770, Nesting.EbmlElement (0x45B9, Nesting.Concat (atoms))), Master (0x1F43B675, new byte[] { 1 }))));
 	}
 
 	[TestMethod]
@@ -429,25 +431,25 @@ public partial class MatroskaFileTests
 		static byte[] Edition (int first, int count, bool uids, bool titleLast)
 		{
 			var children = new byte[count + 1][];
-			children[0] = Concat (UInt (MatroskaIds.EditionUid, (ulong)first + 1), UInt (MatroskaIds.EditionFlagHidden, 1), UInt (MatroskaIds.EditionFlagDefault, 1));
+			children[0] = Nesting.Concat (UnsignedElement (MatroskaIds.EditionUid, (ulong)first + 1), UnsignedElement (MatroskaIds.EditionFlagHidden, 1), UnsignedElement (MatroskaIds.EditionFlagDefault, 1));
 			for (var i = 0; i < count; i++) {
 				var at = first + i;
 				var title = Element (MatroskaIds.ChapString, System.Text.Encoding.UTF8.GetBytes ($"C{at}"));
 				var language = Element (MatroskaIds.ChapLanguage, "fre"u8);
-				children[i + 1] = Master (0xB6, Concat (
-					uids ? UInt (0x73C4, 1_000_000 + (ulong)at) : Array.Empty<byte> (),
-					UInt (0x91, (ulong)at * 1_000_000_000),
-					UInt (0x92, ((ulong)at + 1) * 1_000_000_000),
-					Master (0x80, titleLast ? Concat (language, title) : Concat (title, language))));
+				children[i + 1] = Master (0xB6, Nesting.Concat (
+					uids ? UnsignedElement (0x73C4, 1_000_000 + (ulong)at) : Array.Empty<byte> (),
+					UnsignedElement (0x91, (ulong)at * 1_000_000_000),
+					UnsignedElement (0x92, ((ulong)at + 1) * 1_000_000_000),
+					Master (0x80, titleLast ? Nesting.Concat (language, title) : Nesting.Concat (title, language))));
 			}
 
-			return WideElement (0x45B9, Concat (children));
+			return Nesting.EbmlElement (0x45B9, Nesting.Concat (children));
 		}
 
 		var editions = Edition (0, chapters, uids, titleLast);
 		if (secondEdition > 0)
-			editions = Concat (editions, Edition (chapters, secondEdition, uids, titleLast));
-		return Matroska (WideElement (0x18538067, Concat (WideElement (0x1043A770, editions), Master (0x1F43B675, new byte[] { 1 }))));
+			editions = Nesting.Concat (editions, Edition (chapters, secondEdition, uids, titleLast));
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1043A770, editions), Master (0x1F43B675, new byte[] { 1 }))));
 	}
 
 	// 4 + 7 × 9,361 + 5: the read stops inside chapter 9,361, after its display began, so its display reads empty.
@@ -533,23 +535,23 @@ public partial class MatroskaFileTests
 			children[i] = Master (0x4520, Element (0x4521, "Cut"u8));
 		for (var i = 0; i < count; i++)
 			children[padding + i] = FullChapter (i);
-		var editions = WideElement (0x45B9, Concat (children));
+		var editions = Nesting.EbmlElement (0x45B9, Nesting.Concat (children));
 		if (inEdition) {
-			editions = Concat (editions, Master (0x45B9, Concat (
-				UInt (MatroskaIds.EditionUid, 77), UInt (MatroskaIds.EditionFlagHidden, 1), UInt (MatroskaIds.EditionFlagDefault, 1),
-				UInt (0x45DD, 1), FullChapter (count))));
+			editions = Nesting.Concat (editions, Master (0x45B9, Nesting.Concat (
+				UnsignedElement (MatroskaIds.EditionUid, 77), UnsignedElement (MatroskaIds.EditionFlagHidden, 1), UnsignedElement (MatroskaIds.EditionFlagDefault, 1),
+				UnsignedElement (0x45DD, 1), FullChapter (count))));
 		}
 
-		return Matroska (WideElement (0x18538067, Concat (WideElement (0x1043A770, editions), Master (0x1F43B675, new byte[] { 1 }))));
+		return Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (Nesting.EbmlElement (0x1043A770, editions), Master (0x1F43B675, new byte[] { 1 }))));
 
-		static byte[] FullChapter (int i) => Master (0xB6, Concat (
-			UInt (0x73C4, 1_000_000 + (ulong)i),
+		static byte[] FullChapter (int i) => Master (0xB6, Nesting.Concat (
+			UnsignedElement (0x73C4, 1_000_000 + (ulong)i),
 			Element (MatroskaIds.ChapterStringUid, System.Text.Encoding.UTF8.GetBytes ($"cue{i}")),
-			UInt (0x91, ((ulong)i + 1) * 1_000_000_000),
-			UInt (0x92, ((ulong)i + 2) * 1_000_000_000),
-			UInt (0x98, 1),
-			UInt (MatroskaIds.ChapterFlagEnabled, 0),
-			Master (0x80, Concat (
+			UnsignedElement (0x91, ((ulong)i + 1) * 1_000_000_000),
+			UnsignedElement (0x92, ((ulong)i + 2) * 1_000_000_000),
+			UnsignedElement (0x98, 1),
+			UnsignedElement (MatroskaIds.ChapterFlagEnabled, 0),
+			Master (0x80, Nesting.Concat (
 				Element (MatroskaIds.ChapString, System.Text.Encoding.UTF8.GetBytes ($"C{i}")),
 				Element (MatroskaIds.ChapLanguage, "fre"u8),
 				Element (MatroskaIds.ChapLanguageBcp47, "fr-FR"u8),

@@ -42,8 +42,8 @@ public class MirrorCopyTests
 		("compressed iTXt XMP", () => Xmp (XmpPacket (AllProperties ()), compressed: true)),
 		("ImageMagick raw XMP", () => RawProfile ("xmp", Encoding.UTF8.GetBytes (XmpPacket (AllProperties ())))),
 		("eXIf", () => PngChunk ("eXIf", AllExif ())),
-		("eXIf with Exif prefix", () => PngChunk ("eXIf", Concat ("Exif\0\0"u8.ToArray (), AllExif ()))),
-		("ImageMagick raw EXIF", () => RawProfile ("exif", Concat ("Exif\0\0"u8.ToArray (), AllExif ()))),
+		("eXIf with Exif prefix", () => PngChunk ("eXIf", Nesting.Concat ("Exif\0\0"u8.ToArray (), AllExif ()))),
+		("ImageMagick raw EXIF", () => RawProfile ("exif", Nesting.Concat ("Exif\0\0"u8.ToArray (), AllExif ()))),
 		("exiftool Artist keyword", () => Text ("Artist", "Old artist")),
 	];
 
@@ -159,9 +159,9 @@ public class MirrorCopyTests
 		var itxtZ = CompressedChunk ("XML:com.adobe.xmp", utf8, fast, itxt: true);
 		var ztxt = CompressedChunk ("XML:com.adobe.xmp", utf8, fast, itxt: false);
 		var rawXmp = RawProfile ("xmp", utf8, 32, fast);
-		var rawExif = RawProfile ("exif", Concat ("Exif\0\0"u8.ToArray (), exif), 32, fast);
-		var jpegXmp = JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), packet));
-		var gifXmp = Concat (GifXmp ("").AsSpan (0, 14).ToArray (), packet, GifXmp ("").AsSpan (14).ToArray ());
+		var rawExif = RawProfile ("exif", Nesting.Concat ("Exif\0\0"u8.ToArray (), exif), 32, fast);
+		var jpegXmp = JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), packet));
+		var gifXmp = Nesting.Concat (GifXmp ("").AsSpan (0, 14).ToArray (), packet, GifXmp ("").AsSpan (14).ToArray ());
 		yield return ["png", "iTXt XMP with a Latin-1 byte", Png (itxt), itxt];
 		yield return ["png", "compressed iTXt XMP", Png (itxtZ), itxtZ];
 		yield return ["png", "zTXt XMP", Png (ztxt), ztxt];
@@ -171,7 +171,7 @@ public class MirrorCopyTests
 		yield return ["jpeg", "APP1 XMP with a Latin-1 byte", Jpeg (jpegXmp, JpegSegment (0xFE, "c"u8.ToArray ())), jpegXmp];
 		yield return ["jpeg", "APP1 Exif", Jpeg (JpegExif (exif), JpegSegment (0xFE, "c"u8.ToArray ())), JpegExif (exif)];
 		// T.81 §B.1.1.2: fill bytes (0xFF) may precede a marker; they belong to the kept bytes.
-		var filled = Concat ([0xFF, 0xFF], JpegExif (exif));
+		var filled = Nesting.Concat ([0xFF, 0xFF], JpegExif (exif));
 		yield return ["jpeg", "APP1 Exif after fill bytes", Jpeg (filled, JpegSegment (0xFE, "c"u8.ToArray ())), filled];
 		yield return ["gif", "XMP with a Latin-1 byte", Gif (GifComment ("c"), gifXmp), gifXmp];
 	}
@@ -208,8 +208,8 @@ public class MirrorCopyTests
 	public void Edit_OfACopyNoReaderDecodes_SavesAndKeepsItsBytes (string shape, string field, bool saves)
 	{
 		var (chunk, type, keyword) = shape switch {
-			"XMP that is not zlib data" => (PngChunk ("zTXt", Concat ("XML:com.adobe.xmp\0\0"u8.ToArray (), [0x78, 0x9C, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0])), "zTXt", "XML:com.adobe.xmp"),
-			"XMP whose iTXt header is cut short" => (PngChunk ("iTXt", Concat ("XML:com.adobe.xmp\0"u8.ToArray (), [1, 0, (byte)'e', (byte)'n'])), "iTXt", "XML:com.adobe.xmp"),
+			"XMP that is not zlib data" => (PngChunk ("zTXt", Nesting.Concat ("XML:com.adobe.xmp\0\0"u8.ToArray (), [0x78, 0x9C, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0])), "zTXt", "XML:com.adobe.xmp"),
+			"XMP whose iTXt header is cut short" => (PngChunk ("iTXt", Nesting.Concat ("XML:com.adobe.xmp\0"u8.ToArray (), [1, 0, (byte)'e', (byte)'n'])), "iTXt", "XML:com.adobe.xmp"),
 			"raw EXIF profile that is not hex" => (CompressedText ("Raw profile type exif", "\nexif\n      4\nzzzz\n"u8.ToArray ()), "zTXt", "Raw profile type exif"),
 			"raw XMP profile that is not hex" => (CompressedText ("Raw profile type xmp", "\nxmp\n      4\nzzzz\n"u8.ToArray ()), "zTXt", "Raw profile type xmp"),
 			_ => (Xmp ("<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:creator><rdf:Seq><rdf:li>Jane</rdf:li></rdf:Seq></dc:creator></rdf:Description></rdf:RDF>"), "iTXt", "XML:com.adobe.xmp"),
@@ -278,7 +278,7 @@ public class MirrorCopyTests
 		foreach (var value in new[] { "New ✓ <&>", null }) {
 			yield return ["jpeg", "APP1 Exif", Jpeg (JpegExif (CommentExif ()), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
 			yield return ["jpeg", "APP1 XMP", Jpeg (JpegXmp (CommentPacket), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
-			yield return ["jpeg", "APP1 XMP with a space in its signature", Jpeg (JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (CommentPacket))), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
+			yield return ["jpeg", "APP1 XMP with a space in its signature", Jpeg (JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (CommentPacket))), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
 			yield return ["gif", "XMP", Gif (GifComment ("Old"), GifXmp (CommentPacket)), value!];
 			yield return ["gif", "XMP as data sub-blocks (ImageIO)", Gif (GifComment ("Old"), GifSubBlockXmp (CommentPacket)), value!];
 		}
@@ -387,7 +387,7 @@ public class MirrorCopyTests
 			yield return ["APP1 Exif", Jpeg (JpegExif (TitleExif ()), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
 			yield return ["APP1 XMP", Jpeg (JpegXmp (CommentPacket), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
 			yield return ["APP1 Exif and XMP", Jpeg (JpegExif (TitleExif ()), JpegXmp (CommentPacket), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
-			yield return ["APP1 XMP with a space in its signature", Jpeg (JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (CommentPacket))), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
+			yield return ["APP1 XMP with a space in its signature", Jpeg (JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (CommentPacket))), JpegSegment (0xFE, "Old"u8.ToArray ())), value!];
 		}
 	}
 

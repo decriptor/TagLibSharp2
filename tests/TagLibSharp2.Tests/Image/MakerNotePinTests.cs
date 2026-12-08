@@ -231,12 +231,12 @@ public partial class MakerNoteByteTests
 	public void SameArrayNamedByBothSidesOfAPair_KeepsTheCommentThatArrayCovers ()
 	{
 		var comment = new byte[] { 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB, 0xAB };
-		var bytes = new TiffBuilder (200).Header (8)
+		var tiff = new TiffBuilder (200).Header (8)
 			.Table (8, [(0x0111, 3, 60, 50), (0x0117, 3, 60, 50), (0x9286, 7, comment.Length, 180)])
-			.Bytes (180, comment)
-			.ToArray ();
+			.Bytes (180, comment);
 		for (var n = 0; n < 60; n++)
-			System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian (bytes.AsSpan (50 + (n * 2)), 100);
+			tiff.U16 (50 + (n * 2), 100);
+		var bytes = tiff.ToArray ();
 
 		ExifEditor.SkipCheck = true;
 		try {

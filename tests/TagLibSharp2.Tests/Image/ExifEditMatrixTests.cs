@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
@@ -45,22 +44,20 @@ public class ExifEditMatrixTests
 
 	static readonly S[] All = Enum.GetValues<S> ();
 
-	static byte[] Uc (string text) => Concat ("ASCII\0\0\0"u8.ToArray (), Encoding.ASCII.GetBytes (text));
-
 	static readonly Dictionary<S, byte[]> Values = new () {
-		[S.UcExif] = Uc ("uc-exif!"),
-		[S.UcNested] = Uc ("uc-nest!"),
-		[S.UcIfd1Exif] = Uc ("uc-ifd1!"),
-		[S.UcIfd2] = Uc ("uc-ifd2!"),
-		[S.UcShort] = Uc ("uc-shrt!"),
-		[S.UcRaw] = Uc ("uc-raw!!"),
-		[S.UcSub] = Uc ("uc-subi!"),
-		[S.UcSub2] = Uc ("uc-sub2!"),
-		[S.UcInterop] = Uc ("uc-iop!!"),
-		[S.UcInteropExif] = Uc ("uc-iopx!"),
-		[S.UcGpsChild] = Uc ("uc-gpsc!"),
+		[S.UcExif] = ExifTestBuilder.UserComment ("uc-exif!"),
+		[S.UcNested] = ExifTestBuilder.UserComment ("uc-nest!"),
+		[S.UcIfd1Exif] = ExifTestBuilder.UserComment ("uc-ifd1!"),
+		[S.UcIfd2] = ExifTestBuilder.UserComment ("uc-ifd2!"),
+		[S.UcShort] = ExifTestBuilder.UserComment ("uc-shrt!"),
+		[S.UcRaw] = ExifTestBuilder.UserComment ("uc-raw!!"),
+		[S.UcSub] = ExifTestBuilder.UserComment ("uc-subi!"),
+		[S.UcSub2] = ExifTestBuilder.UserComment ("uc-sub2!"),
+		[S.UcInterop] = ExifTestBuilder.UserComment ("uc-iop!!"),
+		[S.UcInteropExif] = ExifTestBuilder.UserComment ("uc-iopx!"),
+		[S.UcGpsChild] = ExifTestBuilder.UserComment ("uc-gpsc!"),
 		[S.SubArray] = new byte[8],
-		[S.Xp] = Encoding.Unicode.GetBytes ("xp-old\0"),
+		[S.Xp] = ExifTestBuilder.XpValue ("xp-old"),
 		[S.Kept] = "kept-value\0\0"u8.ToArray (),
 		[S.Thumb] = "thumbnail-bytes!"u8.ToArray (),
 	};
@@ -419,9 +416,9 @@ public class ExifEditMatrixTests
 	// Whether any two bytes of the block, read in its byte order, are one of the tags.
 	static bool HoldsTag (byte[] tiff, HashSet<int> tags)
 	{
-		var le = tiff[0] == (byte)'I';
+		var reader = TiffBuilder.Over (tiff, bigEndian: tiff[0] != (byte)'I');
 		for (var at = 0; at + 2 <= tiff.Length; at++) {
-			if (tags.Contains (le ? tiff[at] | (tiff[at + 1] << 8) : (tiff[at] << 8) | tiff[at + 1]))
+			if (tags.Contains (reader.ReadU16 (at)))
 				return true;
 		}
 

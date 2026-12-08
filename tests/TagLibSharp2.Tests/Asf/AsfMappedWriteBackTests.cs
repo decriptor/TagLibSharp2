@@ -63,13 +63,13 @@ public class AsfMappedWriteBackTests
 			.Concat (tag.ExtendedContentDescription.Descriptors.Select (d => d.Name))
 			.Distinct (StringComparer.OrdinalIgnoreCase)
 			.ToArray ();
-		var library = AsfMetadataLibraryTests.Library ([.. names.Select (n => AsfMetadataLibraryTests.Record (n, "second " + n))]);
+		var library = AsfTestBuilder.CreateMetadataLibraryObject ([.. names.Select (n => AsfTestBuilder.CreateMetadataRecord (n, "second " + n))]);
 		var file = AsfTestBuilder.CreateHeaderObject (
 			AsfTestBuilder.CreateFilePropertiesObject (1000, 128000),
 			AsfTestBuilder.CreateAudioStreamPropertiesObject (),
-			AsfMetadataLibraryTests.Object (AsfGuids.ContentDescriptionObject, tag.RenderContentDescription ().ToArray ()),
-			AsfMetadataLibraryTests.HeaderExtension (library),
-			AsfMetadataLibraryTests.Object (AsfGuids.ExtendedContentDescriptionObject, tag.Render ().ToArray ()));
+			AsfTestBuilder.CreateObject (AsfGuids.ContentDescriptionObject, tag.RenderContentDescription ().ToArray ()),
+			AsfTestBuilder.CreateHeaderExtensionObject (library),
+			AsfTestBuilder.CreateObject (AsfGuids.ExtendedContentDescriptionObject, tag.Render ().ToArray ()));
 		return ([.. file, .. AsfTestBuilder.CreateDataObject (0)], names);
 	}
 

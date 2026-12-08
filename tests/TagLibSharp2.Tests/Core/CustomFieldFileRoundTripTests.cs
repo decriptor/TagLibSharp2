@@ -254,7 +254,7 @@ public class CustomFieldFileRoundTripTests
 			(f, o) => ((Mp3File)f).Render (o).ToArray ()),
 		["AacId3v2ApeId3v1"] = new (
 			() => [.. TagLibSharp2.Tests.Aac.AacTestBuilder.Id3v2Bytes ("t"), .. TagLibSharp2.Tests.Aac.AacTestBuilder.Adts (4),
-				.. TagLibSharp2.Tests.Aac.AacTestBuilder.ApeBytes ("t"), .. TagLibSharp2.Tests.Aac.AacTestBuilder.Id3v1Bytes ("t")],
+				.. TagLibSharp2.Tests.Aac.AacTestBuilder.ApeBytes ("t"), .. TestBuilders.Id3v1.CreateTag ("t")],
 			d => TagLibSharp2.Aac.AacFile.Read (d).File!,
 			(f, o) => ((TagLibSharp2.Aac.AacFile)f).Render (o).ToArray ()),
 		["AviInfoId32"] = new (
@@ -398,18 +398,9 @@ public class CustomFieldFileRoundTripTests
 
 	static byte[] CreateMinimalMp3 () => CreateMinimalMp3 (4);
 
-	static byte[] CreateMinimalMp3 (byte version)
-	{
-		using var builder = new BinaryDataBuilder (256);
-		builder.AddStringLatin1 ("ID3");
-		builder.Add (version);
-		builder.Add (0x00); // revision
-		builder.Add (0x00); // flags
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 }); // empty tag
-		builder.Add (new byte[] { 0xFF, 0xFB, 0x90, 0x00 }); // MPEG-1 Layer III frame header
-		builder.AddZeros (413);
-		return builder.ToBinaryData ().ToArray ();
-	}
+	// An empty ID3v2 tag of the given major version, then one MPEG-1 Layer III frame.
+	static byte[] CreateMinimalMp3 (byte version) =>
+		[.. TestBuilders.Id3v2.CreateHeader (version, 0), .. TestBuilders.Mpeg.CreateAudioFrame ()];
 
 	static byte[] WithId3 (byte[] wav)
 	{

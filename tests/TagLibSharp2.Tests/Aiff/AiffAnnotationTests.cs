@@ -86,7 +86,7 @@ public partial class AiffAnnotationTests
 		var overrun = ReadAiff (Form (OverrunComt (), Comm ()));
 		Assert.AreEqual ("Take 2", overrun.Tag!.Comment);
 
-		var empty = ReadAiff (Form (Chunk ("COMT", [0x00]), Comm ()));
+		var empty = ReadAiff (Form (TestBuilders.Aiff.Chunk ("COMT", [0x00]), Comm ()));
 		Assert.IsTrue (empty.Tag!.IsEmpty);
 		Assert.IsNull (empty.Tag.Comment);
 	}
@@ -898,108 +898,51 @@ public partial class AiffAnnotationTests
 		return result.File!;
 	}
 
-	static byte[] Form (params byte[][] chunks)
-	{
-		var contentSize = 4;
-		foreach (var chunk in chunks)
-			contentSize += chunk.Length;
+	static byte[] Form (params byte[][] chunks) =>
+		TestBuilders.Aiff.Form ("AIFF", chunks);
 
-		using var builder = new BinaryDataBuilder ();
-		builder.AddStringLatin1 ("FORM");
-		builder.AddUInt32BE ((uint)contentSize);
-		builder.AddStringLatin1 ("AIFF");
-		foreach (var chunk in chunks)
-			builder.Add (chunk);
-		return builder.ToArray ();
-	}
+	static byte[] Comm (int sampleRate = 44100, uint frames = 88200) =>
+		TestBuilders.Aiff.CommChunk (2, frames, 16, sampleRate);
 
-	static byte[] Comm (int sampleRate = 44100, uint frames = 88200)
-	{
-		using var data = new BinaryDataBuilder ();
-		data.AddUInt16BE (2);
-		data.AddUInt32BE (frames);
-		data.AddUInt16BE (16);
-		data.Add (ExtendedFloat.FromDouble (sampleRate));
-		return Chunk ("COMM", data.ToArray ());
-	}
+	static byte[] Ssnd (int sampleBytes = 0) =>
+		TestBuilders.Aiff.SsndChunk (sampleBytes);
 
-	static byte[] Ssnd (int sampleBytes = 0)
-	{
-		using var data = new BinaryDataBuilder ();
-		data.AddUInt32BE (0);
-		data.AddUInt32BE (0);
-		if (sampleBytes > 0)
-			data.Add (new byte[sampleBytes]);
-		return Chunk ("SSND", data.ToArray ());
-	}
-
-	static byte[] Id3 (Id3v2Tag tag) => Chunk ("ID3 ", tag.Render ().ToArray ());
+	static byte[] Id3 (Id3v2Tag tag) => TestBuilders.Aiff.Chunk ("ID3 ", tag.Render ().ToArray ());
 
 	static byte[] Text (string fourCc, string text, bool trailingNul = false, byte pad = 0) =>
 		TextBytes (fourCc, System.Text.Encoding.Latin1.GetBytes (text), trailingNul, pad);
 
-	static byte[] TextBytes (string fourCc, byte[] bytes, bool trailingNul = false, byte pad = 0)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.AddStringLatin1 (fourCc);
-		builder.AddUInt32BE ((uint)(bytes.Length + (trailingNul ? 1 : 0)));
-		if (bytes.Length > 0)
-			builder.Add (bytes);
-		if (trailingNul)
-			builder.Add (0);
-		if (((bytes.Length + (trailingNul ? 1 : 0)) & 1) == 1)
-			builder.Add (pad);
-		return builder.ToArray ();
-	}
+	// A text chunk: the bytes, a NUL when asked, and a pad byte of the given value after an odd size.
+	static byte[] TextBytes (string fourCc, byte[] bytes, bool trailingNul = false, byte pad = 0) =>
+		TestBuilders.Aiff.Chunk (fourCc, trailingNul ? [.. bytes, 0] : bytes, padByte: pad);
 
-	static byte[] Marked (params (ushort Marker, string Text)[] entries)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt16BE ((ushort)entries.Length);
-		for (var i = 0; i < entries.Length; i++) {
-			var text = System.Text.Encoding.Latin1.GetBytes (entries[i].Text);
-			body.AddUInt32BE ((uint)i);
-			body.AddUInt16BE (entries[i].Marker);
-			body.AddUInt16BE ((ushort)text.Length);
-			if (text.Length > 0)
-				body.Add (text);
-			if ((text.Length & 1) == 1)
-				body.Add (0);
-		}
+	static byte[] Marked (params (ushort Marker, string Text)[] entries) =>
+		ComtChunk ([.. entries.Select ((entry, i) => TestBuilders.Aiff.CommentEntry ((uint)i, entry.Marker, System.Text.Encoding.Latin1.GetBytes (entry.Text)))]);
 
-		return Chunk ("COMT", body.ToArray ());
-	}
+	static byte[] ComtBytes (ushort marker, byte[] text) =>
+		ComtChunk ([TestBuilders.Aiff.CommentEntry (0, marker, text)]);
 
-	static byte[] ComtBytes (ushort marker, byte[] text)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt16BE (1);
-		body.AddUInt32BE (0);
-		body.AddUInt16BE (marker);
-		body.AddUInt16BE ((ushort)text.Length);
-		if (text.Length > 0)
-			body.Add (text);
-		if ((text.Length & 1) == 1)
-			body.Add (0);
-		return Chunk ("COMT", body.ToArray ());
-	}
+	static byte[] ComtEntries (params (uint Timestamp, ushort Marker, byte[] Text)[] entries) =>
+		ComtChunk ([.. entries.Select (entry => TestBuilders.Aiff.CommentEntry (entry.Timestamp, entry.Marker, entry.Text))]);
 
-	static byte[] ComtEntries (params (uint Timestamp, ushort Marker, byte[] Text)[] entries)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt16BE ((ushort)entries.Length);
-		foreach (var (timestamp, marker, text) in entries) {
-			body.AddUInt32BE (timestamp);
-			body.AddUInt16BE (marker);
-			body.AddUInt16BE ((ushort)text.Length);
-			if (text.Length > 0)
-				body.Add (text);
-			if ((text.Length & 1) == 1)
-				body.Add (0);
-		}
+	// A COMT chunk of entries.
+	static byte[] ComtChunk (byte[][] entries) =>
+		TestBuilders.Aiff.Chunk ("COMT", TestBuilders.Aiff.CommentsData (entries));
 
-		return Chunk ("COMT", body.ToArray ());
-	}
+	static byte[] Comt (params string[] texts) =>
+		ComtChunk ([.. texts.Select ((text, i) => TestBuilders.Aiff.CommentEntry ((uint)i, 0, System.Text.Encoding.Latin1.GetBytes (text)))]);
+
+	// Two entries are counted and one is there, then three bytes: too few for another entry.
+	static byte[] TruncatedComt () =>
+		TestBuilders.Aiff.Chunk ("COMT", [
+			.. TestBuilders.Aiff.CommentsDataDeclaring (2, TestBuilders.Aiff.CommentEntry (0, 0, "Take 2"u8)),
+			0x00, 0x00, 0x00]);
+
+	// Two entries are counted; the second claims 50 text bytes and holds two.
+	static byte[] OverrunComt () =>
+		TestBuilders.Aiff.Chunk ("COMT", TestBuilders.Aiff.CommentsDataDeclaring (2,
+			TestBuilders.Aiff.CommentEntry (0, 0, "Take 2"u8),
+			TestBuilders.Aiff.CommentEntry (1, 0, [0x41, 0x42], declaredLength: 50)));
 
 	static List<(uint Timestamp, ushort Marker, byte[] Text)> ReadNotes (BinaryData data)
 	{
@@ -1014,14 +957,12 @@ public partial class AiffAnnotationTests
 
 		return notes;
 	}
-
 	static void AssertNote ((uint Timestamp, ushort Marker, byte[] Text) note, uint timestamp, ushort marker, byte[] text)
 	{
 		Assert.AreEqual (timestamp, note.Timestamp);
 		Assert.AreEqual (marker, note.Marker);
 		CollectionAssert.AreEqual (text, note.Text, BitConverter.ToString (note.Text));
 	}
-
 	static bool HasId3 (byte[] data)
 	{
 		var offset = 12;
@@ -1037,64 +978,5 @@ public partial class AiffAnnotationTests
 		}
 
 		return false;
-	}
-
-	static byte[] Comt (params string[] texts)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt16BE ((ushort)texts.Length);
-		for (var i = 0; i < texts.Length; i++) {
-			var text = System.Text.Encoding.Latin1.GetBytes (texts[i]);
-			body.AddUInt32BE ((uint)i);
-			body.AddUInt16BE (0);
-			body.AddUInt16BE ((ushort)text.Length);
-			if (text.Length > 0)
-				body.Add (text);
-			if ((text.Length & 1) == 1)
-				body.Add (0);
-		}
-
-		return Chunk ("COMT", body.ToArray ());
-	}
-
-	static byte[] TruncatedComt ()
-	{
-		var text = System.Text.Encoding.Latin1.GetBytes ("Take 2");
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt16BE (2);
-		body.AddUInt32BE (0);
-		body.AddUInt16BE (0);
-		body.AddUInt16BE ((ushort)text.Length);
-		body.Add (text);
-		body.Add (0x00, 0x00, 0x00);
-		return Chunk ("COMT", body.ToArray ());
-	}
-
-	static byte[] OverrunComt ()
-	{
-		var text = System.Text.Encoding.Latin1.GetBytes ("Take 2");
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt16BE (2);
-		body.AddUInt32BE (0);
-		body.AddUInt16BE (0);
-		body.AddUInt16BE ((ushort)text.Length);
-		body.Add (text);
-		body.AddUInt32BE (1);
-		body.AddUInt16BE (0);
-		body.AddUInt16BE (50);
-		body.Add (0x41, 0x42);
-		return Chunk ("COMT", body.ToArray ());
-	}
-
-	static byte[] Chunk (string fourCc, byte[] data)
-	{
-		using var builder = new BinaryDataBuilder ();
-		builder.AddStringLatin1 (fourCc);
-		builder.AddUInt32BE ((uint)data.Length);
-		if (data.Length > 0)
-			builder.Add (data);
-		if ((data.Length & 1) == 1)
-			builder.Add (0);
-		return builder.ToArray ();
 	}
 }

@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Text;
 using System.Xml.Linq;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
@@ -27,23 +26,10 @@ public class ExifEditScalingTests
 		var ifd0 = Header;
 		var ifd1 = ifd0 + 2 + (12 * n) + 4;
 		var values = ifd1 + 2 + (12 * n) + 4;
-		var data = new byte[values + (16 * n)];
-		data[0] = (byte)'I';
-		data[1] = (byte)'I';
-		data[2] = 42;
-		BitConverter.GetBytes (ifd0).CopyTo (data, 4);
-		BitConverter.GetBytes ((ushort)n).CopyTo (data, ifd0);
-		BitConverter.GetBytes ((ushort)n).CopyTo (data, ifd1);
-		BitConverter.GetBytes (ifd1).CopyTo (data, ifd0 + 2 + (12 * n));
-		for (var k = 0; k < n; k++) {
-			foreach (var (table, id, value) in new[] { (ifd0, 0x9C9C, values + (16 * k)), (ifd1, 0x0131, values + (16 * k) + 8) }) {
-				var at = table + 2 + (12 * k);
-				BitConverter.GetBytes ((ushort)id).CopyTo (data, at);
-				BitConverter.GetBytes ((ushort)2).CopyTo (data, at + 2);
-				BitConverter.GetBytes (8).CopyTo (data, at + 4);
-				BitConverter.GetBytes (value).CopyTo (data, at + 8);
-			}
-		}
+		var data = new TiffBuilder (values + (16 * n)).Header (ifd0)
+			.Table (ifd0, [.. Enumerable.Range (0, n).Select (k => (0x9C9C, 2, 8L, (long)(values + (16 * k))))], next: ifd1)
+			.Entries (ifd1, [.. Enumerable.Range (0, n).Select (k => (0x0131, 2, 8L, (long)(values + (16 * k) + 8)))])
+			.ToArray ();
 
 		var tag = new ImageTag (MediaFormat.Png, (ImageStores)0x3F);
 		tag.ReadField ((ImageStores)32, "Old");
@@ -151,7 +137,7 @@ public class ExifEditScalingTests
 		var comment = (0x9286, 7, OldOne.Length, value);
 		var filler = (0x9003, 7, 4, 0x31303032);
 		int At (int k) => tables + (Size * k);
-		void Next (int at, int entries, int next) => tiff.Bytes (at + 2 + (12 * entries), BitConverter.GetBytes (next));
+		void Next (int at, int entries, int next) => tiff.U32 (at + 2 + (12 * entries), next);
 		switch (shape) {
 			case "nested-chain":
 				tiff.Entries (Ifd0, (0x8769, 4, 1, At (0)), filler);
@@ -161,7 +147,7 @@ public class ExifEditScalingTests
 			case "subifds":
 				tiff.Entries (Ifd0, (0x014A, 4, n, array), filler);
 				for (var k = 0; k < n; k++) {
-					tiff.Bytes (array + (4 * k), BitConverter.GetBytes (At (k)));
+					tiff.U32 (array + (4 * k), At (k));
 					tiff.Entries (At (k), k == n - 1 ? comment : filler, filler);
 				}
 
@@ -189,12 +175,12 @@ public class ExifEditScalingTests
 				// Each entry names the same array with another length: about N squared / 2 offsets, past the bound.
 				tiff.Entries (Ifd0, [.. Enumerable.Range (0, n).Select (k => (0x014A, 4, k + 2, array)), comment]);
 				for (var k = 0; k < n; k++)
-					tiff.Bytes (array + (4 * k), BitConverter.GetBytes (Ifd0));
+					tiff.U32 (array + (4 * k), Ifd0);
 				break;
 			default:
 				tiff.Entries (Ifd0, [.. Enumerable.Range (0, n).Select (_ => (0x014A, 4, n, array)), comment]);
 				for (var k = 0; k < n; k++)
-					tiff.Bytes (array + (4 * k), BitConverter.GetBytes (Ifd0));
+					tiff.U32 (array + (4 * k), Ifd0);
 				break;
 		}
 
@@ -243,7 +229,7 @@ public class ExifEditScalingTests
 
 	static byte[] WalkInput (string carrier, string shape, int n) => carrier == "png"
 		? Png (PngChunk ("eXIf", ManyPointers (shape, n)), Text ("Comment", "c"))
-		: MpfJpeg (Concat (JpegExif (ManyPointers (shape, n)), JpegSegment (0xFE, "c"u8.ToArray ())), [], AppleGainMapImage (), out _);
+		: MpfJpeg (Nesting.Concat (JpegExif (ManyPointers (shape, n)), JpegSegment (0xFE, "c"u8.ToArray ())), [], AppleGainMapImage (), out _);
 
 	static void RunWalk (string op, byte[] data, string name)
 	{
@@ -490,10 +476,10 @@ public class ExifEditScalingTests
 	static byte[] CompactedChainPng (string field, int n, bool bigEndian)
 	{
 		var (tag, type, count, value) = field switch {
-			"artist" => (0x013B, 2, 4L, InlineAscii ("abc\0")),
-			"copyright" => (0x8298, 2, 4L, InlineAscii ("abc\0")),
-			"comment" => (0x9C9C, 1, 4L, InlineAscii ("abc\0")),
-			_ => (0x010E, 2, 4L, InlineAscii ("abc\0")),
+			"artist" => (0x013B, 2, 4L, ExifTestBuilder.InlineAscii ("abc\0")),
+			"copyright" => (0x8298, 2, 4L, ExifTestBuilder.InlineAscii ("abc\0")),
+			"comment" => (0x9C9C, 1, 4L, ExifTestBuilder.InlineAscii ("abc\0")),
+			_ => (0x010E, 2, 4L, ExifTestBuilder.InlineAscii ("abc\0")),
 		};
 		var length = 8 + (18 * n);
 		var tiff = new TiffBuilder (length, bigEndian).Header (8);
@@ -506,13 +492,6 @@ public class ExifEditScalingTests
 		return Png (PngChunk ("eXIf", tiff.ToArray ()));
 	}
 
-	// Four ASCII bytes stored in the entry's value field, in the TIFF's byte order.
-	static long InlineAscii (string text)
-	{
-		var bytes = Encoding.ASCII.GetBytes (text);
-		return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
-	}
-
 	// How many entry headers of this field the TIFF still holds. Compaction overwrites a removed entry, so a
 	// compacted chain counts zero.
 	static int CountChainEntries (byte[] tiff, string field, bool bigEndian)
@@ -523,9 +502,7 @@ public class ExifEditScalingTests
 			"comment" => (0x9C9C, 1),
 			_ => (0x010E, 2),
 		};
-		var needle = bigEndian
-			? new byte[] { (byte)(tag >> 8), (byte)tag, (byte)(type >> 8), (byte)type }
-			: new byte[] { (byte)tag, (byte)(tag >> 8), (byte)type, (byte)(type >> 8) };
+		var needle = ExifTestBuilder.EntryHead (tag, type, bigEndian);
 		return Bytes.Count (tiff, needle);
 	}
 }

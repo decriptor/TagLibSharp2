@@ -8,6 +8,7 @@ using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -43,7 +44,7 @@ public class MultiPictureTests
 	{
 		var input = MpfJpeg (
 			JpegExif (ExifTiff ([(0x010F, "Canon")], [])),
-			Concat (JpegApp (0xED, "Photoshop 3.0\0", "8BIM"), JpegSegment (0xFE, "c"u8.ToArray ())),
+			Nesting.Concat (JpegApp (0xED, "Photoshop 3.0\0", "8BIM"), JpegSegment (0xFE, "c"u8.ToArray ())),
 			SecondImage (),
 			out var second);
 		Assert.IsTrue (input.AsSpan (MpfSecondImage (input)).SequenceEqual (second), "fixture");
@@ -88,7 +89,7 @@ public class MultiPictureTests
 	[TestMethod]
 	public void Jpeg_UnreadableMpfIndex_RefusesAnEditThatMovesTheSecondImage ()
 	{
-		var input = Concat ([0xFF, 0xD8], JpegApp (0xE2, "MPF\0", "MM\0*\0\0\0\x08"), JpegSegment (0xFE, "c"u8.ToArray ()),
+		var input = Nesting.Concat ([0xFF, 0xD8], JpegApp (0xE2, "MPF\0", "MM\0*\0\0\0\x08"), JpegSegment (0xFE, "c"u8.ToArray ()),
 			JpegSegment (0xC0, [0x08, 0x00, 0x03, 0x00, 0x02, 0x01, 0x01, 0x11, 0x00]), JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]), [0xFF, 0xD9]);
 		var file = Open (input, "a.jpg");
 		file.Tag!.Comment = "longer comment";
@@ -157,7 +158,7 @@ public class MultiPictureTests
 	public void SecondMpfSegment_IsNotTheIndex ()
 	{
 		var second = Jpeg (JpegSegment (0xFE, "second"u8.ToArray ()));
-		var input = MpfJpegMany ([], Concat (JpegApp (0xE2, "MPF\0", "II*\0\u0008\0\0\0\0\0"), JpegSegment (0xFE, "c"u8.ToArray ())), second);
+		var input = MpfJpegMany ([], Nesting.Concat (JpegApp (0xE2, "MPF\0", "II*\0\u0008\0\0\0\0\0"), JpegSegment (0xFE, "c"u8.ToArray ())), second);
 		foreach (var apply in new Action<Tag>[] { t => t.Comment = "a longer comment", t => t.Clear () }) {
 			var file = Open (input, "a.jpg");
 			apply (file.Tag!);

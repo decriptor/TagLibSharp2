@@ -40,10 +40,7 @@ internal static class Id3v22CarrierBuilder
 		slot.Clear ();
 		v22Tag.CopyTo (slot);
 		var body = (uint)length - 10;
-		slot[6] = (byte)((body >> 21) & 0x7F);
-		slot[7] = (byte)((body >> 14) & 0x7F);
-		slot[8] = (byte)((body >> 7) & 0x7F);
-		slot[9] = (byte)(body & 0x7F);
+		Kit.Syncsafe.Write (slot[6..], body);
 		return file;
 	}
 

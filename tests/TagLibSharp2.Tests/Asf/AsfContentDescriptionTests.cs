@@ -218,55 +218,6 @@ public class AsfContentDescriptionTests
 		string? author,
 		string? copyright,
 		string? description,
-		string? rating)
-	{
-		var titleBytes = CreateUtf16String (title ?? "");
-		var authorBytes = CreateUtf16String (author ?? "");
-		var copyrightBytes = CreateUtf16String (copyright ?? "");
-		var descriptionBytes = CreateUtf16String (description ?? "");
-		var ratingBytes = CreateUtf16String (rating ?? "");
-
-		var result = new byte[10 + titleBytes.Length + authorBytes.Length +
-			copyrightBytes.Length + descriptionBytes.Length + ratingBytes.Length];
-		var offset = 0;
-
-		// Write lengths (little-endian 16-bit)
-		WriteUInt16LE (result, offset, (ushort)titleBytes.Length);
-		offset += 2;
-		WriteUInt16LE (result, offset, (ushort)authorBytes.Length);
-		offset += 2;
-		WriteUInt16LE (result, offset, (ushort)copyrightBytes.Length);
-		offset += 2;
-		WriteUInt16LE (result, offset, (ushort)descriptionBytes.Length);
-		offset += 2;
-		WriteUInt16LE (result, offset, (ushort)ratingBytes.Length);
-		offset += 2;
-
-		// Write strings
-		Array.Copy (titleBytes, 0, result, offset, titleBytes.Length);
-		offset += titleBytes.Length;
-		Array.Copy (authorBytes, 0, result, offset, authorBytes.Length);
-		offset += authorBytes.Length;
-		Array.Copy (copyrightBytes, 0, result, offset, copyrightBytes.Length);
-		offset += copyrightBytes.Length;
-		Array.Copy (descriptionBytes, 0, result, offset, descriptionBytes.Length);
-		offset += descriptionBytes.Length;
-		Array.Copy (ratingBytes, 0, result, offset, ratingBytes.Length);
-
-		return result;
-	}
-
-	static byte[] CreateUtf16String (string value)
-	{
-		var bytes = System.Text.Encoding.Unicode.GetBytes (value);
-		var result = new byte[bytes.Length + 2]; // +2 for null terminator
-		Array.Copy (bytes, result, bytes.Length);
-		return result;
-	}
-
-	static void WriteUInt16LE (byte[] buffer, int offset, ushort value)
-	{
-		buffer[offset] = (byte)(value & 0xFF);
-		buffer[offset + 1] = (byte)((value >> 8) & 0xFF);
-	}
+		string? rating) =>
+		AsfTestBuilder.CreateContentDescriptionObject (title, author, copyright, description, rating)[24..]; // Skip GUID+size
 }

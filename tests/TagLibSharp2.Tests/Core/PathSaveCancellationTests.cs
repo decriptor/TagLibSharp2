@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Aac;
 using TagLibSharp2.Aiff;
@@ -355,97 +354,27 @@ public sealed class PathSaveCancellationTests
 		_ => throw new InvalidOperationException (kind)
 	};
 
-	static byte[] Mp3 ()
-	{
-		var id3v2 = new TagLibSharp2.Id3.Id3v2.Id3v2Tag { Title = "Original" }.Render ().ToArray ();
-		var frame = new byte[417];
-		frame[0] = 0xFF;
-		frame[1] = 0xFB;
-		frame[2] = 0x90;
-		var id3v1 = TestBuilders.Id3v1.CreateTag (title: "Original");
-		var file = new byte[id3v2.Length + frame.Length + id3v1.Length];
-		id3v2.CopyTo (file, 0);
-		frame.CopyTo (file, id3v2.Length);
-		id3v1.CopyTo (file, id3v2.Length + frame.Length);
-		return file;
-	}
+	static byte[] Mp3 () => [
+		.. new TagLibSharp2.Id3.Id3v2.Id3v2Tag { Title = "Original" }.Render ().Span,
+		.. TestBuilders.Mpeg.CreateAudioFrame (),
+		.. TestBuilders.Id3v1.CreateTag (title: "Original")];
 
-	static byte[] Wav (int audioLength)
+	// A mono 16-bit 44.1 kHz WAVE whose sound is 1, 2, 3, ...
+	static byte[] Wav (int audioLength) => TestBuilders.Riff.Form ("WAVE",
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1)),
+		TestBuilders.Riff.Chunk ("data", Counting (audioLength)));
+
+	// A mono 8-bit 44.1 kHz AIFF whose sound is 1, 2, 3, ... and whose SSND declares ssndSize, with no pad after odd sound.
+	static byte[] Aiff (int audioLength, uint ssndSize) => TestBuilders.Aiff.Form ("AIFF",
+		TestBuilders.Aiff.CommChunk (1, (uint)audioLength, 8, 44100),
+		TestBuilders.Aiff.Chunk ("SSND", [.. new byte[8], .. Counting (audioLength)], declaredSize: ssndSize, padByte: null));
+
+	static byte[] Counting (int length)
 	{
-		var audio = new byte[audioLength];
+		var audio = new byte[length];
 		for (var i = 0; i < audio.Length; i++)
 			audio[i] = (byte)(i + 1);
-		var pad = audio.Length & 1;
-		var riffSize = 4 + (8 + 16) + (8 + audio.Length + pad);
-		using var data = new MemoryStream ();
-		WriteAscii (data, "RIFF");
-		WriteU32 (data, (uint)riffSize, bigEndian: false);
-		WriteAscii (data, "WAVE");
-		WriteAscii (data, "fmt ");
-		WriteU32 (data, 16, bigEndian: false);
-		WriteU16 (data, 1, bigEndian: false);
-		WriteU16 (data, 1, bigEndian: false);
-		WriteU32 (data, 44100, bigEndian: false);
-		WriteU32 (data, 88200, bigEndian: false);
-		WriteU16 (data, 2, bigEndian: false);
-		WriteU16 (data, 16, bigEndian: false);
-		WriteAscii (data, "data");
-		WriteU32 (data, (uint)audio.Length, bigEndian: false);
-		data.Write (audio, 0, audio.Length);
-		if (pad == 1)
-			data.WriteByte (0);
-		return data.ToArray ();
-	}
-
-	static byte[] Aiff (int audioLength, uint ssndSize)
-	{
-		var audio = new byte[audioLength];
-		for (var i = 0; i < audio.Length; i++)
-			audio[i] = (byte)(i + 1);
-		using var data = new MemoryStream ();
-		WriteAscii (data, "FORM");
-		WriteU32 (data, 0, bigEndian: true);
-		WriteAscii (data, "AIFF");
-		WriteAscii (data, "COMM");
-		WriteU32 (data, 18, bigEndian: true);
-		WriteU16 (data, 1, bigEndian: true);
-		WriteU32 (data, (uint)audio.Length, bigEndian: true);
-		WriteU16 (data, 8, bigEndian: true);
-		data.Write (new byte[] { 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0 }, 0, 10);
-		WriteAscii (data, "SSND");
-		WriteU32 (data, ssndSize, bigEndian: true);
-		WriteU32 (data, 0, bigEndian: true);
-		WriteU32 (data, 0, bigEndian: true);
-		data.Write (audio, 0, audio.Length);
-		var bytes = data.ToArray ();
-		BinaryPrimitives.WriteUInt32BigEndian (bytes.AsSpan (4), (uint)(bytes.Length - 8));
-		return bytes;
-	}
-
-	static void WriteAscii (Stream stream, string text)
-	{
-		var bytes = Encoding.ASCII.GetBytes (text);
-		stream.Write (bytes, 0, bytes.Length);
-	}
-
-	static void WriteU16 (Stream stream, ushort value, bool bigEndian)
-	{
-		Span<byte> bytes = stackalloc byte[2];
-		if (bigEndian)
-			BinaryPrimitives.WriteUInt16BigEndian (bytes, value);
-		else
-			BinaryPrimitives.WriteUInt16LittleEndian (bytes, value);
-		stream.Write (bytes.ToArray (), 0, 2);
-	}
-
-	static void WriteU32 (Stream stream, uint value, bool bigEndian)
-	{
-		var bytes = new byte[4];
-		if (bigEndian)
-			BinaryPrimitives.WriteUInt32BigEndian (bytes, value);
-		else
-			BinaryPrimitives.WriteUInt32LittleEndian (bytes, value);
-		stream.Write (bytes, 0, 4);
+		return audio;
 	}
 
 	[TestMethod]

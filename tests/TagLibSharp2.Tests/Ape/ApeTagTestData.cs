@@ -12,12 +12,15 @@ namespace TagLibSharp2.Tests.Ape;
 /// </summary>
 internal static class ApeTagTestData
 {
+	/// <summary>
+	/// The 128-byte ID3v1 tag, titled "KeepMe", that the save tests expect to stay last and untouched.
+	/// </summary>
+	public static byte[] Id3v1Suffix () => TestBuilders.Id3v1.CreateTag (title: "KeepMe", genre: 0);
+
 	public static byte[] CreateAudioWithApeThenId3v1 (byte[] audio, string title)
 	{
 		var ape = new ApeTag { Title = title }.RenderWithOptions (includeHeader: true).ToArray ();
-		var id3 = new byte[128];
-		"TAG"u8.CopyTo (id3);
-		"KeepMe"u8.CopyTo (id3.AsSpan (3));
+		var id3 = Id3v1Suffix ();
 
 		var data = new byte[audio.Length + ape.Length + id3.Length];
 		audio.CopyTo (data, 0);

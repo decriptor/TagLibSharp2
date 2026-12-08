@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Text;
 
 using TagLibSharp2.Asf;
 
@@ -12,15 +11,6 @@ namespace TagLibSharp2.Tests.Asf;
 [TestCategory ("Asf")]
 public class AsfDescriptorTests
 {
-	// Helper to create UTF-16LE bytes with null terminator
-	static byte[] CreateUtf16String (string value)
-	{
-		var bytes = Encoding.Unicode.GetBytes (value);
-		var result = new byte[bytes.Length + 2]; // +2 for null terminator
-		Array.Copy (bytes, result, bytes.Length);
-		return result;
-	}
-
 	// ═══════════════════════════════════════════════════════════════
 	// Factory Method Tests
 	// ═══════════════════════════════════════════════════════════════
@@ -143,7 +133,7 @@ public class AsfDescriptorTests
 		var rendered = attr.RenderValue ();
 
 		// UTF-16LE: "Test" = 54 00 65 00 73 00 74 00 + null terminator 00 00
-		var expected = CreateUtf16String ("Test");
+		var expected = AsfTestBuilder.CreateUtf16String ("Test");
 		CollectionAssert.AreEqual (expected, rendered.ToArray ());
 	}
 

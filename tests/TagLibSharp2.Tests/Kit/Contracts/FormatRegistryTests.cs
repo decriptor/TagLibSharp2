@@ -1,0 +1,418 @@
+// Copyright (c) 2025-2026 Stephen Shaw and contributors
+// Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+using TagLibSharp2.Core;
+
+namespace TagLibSharp2.Tests.Kit.Contracts;
+
+/// <summary>
+/// The contracts' inputs cover the library: every format <see cref="MediaFile"/> reads has a fixture, each fixture reads
+/// as the format its name says, and each has the save entries a contract needs.
+/// </summary>
+[TestClass]
+[TestCategory ("Kit")]
+public sealed class FormatRegistryTests
+{
+	[TestMethod]
+	public void EveryMediaFormat_HasABuiltFixture ()
+	{
+		var covered = FormatRegistry.Built.Select (Format).ToHashSet ();
+
+		var missing = Enum.GetValues<MediaFormat> ().Where (format => format != MediaFormat.Unknown && !covered.Contains (format)).ToList ();
+
+		Assert.IsEmpty (missing, "add a fixture to FormatRegistry.Built for: " + string.Join (", ", missing));
+	}
+
+	/// <summary>
+	/// Every built fixture has been through the external cross-check: tools/crosscheck/fixtures.txt names it, so its
+	/// findings are declared in the cross-check's allowlist. A new fixture fails here in PR CI, not in the nightly job;
+	/// the cross-check itself needs the readers, so it runs locally (tools/README.md, crosscheck).
+	/// </summary>
+	[TestMethod]
+	public void EveryBuiltFixture_IsDeclaredForTheCrossCheck ()
+	{
+		var declared = File.ReadAllLines (Path.Combine (Docs.DocSamples.Root, "tools", "crosscheck", "fixtures.txt"))
+			.Select (line => line.Trim ()).Where (line => line.Length > 0 && !line.StartsWith ('#')).ToHashSet (StringComparer.Ordinal);
+
+		var missing = FormatRegistry.Built.Select (fixture => fixture.Name).Where (name => !declared.Contains (name)).ToList ();
+		var stale = declared.Where (name => !FormatRegistry.Built.Any (fixture => fixture.Name == name)).ToList ();
+
+		Assert.IsEmpty (missing, "built fixtures not run through tools/crosscheck (add each to fixtures.txt after a local run): " + string.Join (", ", missing));
+		Assert.IsEmpty (stale, "fixtures.txt names fixtures FormatRegistry no longer builds: " + string.Join (", ", stale));
+	}
+
+	/// <summary>
+	/// A built fixture that holds media names that media as a payload, so a save that drops it fails
+	/// <see cref="SavedOutput.Check"/>. Header-only streams and a Matroska file with no cluster have none.
+	/// </summary>
+	[TestMethod]
+	public void BuiltFixtures_CarryAPayloadTheSaveMustKeep ()
+	{
+		var noMedia = new HashSet<string> (StringComparer.Ordinal) { "ogg.headers", "oga.headers", "mkv.bare" };
+		var missing = new List<string> ();
+		foreach (var fixture in FormatRegistry.Built) {
+			var payload = SavedOutput.Payload (fixture.Bytes);
+			if (noMedia.Contains (fixture.Name)) {
+				Assert.IsNull (payload, fixture.Name);
+				continue;
+			}
+
+			if (payload is null) {
+				missing.Add (fixture.Name);
+				continue;
+			}
+
+			var written = (byte[])fixture.Bytes.Clone ();
+			var at = written.AsSpan ().IndexOf (payload);
+			written.AsSpan (at, payload.Length).Clear ();
+			var thrown = Assert.ThrowsExactly<SavedOutputException> (() => SavedOutput.Check (fixture.Bytes, written));
+			Assert.Contains ("does not keep its payload", thrown.Message, fixture.Name);
+
+			var (file, files) = fixture.Open (ReadEntry.PathRead);
+			using (file) {
+				var save = SaveEntry.All.First (entry => entry.IsOn (file.GetType ()) && entry.Target == SaveTarget.SourcePath);
+				var result = save.Save (file, fixture.SourcePath, files, outputProblems: []);
+				Assert.IsTrue (result is { IsSuccess: true }, fixture.Name + ": " + result?.Error);
+				var saved = SavedOutput.Peek (files, save.Destination (fixture.SourcePath));
+				Assert.IsNotNull (saved, fixture.Name);
+				Assert.IsGreaterThanOrEqualTo (0, saved.AsSpan ().IndexOf (payload), fixture.Name + " dropped its payload");
+			}
+		}
+
+		Assert.IsEmpty (missing, "these fixtures have media SavedOutput.Check does not look at: " + string.Join (", ", missing));
+	}
+
+	/// <summary>
+	/// A corpus that is set but yields no file would leave every corpus row out and the run green on nothing (an LFS
+	/// checkout of pointer files, a wrong path). The files left out are listed, so a shrinking corpus shows.
+	/// </summary>
+	[TestMethod]
+	public void Corpus_WhenSet_YieldsFiles ()
+	{
+		if (string.IsNullOrWhiteSpace (Environment.GetEnvironmentVariable (Corpus.Variable)))
+			Assert.Inconclusive ($"{Corpus.Variable} is not set.");
+
+		var read = FormatRegistry.FromCorpus.Count;
+
+		TestContext.WriteLine ($"corpus: {read} files read, {FormatRegistry.CorpusSkipped.Count} left out:\n  " + string.Join ("\n  ", FormatRegistry.CorpusSkipped));
+		Assert.IsGreaterThan (0, read, $"{Corpus.Variable} is set, but no file under it reads");
+	}
+
+	public TestContext TestContext { get; set; } = null!;
+
+	[TestMethod]
+	[DataRow ("aif", ".aifc")]
+	[DataRow ("m4a", ".aax")]
+	[DataRow ("mpg", ".vob")]
+	[DataRow ("pgm", ".pbm")]
+	public void FilesUnder_ASupportedAlias_IsRead (string fixture, string extension)
+	{
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var path = Path.Combine (parent, "track" + extension);
+		try {
+			File.WriteAllBytes (path, FormatRegistry.Named (fixture).Bytes);
+
+			var found = FormatRegistry.FilesUnder ([parent]);
+
+			Assert.HasCount (1, found, extension + " is a name the library reads and was left out");
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void MediaExtensions_AreRecognisedByMediaFile ()
+	{
+		// .mov is detected by QuickTime ftyp magic rather than MediaFile's extension fallback.
+		var unknown = MediaExtensions.All
+			.Where (ext => !ext.Equals (".mov", StringComparison.OrdinalIgnoreCase))
+			.Where (ext => MediaFile.DetectFormat ([], "track" + ext) == MediaFormat.Unknown)
+			.ToList ();
+
+		Assert.IsEmpty (unknown, "MediaExtensions lists extensions MediaFile.DetectFormat does not recognise: " + string.Join (", ", unknown));
+	}
+
+	[TestMethod]
+	public void NoTagAllowlist_NamesOnlyTheFixturesThatHaveNoTag ()
+	{
+		var allowlist = Path.Combine (Docs.DocSamples.Root, "tools", "crosscheck", "allowlist.tsv");
+		var patterns = File.ReadAllLines (allowlist)
+			.Select (line => line.Split ('\t')[0])
+			.Where (pattern => pattern.Length > 0 && !pattern.StartsWith ('#'))
+			.ToList ();
+		var named = patterns
+			.Where (pattern => pattern.StartsWith ("fixture:", StringComparison.Ordinal) && pattern.EndsWith ("|*|save|notag|-", StringComparison.Ordinal) && !pattern["fixture:".Length..^"|*|save|notag|-".Length].Contains ('*', StringComparison.Ordinal))
+			.Select (pattern => pattern["fixture:".Length..^"|*|save|notag|-".Length])
+			.ToHashSet (StringComparer.Ordinal);
+
+		var tagless = new List<string> ();
+		var tagged = new List<string> ();
+		foreach (var fixture in FormatRegistry.Built) {
+			var read = MediaFile.ReadFromData (fixture.Bytes, fixture.SourcePath);
+			using (read.File as IDisposable) {
+				var tag = read.File is IMediaFile file ? file.Tag : null;
+				(tag is null ? tagless : tagged).Add (fixture.Name);
+			}
+		}
+
+		var missing = tagless.Where (name => !named.Contains (name)).ToList ();
+		var extra = named.Where (name => !tagless.Contains (name)).ToList ();
+		foreach (var pattern in patterns)
+			foreach (var name in tagged)
+				foreach (var edit in new[] { "title", "artist", "album", "track", "unicode", "clear" })
+					if (CrossCheck.MatchesGlob ("fixture:" + name + "|" + edit + "|save|notag|-", pattern))
+						extra.Add (pattern + " matches " + name + " " + edit);
+		Assert.IsEmpty (missing, "fixtures with no tag are not allowlisted: " + string.Join (", ", missing));
+		Assert.IsEmpty (extra, "allowlist names a fixture that has a tag, or a wildcard: " + string.Join (", ", extra));
+	}
+
+	[TestMethod]
+	public void Paths_RepeatedFile_KeepsANameForEveryInput ()
+	{
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var nested = Path.Combine (parent, "music");
+		var file = Path.Combine (nested, "album", "t.mp3");
+		try {
+			Directory.CreateDirectory (Path.GetDirectoryName (file)!);
+			File.WriteAllBytes (file, []);
+
+			var names = CorpusNames.Paths ([(parent, file), (nested, file)]);
+
+			Assert.HasCount (2, names);
+			Assert.AreEqual (names[0], names[1]);
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void Paths_APrefixThatLandsOnTheSameRoot_KeepsEachFile ()
+	{
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var left = Path.Combine (parent, "a", "music");
+		var right = Path.Combine (parent, "b", "music");
+		var shallow = Path.Combine (left, "t.mp3");
+		var deep = Path.Combine (left, "a", "music", "t.mp3");
+		var other = Path.Combine (right, "t.mp3");
+		try {
+			Directory.CreateDirectory (Path.GetDirectoryName (deep)!);
+			Directory.CreateDirectory (right);
+			File.WriteAllBytes (shallow, []);
+			File.WriteAllBytes (deep, []);
+			File.WriteAllBytes (other, []);
+
+			var names = CorpusNames.Paths ([(left, shallow), (left, deep), (right, other)]);
+
+			Assert.HasCount (3, names);
+			Assert.AreEqual (3, names.Distinct (StringComparer.Ordinal).Count (), string.Join (", ", names));
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void FilesUnder_APrefixThatLandsOnTheSameRoot_KeepsEachFile ()
+	{
+		var bytes = FormatRegistry.Named ("mp3.v1").Bytes;
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var left = Path.Combine (parent, "a", "music");
+		var right = Path.Combine (parent, "b", "music");
+		try {
+			Directory.CreateDirectory (Path.Combine (left, "a", "music"));
+			Directory.CreateDirectory (right);
+			File.WriteAllBytes (Path.Combine (left, "t.mp3"), bytes);
+			File.WriteAllBytes (Path.Combine (left, "a", "music", "t.mp3"), bytes);
+			File.WriteAllBytes (Path.Combine (right, "t.mp3"), bytes);
+
+			var found = FormatRegistry.FilesUnder ([left, right]);
+
+			Assert.HasCount (3, found, string.Join (", ", found.Select (fixture => fixture.Name)));
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void Paths_RootPrefix_DoesNotCollideWithAnotherRelativePath ()
+	{
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var left = Path.Combine (parent, "r1", "music");
+		var right = Path.Combine (parent, "r2", "music");
+		var other = Path.Combine (parent, "other");
+		var shared = "album/t.mp3";
+		var leftFile = Path.Combine (left, shared);
+		var rightFile = Path.Combine (right, shared);
+		var third = Path.Combine (other, "r1", "music", shared);
+		try {
+			Directory.CreateDirectory (Path.GetDirectoryName (leftFile)!);
+			Directory.CreateDirectory (Path.GetDirectoryName (rightFile)!);
+			Directory.CreateDirectory (Path.GetDirectoryName (third)!);
+			File.WriteAllBytes (leftFile, []);
+			File.WriteAllBytes (rightFile, []);
+			File.WriteAllBytes (third, []);
+
+			var names = CorpusNames.Paths ([(left, leftFile), (right, rightFile), (other, third)]);
+
+			Assert.HasCount (3, names);
+			Assert.AreEqual (3, names.Distinct (StringComparer.Ordinal).Count ());
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void FilesUnder_FileReachedThroughAParentAndAChild_IsOneFixture ()
+	{
+		var bytes = FormatRegistry.Named ("mp3.v1").Bytes;
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var nested = Path.Combine (parent, "music");
+		var file = Path.Combine (nested, "album", "t.mp3");
+		try {
+			Directory.CreateDirectory (Path.GetDirectoryName (file)!);
+			File.WriteAllBytes (file, bytes);
+
+			var found = FormatRegistry.FilesUnder ([parent, nested]);
+
+			Assert.HasCount (1, found);
+			Assert.AreEqual ("corpus:music/album/t.mp3", found[0].Name);
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void FilesUnder_SameRelativePathInTwoRoots_KeepsEachFile ()
+	{
+		var bytes = FormatRegistry.Named ("mp3.v1").Bytes;
+		var parent = Directory.CreateTempSubdirectory ("tls-corpus-").FullName;
+		var left = Path.Combine (parent, "a", "music");
+		var right = Path.Combine (parent, "b", "music");
+		try {
+			Directory.CreateDirectory (Path.Combine (left, "album"));
+			Directory.CreateDirectory (Path.Combine (right, "album"));
+			File.WriteAllBytes (Path.Combine (left, "album", "t.mp3"), bytes);
+			File.WriteAllBytes (Path.Combine (right, "album", "t.mp3"), bytes);
+
+			var one = FormatRegistry.FilesUnder ([left]);
+			Assert.HasCount (1, one);
+			Assert.AreEqual ("corpus:album/t.mp3", one[0].Name);
+
+			var both = FormatRegistry.FilesUnder ([left, right]);
+			Assert.HasCount (2, both);
+			Assert.AreNotEqual (both[0].Name, both[1].Name);
+			Assert.StartsWith ("corpus:", both[0].Name);
+			Assert.StartsWith ("corpus:", both[1].Name);
+			Assert.EndsWith ("album/t.mp3", both[0].Name);
+			Assert.EndsWith ("album/t.mp3", both[1].Name);
+		} finally {
+			if (Directory.Exists (parent))
+				Directory.Delete (parent, recursive: true);
+		}
+	}
+
+	[TestMethod]
+	public void FixtureNames_AreUnique ()
+	{
+		var duplicates = FormatRegistry.All.GroupBy (fixture => fixture.Name).Where (group => group.Count () > 1).Select (group => group.Key).ToList ();
+
+		Assert.IsEmpty (duplicates, string.Join (", ", duplicates));
+	}
+
+	[TestMethod]
+	[DynamicData (nameof (ContractRows.Fixtures), typeof (ContractRows))]
+	public void Fixture_ReadsOnEveryEntryThatLoadsIt (string fixtureName)
+	{
+		var fixture = FormatRegistry.Named (fixtureName);
+
+		var failed = ReadEntry.All.Where (entry => {
+			var (file, _) = entry.Read (fixture.Bytes, fixture.SourcePath, fixture.NewFileSystem (), fixture.FileType ?? typeof (object));
+			using (file)
+				return file is null;
+		}).Select (entry => entry.Name).ToList ();
+
+		Assert.IsNotNull (fixture.FileType, $"{fixtureName} does not read");
+		Assert.IsEmpty (failed, $"{fixtureName} does not read on " + string.Join (", ", failed));
+	}
+
+	[TestMethod]
+	[DynamicData (nameof (ContractRows.Fixtures), typeof (ContractRows))]
+	public void Fixture_HasAPathSave (string fixtureName)
+	{
+		var type = FormatRegistry.Named (fixtureName).FileType!;
+
+		Assert.IsTrue (SaveEntry.Path.IsOn (type) && SaveEntry.PathOther.IsOn (type), $"{type.Name} has no SaveToFile (path, fileSystem)");
+	}
+
+	// The save entries a format lacks, and why. A format that loses an entry fails here rather than leaving the contracts
+	// with fewer rows; one that gains an entry fails until its line here goes, so the contracts start running it.
+	static readonly Dictionary<Type, (string[] Missing, string Why)> AbsentByDesign = new () {
+		[typeof (TagLibSharp2.Riff.WavFile)] = (["span", "span-async"], "a WAV save streams the sound from the source and takes no span"),
+		[typeof (TagLibSharp2.Aiff.AiffFile)] = (["span", "span-async"], "an AIFF save streams the sound from the source and takes no span"),
+		[typeof (TagLibSharp2.Image.StillImageFile)] = (["span", "span-async"], "an image object holds its whole file, so a save needs no source bytes"),
+	};
+
+	[TestMethod]
+	public void EveryFormat_HasEverySaveEntry_OrSaysWhyNot ()
+	{
+		var problems = new List<string> ();
+		foreach (var type in FormatRegistry.Built.Select (fixture => fixture.FileType!).Distinct ()) {
+			var missing = SaveEntry.All.Where (entry => !entry.IsOn (type)).Select (entry => entry.Name).ToArray ();
+			var declared = AbsentByDesign.TryGetValue (type, out var absent) ? absent.Missing : [];
+			if (!missing.SequenceEqual (declared))
+				problems.Add ($"{type.Name}: missing [{string.Join (", ", missing)}], declared absent [{string.Join (", ", declared)}]");
+		}
+
+		ContractRows.AssertNone (problems, "save entries");
+	}
+
+	/// <summary>
+	/// The built fixtures whose no-edit save (a path read saved to another path) is not their own bytes, each with why.
+	/// Every other built fixture's no-edit save is byte for byte its input (rule 5 of the implementation guide).
+	/// </summary>
+	static readonly Dictionary<string, string> NotIdentity = new () {
+		["flac"] = "a FLAC save rewrites the metadata with a 4,096-byte PADDING block last, for later edits in place",
+		["flac.bare"] = "a FLAC save rewrites the metadata with a 4,096-byte PADDING block last, for later edits in place",
+		["flac.picture"] = "a FLAC save rewrites the metadata with a 4,096-byte PADDING block last, for later edits in place",
+		["dsf"] = "a DSF save renders its ID3v2 tag with the library's default 1,024 bytes of padding",
+		["ogg"] = "an Ogg Vorbis save lays the comment and setup headers out on one page",
+		["ogg.empty"] = "an Ogg Vorbis save lays the comment and setup headers out on one page",
+	};
+
+	public static IEnumerable<object[]> BuiltWithAType () =>
+		FormatRegistry.Built.Where (fixture => fixture.FileType is not null).Select (fixture => new object[] { fixture.Name });
+
+	[ContractTestMethod]
+	[DynamicData (nameof (BuiltWithAType))]
+	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
+	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
+	public void NoEditSave_WritesTheFixturesBytes_OrSaysWhyNot (string fixtureName)
+	{
+		var fixture = FormatRegistry.Named (fixtureName);
+
+		var (result, written) = fixture.SaveElsewhere (_ => { });
+
+		Assert.IsTrue (result.IsSuccess, $"{fixtureName} does not save: {result.Error}");
+		var identity = written.AsSpan ().SequenceEqual (fixture.Bytes);
+		if (NotIdentity.TryGetValue (fixtureName, out var why))
+			Assert.IsFalse (identity, $"{fixtureName}'s no-edit save now writes its bytes; remove its line ({why})");
+		else
+			Assert.IsTrue (identity, $"{fixtureName}'s no-edit save wrote {ContractRows.Label (written)}, not its own {ContractRows.Label (fixture.Bytes)}");
+	}
+
+	[TestMethod]
+	public void NotIdentity_NamesBuiltFixtures () =>
+		CollectionAssert.IsSubsetOf (NotIdentity.Keys.ToList (), FormatRegistry.Built.Select (fixture => fixture.Name).ToList ());
+
+	static MediaFormat Format (ContractFixture fixture)
+	{
+		var read = MediaFile.ReadFromData (fixture.Bytes, fixture.SourcePath);
+		using (read.File as IDisposable)
+			return read.IsSuccess ? read.Format : MediaFormat.Unknown;
+	}
+}

@@ -21,25 +21,16 @@ public sealed class WavUnknownDataSizeTests
 	// 8 kHz mono 8-bit: 8,000 bytes a second.
 	const int SampleBytes = 16_000;
 
+	// RIFF size, data size and the samples as a pipe writes them: 8 kHz mono 8-bit with no pad after the samples.
 	internal static byte[] Piped (uint dataSize = uint.MaxValue, int sampleBytes = SampleBytes)
 	{
-		using var file = new BinaryDataBuilder (44 + sampleBytes);
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE (uint.MaxValue);
-		file.AddStringLatin1 ("WAVE");
-		file.AddStringLatin1 ("fmt ");
-		file.AddUInt32LE (16);
-		file.AddUInt16LE (1);
-		file.AddUInt16LE (1);
-		file.AddUInt32LE (8000);
-		file.AddUInt32LE (8000);
-		file.AddUInt16LE (1);
-		file.AddUInt16LE (8);
-		file.AddStringLatin1 ("data");
-		file.AddUInt32LE (dataSize);
+		var samples = new byte[sampleBytes];
 		for (var i = 0; i < sampleBytes; i++)
-			file.Add ((byte)(i * 7));
-		return file.ToBinaryData ().ToArray ();
+			samples[i] = (byte)(i * 7);
+
+		return TestBuilders.Riff.FormDeclaring ("WAVE", uint.MaxValue,
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (1, 1, 8000, 8)),
+			TestBuilders.Riff.Chunk ("data", samples, dataSize, padByte: null));
 	}
 
 	public static IEnumerable<object[]> Rows () =>

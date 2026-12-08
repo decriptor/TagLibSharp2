@@ -6,6 +6,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -18,55 +19,45 @@ public partial class MatroskaFileTests
 {
 	static readonly Dictionary<string, Func<byte[]>> SecondSaveShapes = new () {
 		// ffmpeg: the title is the segment title, and the only Tag is the untargeted one with ENCODER.
-		["segment title, untargeted Tag"] = () => SecondSaveFile (SegmentInfo (OldTitle), Tags (Untargeted ())),
-		["explicit target 50 TITLE only"] = () => SecondSaveFile ([], Tags (Tag (50, Simple ("TITLE", OldAlbum)))),
-		["untargeted Tag with a track UID"] = () => SecondSaveFile ([], Tags (Master (0x7373, Concat (Master (0x63C0, UInt (0x63C5, 101)), Simple ("TITLE", OldTitle))))),
+		["segment title, untargeted Tag"] = () => SecondSaveFile (SegmentInfo (OldTitle), TagsElement (Untargeted ())),
+		["explicit target 50 TITLE only"] = () => SecondSaveFile ([], TagsElement (TagElement (50, SimpleTag ("TITLE", OldAlbum)))),
+		["untargeted Tag with a track UID"] = () => SecondSaveFile ([], TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, UnsignedElement (0x63C5, 101)), SimpleTag ("TITLE", OldTitle))))),
 		["no Tags"] = () => SecondSaveFile ([]),
 		// Tags is identically recurring (RFC 8794 section 11.1.17): a read takes every copy.
-		["two Tags elements"] = () => SecondSaveFile ([], Tags (Untargeted (Simple ("TITLE", OldTitle))), Tags (Tag (30, Simple ("ARTIST", "Art")))),
+		["two Tags elements"] = () => SecondSaveFile ([], TagsElement (Untargeted (SimpleTag ("TITLE", OldTitle))), TagsElement (TagElement (30, SimpleTag ("ARTIST", "Art")))),
 		// A Tags element holding only an empty Tag: a read keeps it, and so does a save that leaves it empty.
-		["Tags holding only an empty Tag"] = () => SecondSaveFile ([], Tags (Master (0x7373, Master (0x63C0, Array.Empty<byte> ())))),
+		["Tags holding only an empty Tag"] = () => SecondSaveFile ([], TagsElement (Master (0x7373, Master (0x63C0, Array.Empty<byte> ())))),
 		// Two of them: a set fills the first, and a clear after a save keeps the one the file still holds empty.
-		["Tags holding two empty Tags"] = () => SecondSaveFile ([], Tags (Master (0x7373, Master (0x63C0, Array.Empty<byte> ())), Master (0x7373, Master (0x63C0, Array.Empty<byte> ())))),
+		["Tags holding two empty Tags"] = () => SecondSaveFile ([], TagsElement (Master (0x7373, Master (0x63C0, Array.Empty<byte> ())), Master (0x7373, Master (0x63C0, Array.Empty<byte> ())))),
 		// RFC 9559 makes ChapterUID mandatory and not 0, but files without one exist. A WebM file's chapters are
 		// always written from the model, not copied, so whatever a read sets up is written.
 		["chapter with no ChapterUID"] = () => SecondSaveFileWith ("matroska", ChaptersElement (EditionEntry (AtomWithoutUid ("Old")))),
-		["WebM, chapter with a ChapterUID"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("Old")))), Tags (Untargeted (Simple ("TITLE", OldTitle)))),
-		["WebM, chapter with no ChapterUID"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (AtomWithoutUid ("Old"))), Tags (Untargeted (Simple ("TITLE", OldTitle)))),
-		["WebM, chapter with ChapterUID 0"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (Master (0xB6, Concat (UInt (0x73C4, 0), UInt (0x91, 0), UInt (0x92, Second), Display ("Old")))))),
-		["WebM, a nested chapter with no ChapterUID"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("Old"), AtomWithoutUid ("Inner"))))),
+		["WebM, chapter with a ChapterUID"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("Old")))), TagsElement (Untargeted (SimpleTag ("TITLE", OldTitle)))),
+		["WebM, chapter with no ChapterUID"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (AtomWithoutUid ("Old"))), TagsElement (Untargeted (SimpleTag ("TITLE", OldTitle)))),
+		["WebM, chapter with ChapterUID 0"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (Master (0xB6, Nesting.Concat (UnsignedElement (0x73C4, 0), UnsignedElement (0x91, 0), UnsignedElement (0x92, Second), ChapterDisplay ("Old")))))),
+		["WebM, a nested chapter with no ChapterUID"] = () => SecondSaveFileWith ("webm", ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("Old"), AtomWithoutUid ("Inner"))))),
 		// ffmpeg writes EditionEntry and ChapterAtom with 8-byte sizes, which a rewrite of either does not keep.
-		["ffmpeg's chapters, 8-byte sizes"] = () => SecondSaveFileWith ("matroska", ChaptersElement (LongSized ([0x45, 0xB9], Concat (
-			UInt (0x45BC, 0x1234), LongSized ([0xB6], Concat (UInt (0x73C4, 1), UInt (0x91, 0), UInt (0x92, Second), Display ("Old"))))))),
-		["WebM, ffmpeg's chapters, 8-byte sizes"] = () => SecondSaveFileWith ("webm", ChaptersElement (LongSized ([0x45, 0xB9], LongSized ([0xB6], Concat (
-			UInt (0x73C4, 1), UInt (0x91, 0), UInt (0x92, Second), Display ("Old")))))),
-		["an EditionUID of 0"] = () => SecondSaveFileWith ("matroska", ChaptersElement (EditionEntry (UInt (0x45BC, 0), Atom (1, 0, Second, Display ("Old"))))),
+		["ffmpeg's chapters, 8-byte sizes"] = () => SecondSaveFileWith ("matroska", ChaptersElement (Nesting.EbmlElement (0x45B9, Nesting.Concat (
+			UnsignedElement (0x45BC, 0x1234), Nesting.EbmlElement (0xB6, Nesting.Concat (UnsignedElement (0x73C4, 1), UnsignedElement (0x91, 0), UnsignedElement (0x92, Second), ChapterDisplay ("Old"))))))),
+		["WebM, ffmpeg's chapters, 8-byte sizes"] = () => SecondSaveFileWith ("webm", ChaptersElement (Nesting.EbmlElement (0x45B9, Nesting.EbmlElement (0xB6, Nesting.Concat (
+			UnsignedElement (0x73C4, 1), UnsignedElement (0x91, 0), UnsignedElement (0x92, Second), ChapterDisplay ("Old")))))),
+		["an EditionUID of 0"] = () => SecondSaveFileWith ("matroska", ChaptersElement (EditionEntry (UnsignedElement (0x45BC, 0), ChapterAtom (1, 0, Second, ChapterDisplay ("Old"))))),
 		// An album TITLE, then ffmpeg's untargeted Tag: a new album goes in the explicit Tag.
-		["explicit target 50 TITLE, then an untargeted Tag"] = () => SecondSaveFile ([], Tags (Tag (50, Simple ("TITLE", OldAlbum)), Untargeted ())),
-		["an empty Tag, then an untargeted TITLE"] = () => SecondSaveFile ([], Tags (Master (0x7373, Master (0x63C0, Array.Empty<byte> ())), Untargeted (Simple ("TITLE", OldTitle)))),
+		["explicit target 50 TITLE, then an untargeted Tag"] = () => SecondSaveFile ([], TagsElement (TagElement (50, SimpleTag ("TITLE", OldAlbum)), Untargeted ())),
+		["an empty Tag, then an untargeted TITLE"] = () => SecondSaveFile ([], TagsElement (Master (0x7373, Master (0x63C0, Array.Empty<byte> ())), Untargeted (SimpleTag ("TITLE", OldTitle)))),
 	};
 
-	// An element whose size field is 8 bytes long, as ffmpeg writes it.
-	static byte[] LongSized (byte[] id, byte[] payload)
-	{
-		var size = new byte[8];
-		size[0] = 0x01;
-		for (var i = 0; i < 7; i++)
-			size[7 - i] = (byte)((long)payload.Length >> (8 * i));
-		return Concat (id, size, payload);
-	}
-
 	static byte[] SecondSaveFile (byte[] info, params byte[][] tags) =>
-		SecondSaveFileWith ("matroska", ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("Old")))), [info, .. tags]);
+		SecondSaveFileWith ("matroska", ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("Old")))), [info, .. tags]);
 
-	static byte[] SecondSaveFileWith (string docType, byte[] chapters, params byte[][] infoAndTags) => Matroska (Master (0x18538067, Concat (
+	static byte[] SecondSaveFileWith (string docType, byte[] chapters, params byte[][] infoAndTags) => Document (Master (0x18538067, Nesting.Concat (
 		infoAndTags.Length > 0 ? infoAndTags[0] : [],
-		Master (0x1654AE6B, AudioEntry (1, 44100)),
+		TracksElement (AudioTrackEntry (1, 44100)),
 		chapters,
-		Concat ([.. infoAndTags.Skip (1)]),
+		Nesting.Concat ([.. infoAndTags.Skip (1)]),
 		Master (0x1F43B675, new byte[] { 1 }))), docType);
 
-	static byte[] AtomWithoutUid (string title) => Master (0xB6, Concat (UInt (0x91, 0), UInt (0x92, Second), Display (title)));
+	static byte[] AtomWithoutUid (string title) => Master (0xB6, Nesting.Concat (UnsignedElement (0x91, 0), UnsignedElement (0x92, Second), ChapterDisplay (title)));
 
 	// The tag properties a caller can set, each given a value of its type; an edit sets it, then clears it.
 	static readonly PropertyInfo[] SettableTagProperties = [.. typeof (MatroskaTag)
@@ -260,7 +251,7 @@ public partial class MatroskaFileTests
 	public async Task SecondSave_AfterAFailedSave_AnEditSetBackLeavesTheFile (string save)
 	{
 		foreach (var docType in new[] { "webm", "matroska" }) {
-			var original = SecondSaveFileWith (docType, ChaptersElement (EditionEntry (Master (0xB6, Concat (UInt (0x91, Second), UInt (0x92, 0), Display ("Old"))))));
+			var original = SecondSaveFileWith (docType, ChaptersElement (EditionEntry (Master (0xB6, Nesting.Concat (UnsignedElement (0x91, Second), UnsignedElement (0x92, 0), ChapterDisplay ("Old"))))));
 			var fs = new MockFileSystem ();
 			fs.AddFile ("/in.mka", original);
 			var file = (MatroskaFile)MediaFile.Read ("/in.mka", fs).File!;
@@ -380,10 +371,10 @@ public partial class MatroskaFileTests
 	// (review 12, B1). A new picture's attachment then has the same size as the old one.
 	static byte[] PendingEditFile ()
 	{
-		var bare = Matroska (Master (0x18538067, Concat (
-			Master (0x1654AE6B, AudioEntry (1, 44100)),
-			ChaptersElement (EditionEntry (Atom (1, 0, Second, Display ("Old")))),
-			Tags (Untargeted (Simple ("TITLE", OldTitle))),
+		var bare = Document (Master (0x18538067, Nesting.Concat (
+			TracksElement (AudioTrackEntry (1, 44100)),
+			ChaptersElement (EditionEntry (ChapterAtom (1, 0, Second, ChapterDisplay ("Old")))),
+			TagsElement (Untargeted (SimpleTag ("TITLE", OldTitle))),
 			Master (0x1F43B675, new byte[] { 1 }))));
 		var file = MatroskaFile.Read (bare).File!;
 		file.Tag.Pictures = [new TestPicture ("image/png", PictureType.FrontCover, "Desc", Png)];

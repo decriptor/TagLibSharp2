@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
 
@@ -98,7 +99,7 @@ public sealed class Id3v2FooterFlagTests
 	static (byte[] Bytes, int AudioStart) WithFooterFlag (byte[] plain, bool footer)
 	{
 		Assert.AreEqual ((byte)4, plain[3], "a v2.4 tag");
-		var bodyEnd = 10 + ((plain[6] << 21) | (plain[7] << 14) | (plain[8] << 7) | plain[9]);
+		var bodyEnd = 10 + Syncsafe.Read (plain.AsSpan (6, 4));
 		var bytes = (byte[])plain.Clone ();
 		bytes[5] |= 0x10;
 		if (!footer)

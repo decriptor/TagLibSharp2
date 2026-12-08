@@ -13,33 +13,10 @@ namespace TagLibSharp2.Tests.Riff;
 [TestCategory ("Riff")]
 public class WavFileTests
 {
-	static BinaryData CreateMinimalWav ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (36);
-		builder.AddStringLatin1 ("WAVE");
-
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
-
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
 	[TestMethod]
 	public void Read_ValidWav_ReturnsWavFile ()
 	{
-		var result = WavFile.Read (CreateMinimalWav ());
+		var result = WavFile.Read (TestBuilders.Wav.CreateMinimal ());
 
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsNotNull (result.File);
@@ -57,7 +34,7 @@ public class WavFileTests
 	[TestMethod]
 	public void TryRead_ValidWav_ReturnsTrueWithFile ()
 	{
-		Assert.IsTrue (WavFile.TryRead (CreateMinimalWav (), out var wav));
+		Assert.IsTrue (WavFile.TryRead (TestBuilders.Wav.CreateMinimal (), out var wav));
 		Assert.IsNotNull (wav);
 		Assert.IsTrue (wav.IsValid);
 	}
@@ -72,7 +49,7 @@ public class WavFileTests
 	[TestMethod]
 	public void Read_ParsesAudioProperties ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 
 		Assert.IsNotNull (wav?.Properties);
 		Assert.AreEqual (44100, wav.Properties.SampleRate);
@@ -83,7 +60,7 @@ public class WavFileTests
 	[TestMethod]
 	public void Title_PrefersId3v2OverInfo ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.InfoTag = new RiffInfoTag { Title = "Info Title" };
@@ -95,7 +72,7 @@ public class WavFileTests
 	[TestMethod]
 	public void Title_FallsBackToInfo ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.InfoTag = new RiffInfoTag { Title = "Info Title" };
@@ -106,7 +83,7 @@ public class WavFileTests
 	[TestMethod]
 	public void Render_ProducesValidWav ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		var rendered = wav.Render ();
@@ -118,7 +95,7 @@ public class WavFileTests
 	[TestMethod]
 	public void Render_WithInfoTag_IncludesListChunk ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.InfoTag = new RiffInfoTag { Title = "Test" };
@@ -133,7 +110,7 @@ public class WavFileTests
 	[TestMethod]
 	public void Render_WithId3v2Tag_IncludesId3Chunk ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.Id3v2Tag = new Id3v2Tag { Title = "ID3 Title" };
@@ -166,7 +143,7 @@ public class WavFileTests
 	[TestMethod]
 	public void SaveToFile_WithMockFileSystem_WritesData ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		var mockFs = new MockFileSystem ();
@@ -179,7 +156,7 @@ public class WavFileTests
 	[TestMethod]
 	public async Task SaveToFileAsync_WithMockFileSystem_WritesData ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		var mockFs = new MockFileSystem ();
@@ -292,179 +269,6 @@ public class WavFileTests
 		Assert.IsTrue (found, "LIST adtl was dropped");
 	}
 
-	static BinaryData CreateWavWithFactChunk ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		// RIFF header - size will be calculated
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (52); // 4 (WAVE) + 24 (fmt) + 12 (fact) + 8 (data) + 4 (data size placeholder)
-		builder.AddStringLatin1 ("WAVE");
-
-		// fmt chunk (16 bytes data)
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);    // PCM
-		builder.AddUInt16LE (2);    // stereo
-		builder.AddUInt32LE (44100); // sample rate
-		builder.AddUInt32LE (176400); // byte rate
-		builder.AddUInt16LE (4);    // block align
-		builder.AddUInt16LE (16);   // bits per sample
-
-		// fact chunk (4 bytes data - sample count)
-		builder.AddStringLatin1 ("fact");
-		builder.AddUInt32LE (4);
-		builder.AddUInt32LE (88200); // 2 seconds at 44100 Hz
-
-		// data chunk (empty)
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
-	static BinaryData CreateWavWithCueChunk ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (72); // WAVE + fmt + cue + empty data
-		builder.AddStringLatin1 ("WAVE");
-
-		// fmt chunk
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
-
-		// cue chunk (minimal - 4 byte count + 24 byte cue point)
-		builder.AddStringLatin1 ("cue ");
-		builder.AddUInt32LE (28);  // size: 4 (count) + 24 (one cue point)
-		builder.AddUInt32LE (1);   // 1 cue point
-								   // Cue point: ID(4) + Position(4) + ChunkID(4) + ChunkStart(4) + BlockStart(4) + SampleOffset(4)
-		builder.AddUInt32LE (1);   // ID
-		builder.AddUInt32LE (0);   // Position
-		builder.AddStringLatin1 ("data"); // Chunk ID
-		builder.AddUInt32LE (0);   // Chunk start
-		builder.AddUInt32LE (0);   // Block start
-		builder.AddUInt32LE (44100); // Sample offset (1 second mark)
-
-		// data chunk
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
-	static BinaryData CreateWavWithSmplChunk ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (80);
-		builder.AddStringLatin1 ("WAVE");
-
-		// fmt chunk
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
-
-		// smpl chunk (36 bytes minimum)
-		builder.AddStringLatin1 ("smpl");
-		builder.AddUInt32LE (36);
-		builder.AddUInt32LE (0);  // Manufacturer
-		builder.AddUInt32LE (0);  // Product
-		builder.AddUInt32LE (22675); // Sample period (1/44100 in nanoseconds)
-		builder.AddUInt32LE (60); // MIDI unity note (middle C)
-		builder.AddUInt32LE (0);  // MIDI pitch fraction
-		builder.AddUInt32LE (0);  // SMPTE format
-		builder.AddUInt32LE (0);  // SMPTE offset
-		builder.AddUInt32LE (0);  // Num sample loops
-		builder.AddUInt32LE (0);  // Sampler data
-
-		// data chunk
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
-	static BinaryData CreateWavWithMultipleUnknownChunks ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (68);
-		builder.AddStringLatin1 ("WAVE");
-
-		// fmt chunk
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
-
-		// fact chunk
-		builder.AddStringLatin1 ("fact");
-		builder.AddUInt32LE (4);
-		builder.AddUInt32LE (88200);
-
-		// cue chunk (minimal)
-		builder.AddStringLatin1 ("cue ");
-		builder.AddUInt32LE (4);
-		builder.AddUInt32LE (0); // 0 cue points
-
-		// data chunk
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
-	static BinaryData CreateWavWithAdtlList ()
-	{
-		using var body = new BinaryDataBuilder (128);
-		body.AddStringLatin1 ("WAVE");
-
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (44100);
-		body.AddUInt32LE (44100);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (8);
-
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (4);
-		body.Add (0x01, 0x02, 0x03, 0x04);
-
-		// LIST whose data starts with "adtl", plus a cue-label payload.
-		body.AddStringLatin1 ("LIST");
-		body.AddUInt32LE (14);
-		body.AddStringLatin1 ("adtl");
-		body.AddStringLatin1 ("cue-labels");
-
-		var bodyData = body.ToBinaryData ();
-		using var file = new BinaryDataBuilder (8 + bodyData.Length);
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE ((uint)bodyData.Length);
-		file.Add (bodyData);
-		return file.ToBinaryData ();
-	}
-
 	[TestMethod]
 	[TestCategory ("BWF")]
 	public void Read_WithBextChunk_ParsesBextTag ()
@@ -481,7 +285,7 @@ public class WavFileTests
 	[TestCategory ("BWF")]
 	public void Render_WithBextTag_RoundTrips ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.BextTag = new BextTag {
@@ -519,82 +323,61 @@ public class WavFileTests
 	[TestCategory ("WAVEFORMATEXTENSIBLE")]
 	public void Read_StandardFormat_NoExtendedProperties ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 
 		Assert.IsNotNull (wav);
 		Assert.IsNull (wav.ExtendedProperties);
 	}
 
-	static BinaryData CreateWavWithBextChunk ()
-	{
-		using var builder = new BinaryDataBuilder (1024);
+	// RIFF, WAVE, a 16-bit stereo 44.1 kHz fmt chunk, the chunks under test and an empty data chunk. Each form's size
+	// field is the one the fixture has always carried, true or not.
+	static BinaryData CreateWavWithFactChunk () =>
+		TestBuilders.Riff.FormDeclaring ("WAVE", 52,
+			Fmt (),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (88200)),
+			EmptyData ());
 
-		var bextData = new byte[BextTag.MinimumSize];
-		// Write description at offset 0
-		var desc = System.Text.Encoding.ASCII.GetBytes ("Test Description");
-		Array.Copy (desc, bextData, desc.Length);
-		// Write originator at offset 256
-		var orig = System.Text.Encoding.ASCII.GetBytes ("TestOriginator");
-		Array.Copy (orig, 0, bextData, 256, orig.Length);
+	static BinaryData CreateWavWithCueChunk () =>
+		TestBuilders.Riff.FormDeclaring ("WAVE", 72,
+			Fmt (),
+			TestBuilders.Riff.Chunk ("cue ", TestBuilders.Wav.CuePayload ((1, 0, "data", 0, 0, 44100))),
+			EmptyData ());
 
-		var bextSize = BextTag.MinimumSize;
-		var riffSize = 4 + 24 + 8 + bextSize + 8;
+	static BinaryData CreateWavWithSmplChunk () =>
+		TestBuilders.Riff.FormDeclaring ("WAVE", 80,
+			Fmt (),
+			TestBuilders.Riff.Chunk ("smpl", TestBuilders.Wav.SmplPayload (samplePeriod: 22675, midiUnityNote: 60)),
+			EmptyData ());
 
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE ((uint)riffSize);
-		builder.AddStringLatin1 ("WAVE");
+	static BinaryData CreateWavWithMultipleUnknownChunks () =>
+		TestBuilders.Riff.FormDeclaring ("WAVE", 68,
+			Fmt (),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (88200)),
+			TestBuilders.Riff.Chunk ("cue ", TestBuilders.Wav.CuePayload ()),
+			EmptyData ());
 
-		// fmt chunk
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
+	// A LIST whose data starts with "adtl", plus a cue-label payload; the form's size is the true one.
+	static BinaryData CreateWavWithAdtlList () =>
+		TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (1, 1, 44100, 8)),
+			TestBuilders.Riff.Chunk ("data", [0x01, 0x02, 0x03, 0x04]),
+			TestBuilders.Riff.Chunk ("LIST", "adtlcue-labels"u8));
 
-		// bext chunk
-		builder.AddStringLatin1 ("bext");
-		builder.AddUInt32LE ((uint)bextSize);
-		builder.Add (bextData);
+	static BinaryData CreateWavWithBextChunk () =>
+		TestBuilders.Riff.Form ("WAVE",
+			Fmt (),
+			TestBuilders.Riff.Chunk ("bext", TestBuilders.Wav.BextPayload ("Test Description"u8, "TestOriginator"u8)),
+			EmptyData ());
 
-		// data chunk
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
+	// A 5.1 WAVE_FORMAT_EXTENSIBLE fmt chunk: FL|FR|FC|LFE|BL|BR, PCM.
+	static BinaryData CreateWavWithExtensibleFormat () =>
+		TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.ExtensiblePayload (6, 48000, 16, 16, 0x3F, WavSubFormat.Pcm)),
+			EmptyData ());
 
-		return builder.ToBinaryData ();
-	}
+	static byte[] Fmt () =>
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload ());
 
-	static BinaryData CreateWavWithExtensibleFormat ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (60);
-		builder.AddStringLatin1 ("WAVE");
-
-		// fmt chunk (40 bytes for WAVEFORMATEXTENSIBLE)
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (40);
-		builder.AddUInt16LE (0xFFFE); // Extensible
-		builder.AddUInt16LE (6);      // 6 channels (5.1)
-		builder.AddUInt32LE (48000);  // Sample rate
-		builder.AddUInt32LE (576000); // Byte rate (48000 * 6 * 2)
-		builder.AddUInt16LE (12);     // Block align (6 * 2)
-		builder.AddUInt16LE (16);     // Bits per sample
-		builder.AddUInt16LE (22);     // cbSize
-		builder.AddUInt16LE (16);     // Valid bits per sample
-		builder.AddUInt32LE (0x3F);   // Channel mask (5.1: FL|FR|FC|LFE|BL|BR)
-									  // SubFormat GUID for PCM
-		byte[] subFormat = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-			0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
-		builder.Add (subFormat);
-
-		// data chunk
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
+	static byte[] EmptyData () =>
+		TestBuilders.Riff.Chunk ("data", []);
 }

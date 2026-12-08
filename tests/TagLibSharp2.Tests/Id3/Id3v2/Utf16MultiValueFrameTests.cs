@@ -18,8 +18,6 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 [TestCategory ("Id3v2")]
 public class Utf16MultiValueFrameTests
 {
-	static readonly byte[] Le = [0xFF, 0xFE];
-	static readonly byte[] Be = [0xFE, 0xFF];
 	static readonly string[] Ab = ["Alpha", "Beta"];
 	static readonly string[] MultiValueFrameIds = ["TPE1", "TPE2", "TCOM", "TCON"];
 	static readonly string[] AEmptyB = ["a", "", "b"];
@@ -51,11 +49,7 @@ public class Utf16MultiValueFrameTests
 		for (var i = 0; i < strings.Length; i++) {
 			if (i > 0)
 				bytes.AddRange (new byte[] { 0, 0 });
-			if (i == 0 || bomEach)
-				bytes.AddRange (bigEndian ? Be : Le);
-			bytes.AddRange (bigEndian
-				? System.Text.Encoding.BigEndianUnicode.GetBytes (strings[i])
-				: System.Text.Encoding.Unicode.GetBytes (strings[i]));
+			bytes.AddRange (TestBuilders.Id3v2.CreateUtf16String (strings[i], bigEndian, bom: i == 0 || bomEach));
 		}
 		if (layout == Layout.LittleEndianBomEachTerminated)
 			bytes.AddRange (new byte[] { 0, 0 });
@@ -67,7 +61,7 @@ public class Utf16MultiValueFrameTests
 		var frame = version == 2
 			? TestBuilders.Id3v2.CreateFrameV22 (frameId, content)
 			: TestBuilders.Id3v2.CreateFrame (frameId, content, version);
-		var result = Id3v2Tag.Read ([.. TestBuilders.Id3v2.CreateHeader (version, (uint)frame.Length), .. frame]);
+		var result = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (version, frame));
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		return result.Tag!;
 	}

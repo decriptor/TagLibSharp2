@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -22,19 +24,18 @@ public partial class MatroskaFileTests
 	{
 		// A SeekHead with no room for an Attachments Seek, so the Attachments must go right after it and
 		// everything after it must move. Each variant breaks one thing that move needs.
-		var info = Master (0x1549A966, Element (0x7BA9, "Refusal"u8));
-		var cuePosition = variant == "malformed-cue" ? new byte[9] : Two (0x40);
-		var cues = Master (MatroskaIds.Cues, Master (0xBB, Concat (Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, cuePosition))))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x99 })));
-		var headLength = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, 0)).Length;
-		var seek = Seek2 (MatroskaIds.Info, (ulong)headLength);
+		var info = SegmentInfo ("Refusal");
+		var cuePosition = variant == "malformed-cue" ? new byte[9] : FixedWidth ((ulong)(0x40), 2);
+		var cues = Cues (CuePoint (0, cuePosition));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x99 })));
+		var headLength = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0, 2)).Length;
+		var seek = SeekEntry (MatroskaIds.Info, (ulong)headLength, 2);
 		// A last child that claims more bytes than the SeekHead holds makes the SeekHead unreadable.
 		var head = variant == "unreadable-seekhead"
-			? Master (MatroskaIds.SeekHead, Concat (seek, new byte[] { 0x4D, 0xBB, 0x85 }))
+			? Master (MatroskaIds.SeekHead, Nesting.Concat (seek, new byte[] { 0x4D, 0xBB, 0x85 }))
 			: Master (MatroskaIds.SeekHead, seek);
-		var segment = Master (0x18538067, Concat (head, info, cues, cluster));
-		var original = Matroska (segment, variant == "webm" ? "webm" : "matroska");
+		var segment = Master (0x18538067, Nesting.Concat (head, info, cues, cluster));
+		var original = Document (segment, variant == "webm" ? "webm" : "matroska");
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 		var fs = new MockFileSystem ();
@@ -58,13 +59,12 @@ public partial class MatroskaFileTests
 	public async Task SaveToFileAsync_NewAttachments_MoveThatCannotUpdateTheCues_NamesTheCues ()
 	{
 		// The async twin of the malformed-cue row: the same rewrite, the same error.
-		var info = Master (0x1549A966, Element (0x7BA9, "Async"u8));
-		var headLength = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, 0)).Length;
-		var head = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, (ulong)headLength));
-		var cues = Master (MatroskaIds.Cues, Master (0xBB, Concat (Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, new byte[9]))))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x98 })));
-		var original = FileWith (head, info, cues, cluster);
+		var info = SegmentInfo ("Async");
+		var headLength = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0, 2)).Length;
+		var head = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, (ulong)headLength, 2));
+		var cues = Cues (CuePoint (0, new byte[9]));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x98 })));
+		var original = DocumentWithSegment (head, info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 		var fs = new MockFileSystem ();

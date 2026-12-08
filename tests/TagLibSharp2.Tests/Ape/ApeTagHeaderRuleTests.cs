@@ -9,6 +9,7 @@ using TagLibSharp2.Mpeg;
 using TagLibSharp2.Musepack;
 using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Mpeg;
 using TagLibSharp2.WavPack;
 
@@ -43,7 +44,7 @@ public sealed class ApeTagHeaderRuleTests
 	[DynamicData (nameof (Cases))]
 	public void PathRead_FooterClaimsAHeaderItDoesNotHave_ReadsWhatTheSpanReadReads (string ext, int padding, bool flag)
 	{
-		var data = Concat (Audio (ext), new byte[padding], FooterOnly ("Title", flag));
+		var data = Nesting.Concat (Audio (ext), new byte[padding], FooterOnly ("Title", flag));
 
 		var span = MediaFile.ReadFromData (data, "x" + ext);
 		var fs = new MockFileSystem ();
@@ -66,7 +67,7 @@ public sealed class ApeTagHeaderRuleTests
 	[DataRow (true)]
 	public void MpegPs_AppendedTagBeforeApeThatClaimsAHeader_IsTheId3v2Tag (bool flag)
 	{
-		var data = MpegPsTestBuilder.Concat (MpegPsTestBuilder.ProgramStream (), MpegPsAppendedTagTests.Appended ("Before Ape"), FooterOnly ("Ape", flag));
+		var data = Nesting.Concat (MpegPsTestBuilder.ProgramStream (), MpegPsAppendedTagTests.Appended ("Before Ape"), FooterOnly ("Ape", flag));
 
 		var span = MpegPsFile.Read (data).File!;
 		var fs = new MockFileSystem ();
@@ -91,7 +92,7 @@ public sealed class ApeTagHeaderRuleTests
 		const int floor = 64;
 		const int stream = 8;
 		var tag = FooterOnly ("Ape", claimHeader);
-		var data = Concat (new byte[floor], new byte[stream], tag);
+		var data = Nesting.Concat (new byte[floor], new byte[stream], tag);
 		ApeTagFooter.Magic.CopyTo (data.AsSpan (floor + stream - ApeTagFooter.Size));
 
 		var trailer = new MpegPsFile.TrailerLocator (data.Length, floor);
@@ -115,7 +116,7 @@ public sealed class ApeTagHeaderRuleTests
 		var magicAt = id3.Length - ApeTagFooter.Magic.Length;
 		ApeTagFooter.Magic.CopyTo (id3.AsSpan (magicAt));
 		var frames = AacTestBuilder.Adts (1, length: magicAt + ApeTagFooter.Size - id3.Length);
-		var data = Concat (id3, frames, FooterOnly ("Title", claimHeader));
+		var data = Nesting.Concat (id3, frames, FooterOnly ("Title", claimHeader));
 		Assert.IsTrue (frames.Length is > 7 and < ApeTagFooter.Size, $"fixture: {frames.Length} bytes of frames");
 
 		var file = TagLibSharp2.Aac.AacFile.Read (data);
@@ -137,7 +138,7 @@ public sealed class ApeTagHeaderRuleTests
 	public async Task Read_HeaderBytesEndLikeAnApeHeader_ReadsWhatTheSpanReadReads (string ext, bool skip, ApeCarrierFixtures.Entry entry)
 	{
 		var prefix = ApeCarrierFixtures.HeaderBytesEndingWith (ext, ApeTagFooter.Magic.ToArray (), ApeTagFooter.Size);
-		var data = Concat (prefix, new byte[4096], FooterOnly ("Title", claimHeader: true, cover: true));
+		var data = Nesting.Concat (prefix, new byte[4096], FooterOnly ("Title", claimHeader: true, cover: true));
 
 		var span = MediaFile.ReadFromData (data, "x" + ext);
 		Assert.IsTrue (span.IsSuccess, span.Error);
@@ -154,6 +155,20 @@ public sealed class ApeTagHeaderRuleTests
 		if (skip || entry == ApeCarrierFixtures.Entry.Stream)
 			return;
 		CollectionAssert.AreEqual (ApeCarrierFixtures.SpanSave (span.File!, data), ApeCarrierFixtures.PathSave (read.File!, ext, fs), "a save with no edit");
+	}
+
+	/// <summary>
+	/// The SV8 size counts the key and the size byte, so the stream-end packet stays after the header fields.
+	/// </summary>
+	[TestMethod]
+	public void MusepackHeader_KeepsTheStreamEndPacket ()
+	{
+		var prefix = ApeCarrierFixtures.HeaderBytesEndingWith (".mpc", [0xAB], 1);
+
+		var end = prefix.AsSpan ().IndexOf ("SE"u8);
+		Assert.IsGreaterThan (4, end, Convert.ToHexString (prefix));
+		var read = MusepackFile.Read (prefix);
+		Assert.IsTrue (read.IsSuccess, read.Error);
 	}
 
 	static bool HasHeader (byte[] tag) => tag.AsSpan (0, 8).SequenceEqual (ApeTagFooter.Magic) && tag.Length > ApeTagFooter.Size * 2;
@@ -186,6 +201,4 @@ public sealed class ApeTagHeaderRuleTests
 		foreach (var property in span.GetType ().GetProperties (BindingFlags.Public | BindingFlags.Instance))
 			Assert.AreEqual (property.GetValue (span), property.GetValue (path), property.Name);
 	}
-
-	static byte[] Concat (params byte[][] parts) => MpegPsTestBuilder.Concat (parts);
 }

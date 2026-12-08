@@ -274,7 +274,7 @@ public class AviFileTests
 	[TestMethod]
 	public void Read_NoHeaderList_Fails ()
 	{
-		var bytes = Riff (Chunk ("JUNK", new byte[4]));
+		var bytes = TestBuilders.Riff.Form ("AVI ", TestBuilders.Riff.Chunk ("JUNK", new byte[4]));
 
 		var result = AviFile.Read (bytes);
 
@@ -600,25 +600,22 @@ public class AviFileTests
 		Assert.IsLessThan (small * 6, large, $"20,000 fields: {small}; 80,000 fields: {large}");
 	}
 
+	internal static byte[] AppendChunk (byte[] file, string id, byte[] data) =>
+		TestBuilders.Riff.AppendChunk (file, TestBuilders.Riff.Chunk (id, data));
+
 	internal static byte[] WithTinyChunks (int count)
 	{
 		var builder = new AviTestBuilder { JunkBeforeMovi = -1 };
 		builder.Info.Add (("INAM", "x"));
 		var b = builder.Build ();
 		var movi = b.AsSpan ().IndexOf ("movi"u8) - 8;
-		var filler = new byte[count * 8];
+		var junk = TestBuilders.Riff.Chunk ("JUNK", []);
+		var filler = new byte[count * junk.Length];
 		for (var i = 0; i < count; i++)
-			"JUNK"u8.CopyTo (filler.AsSpan (i * 8));
+			junk.CopyTo (filler, i * junk.Length);
 		var file = b.AsSpan (0, movi).ToArray ().Concat (filler).Concat (b.AsSpan (movi).ToArray ()).ToArray ();
 		BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (4), (uint)(file.Length - 8));
 		return file;
-	}
-
-	internal static byte[] AppendChunk (byte[] file, string id, byte[] data)
-	{
-		var full = file.Concat (Chunk (id, data)).ToArray ();
-		BinaryPrimitives.WriteUInt32LittleEndian (full.AsSpan (4), (uint)(full.Length - 8));
-		return full;
 	}
 
 	sealed class WholeFileCountingFileSystem : IFileSystem
@@ -703,26 +700,6 @@ public class AviFileTests
 	internal static int IndexOf (byte[] data, ReadOnlySpan<byte> needle) => data.AsSpan ().IndexOf (needle);
 
 	internal static int LastIndexOf (byte[] data, ReadOnlySpan<byte> needle) => data.AsSpan ().LastIndexOf (needle);
-
-	internal static byte[] Chunk (string id, byte[] data)
-	{
-		var chunk = new byte[8 + data.Length + (data.Length & 1)];
-		System.Text.Encoding.Latin1.GetBytes (id).CopyTo (chunk, 0);
-		BinaryPrimitives.WriteUInt32LittleEndian (chunk.AsSpan (4), (uint)data.Length);
-		data.CopyTo (chunk, 8);
-		return chunk;
-	}
-
-	internal static byte[] Riff (params byte[][] chunks)
-	{
-		var body = chunks.SelectMany (c => c).ToArray ();
-		var file = new byte[12 + body.Length];
-		"RIFF"u8.CopyTo (file);
-		BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (4), (uint)(body.Length + 4));
-		"AVI "u8.CopyTo (file.AsSpan (8));
-		body.CopyTo (file, 12);
-		return file;
-	}
 
 	sealed class NonSeekableStream (byte[] data) : MemoryStream (data)
 	{

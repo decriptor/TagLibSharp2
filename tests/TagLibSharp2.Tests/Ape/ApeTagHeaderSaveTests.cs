@@ -8,6 +8,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Musepack;
 using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.WavPack;
 
 namespace TagLibSharp2.Tests.Ape;
@@ -139,7 +140,7 @@ public sealed class ApeTagHeaderSaveTests
 	{
 		var audio = carrier.Audio ();
 		var after = TrailingBytes (trailing);
-		var original = Concat (audio, new ApeTag { Title = "Original", Artist = "Someone" }.RenderWithOptions (header).ToArray (), after);
+		var original = Nesting.Concat (audio, new ApeTag { Title = "Original", Artist = "Someone" }.RenderWithOptions (header).ToArray (), after);
 		Assert.AreEqual (header, HeaderOf (original, after.Length), "fixture");
 
 		var saved = await SaveAsync (carrier, original, entry, file => {
@@ -175,7 +176,7 @@ public sealed class ApeTagHeaderSaveTests
 	public async Task Save_NewTag_GetsTheCarrierDefault (Carrier carrier, Trailing trailing, Entry entry)
 	{
 		var after = TrailingBytes (trailing);
-		var original = Concat (carrier.Audio (), after);
+		var original = Nesting.Concat (carrier.Audio (), after);
 
 		var saved = await SaveAsync (carrier, original, entry, file => carrier.EnsureTag (file).Title = "New");
 
@@ -206,7 +207,7 @@ public sealed class ApeTagHeaderSaveTests
 		var bytes = new ApeTag { Title = "Title" }.RenderWithOptions (includeHeader: false).ToArray ();
 		var flags = bytes.AsSpan (bytes.Length - ApeTagFooter.Size + 20);
 		BinaryPrimitives.WriteUInt32LittleEndian (flags, BinaryPrimitives.ReadUInt32LittleEndian (flags) | 0x80000000);
-		var data = Concat (new byte[ApeTagFooter.Size], bytes);
+		var data = Nesting.Concat (new byte[ApeTagFooter.Size], bytes);
 
 		var parsed = ApeTag.Parse (data);
 
@@ -222,8 +223,8 @@ public sealed class ApeTagHeaderSaveTests
 	}
 
 	static byte[] TrailingBytes (Trailing trailing) => trailing switch {
-		Trailing.Id3v1 => AacTestBuilder.Id3v1Bytes ("Back"),
-		Trailing.Lyrics3AndId3v1 => Concat (AacTestBuilder.Lyrics3V2 (), AacTestBuilder.Id3v1Bytes ("Back")),
+		Trailing.Id3v1 => TestBuilders.Id3v1.CreateTag ("Back"),
+		Trailing.Lyrics3AndId3v1 => Nesting.Concat (TestBuilders.Lyrics3.CreateV2WithLyrics ("la la la"), TestBuilders.Id3v1.CreateTag ("Back")),
 		_ => [],
 	};
 
@@ -278,16 +279,5 @@ public sealed class ApeTagHeaderSaveTests
 		Assert.AreEqual (flagged, present, "the footer's has-header flag disagrees with the bytes");
 		start = present ? at : at + ApeTagFooter.Size;
 		return present;
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var result = new byte[parts.Sum (p => p.Length)];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-		return result;
 	}
 }

@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Ogg;
@@ -311,8 +312,8 @@ public class OggFlacFileRoundTripTests
 	{
 		var comment = new VorbisComment ("TagLibSharp2") { Title = "Original Title" };
 		var commentBody = comment.Render ().ToArray ();
-		var commentPacket = WrapFlacBlock (0x04, commentBody);
-		var picturePacket = WrapFlacBlock (0x86, picture);
+		var commentPacket = TestBuilders.Flac.CreateMetadataBlock (4, commentBody);
+		var picturePacket = TestBuilders.Flac.CreateMetadataBlock (6, picture, last: true);
 		var headerPacket = CreateHeaderPacket (headerPackets: 2);
 		var audioPacket = new byte[] { 0xFF, 0xF8, 0xC9, 0x12, 0x00 };
 
@@ -325,111 +326,16 @@ public class OggFlacFileRoundTripTests
 		return output.ToArray ();
 	}
 
-	static byte[] WrapFlacBlock (byte typeAndFlags, byte[] data)
-	{
-		var packet = new byte[4 + data.Length];
-		packet[0] = typeAndFlags;
-		packet[1] = (byte)((data.Length >> 16) & 0xFF);
-		packet[2] = (byte)((data.Length >> 8) & 0xFF);
-		packet[3] = (byte)(data.Length & 0xFF);
-		data.CopyTo (packet, 4);
-		return packet;
-	}
+	// The first packet of a 44100 Hz stereo 16-bit file that declares headerPackets header packets after it.
+	static byte[] CreateHeaderPacket (ushort headerPackets) =>
+		TestBuilders.OggFlac.CreateIdentificationPacket (44100, 2, 16, 44100, headerPackets);
 
-	static byte[] CreateHeaderPacket (ushort headerPackets)
-	{
-		using var ms = new MemoryStream ();
-		ms.WriteByte (0x7F);
-		ms.Write ("FLAC"u8);
-		ms.WriteByte (1);
-		ms.WriteByte (0);
-		ms.WriteByte ((byte)(headerPackets >> 8));
-		ms.WriteByte ((byte)headerPackets);
-		ms.Write ("fLaC"u8);
-		ms.WriteByte (0x00);
-		ms.WriteByte (0);
-		ms.WriteByte (0);
-		ms.WriteByte (34);
-		ms.Write (new byte[] { 0x10, 0x00, 0x10, 0x00 });
-		ms.Write (new byte[6]);
-		ulong packed = ((ulong)44100 << 44) | ((ulong)1 << 41) | ((ulong)15 << 36) | 44100UL;
-		for (var i = 7; i >= 0; i--)
-			ms.WriteByte ((byte)(packed >> (i * 8)));
-		ms.Write (new byte[16]);
-		return ms.ToArray ();
-	}
+	// The pages of one packet, those it goes on past carrying the granule position -1 (RFC 3533 §6).
+	static void WritePages (Stream output, byte[] packet, OggPageFlags firstFlags, ref uint sequence) =>
+		output.Write (TestBuilders.Ogg.CreatePacketPages (packet, firstFlags, ref sequence, unfinishedPagesCarryMinusOne: true));
 
-	static void WritePages (Stream output, byte[] packet, OggPageFlags firstFlags, ref uint sequence)
-	{
-		const int maxPageBytes = 255 * 255;
-		var offset = 0;
-		var first = true;
-		while (offset < packet.Length || (packet.Length > 0 && packet.Length % maxPageBytes == 0 && offset == packet.Length)) {
-			var remaining = packet.Length - offset;
-			byte[] payload;
-			byte[] lacing;
-			OggPageFlags flags;
-			ulong granule;
-			if (remaining > maxPageBytes || (remaining == maxPageBytes && packet.Length % maxPageBytes == 0 && remaining > 0)) {
-				payload = new byte[maxPageBytes];
-				Array.Copy (packet, offset, payload, 0, maxPageBytes);
-				lacing = new byte[255];
-				Array.Fill (lacing, (byte)255);
-				flags = first ? firstFlags : OggPageFlags.Continuation;
-				granule = ulong.MaxValue;
-				offset += maxPageBytes;
-			} else if (remaining == 0) {
-				payload = [];
-				lacing = [0];
-				flags = OggPageFlags.Continuation;
-				granule = 0;
-				offset++;
-			} else {
-				payload = new byte[remaining];
-				Array.Copy (packet, offset, payload, 0, remaining);
-				var count = (remaining / 255) + 1;
-				lacing = new byte[count];
-				for (var i = 0; i < count - 1; i++)
-					lacing[i] = 255;
-				lacing[^1] = (byte)(remaining % 255);
-				flags = first ? firstFlags : OggPageFlags.Continuation;
-				granule = 0;
-				offset = packet.Length;
-			}
-
-			first = false;
-			WriteOnePage (output, payload, lacing, flags, granule, sequence);
-			sequence++;
-			if (remaining == 0)
-				break;
-		}
-	}
-
-	static void WriteOnePage (Stream output, byte[] payload, byte[] lacing, OggPageFlags flags, ulong granule, uint sequence)
-	{
-		var page = new byte[27 + lacing.Length + payload.Length];
-		page[0] = (byte)'O';
-		page[1] = (byte)'g';
-		page[2] = (byte)'g';
-		page[3] = (byte)'S';
-		page[5] = (byte)flags;
-		for (var i = 0; i < 8; i++)
-			page[6 + i] = (byte)(granule >> (8 * i));
-		page[14] = 1;
-		page[18] = (byte)sequence;
-		page[19] = (byte)(sequence >> 8);
-		page[20] = (byte)(sequence >> 16);
-		page[21] = (byte)(sequence >> 24);
-		page[26] = (byte)lacing.Length;
-		lacing.CopyTo (page, 27);
-		payload.CopyTo (page, 27 + lacing.Length);
-		var crc = OggCrc.Calculate (page);
-		page[22] = (byte)crc;
-		page[23] = (byte)(crc >> 8);
-		page[24] = (byte)(crc >> 16);
-		page[25] = (byte)(crc >> 24);
-		output.Write (page);
-	}
+	static void WriteOnePage (Stream output, byte[] payload, byte[] lacing, OggPageFlags flags, ulong granule, uint sequence) =>
+		output.Write (TestBuilders.Ogg.CreatePage (payload, sequence, flags, granulePosition: granule, segmentTable: lacing));
 
 	static List<byte[]> SplitPages (byte[] data)
 	{
@@ -632,9 +538,9 @@ public class OggFlacFileRoundTripTests
 	public void WalkFailureAfterCompleteComment_KeepsCommentAndBlocks ()
 	{
 		var comment = new VorbisComment ("TagLibSharp2") { Title = "Survives" };
-		var commentPacket = WrapFlacBlock (0x04, comment.Render ().ToArray ());
+		var commentPacket = TestBuilders.Flac.CreateMetadataBlock (4, comment.Render ().ToArray ());
 		var picture = new byte[] { 1, 2, 3, 4 };
-		var picturePacket = WrapFlacBlock (0x06, picture);
+		var picturePacket = TestBuilders.Flac.CreateMetadataBlock (6, picture);
 		var header = OggPageHelper.BuildOggPage (
 			[CreateHeaderPacket (2)], OggPageFlags.BeginOfStream, 0, serialNumber: 1, sequenceNumber: 0);
 		var metadata = OggPageHelper.BuildOggPage (
@@ -642,7 +548,7 @@ public class OggFlacFileRoundTripTests
 		var broken = OggPageHelper.BuildOggPage (
 			[new byte[] { 0x01 }], OggPageFlags.Continuation, 0, serialNumber: 1, sequenceNumber: 2);
 
-		var fileBytes = Concat (header, metadata, broken);
+		var fileBytes = Nesting.Concat (header, metadata, broken);
 		var read = OggFlacFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
 		Assert.AreEqual ("Survives", read.File!.VorbisComment?.Title);
@@ -656,13 +562,13 @@ public class OggFlacFileRoundTripTests
 	{
 		// RFC 9639 section 10.1: the first audio packet must start on a new page.
 		var comment = new VorbisComment ("TagLibSharp2") { Title = "Kept" };
-		var commentPacket = WrapFlacBlock (0x04, comment.Render ().ToArray ());
+		var commentPacket = TestBuilders.Flac.CreateMetadataBlock (4, comment.Render ().ToArray ());
 		var audio = new byte[] { 0xFF, 0xF8, 0xC9, 0x12, 0x00 };
 		var header = OggPageHelper.BuildOggPage (
 			[CreateHeaderPacket (1)], OggPageFlags.BeginOfStream, 0, serialNumber: 1, sequenceNumber: 0);
 		var shared = OggPageHelper.BuildOggPage (
 			[commentPacket, audio], OggPageFlags.None, 0, serialNumber: 1, sequenceNumber: 1);
-		var fileBytes = Concat (header, shared);
+		var fileBytes = Nesting.Concat (header, shared);
 
 		var mock = new MockFileSystem ();
 		const string path = "/shared.oga";
@@ -689,7 +595,7 @@ public class OggFlacFileRoundTripTests
 		var (pages, _) = OggPageHelper.BuildMultiPagePacket (unfinished, OggPageFlags.None, 0, serialNumber: 1, startSequence: 1);
 		Assert.AreEqual (255, pages[0][26], "Comment page must be a full page, not a finished comment");
 
-		var read = OggFlacFile.Read (Concat (header, pages[0]));
+		var read = OggFlacFile.Read (Nesting.Concat (header, pages[0]));
 		Assert.IsTrue (read.IsSuccess, read.Error);
 		Assert.IsNull (
 			read.File!.VorbisComment,
@@ -863,13 +769,13 @@ public class OggFlacFileRoundTripTests
 	static byte[] MetadataAndAudioOnSamePage ()
 	{
 		var comment = new VorbisComment ("TagLibSharp2") { Title = "Kept" };
-		var commentPacket = WrapFlacBlock (0x04, comment.Render ().ToArray ());
+		var commentPacket = TestBuilders.Flac.CreateMetadataBlock (4, comment.Render ().ToArray ());
 		var audio = new byte[] { 0xFF, 0x00, 0x00, 0x00 };
 		var header = OggPageHelper.BuildOggPage (
 			[CreateHeaderPacket (1)], OggPageFlags.BeginOfStream, 0, serialNumber: 1, sequenceNumber: 0);
 		var shared = OggPageHelper.BuildOggPage (
 			[commentPacket, audio], OggPageFlags.None, 0, serialNumber: 1, sequenceNumber: 1);
-		return Concat (header, shared);
+		return Nesting.Concat (header, shared);
 	}
 
 	static byte[] CreateMetadataPagesThenAudio (int metadataPages, byte lastMarker)
@@ -878,10 +784,10 @@ public class OggFlacFileRoundTripTests
 		uint sequence = 0;
 		WritePages (output, CreateHeaderPacket (1), OggPageFlags.BeginOfStream, ref sequence);
 		for (var i = 1; i < metadataPages - 1; i++)
-			WritePages (output, WrapFlacBlock (0x01, [(byte)(i & 0xFF)]), OggPageFlags.None, ref sequence);
+			WritePages (output, TestBuilders.Flac.CreateMetadataBlock (1, [(byte)(i & 0xFF)]), OggPageFlags.None, ref sequence);
 
 		var picture = new byte[] { 0x10, lastMarker };
-		WritePages (output, WrapFlacBlock (0x06, picture), OggPageFlags.None, ref sequence);
+		WritePages (output, TestBuilders.Flac.CreateMetadataBlock (6, picture), OggPageFlags.None, ref sequence);
 		WritePages (output, [0xFF, 0xF8, 0xC9, 0x12, 0x00], OggPageFlags.EndOfStream, ref sequence);
 		return output.ToArray ();
 	}
@@ -889,7 +795,7 @@ public class OggFlacFileRoundTripTests
 	static byte[] MetadataPacketThenByteThenAudio ()
 	{
 		var comment = new VorbisComment ("TagLibSharp2") { Title = "Kept" };
-		var commentPacket = WrapFlacBlock (0x04, comment.Render ().ToArray ());
+		var commentPacket = TestBuilders.Flac.CreateMetadataBlock (4, comment.Render ().ToArray ());
 		using var metadata = new MemoryStream ();
 		uint sequence = 0;
 		WritePages (metadata, CreateHeaderPacket (1), OggPageFlags.BeginOfStream, ref sequence);
@@ -897,7 +803,7 @@ public class OggFlacFileRoundTripTests
 
 		using var audio = new MemoryStream ();
 		WritePages (audio, [0xFF, 0xF8, 0xC9, 0x12, 0x00], OggPageFlags.EndOfStream, ref sequence);
-		return Concat (metadata.ToArray (), [0x00], audio.ToArray ());
+		return Nesting.Concat (metadata.ToArray (), [0x00], audio.ToArray ());
 	}
 
 	static byte[] RepeatedPicture (int pages, byte marker)
@@ -911,13 +817,13 @@ public class OggFlacFileRoundTripTests
 	static byte[] CreateOggFlacWithShortPictures (byte[] first, byte[] second)
 	{
 		var comment = new VorbisComment ("TagLibSharp2") { Title = "Original Title" };
-		var commentPacket = WrapFlacBlock (0x04, comment.Render ().ToArray ());
+		var commentPacket = TestBuilders.Flac.CreateMetadataBlock (4, comment.Render ().ToArray ());
 		using var output = new MemoryStream ();
 		uint sequence = 0;
 		WritePages (output, CreateHeaderPacket (2), OggPageFlags.BeginOfStream, ref sequence);
 		WritePages (output, commentPacket, OggPageFlags.None, ref sequence);
-		WriteContinuedSegmentPages (output, WrapFlacBlock (0x06, first), OggPageFlags.None, ref sequence);
-		WriteContinuedSegmentPages (output, WrapFlacBlock (0x86, second), OggPageFlags.None, ref sequence);
+		WriteContinuedSegmentPages (output, TestBuilders.Flac.CreateMetadataBlock (6, first), OggPageFlags.None, ref sequence);
+		WriteContinuedSegmentPages (output, TestBuilders.Flac.CreateMetadataBlock (6, second, last: true), OggPageFlags.None, ref sequence);
 		WritePages (output, [0xFF, 0xF8, 0xC9, 0x12, 0x00], OggPageFlags.EndOfStream, ref sequence);
 		return output.ToArray ();
 	}
@@ -999,22 +905,6 @@ public class OggFlacFileRoundTripTests
 		}
 
 		return output.ToArray ();
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		for (var i = 0; i < parts.Length; i++)
-			length += parts[i].Length;
-
-		var result = new byte[length];
-		var offset = 0;
-		for (var i = 0; i < parts.Length; i++) {
-			parts[i].CopyTo (result, offset);
-			offset += parts[i].Length;
-		}
-
-		return result;
 	}
 }
 

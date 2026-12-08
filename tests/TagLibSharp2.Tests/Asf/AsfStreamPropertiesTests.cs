@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 
 using TagLibSharp2.Asf;
 
@@ -158,71 +157,6 @@ public class AsfStreamPropertiesTests
 		ushort channels = 2,
 		ushort bitsPerSample = 16,
 		ushort codecId = 0x0161,
-		ushort streamNumber = 1)
-	{
-		// Build the content using the test builder's structure
-		var waveFormatSize = 18;
-		var contentSize = 54 + waveFormatSize;
-		var data = new byte[contentSize];
-		var offset = 0;
-
-		// Stream Type GUID (Audio)
-		var audioGuid = AsfGuids.AudioMediaType.Render ().ToArray ();
-		Array.Copy (audioGuid, 0, data, offset, 16);
-		offset += 16;
-
-		// Error Correction Type GUID
-		var noErrorGuid = AsfGuids.NoErrorCorrection.Render ().ToArray ();
-		Array.Copy (noErrorGuid, 0, data, offset, 16);
-		offset += 16;
-
-		// Time Offset - 8 bytes
-		offset += 8;
-
-		// Type-Specific Data Length
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (offset), (uint)waveFormatSize);
-		offset += 4;
-
-		// Error Correction Data Length
-		offset += 4;
-
-		// Flags (stream number)
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (offset), streamNumber);
-		offset += 2;
-
-		// Reserved
-		offset += 4;
-
-		// WAVEFORMATEX structure
-		// wFormatTag (codec ID)
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (offset), codecId);
-		offset += 2;
-
-		// nChannels
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (offset), channels);
-		offset += 2;
-
-		// nSamplesPerSec
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (offset), sampleRate);
-		offset += 4;
-
-		// nAvgBytesPerSec
-		var bytesPerSec = sampleRate * channels * (uint)(bitsPerSample / 8);
-		BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (offset), bytesPerSec);
-		offset += 4;
-
-		// nBlockAlign
-		var blockAlign = (ushort)(channels * bitsPerSample / 8);
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (offset), blockAlign);
-		offset += 2;
-
-		// wBitsPerSample
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (offset), bitsPerSample);
-		offset += 2;
-
-		// cbSize (extra bytes)
-		BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (offset), 0);
-
-		return data;
-	}
+		ushort streamNumber = 1) =>
+		AsfTestBuilder.CreateAudioStreamPropertiesObject (sampleRate, channels, bitsPerSample, codecId, streamNumber)[24..]; // Skip GUID+size
 }

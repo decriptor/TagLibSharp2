@@ -5,6 +5,7 @@ using TagLibSharp2.Ape;
 using TagLibSharp2.Core;
 using TagLibSharp2.Musepack;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.WavPack;
 
 namespace TagLibSharp2.Tests.Ape;
@@ -220,7 +221,7 @@ public sealed class ApeFamilySaveStreamsAudioTests
 		var id3 = TestBuilders.Id3v1.CreateTag (title: "Back");
 		var failures = new List<string> ();
 		for (var length = 0; length <= 80; length++) {
-			var original = Concat (audio, tag, Lyrics3V2 (new string ('l', length)), id3);
+			var original = Nesting.Concat (audio, tag, TestBuilders.Lyrics3.CreateV2 (TestBuilders.Lyrics3.CreateField ("LYR", new string ('l', length))), id3);
 			var fs = new MockFileSystem ();
 			fs.AddFile ("/in.ape", original);
 
@@ -233,24 +234,6 @@ public sealed class ApeFamilySaveStreamsAudioTests
 		}
 
 		Assert.AreEqual (0, failures.Count, string.Join ("; ", failures));
-	}
-
-	static byte[] Lyrics3V2 (string lyrics)
-	{
-		var body = Concat ("LYRICSBEGIN"u8.ToArray (), System.Text.Encoding.ASCII.GetBytes ($"LYR{lyrics.Length:D5}{lyrics}"));
-		var size = System.Text.Encoding.ASCII.GetBytes (body.Length.ToString ("D6", System.Globalization.CultureInfo.InvariantCulture));
-		return Concat (body, size, "LYRICS200"u8.ToArray ());
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var result = new byte[parts.Sum (p => p.Length)];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-		return result;
 	}
 
 	[TestMethod]

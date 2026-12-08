@@ -5,6 +5,8 @@ using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -26,23 +28,23 @@ public partial class MatroskaFileTests
 	static readonly Dictionary<string, Func<byte[]>> AlbumLayouts = new () {
 		["none"] = () => AlbumLayout (null, Untargeted ()),
 		["segment title"] = () => AlbumLayout (OldTitle, Untargeted ()),
-		["untargeted TITLE"] = () => AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle))),
-		["segment title, untargeted TITLE"] = () => AlbumLayout (OldTitle, Untargeted (Simple ("TITLE", OldAlbum))),
-		["untargeted ALBUM"] = () => AlbumLayout (null, Untargeted (Simple ("ALBUM", OldAlbum))),
-		["segment title, untargeted ALBUM"] = () => AlbumLayout (OldTitle, Untargeted (Simple ("ALBUM", OldAlbum))),
-		["target 50 TITLE"] = () => AlbumLayout (null, Untargeted (), Tag (50, Simple ("TITLE", OldAlbum))),
-		["segment title, target 50 TITLE"] = () => AlbumLayout (OldTitle, Untargeted (), Tag (50, Simple ("TITLE", OldAlbum))),
-		["target 50 TITLE, untargeted ALBUM"] = () => AlbumLayout (null, Untargeted (Simple ("ALBUM", OldAlbum)), Tag (50, Simple ("TITLE", OldAlbum))),
-		["target 30 TITLE"] = () => AlbumLayout (null, Untargeted (), Tag (30, Simple ("TITLE", OldTitle))),
-		["target 50 and 30 TITLE"] = () => AlbumLayout (null, Tag (50, Simple ("TITLE", OldAlbum)), Tag (30, Simple ("TITLE", OldTitle))),
-		["target 70 TITLE"] = () => AlbumLayout (null, Untargeted (), Tag (70, Simple ("TITLE", "Coll"))),
-		["segment title, no Tags"] = () => FileWith (SegmentInfo (OldTitle), Master (0x1F43B675, new byte[] { 1 })),
-		["untargeted TITLE, target 50 TITLE"] = () => AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle)), Tag (50, Simple ("TITLE", OldAlbum))),
-		["target 50 TITLE, untargeted TITLE"] = () => AlbumLayout (null, Tag (50, Simple ("TITLE", OldAlbum)), Untargeted (Simple ("TITLE", OldTitle))),
-		["target 30 TITLE, then target 50 TITLE"] = () => AlbumLayout (null, Untargeted (), Tag (30, Simple ("TITLE", OldTitle)), Tag (50, Simple ("TITLE", OldAlbum))),
-		["target 30 ARTIST, then target 50 TITLE"] = () => AlbumLayout (null, Untargeted (), Tag (30, Simple ("ARTIST", "Art")), Tag (50, Simple ("TITLE", OldAlbum))),
-		["target 50 and 40 TITLE"] = () => AlbumLayout (null, Untargeted (), Tag (50, Simple ("TITLE", OldAlbum)), Tag (40, Simple ("TITLE", "Part"))),
-		["untargeted TITLE, target 50 TITLE in two languages"] = () => AlbumLayout (null, Untargeted (Simple ("TITLE", OldTitle)), Tag (50, Simple ("TITLE", "AlbumFr", isDefault: false), Simple ("TITLE", OldAlbum))),
+		["untargeted TITLE"] = () => AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle))),
+		["segment title, untargeted TITLE"] = () => AlbumLayout (OldTitle, Untargeted (SimpleTag ("TITLE", OldAlbum))),
+		["untargeted ALBUM"] = () => AlbumLayout (null, Untargeted (SimpleTag ("ALBUM", OldAlbum))),
+		["segment title, untargeted ALBUM"] = () => AlbumLayout (OldTitle, Untargeted (SimpleTag ("ALBUM", OldAlbum))),
+		["target 50 TITLE"] = () => AlbumLayout (null, Untargeted (), TagElement (50, SimpleTag ("TITLE", OldAlbum))),
+		["segment title, target 50 TITLE"] = () => AlbumLayout (OldTitle, Untargeted (), TagElement (50, SimpleTag ("TITLE", OldAlbum))),
+		["target 50 TITLE, untargeted ALBUM"] = () => AlbumLayout (null, Untargeted (SimpleTag ("ALBUM", OldAlbum)), TagElement (50, SimpleTag ("TITLE", OldAlbum))),
+		["target 30 TITLE"] = () => AlbumLayout (null, Untargeted (), TagElement (30, SimpleTag ("TITLE", OldTitle))),
+		["target 50 and 30 TITLE"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("TITLE", OldAlbum)), TagElement (30, SimpleTag ("TITLE", OldTitle))),
+		["target 70 TITLE"] = () => AlbumLayout (null, Untargeted (), TagElement (70, SimpleTag ("TITLE", "Coll"))),
+		["segment title, no Tags"] = () => DocumentWithSegment (SegmentInfo (OldTitle), Master (0x1F43B675, new byte[] { 1 })),
+		["untargeted TITLE, target 50 TITLE"] = () => AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle)), TagElement (50, SimpleTag ("TITLE", OldAlbum))),
+		["target 50 TITLE, untargeted TITLE"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("TITLE", OldAlbum)), Untargeted (SimpleTag ("TITLE", OldTitle))),
+		["target 30 TITLE, then target 50 TITLE"] = () => AlbumLayout (null, Untargeted (), TagElement (30, SimpleTag ("TITLE", OldTitle)), TagElement (50, SimpleTag ("TITLE", OldAlbum))),
+		["target 30 ARTIST, then target 50 TITLE"] = () => AlbumLayout (null, Untargeted (), TagElement (30, SimpleTag ("ARTIST", "Art")), TagElement (50, SimpleTag ("TITLE", OldAlbum))),
+		["target 50 and 40 TITLE"] = () => AlbumLayout (null, Untargeted (), TagElement (50, SimpleTag ("TITLE", OldAlbum)), TagElement (40, SimpleTag ("TITLE", "Part"))),
+		["untargeted TITLE, target 50 TITLE in two languages"] = () => AlbumLayout (null, Untargeted (SimpleTag ("TITLE", OldTitle)), TagElement (50, SimpleTag ("TITLE", "AlbumFr", isDefault: false), SimpleTag ("TITLE", OldAlbum))),
 	};
 
 	static readonly Dictionary<string, Action<MatroskaTag>> AlbumEdits = new () {
@@ -269,14 +271,14 @@ public partial class MatroskaFileTests
 	// A file tagged by the spec alone keeps the spec's model, where the track inherits the album's ARTIST.
 	static readonly Dictionary<string, Func<byte[]>> AlbumArtistLayouts = new () {
 		["none"] = () => AlbumLayout (null, Untargeted ()),
-		["untargeted ARTIST"] = () => AlbumLayout (null, Untargeted (Simple ("ARTIST", "Art"))),
-		["untargeted ARTIST and ALBUM_ARTIST"] = () => AlbumLayout (null, Untargeted (Simple ("ARTIST", "Art"), Simple ("ALBUM_ARTIST", "AArt"))),
-		["target 50 ARTIST"] = () => AlbumLayout (null, Tag (50, Simple ("ARTIST", "AArt")), Tag (30, Simple ("TITLE", "Song"))),
-		["target 50 and 30 ARTIST"] = () => AlbumLayout (null, Tag (50, Simple ("ARTIST", "AArt")), Tag (30, Simple ("ARTIST", "Art"))),
-		["target 30 ARTIST"] = () => AlbumLayout (null, Untargeted (), Tag (30, Simple ("ARTIST", "Art"))),
-		["untargeted Tag, target 50 ARTIST"] = () => AlbumLayout (null, Untargeted (), Tag (50, Simple ("ARTIST", "AArt"))),
-		["untargeted Tag, target 70 ARTIST"] = () => AlbumLayout (null, Untargeted (), Tag (70, Simple ("ARTIST", "Coll")), Tag (30, Simple ("TITLE", "Song"))),
-		["target 70 ARTIST"] = () => AlbumLayout (null, Tag (70, Simple ("ARTIST", "Coll")), Tag (30, Simple ("TITLE", "Song"))),
+		["untargeted ARTIST"] = () => AlbumLayout (null, Untargeted (SimpleTag ("ARTIST", "Art"))),
+		["untargeted ARTIST and ALBUM_ARTIST"] = () => AlbumLayout (null, Untargeted (SimpleTag ("ARTIST", "Art"), SimpleTag ("ALBUM_ARTIST", "AArt"))),
+		["target 50 ARTIST"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("ARTIST", "AArt")), TagElement (30, SimpleTag ("TITLE", "Song"))),
+		["target 50 and 30 ARTIST"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("ARTIST", "AArt")), TagElement (30, SimpleTag ("ARTIST", "Art"))),
+		["target 30 ARTIST"] = () => AlbumLayout (null, Untargeted (), TagElement (30, SimpleTag ("ARTIST", "Art"))),
+		["untargeted Tag, target 50 ARTIST"] = () => AlbumLayout (null, Untargeted (), TagElement (50, SimpleTag ("ARTIST", "AArt"))),
+		["untargeted Tag, target 70 ARTIST"] = () => AlbumLayout (null, Untargeted (), TagElement (70, SimpleTag ("ARTIST", "Coll")), TagElement (30, SimpleTag ("TITLE", "Song"))),
+		["target 70 ARTIST"] = () => AlbumLayout (null, TagElement (70, SimpleTag ("ARTIST", "Coll")), TagElement (30, SimpleTag ("TITLE", "Song"))),
 	};
 
 	static readonly Dictionary<string, Action<MatroskaTag>> AlbumArtistEdits = new () {
@@ -407,12 +409,12 @@ public partial class MatroskaFileTests
 		{
 			var blocks = new List<byte[]> ();
 			for (var i = 0; i < count; i++) {
-				blocks.Add (Tag (30, Simple ("TITLE", $"t{i}")));
-				blocks.Add (Untargeted (Simple ("TITLE", $"u{i}"), Simple ("ALBUM", $"a{i}")));
+				blocks.Add (TagElement (30, SimpleTag ("TITLE", $"t{i}")));
+				blocks.Add (Untargeted (SimpleTag ("TITLE", $"u{i}"), SimpleTag ("ALBUM", $"a{i}")));
 			}
 
-			blocks.Add (Tag (50, Simple ("TITLE", OldAlbum)));
-			return Matroska (WideElement (0x18538067, WideElement (0x1254C367, Concat ([.. blocks]))));
+			blocks.Add (TagElement (50, SimpleTag ("TITLE", OldAlbum)));
+			return Document (Nesting.EbmlElement (0x18538067, Nesting.EbmlElement (0x1254C367, Nesting.Concat ([.. blocks]))));
 		}
 
 		foreach (var (name, op) in new (string, Action<MatroskaTag>)[] {
@@ -443,8 +445,8 @@ public partial class MatroskaFileTests
 	static readonly Dictionary<string, Func<byte[]>> DiscLayouts = new () {
 		["no Tags"] = () => AlbumLayout (null),
 		["untargeted Tag"] = () => AlbumLayout (null, Untargeted ()),
-		["untargeted DISC with a total"] = () => AlbumLayout (null, Untargeted (Simple ("DISC", "1/4"))),
-		["target 50 PART_NUMBER"] = () => AlbumLayout (null, Tag (50, Simple ("PART_NUMBER", "1")), Tag (30, Simple ("TITLE", "Song"))),
+		["untargeted DISC with a total"] = () => AlbumLayout (null, Untargeted (SimpleTag ("DISC", "1/4"))),
+		["target 50 PART_NUMBER"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("PART_NUMBER", "1")), TagElement (30, SimpleTag ("TITLE", "Song"))),
 	};
 
 	static readonly Dictionary<string, Action<MatroskaTag>> DiscEdits = new () {
@@ -501,13 +503,13 @@ public partial class MatroskaFileTests
 	// to follow has only TOTAL_PARTS.
 	static readonly Dictionary<string, Func<byte[]>> TrackLayouts = new () {
 		["no Tags"] = () => AlbumLayout (null),
-		["ffmpeg n/m"] = () => AlbumLayout (null, Untargeted (Simple ("PART_NUMBER", "5/12"))),
-		["untargeted number"] = () => AlbumLayout (null, Untargeted (Simple ("PART_NUMBER", "5"))),
-		["track at 30"] = () => AlbumLayout (null, Tag (30, Simple ("PART_NUMBER", "5"))),
-		["total at 50"] = () => AlbumLayout (null, Tag (50, Simple ("TOTAL_PARTS", "12")), Tag (30, Simple ("PART_NUMBER", "5"))),
-		["untargeted total"] = () => AlbumLayout (null, Untargeted (Simple ("PART_NUMBER", "5"), Simple ("TOTAL_PARTS", "12"))),
+		["ffmpeg n/m"] = () => AlbumLayout (null, Untargeted (SimpleTag ("PART_NUMBER", "5/12"))),
+		["untargeted number"] = () => AlbumLayout (null, Untargeted (SimpleTag ("PART_NUMBER", "5"))),
+		["track at 30"] = () => AlbumLayout (null, TagElement (30, SimpleTag ("PART_NUMBER", "5"))),
+		["total at 50"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("TOTAL_PARTS", "12")), TagElement (30, SimpleTag ("PART_NUMBER", "5"))),
+		["untargeted total"] = () => AlbumLayout (null, Untargeted (SimpleTag ("PART_NUMBER", "5"), SimpleTag ("TOTAL_PARTS", "12"))),
 		// A TOTAL_PARTS with no number is no total; the new one replaces it.
-		["empty total at 50"] = () => AlbumLayout (null, Tag (50, Simple ("TOTAL_PARTS", "")), Tag (30, Simple ("PART_NUMBER", "5"))),
+		["empty total at 50"] = () => AlbumLayout (null, TagElement (50, SimpleTag ("TOTAL_PARTS", "")), TagElement (30, SimpleTag ("PART_NUMBER", "5"))),
 	};
 
 	static readonly Dictionary<string, Action<MatroskaTag>> TrackEdits = new () {
@@ -591,14 +593,14 @@ public partial class MatroskaFileTests
 	static byte[] AlbumLayout (string? segmentTitle, params byte[][] tags)
 	{
 		var info = segmentTitle is null ? [] : SegmentInfo (segmentTitle);
-		return FileWith (info, Tags (tags), Master (0x1F43B675, new byte[] { 1 }));
+		return DocumentWithSegment (info, TagsElement (tags), Master (0x1F43B675, new byte[] { 1 }));
 	}
 
 	static byte[] SegmentInfo (string title) => Master (MatroskaIds.Info, Element (MatroskaIds.SegmentTitle, Encoding.UTF8.GetBytes (title)));
 
 	// ffmpeg's untargeted Tag: an empty Targets and the muxer name.
 	static byte[] Untargeted (params byte[][] simpleTags) =>
-		Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("ENCODER", "Lavf"), Concat (simpleTags)));
+		Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("ENCODER", "Lavf"), Nesting.Concat (simpleTags)));
 
 	/// <summary>The text of every top-level SimpleTag named <paramref name="name"/>, Tag by Tag in file order.</summary>
 	static string[] FileLevelTexts (byte[] file, string name)

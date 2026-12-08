@@ -158,7 +158,7 @@ public class Mp4PreservationTests
 	public void Freeform_Set_DropsEmptyPreservedTwin ()
 	{
 		var valued = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "CUSTOM", "old");
-		var empty = FreeformWithoutData ("com.apple.iTunes", "CUSTOM");
+		var empty = TestBuilders.Mp4.CreateFreeformAtomWithoutData ("com.apple.iTunes", "CUSTOM");
 		var data = TestBuilders.Mp4.CreateWithIlstAtoms (valued, empty);
 
 		var result = Mp4File.Read (data);
@@ -213,7 +213,7 @@ public class Mp4PreservationTests
 
 		Assert.AreEqual ("New Rights", file.Tag.Copyright);
 		var rendered = file.Render (data);
-		Assert.AreEqual (0, Count (rendered.Span, CopyType ()));
+		Assert.AreEqual (0, Count (rendered.Span, TestBuilders.Mp4.CreateFourCc ("©cpy")));
 		Assert.AreEqual (1, Count (rendered.Span, "cprt"u8));
 
 		var reread = Mp4File.Read (rendered.Span);
@@ -235,7 +235,7 @@ public class Mp4PreservationTests
 
 		Assert.IsNull (file.Tag.Copyright);
 		var rendered = file.Render (data);
-		Assert.AreEqual (0, Count (rendered.Span, CopyType ()));
+		Assert.AreEqual (0, Count (rendered.Span, TestBuilders.Mp4.CreateFourCc ("©cpy")));
 		Assert.AreEqual (0, Count (rendered.Span, "cprt"u8));
 
 		var reread = Mp4File.Read (rendered.Span);
@@ -259,7 +259,7 @@ public class Mp4PreservationTests
 		file.Title = "NewTitle";
 
 		var rendered = file.Render (data);
-		Assert.AreEqual (1, Count (rendered.Span, NameType ()));
+		Assert.AreEqual (1, Count (rendered.Span, TestBuilders.Mp4.CreateFourCc ("©nam")));
 
 		var reread = Mp4File.Read (rendered.Span);
 		Assert.IsTrue (reread.IsSuccess, reread.Error);
@@ -380,7 +380,7 @@ public class Mp4PreservationTests
 	{
 		var copyAlias = TestBuilders.Mp4.CreateIlstChild ("©cpy", 1, Encoding.UTF8.GetBytes ("(c) Alias"), UsEnglish);
 		var artist = TestBuilders.Mp4.CreateIlstChild ("©ART", 1, Encoding.UTF8.GetBytes ("Artist"), UsEnglish);
-		var freeform = FreeformWithLocale ("com.apple.iTunes", "MOOD", "Calm", UsEnglish);
+		var freeform = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "MOOD", "Calm", UsEnglish);
 		var cover = TestBuilders.Mp4.CreateIlstChild ("covr", Mp4AtomMapping.TypeJpeg, [0xFF, 0xD8, 0xFF, 0xE0], UsEnglish);
 		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
 			TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("Old")),
@@ -421,7 +421,7 @@ public class Mp4PreservationTests
 			TestBuilders.Mp4.CreateIlstChild ("©ART", 1, Encoding.UTF8.GetBytes ("Artist")),
 			TestBuilders.Mp4.CreateFreeformAtom (mean, "CUSTOM", "old"),
 			TestBuilders.Mp4.CreateFreeformAtom (mean, "OTHER", "gone"),
-			FreeformWithoutData (mean, "EMPTYF"));
+			TestBuilders.Mp4.CreateFreeformAtomWithoutData (mean, "EMPTYF"));
 
 		var result = Mp4File.Read (data);
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -435,7 +435,7 @@ public class Mp4PreservationTests
 		var rendered = file.Render (data);
 		// Clear removes all metadata, including an atom the tag does not map.
 		Assert.AreEqual (0, Count (rendered.Span, "orch"u8));
-		Assert.AreEqual (1, Count (rendered.Span, NameType ()));
+		Assert.AreEqual (1, Count (rendered.Span, TestBuilders.Mp4.CreateFourCc ("©nam")));
 		Assert.AreEqual (0, Count (rendered.Span, "Artist"u8));
 		Assert.AreEqual (2, Count (rendered.Span, "----"u8));
 		Assert.AreEqual (0, Count (rendered.Span, "OTHER"u8));
@@ -460,7 +460,7 @@ public class Mp4PreservationTests
 		file.Title = null;
 
 		var rendered = file.Render (data);
-		Assert.AreEqual (0, Count (rendered.Span, NameType ()));
+		Assert.AreEqual (0, Count (rendered.Span, TestBuilders.Mp4.CreateFourCc ("©nam")));
 		var reread = Mp4File.Read (rendered.Span);
 		Assert.IsTrue (reread.IsSuccess, reread.Error);
 		Assert.IsNull (reread.File!.Title);
@@ -473,7 +473,7 @@ public class Mp4PreservationTests
 		const string mean = "com.apple.iTunes";
 		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
 			TestBuilders.Mp4.CreateFreeformAtom (mean, "CUSTOM", "old"),
-			FreeformWithoutData (mean, "CUSTOM"),
+			TestBuilders.Mp4.CreateFreeformAtomWithoutData (mean, "CUSTOM"),
 			TestBuilders.Mp4.CreateIlstChild ("©ART", 1, Encoding.UTF8.GetBytes ("Artist")));
 
 		var file = Mp4File.Read (data).File!;
@@ -510,7 +510,7 @@ public class Mp4PreservationTests
 	public void MalformedCoverAndInvalidFreeforms_TitleSave_KeptByteForByte ()
 	{
 		var malformedCover = TestBuilders.Mp4.CreateBox ("covr", [0x01, 0x02, 0x03, 0x04]);
-		var noData = FreeformWithoutData ("com.apple.iTunes", "EMPTYF");
+		var noData = TestBuilders.Mp4.CreateFreeformAtomWithoutData ("com.apple.iTunes", "EMPTYF");
 		var noName = TestBuilders.Mp4.CreateBox ("----", TestBuilders.Mp4.CreateBox ("data", [0, 0, 0, 1, 0, 0, 0, 0, (byte)'x']));
 		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
 			TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes ("Old")),
@@ -605,7 +605,8 @@ public class Mp4PreservationTests
 		var keys = new string[count];
 		var items = new byte[count][];
 		for (var i = 0; i < count; i++) {
-			keys[i] = shape == "quicktime-items-one-key" ? "title" : "k" + i.ToString (CultureInfo.InvariantCulture);
+			// "k0" is a freeform name. An unmapped key is a com.apple.quicktime name this library does not map.
+			keys[i] = shape == "quicktime-items-one-key" ? "title" : "com.apple.quicktime.unused" + i.ToString (CultureInfo.InvariantCulture);
 			items[i] = TestBuilders.Mp4.CreateMdtaItem ((uint)i + 1, "T");
 		}
 
@@ -628,7 +629,7 @@ public class Mp4PreservationTests
 				"distinct-unknown-types" => TestBuilders.Mp4.CreateBox (DistinctType (i), new byte[16]),
 				"distinct-freeforms" => TestBuilders.Mp4.CreateFreeformAtom ("com.example", $"N{i}", "v"),
 				"invalid-then-valid-freeforms" => i < half
-					? FreeformWithoutData ("com.example", $"E{i}")
+					? TestBuilders.Mp4.CreateFreeformAtomWithoutData ("com.example", $"E{i}")
 					: TestBuilders.Mp4.CreateFreeformAtom ("com.example", $"N{i}", "v"),
 				_ => throw new ArgumentOutOfRangeException (nameof (shape), shape, null)
 			};
@@ -643,40 +644,6 @@ public class Mp4PreservationTests
 		(char)('a' + (i / 676 % 26)),
 		(char)('a' + (i / 26 % 26)),
 		(char)('a' + (i % 26))]);
-
-	static byte[] FreeformWithLocale (string mean, string name, string value, uint locale)
-	{
-		using var dataContent = new BinaryDataBuilder ();
-		dataContent.AddUInt32BE (1);
-		dataContent.AddUInt32BE (locale);
-		dataContent.Add (Encoding.UTF8.GetBytes (value));
-
-		var withoutData = FreeformWithoutData (mean, name);
-		using var body = new BinaryDataBuilder ();
-		body.Add (withoutData.AsSpan (8).ToArray ());
-		body.Add (TestBuilders.Mp4.CreateBox ("data", dataContent.ToArray ()));
-		return TestBuilders.Mp4.CreateBox ("----", body.ToArray ());
-	}
-
-	static byte[] FreeformWithoutData (string mean, string name)
-	{
-		using var meanContent = new BinaryDataBuilder ();
-		meanContent.AddUInt32BE (0);
-		meanContent.Add (Encoding.UTF8.GetBytes (mean));
-
-		using var nameContent = new BinaryDataBuilder ();
-		nameContent.AddUInt32BE (0);
-		nameContent.Add (Encoding.UTF8.GetBytes (name));
-
-		using var body = new BinaryDataBuilder ();
-		body.Add (TestBuilders.Mp4.CreateBox ("mean", meanContent.ToArray ()));
-		body.Add (TestBuilders.Mp4.CreateBox ("name", nameContent.ToArray ()));
-		return TestBuilders.Mp4.CreateBox ("----", body.ToArray ());
-	}
-
-	static byte[] CopyType () => [0xA9, (byte)'c', (byte)'p', (byte)'y'];
-
-	static byte[] NameType () => [0xA9, (byte)'n', (byte)'a', (byte)'m'];
 
 	static int Count (ReadOnlySpan<byte> data, ReadOnlySpan<byte> pattern)
 	{

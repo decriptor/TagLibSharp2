@@ -15,16 +15,11 @@ namespace TagLibSharp2.Tests.Ape;
 [TestCategory ("Ape")]
 public class ApeTagTests
 {
-	// APE Tag magic bytes: "APETAGEX"
-	private static readonly byte[] ApeMagic = "APETAGEX"u8.ToArray ();
-
-	#region Header/Footer Structure Tests
-
 	[TestMethod]
 	public void ParseFooter_ValidFooter_ReturnsSuccess ()
 	{
 		// Arrange - minimal valid APEv2 footer (32 bytes)
-		var footer = CreateValidFooter (version: 2000, tagSize: 32, itemCount: 0, flags: 0);
+		var footer = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 32, itemCount: 0, flags: 0);
 
 		// Act
 		var result = ApeTagFooter.Parse (footer);
@@ -68,7 +63,7 @@ public class ApeTagTests
 	public void ParseFooter_Version1000_ParsesAsV1 ()
 	{
 		// Arrange - APEv1 footer
-		var footer = CreateValidFooter (version: 1000, tagSize: 32, itemCount: 0, flags: 0);
+		var footer = TestBuilders.Ape.CreateFooter (version: 1000, tagSize: 32, itemCount: 0, flags: 0);
 
 		// Act
 		var result = ApeTagFooter.Parse (footer);
@@ -84,7 +79,7 @@ public class ApeTagTests
 		// Arrange - valid APEv2 header with header flag set (bit 31)
 		var flags = 0x80000000u; // Header present flag
 		flags |= 0x20000000u; // This is a header (bit 29)
-		var header = CreateValidFooter (version: 2000, tagSize: 64, itemCount: 1, flags: flags);
+		var header = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 64, itemCount: 1, flags: flags);
 
 		// Act
 		var result = ApeTagHeader.Parse (header);
@@ -99,7 +94,7 @@ public class ApeTagTests
 	public void Footer_FlagsDecoding_CorrectlyIdentifiesTextType ()
 	{
 		// Arrange - footer with text type flag (bits 2-1 = 0)
-		var footer = CreateValidFooter (version: 2000, tagSize: 32, itemCount: 0, flags: 0);
+		var footer = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 32, itemCount: 0, flags: 0);
 
 		// Act
 		var result = ApeTagFooter.Parse (footer);
@@ -113,7 +108,7 @@ public class ApeTagTests
 	public void Footer_FlagsDecoding_CorrectlyIdentifiesReadOnly ()
 	{
 		// Arrange - footer with read-only flag (bit 0 = 1)
-		var footer = CreateValidFooter (version: 2000, tagSize: 32, itemCount: 0, flags: 1);
+		var footer = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 32, itemCount: 0, flags: 1);
 
 		// Act
 		var result = ApeTagFooter.Parse (footer);
@@ -123,15 +118,11 @@ public class ApeTagTests
 		Assert.IsTrue (result.Footer!.IsReadOnly);
 	}
 
-	#endregion
-
-	#region Item Parsing Tests
-
 	[TestMethod]
 	public void ParseItem_ValidTextItem_ReturnsSuccess ()
 	{
 		// Arrange - text item: "Title" = "Test Song"
-		var item = CreateTextItem ("Title", "Test Song");
+		var item = TestBuilders.Ape.CreateItem ("Title", "Test Song");
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -148,7 +139,7 @@ public class ApeTagTests
 	{
 		// Arrange - binary item with cover art pattern
 		var imageData = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }; // JPEG magic
-		var item = CreateBinaryItem ("Cover Art (Front)", "cover.jpg", imageData);
+		var item = TestBuilders.Ape.CreateBinaryItem ("Cover Art (Front)", "cover.jpg", imageData);
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -164,7 +155,7 @@ public class ApeTagTests
 	public void ParseItem_EmptyKey_ReturnsFailure ()
 	{
 		// Arrange - item with empty key (invalid per spec: 2-255 chars)
-		var item = CreateTextItem ("", "value");
+		var item = TestBuilders.Ape.CreateItem ("", "value");
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -179,7 +170,7 @@ public class ApeTagTests
 	{
 		// Arrange - key > 255 characters
 		var longKey = new string ('A', 256);
-		var item = CreateTextItem (longKey, "value");
+		var item = TestBuilders.Ape.CreateItem (longKey, "value");
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -192,7 +183,7 @@ public class ApeTagTests
 	public void ParseItem_ReservedKey_ReturnsFailure ()
 	{
 		// Arrange - reserved key "ID3"
-		var item = CreateTextItem ("ID3", "value");
+		var item = TestBuilders.Ape.CreateItem ("ID3", "value");
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -206,7 +197,7 @@ public class ApeTagTests
 	public void ParseItem_KeyWithControlCharacter_ReturnsFailure ()
 	{
 		// Arrange - key with control character (< 0x20)
-		var item = CreateTextItem ("Key\x01Name", "value");
+		var item = TestBuilders.Ape.CreateItem ("Key\x01Name", "value");
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -219,7 +210,7 @@ public class ApeTagTests
 	public void ParseItem_ExternalLocator_ParsesCorrectly ()
 	{
 		// Arrange - external locator type (flags bits 2-1 = 2)
-		var item = CreateExternalLocatorItem ("Lyrics", "http://example.com/lyrics.txt");
+		var item = TestBuilders.Ape.CreateExternalLocatorItem ("Lyrics", "http://example.com/lyrics.txt");
 
 		// Act
 		var result = ApeTagItem.Parse (item);
@@ -229,10 +220,6 @@ public class ApeTagTests
 		Assert.AreEqual (ApeItemType.ExternalLocator, result.Item!.ItemType);
 		Assert.AreEqual ("http://example.com/lyrics.txt", result.Item.ValueAsString);
 	}
-
-	#endregion
-
-	#region Full Tag Parsing Tests
 
 	[TestMethod]
 	public void Parse_EmptyTag_ReturnsEmptyTag ()
@@ -341,10 +328,6 @@ public class ApeTagTests
 		Assert.AreEqual (2u, result.Tag.TotalDiscs);
 	}
 
-	#endregion
-
-	#region Tag Rendering Tests
-
 	[TestMethod]
 	public void Render_EmptyTag_ProducesValidFooter ()
 	{
@@ -423,10 +406,6 @@ public class ApeTagTests
 		Assert.AreEqual ((byte)'T', rendered[3]);
 	}
 
-	#endregion
-
-	#region Round-Trip Tests (Critical for data integrity)
-
 	[TestMethod]
 	public void RoundTrip_AllStandardFields_PreservesData ()
 	{
@@ -504,15 +483,11 @@ public class ApeTagTests
 		Assert.AreEqual ("-6.5 dB", parseResult.Tag.GetValue ("REPLAYGAIN_TRACK_GAIN"));
 	}
 
-	#endregion
-
-	#region Edge Cases and Security Tests
-
 	[TestMethod]
 	public void Parse_TruncatedData_ReturnsFailure ()
 	{
 		// Arrange - data claims 100 items but only has footer
-		var footer = CreateValidFooter (version: 2000, tagSize: 1000, itemCount: 100, flags: 0);
+		var footer = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 1000, itemCount: 100, flags: 0);
 
 		// Act
 		var result = ApeTag.Parse (footer);
@@ -525,7 +500,7 @@ public class ApeTagTests
 	public void Parse_OverflowTagSize_ReturnsFailure ()
 	{
 		// Arrange - tag size larger than int.MaxValue
-		var footer = CreateValidFooter (version: 2000, tagSize: uint.MaxValue, itemCount: 1, flags: 0);
+		var footer = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: uint.MaxValue, itemCount: 1, flags: 0);
 
 		// Act
 		var result = ApeTag.Parse (footer);
@@ -572,7 +547,7 @@ public class ApeTagTests
 	public void Parse_ItemCountMaxValueOnTinyTag_ReturnsFailureWithoutThrowing ()
 	{
 		// TagSize fits the footer alone; ItemCount cannot fit in those item bytes.
-		var footer = CreateValidFooter (version: 2000, tagSize: 32, itemCount: uint.MaxValue, flags: 0);
+		var footer = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 32, itemCount: uint.MaxValue, flags: 0);
 
 		var result = ApeTag.Parse (footer);
 
@@ -592,7 +567,7 @@ public class ApeTagTests
 		const int itemBytes = itemCount * minItemSize;
 		var data = new byte[itemBytes + ApeTagFooter.Size];
 		Array.Fill (data, (byte)0xFF, 0, itemBytes);
-		CreateValidFooter (version: 2000, tagSize: (uint)(itemBytes + ApeTagFooter.Size), itemCount: (uint)itemCount, flags: 0)
+		TestBuilders.Ape.CreateFooter (version: 2000, tagSize: (uint)(itemBytes + ApeTagFooter.Size), itemCount: (uint)itemCount, flags: 0)
 			.CopyTo (data, itemBytes);
 
 		ApeTagParseResult result = default;
@@ -611,7 +586,7 @@ public class ApeTagTests
 		const uint itemCount = 2;
 		var data = new byte[itemBytes + ApeTagFooter.Size];
 		Array.Fill (data, (byte)0xFF, 0, itemBytes);
-		CreateValidFooter (version: 2000, tagSize: (uint)(itemBytes + ApeTagFooter.Size), itemCount: itemCount, flags: 0)
+		TestBuilders.Ape.CreateFooter (version: 2000, tagSize: (uint)(itemBytes + ApeTagFooter.Size), itemCount: itemCount, flags: 0)
 			.CopyTo (data, itemBytes);
 
 		var result = ApeTag.Parse (data);
@@ -666,7 +641,7 @@ public class ApeTagTests
 		Assert.IsTrue (parsedHeader.IsSuccess, parsedHeader.Error);
 		Assert.IsTrue (parsedHeader.Footer!.IsHeader);
 
-		var id3 = CreateId3v1Suffix ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + header.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		header.CopyTo (data, audio.Length);
@@ -726,7 +701,7 @@ public class ApeTagTests
 		Assert.IsFalse (parsed.Footer!.IsHeader);
 		Assert.IsTrue (parsed.Footer.HasHeader);
 
-		var id3 = CreateId3v1Suffix ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + footer.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		footer.CopyTo (data, audio.Length);
@@ -758,7 +733,7 @@ public class ApeTagTests
 			audio[i] = 0x31;
 
 		var footer = ApeTagFooter.Create (tagSize: 10_000, itemCount: 0).Render ();
-		var id3 = CreateId3v1Suffix ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + footer.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		footer.CopyTo (data, audio.Length);
@@ -841,8 +816,8 @@ public class ApeTagTests
 			audio[i] = 0x41;
 
 		var ape = new ApeTag { Title = "FromApe" }.Render ().ToArray ();
-		var lyrics = CreateMinimalLyrics3 ();
-		var id3 = CreateId3v1Suffix ();
+		var lyrics = TestBuilders.Lyrics3.CreateV2 ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + ape.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		ape.CopyTo (data, audio.Length);
@@ -878,8 +853,8 @@ public class ApeTagTests
 		for (var i = 1; i < audio.Length; i++)
 			audio[i] = 0x42;
 
-		var lyrics = CreateMinimalLyrics3 ();
-		var id3 = CreateId3v1Suffix ();
+		var lyrics = TestBuilders.Lyrics3.CreateV2 ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		lyrics.CopyTo (data, audio.Length);
@@ -927,7 +902,7 @@ public class ApeTagTests
 	public void Rewrite_OverclaimedFooterWithoutHeaderBeforeId3v1_KeepsAudioPrefix ()
 	{
 		var audio = MarkerAudio (80, 0xE2);
-		var data = BuildOverclaimedFooterFile (audio, lyrics: null, id3: CreateId3v1Suffix (), claimedItemBytes: 48);
+		var data = BuildOverclaimedFooterFile (audio, lyrics: null, id3: ApeTagTestData.Id3v1Suffix (), claimedItemBytes: 48);
 
 		var location = ApeTagLocation.Locate (data);
 		var saved = ApeTagLocation.Rewrite (data, location, new ApeTag { Title = "New" }.Render ());
@@ -941,8 +916,8 @@ public class ApeTagTests
 	public void Rewrite_OverclaimedFooterWithoutHeaderBeforeLyrics3_KeepsAudioPrefix ()
 	{
 		var audio = MarkerAudio (80, 0xE3);
-		var lyrics = CreateMinimalLyrics3 ();
-		var data = BuildOverclaimedFooterFile (audio, lyrics, CreateId3v1Suffix (), claimedItemBytes: 48);
+		var lyrics = TestBuilders.Lyrics3.CreateV2 ();
+		var data = BuildOverclaimedFooterFile (audio, lyrics, ApeTagTestData.Id3v1Suffix (), claimedItemBytes: 48);
 
 		var location = ApeTagLocation.Locate (data);
 		var saved = ApeTagLocation.Rewrite (data, location, new ApeTag { Title = "New" }.Render ());
@@ -957,8 +932,8 @@ public class ApeTagTests
 	{
 		// v1 has no size field. The block is LYRICSBEGIN through LYRICSEND, immediately before TAG.
 		var audio = MarkerAudio (80, 0xD4);
-		var lyrics = CreateLyrics3V1 ("Line");
-		var id3 = CreateId3v1Suffix ();
+		var lyrics = TestBuilders.Lyrics3.CreateV1 ("Line");
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		lyrics.CopyTo (data, audio.Length);
@@ -990,7 +965,7 @@ public class ApeTagTests
 		Array.Fill (gap, (byte)0x22);
 		"LYRICSBEGIN"u8.CopyTo (gap);
 		var end = "LYRICSEND"u8.ToArray ();
-		var id3 = CreateId3v1Suffix ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + gap.Length + end.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		gap.CopyTo (data, audio.Length);
@@ -1011,9 +986,9 @@ public class ApeTagTests
 		// 000099 points 99 bytes before the size field, into the audio, and those bytes are not LYRICSBEGIN.
 		// Trusting the size without that check would end the audio there.
 		var audio = MarkerAudio (96, 0xD6);
-		var lyrics = CreateMinimalLyrics3 ();
+		var lyrics = TestBuilders.Lyrics3.CreateV2 ();
 		"000099"u8.CopyTo (lyrics.AsSpan (11));
-		var id3 = CreateId3v1Suffix ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		lyrics.CopyTo (data, audio.Length);
@@ -1037,7 +1012,7 @@ public class ApeTagTests
 		"LYRICSBEGIN"u8.CopyTo (lyrics);
 		"999999"u8.CopyTo (lyrics.AsSpan (11));
 		"LYRICS200"u8.CopyTo (lyrics.AsSpan (17));
-		var id3 = CreateId3v1Suffix ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		lyrics.CopyTo (data, audio.Length);
@@ -1059,8 +1034,8 @@ public class ApeTagTests
 		var audio = MarkerAudio (80, 0xD7);
 		var badFooter = ApeTagFooter.Create (tagSize: 200, itemCount: 1).Render ();
 		badFooter[24] = 1;
-		var lyrics = CreateMinimalLyrics3 ();
-		var id3 = CreateId3v1Suffix ();
+		var lyrics = TestBuilders.Lyrics3.CreateV2 ();
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 		var data = new byte[audio.Length + badFooter.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
 		badFooter.CopyTo (data, audio.Length);
@@ -1076,10 +1051,6 @@ public class ApeTagTests
 		Assert.IsTrue (saved.AsSpan (saved.Length - ApeTagLocation.Id3v1Size - lyrics.Length, lyrics.Length).SequenceEqual (lyrics));
 	}
 
-	#endregion
-
-	#region TagTypes Integration Tests
-
 	[TestMethod]
 	public void TagType_ReturnsApe ()
 	{
@@ -1090,23 +1061,11 @@ public class ApeTagTests
 		Assert.AreEqual (TagTypes.Ape, tag.TagType);
 	}
 
-	#endregion
-
-	#region Test Helpers
-
-	private static byte[] CreateTagWithValueSize (uint valueSize)
-	{
-		var key = "Title"u8;
-		var item = new byte[8 + key.Length + 1];
-		BitConverter.GetBytes (valueSize).CopyTo (item, 0);
-		key.CopyTo (item.AsSpan (8));
-
-		var footer = CreateValidFooter (version: 2000, tagSize: (uint)(item.Length + ApeTagFooter.Size), itemCount: 1, flags: 0);
-		var data = new byte[item.Length + footer.Length];
-		item.CopyTo (data, 0);
-		footer.CopyTo (data, item.Length);
-		return data;
-	}
+	private static byte[] CreateTagWithValueSize (uint valueSize) =>
+		TestBuilders.Ape.CreateFramedTag (
+			[TestBuilders.Ape.CreateItem ("Title"u8.ToArray (), flags: 0, value: [], declaredValueSize: valueSize)],
+			headerFlags: null,
+			footerFlags: 0);
 
 	private static byte[] MarkerAudio (int length, byte marker)
 	{
@@ -1139,180 +1098,11 @@ public class ApeTagTests
 		return data;
 	}
 
-	private static byte[] CreateId3v1Suffix ()
-	{
-		var id3 = new byte[ApeTagLocation.Id3v1Size];
-		"TAG"u8.CopyTo (id3);
-		"KeepMe"u8.CopyTo (id3.AsSpan (3));
-		return id3;
-	}
-
-	/// <summary>
-	/// Lyrics3 v1 block: LYRICSBEGIN, the text, and LYRICSEND. There is no size field.
-	/// </summary>
-	private static byte[] CreateLyrics3V1 (string text)
-	{
-		var body = System.Text.Encoding.Latin1.GetBytes (text);
-		var block = new byte[11 + body.Length + 9];
-		"LYRICSBEGIN"u8.CopyTo (block);
-		body.CopyTo (block.AsSpan (11));
-		"LYRICSEND"u8.CopyTo (block.AsSpan (11 + body.Length));
-		return block;
-	}
-
-	/// <summary>
-	/// Minimal Lyrics3 v2 block: LYRICSBEGIN, a 6-digit size of that body, and LYRICS200.
-	/// The size includes LYRICSBEGIN and excludes the size field and the end marker.
-	/// </summary>
-	private static byte[] CreateMinimalLyrics3 ()
-	{
-		ReadOnlySpan<byte> begin = "LYRICSBEGIN"u8;
-		ReadOnlySpan<byte> end = "LYRICS200"u8;
-		var block = new byte[begin.Length + 6 + end.Length];
-		begin.CopyTo (block);
-		var size = begin.Length;
-		for (var i = 5; i >= 0; i--) {
-			block[begin.Length + i] = (byte)('0' + (size % 10));
-			size /= 10;
-		}
-
-		end.CopyTo (block.AsSpan (begin.Length + 6));
-		return block;
-	}
-
-	private static byte[] CreateValidFooter (uint version, uint tagSize, uint itemCount, uint flags)
-	{
-		var footer = new byte[32];
-
-		// Preamble: "APETAGEX"
-		ApeMagic.CopyTo (footer, 0);
-
-		// Version (little-endian)
-		BitConverter.GetBytes (version).CopyTo (footer, 8);
-
-		// Tag size (little-endian)
-		BitConverter.GetBytes (tagSize).CopyTo (footer, 12);
-
-		// Item count (little-endian)
-		BitConverter.GetBytes (itemCount).CopyTo (footer, 16);
-
-		// Flags (little-endian)
-		BitConverter.GetBytes (flags).CopyTo (footer, 20);
-
-		// Reserved (8 bytes of zero) - already zero from new byte[32]
-
-		return footer;
-	}
-
-	private static byte[] CreateTextItem (string key, string value)
-	{
-		var keyBytes = System.Text.Encoding.ASCII.GetBytes (key);
-		var valueBytes = System.Text.Encoding.UTF8.GetBytes (value);
-
-		// Item structure: valueSize(4) + flags(4) + key + null + value
-		var item = new byte[8 + keyBytes.Length + 1 + valueBytes.Length];
-
-		// Value size (little-endian)
-		BitConverter.GetBytes ((uint)valueBytes.Length).CopyTo (item, 0);
-
-		// Flags = 0 (text type, read-write)
-		// Already zero from new byte[]
-
-		// Key
-		keyBytes.CopyTo (item, 8);
-
-		// Null terminator (already zero)
-
-		// Value
-		valueBytes.CopyTo (item, 8 + keyBytes.Length + 1);
-
-		return item;
-	}
-
-	private static byte[] CreateBinaryItem (string key, string filename, byte[] data)
-	{
-		var keyBytes = System.Text.Encoding.ASCII.GetBytes (key);
-		var filenameBytes = System.Text.Encoding.ASCII.GetBytes (filename);
-
-		// Binary format: filename + null + binary data
-		var valueLength = filenameBytes.Length + 1 + data.Length;
-
-		var item = new byte[8 + keyBytes.Length + 1 + valueLength];
-
-		// Value size
-		BitConverter.GetBytes ((uint)valueLength).CopyTo (item, 0);
-
-		// Flags = 2 (binary type, bits 2-1 = 1)
-		BitConverter.GetBytes (2u).CopyTo (item, 4);
-
-		// Key
-		keyBytes.CopyTo (item, 8);
-
-		// Key null terminator (already zero)
-
-		// Value: filename + null + data
-		filenameBytes.CopyTo (item, 8 + keyBytes.Length + 1);
-		// Null separator already zero
-		data.CopyTo (item, 8 + keyBytes.Length + 1 + filenameBytes.Length + 1);
-
-		return item;
-	}
-
-	private static byte[] CreateExternalLocatorItem (string key, string url)
-	{
-		var keyBytes = System.Text.Encoding.ASCII.GetBytes (key);
-		var valueBytes = System.Text.Encoding.UTF8.GetBytes (url);
-
-		var item = new byte[8 + keyBytes.Length + 1 + valueBytes.Length];
-
-		// Value size
-		BitConverter.GetBytes ((uint)valueBytes.Length).CopyTo (item, 0);
-
-		// Flags = 4 (external locator, bits 2-1 = 2)
-		BitConverter.GetBytes (4u).CopyTo (item, 4);
-
-		// Key
-		keyBytes.CopyTo (item, 8);
-
-		// Value
-		valueBytes.CopyTo (item, 8 + keyBytes.Length + 1);
-
-		return item;
-	}
-
-	private static byte[] CreateCompleteTag (Dictionary<string, string> items)
-	{
-		using var ms = new MemoryStream ();
-
-		// Write items
-		foreach (var kvp in items) {
-			var item = CreateTextItem (kvp.Key, kvp.Value);
-			ms.Write (item);
-		}
-
-		var itemsData = ms.ToArray ();
-
-		// Calculate tag size (items + footer, excludes header for APEv2 compat)
-		var tagSize = (uint)(itemsData.Length + 32);
-
-		// Create footer
-		var footer = CreateValidFooter (
-			version: 2000,
-			tagSize: tagSize,
-			itemCount: (uint)items.Count,
-			flags: 0);
-
-		// Combine items + footer
-		var result = new byte[itemsData.Length + 32];
-		itemsData.CopyTo (result, 0);
-		footer.CopyTo (result, itemsData.Length);
-
-		return result;
-	}
-
-	#endregion
-
-	#region ApeTagItem Coverage Tests
+	private static byte[] CreateCompleteTag (Dictionary<string, string> items) =>
+		TestBuilders.Ape.CreateFramedTag (
+			[.. items.Select (kvp => TestBuilders.Ape.CreateItem (kvp.Key, kvp.Value))],
+			headerFlags: null,
+			footerFlags: 0);
 
 	[TestMethod]
 	public void ApeTagItem_CreateText_WithReadOnly_SetsFlag ()
@@ -1376,7 +1166,7 @@ public class ApeTagTests
 	[TestMethod]
 	public void ValueAsString_TrailingNul_IsNotPartOfTheText ()
 	{
-		var item = CreateTextItem ("Title", "Tagged Monkey\0");
+		var item = TestBuilders.Ape.CreateItem ("Title", "Tagged Monkey\0");
 		var result = ApeTagItem.Parse (item);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -1386,7 +1176,7 @@ public class ApeTagTests
 	[TestMethod]
 	public void ValueAsString_EmbeddedNul_JoinsTheValues ()
 	{
-		var item = CreateTextItem ("Artist", "Elvis\0& Friends");
+		var item = TestBuilders.Ape.CreateItem ("Artist", "Elvis\0& Friends");
 		var result = ApeTagItem.Parse (item);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -1396,7 +1186,7 @@ public class ApeTagTests
 	[TestMethod]
 	public void ValueAsString_EmptyMiddleValue_IsNotABlankSlot ()
 	{
-		var item = CreateTextItem ("Artist", "Elvis\0\0Friends");
+		var item = TestBuilders.Ape.CreateItem ("Artist", "Elvis\0\0Friends");
 		var result = ApeTagItem.Parse (item);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -1420,7 +1210,7 @@ public class ApeTagTests
 	[TestMethod]
 	public void ApeTagItem_Parse_SingleCharKey_Fails ()
 	{
-		var data = CreateTextItem ("X", "value");
+		var data = TestBuilders.Ape.CreateItem ("X", "value");
 		var result = ApeTagItem.Parse (data);
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsTrue (result.Error!.Contains ("short"));
@@ -1429,7 +1219,7 @@ public class ApeTagTests
 	[TestMethod]
 	public void ApeTagItem_Parse_TwoCharKey_Succeeds ()
 	{
-		var data = CreateTextItem ("XY", "value");
+		var data = TestBuilders.Ape.CreateItem ("XY", "value");
 		var result = ApeTagItem.Parse (data);
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("XY", result.Item!.Key);
@@ -1536,10 +1326,6 @@ public class ApeTagTests
 		Assert.IsTrue (result.Error!.Contains ("null"));
 	}
 
-	#endregion
-
-	#region ApeTagHeader Coverage Tests
-
 	[TestMethod]
 	public void ApeTagHeader_Create_ReadOnly_SetsFlag ()
 	{
@@ -1592,10 +1378,6 @@ public class ApeTagTests
 		Assert.IsTrue (failure1 != failure2);
 	}
 
-	#endregion
-
-	#region Result Type Equality Tests
-
 	[TestMethod]
 	public void ApeTagParseResult_Equality_WorksCorrectly ()
 	{
@@ -1628,7 +1410,7 @@ public class ApeTagTests
 	public void ApeTagFooterParseResult_Equality_WorksCorrectly ()
 	{
 		// Arrange
-		var footer = CreateValidFooter (2000, 64, 2, 0);
+		var footer = TestBuilders.Ape.CreateFooter (2000, 64, 2, 0);
 		var result1 = ApeTagFooter.Parse (footer);
 		var failure = ApeTagFooterParseResult.Failure ("Error");
 
@@ -1908,11 +1690,11 @@ public class ApeTagTests
 	public void LocatorName_ReadsTheSameStringAsTitle ()
 	{
 		const string url = "http://example.com/name";
-		var title = TagWith (CreateExternalLocatorItem ("Title", url));
-		var artist = TagWith (CreateExternalLocatorItem ("Artist", url));
-		var albumArtist = TagWith (CreateExternalLocatorItem ("Album Artist", url));
-		var composer = TagWith (CreateExternalLocatorItem ("Composer", url));
-		var genre = TagWith (CreateExternalLocatorItem ("Genre", url));
+		var title = TagWith (TestBuilders.Ape.CreateExternalLocatorItem ("Title", url));
+		var artist = TagWith (TestBuilders.Ape.CreateExternalLocatorItem ("Artist", url));
+		var albumArtist = TagWith (TestBuilders.Ape.CreateExternalLocatorItem ("Album Artist", url));
+		var composer = TagWith (TestBuilders.Ape.CreateExternalLocatorItem ("Composer", url));
+		var genre = TagWith (TestBuilders.Ape.CreateExternalLocatorItem ("Genre", url));
 
 		Assert.AreEqual (url, title.Title);
 		Assert.AreEqual (title.Title, artist.Artist);
@@ -1941,19 +1723,19 @@ public class ApeTagTests
 		const string url = "http://example.com/name";
 		var names = new[] { "Ada", "Bea" };
 		var hidden = TagWith (
-			CreateExternalLocatorItem ("Album Artist", url),
-			CreateTextItem ("ALBUMARTIST", "Ada\0Bea"));
+			TestBuilders.Ape.CreateExternalLocatorItem ("Album Artist", url),
+			TestBuilders.Ape.CreateItem ("ALBUMARTIST", "Ada\0Bea"));
 
 		Assert.AreEqual ("Ada", hidden.AlbumArtist);
 		CollectionAssert.AreEqual (names, hidden.AlbumArtists);
 
-		var onlyLocator = TagWith (CreateExternalLocatorItem ("Album Artist", url));
+		var onlyLocator = TagWith (TestBuilders.Ape.CreateExternalLocatorItem ("Album Artist", url));
 		Assert.AreEqual (url, onlyLocator.AlbumArtist);
 		Assert.HasCount (0, onlyLocator.AlbumArtists);
 
 		var textWins = TagWith (
-			CreateTextItem ("Album Artist", "Ada\0Bea"),
-			CreateExternalLocatorItem ("ALBUMARTIST", url));
+			TestBuilders.Ape.CreateItem ("Album Artist", "Ada\0Bea"),
+			TestBuilders.Ape.CreateExternalLocatorItem ("ALBUMARTIST", url));
 		Assert.AreEqual ("Ada", textWins.AlbumArtist);
 		CollectionAssert.AreEqual (names, textWins.AlbumArtists);
 	}
@@ -1964,7 +1746,7 @@ public class ApeTagTests
 		foreach (var item in items)
 			body.Write (item);
 		var itemsData = body.ToArray ();
-		var footer = CreateValidFooter (2000, (uint)(itemsData.Length + 32), (uint)items.Length, 0);
+		var footer = TestBuilders.Ape.CreateFooter (2000, (uint)(itemsData.Length + 32), (uint)items.Length, 0);
 		var data = new byte[itemsData.Length + footer.Length];
 		itemsData.CopyTo (data, 0);
 		footer.CopyTo (data, itemsData.Length);
@@ -1999,7 +1781,7 @@ public class ApeTagTests
 	public void ApeTagItemParseResult_Equality_WorksCorrectly ()
 	{
 		// Arrange
-		var item = CreateTextItem ("Title", "Test Song");
+		var item = TestBuilders.Ape.CreateItem ("Title", "Test Song");
 		var result = ApeTagItem.Parse (item);
 		var failure = ApeTagItemParseResult.Failure ("Error");
 
@@ -2010,6 +1792,4 @@ public class ApeTagTests
 		_ = failure.GetHashCode ();
 		Assert.IsFalse (result.Equals ((object?)null));
 	}
-
-	#endregion
 }

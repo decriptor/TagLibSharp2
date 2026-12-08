@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -24,16 +26,13 @@ public partial class MatroskaFileTests
 		// before that Cluster and the Cues are walked for positions to move. One CueReference holds an
 		// empty CueRefCluster (RFC 9559 Appendix A.37, no default) and one CuePoint an empty
 		// CueClusterPosition. Both are 0, below anything that moves, so both stay as they are.
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
-		byte[] Cues (int clusterAt) => Master (MatroskaIds.Cues, Concat (
-			Master (0xBB, Concat (Element (0xB3, new byte[] { 0 }), Master (0xB7, Concat (
-				Element (0xF7, new byte[] { 1 }),
-				Element (0xF1, Two (clusterAt)),
-				Master (0xDB, Concat (Element (0x96, new byte[] { 0 }), EmptyCueRefCluster)))))),
-			Master (0xBB, Concat (Element (0xB3, new byte[] { 1 }), Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), EmptyCueClusterPosition))))));
+		var info = SegmentInfo ("Live");
+		byte[] Cues (int clusterAt) => Master (MatroskaIds.Cues, Nesting.Concat (
+			CuePoint (0, FixedWidth ((ulong)(clusterAt), 2), Master (0xDB, Nesting.Concat (Element (0x96, new byte[] { 0 }), EmptyCueRefCluster))),
+			Master (0xBB, Nesting.Concat (Element (0xB3, new byte[] { 1 }), Master (0xB7, Nesting.Concat (Element (0xF7, new byte[] { 1 }), EmptyCueClusterPosition))))));
 		var clusterAt = info.Length + Cues (0).Length;
-		var cluster = Unknown (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x66 })));
-		var original = Matroska (Unknown (MatroskaIds.Segment, Concat (info, Cues (clusterAt), cluster)));
+		var cluster = ElementOfUnknownSize (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x66 })));
+		var original = Document (ElementOfUnknownSize (MatroskaIds.Segment, Nesting.Concat (info, Cues (clusterAt), cluster)));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Artist = "Empty values";
 		var fs = new MockFileSystem ();
@@ -46,9 +45,9 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Empty values", MatroskaFile.Read (bytes).File!.Tag.Artist);
 		Assert.AreEqual (1, CountOf (bytes, EmptyCueRefCluster), "the empty CueRefCluster is kept");
 		Assert.AreEqual (1, CountOf (bytes, EmptyCueClusterPosition), "the empty CueClusterPosition is kept");
-		var movedTo = IndexOf (bytes, Id (MatroskaIds.Cluster)) - UnknownSegmentBodyAt (bytes);
+		var movedTo = IndexOf (bytes, Nesting.EbmlId (MatroskaIds.Cluster)) - UnknownSegmentBodyAt (bytes);
 		Assert.IsTrue (movedTo > clusterAt, "the live Cluster moved");
-		Assert.IsTrue (IndexOf (bytes, Element (0xF1, Two (movedTo))) > 0, "the other CueClusterPosition follows the Cluster");
+		Assert.IsTrue (IndexOf (bytes, Element (0xF1, FixedWidth ((ulong)(movedTo), 2))) > 0, "the other CueClusterPosition follows the Cluster");
 	}
 
 	[TestMethod]
@@ -56,15 +55,15 @@ public partial class MatroskaFileTests
 	{
 		// The first CuePoint holds 0xFFFF in two octets, which one more octet before it pushes past two
 		// octets, so the Cues are written again. The empty values stay empty in that rendering.
-		var tracks = Master (0x1654AE6B, new byte[] { 0xEC, 0x80 });
-		var grown = Master (0x1654AE6B, new byte[] { 0xEC, 0x81, 0x00 });
-		var cues = Master (MatroskaIds.Cues, Concat (
-			CuePoint (0, Two (0xFFFF)),
-			Master (0xBB, Concat (Element (0xB3, new byte[] { 1 }), Master (0xB7, Concat (
+		var tracks = TracksElement (new byte[] { 0xEC, 0x80 });
+		var grown = TracksElement (new byte[] { 0xEC, 0x81, 0x00 });
+		var cues = Master (MatroskaIds.Cues, Nesting.Concat (
+			CuePoint (0, FixedWidth ((ulong)(0xFFFF), 2)),
+			Master (0xBB, Nesting.Concat (Element (0xB3, new byte[] { 1 }), Master (0xB7, Nesting.Concat (
 				Element (0xF7, new byte[] { 1 }),
 				EmptyCueClusterPosition,
-				Master (0xDB, Concat (Element (0x96, new byte[] { 0 }), EmptyCueRefCluster))))))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
+				Master (0xDB, Nesting.Concat (Element (0x96, new byte[] { 0 }), EmptyCueRefCluster))))))));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
 		var original = WideFile (tracks, cues, cluster);
 
 		Assert.IsTrue (MatroskaRewrite.TryGrow (original, grown, out var bytes, out var error), error);
@@ -86,11 +85,11 @@ public partial class MatroskaFileTests
 		// CueClusterPosition are both 0, so both name that Cluster. New Tags go before the first
 		// Cluster (RFC 9559 section 25.3.4), so offset 0 moves: the CueClusterPosition is written
 		// wider, and the Position, which cannot widen in place, is voided as an optional element.
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), new byte[] { 0xA7, 0x80 }, Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0xAA })));
-		var cues = Master (MatroskaIds.Cues, Master (0xBB, Concat (Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), EmptyCueClusterPosition)))));
-		var info = Master (0x1549A966, Element (0x7BA9, "Zero"u8));
-		var original = FileWith (cluster, cues, info);
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), new byte[] { 0xA7, 0x80 }, Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0xAA })));
+		var cues = Master (MatroskaIds.Cues, Master (0xBB, Nesting.Concat (Element (0xB3, new byte[] { 0 }),
+			Master (0xB7, Nesting.Concat (Element (0xF7, new byte[] { 1 }), EmptyCueClusterPosition)))));
+		var info = SegmentInfo ("Zero");
+		var original = DocumentWithSegment (cluster, cues, info);
 		Assert.IsTrue (IsElementAt (original, 0, MatroskaIds.Cluster));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Moved from zero";
@@ -117,13 +116,12 @@ public partial class MatroskaFileTests
 		// the Cues. A nine-octet CueClusterPosition is malformed (RFC 8794 section 7.2 allows 0 to 8),
 		// so the move fails. Placing the Attachments without the move fails too; the error says why
 		// the move did, because that is what the file needs fixed.
-		var info = Master (0x1549A966, Element (0x7BA9, "Bad cue"u8));
-		var headLength = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, 0)).Length;
-		var head = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, (ulong)headLength));
-		var cues = Master (MatroskaIds.Cues, Master (0xBB, Concat (Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, new byte[9]))))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x77 })));
-		var original = FileWith (head, info, cues, cluster);
+		var info = SegmentInfo ("Bad cue");
+		var headLength = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0, 2)).Length;
+		var head = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, (ulong)headLength, 2));
+		var cues = Cues (CuePoint (0, new byte[9]));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x77 })));
+		var original = DocumentWithSegment (head, info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 		var fs = new MockFileSystem ();

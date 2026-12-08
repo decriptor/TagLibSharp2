@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
@@ -80,52 +79,11 @@ public sealed class AiffSaveStreamsAudioTests
 		return ((AiffFile)opened.File!, original, fs);
 	}
 
-	static byte[] AiffWithSound (byte[] audio)
-	{
-		var ssnd = 8 + audio.Length;
-		var pad = ssnd & 1;
-		using var data = new MemoryStream ();
-		WriteAscii (data, "FORM");
-		WriteU32 (data, 0);
-		WriteAscii (data, "AIFF");
-		WriteAscii (data, "COMM");
-		WriteU32 (data, 18);
-		WriteU16 (data, 1);
-		WriteU32 (data, (uint)audio.Length);
-		WriteU16 (data, 8);
-		data.Write (new byte[] { 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0 }, 0, 10);
-		WriteAscii (data, "SSND");
-		WriteU32 (data, (uint)ssnd);
-		WriteU32 (data, 0);
-		WriteU32 (data, 0);
-		data.Write (audio, 0, audio.Length);
-		if (pad == 1)
-			data.WriteByte (0);
-
-		var bytes = data.ToArray ();
-		BinaryPrimitives.WriteUInt32BigEndian (bytes.AsSpan (4), (uint)(bytes.Length - 8));
-		return bytes;
-	}
-
-	static void WriteAscii (Stream stream, string text)
-	{
-		var bytes = System.Text.Encoding.ASCII.GetBytes (text);
-		stream.Write (bytes, 0, bytes.Length);
-	}
-
-	static void WriteU16 (Stream stream, ushort value)
-	{
-		Span<byte> bytes = stackalloc byte[2];
-		BinaryPrimitives.WriteUInt16BigEndian (bytes, value);
-		stream.Write (bytes.ToArray (), 0, 2);
-	}
-
-	static void WriteU32 (Stream stream, uint value)
-	{
-		var bytes = new byte[4];
-		BinaryPrimitives.WriteUInt32BigEndian (bytes, value);
-		stream.Write (bytes, 0, 4);
-	}
+	// COMM (mono, one frame per byte, 8 bits, 44.1 kHz) and an SSND chunk of the audio, padded when its size is odd.
+	static byte[] AiffWithSound (byte[] audio) =>
+		TestBuilders.Aiff.Form ("AIFF",
+			TestBuilders.Aiff.CommChunk (1, (uint)audio.Length, 8, 44100),
+			TestBuilders.Aiff.Chunk ("SSND", [.. new byte[8], .. audio]));
 
 	static void Check (byte[] original, byte[] expected, ChunkBoundedFileSystem fs, Func<FileWriteResult> save)
 	{

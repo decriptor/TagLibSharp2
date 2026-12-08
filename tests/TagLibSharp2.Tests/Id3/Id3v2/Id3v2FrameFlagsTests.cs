@@ -29,7 +29,7 @@ public class Id3v2FrameFlagsTests
 			"Test Title",
 			TestConstants.Id3v2.Version4);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -46,7 +46,7 @@ public class Id3v2FrameFlagsTests
 			"Test Artist",
 			TestConstants.Id3v2.Version4);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -68,7 +68,7 @@ public class Id3v2FrameFlagsTests
 			"Test\xFFValue",
 			TestConstants.Id3v2.Version4);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -90,7 +90,7 @@ public class Id3v2FrameFlagsTests
 			"This is a test title that will be compressed using zlib deflate",
 			TestConstants.Id3v2.Version4);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -108,7 +108,7 @@ public class Id3v2FrameFlagsTests
 			"Compressed title text for version 2.3",
 			TestConstants.Id3v2.Version3);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version3, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -136,16 +136,16 @@ public class Id3v2FrameFlagsTests
 		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
 		Encoding.Latin1.GetBytes (text).CopyTo (frameContent, 1);
 
-		var compressed = CompressZlib (frameContent, CompressionLevel.NoCompression);
+		var compressed = TestBuilders.Id3v2.CompressZlib (frameContent, CompressionLevel.NoCompression);
 		Assert.IsTrue (compressed.Length > int.MaxValue / 1000, "Fixture must overflow an int multiply by 1000.");
 		Assert.IsTrue (frameContent.Length < 16 * 1024 * 1024);
 
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			compressed,
 			frameContent.Length,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -166,13 +166,13 @@ public class Id3v2FrameFlagsTests
 		for (var i = 1; i < frameContent.Length; i++)
 			frameContent[i] = (byte)'A';
 
-		var compressed = CompressZlib (frameContent, CompressionLevel.Optimal);
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var compressed = TestBuilders.Id3v2.CompressZlib (frameContent, CompressionLevel.Optimal);
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			compressed,
 			Declared,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -184,13 +184,13 @@ public class Id3v2FrameFlagsTests
 	public void Read_CompressedFrame_ExpansionAboveCap_DoesNotReturnExpandedTitle ()
 	{
 		const int Declared = 16 * 1024 * 1024 + 1;
-		var payload = CompressZlib (new byte[] { TestConstants.Id3v2.EncodingLatin1, (byte)'A' });
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var payload = TestBuilders.Id3v2.CompressZlib (new byte[] { TestConstants.Id3v2.EncodingLatin1, (byte)'A' });
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			payload,
 			Declared,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -210,17 +210,17 @@ public class Id3v2FrameFlagsTests
 		for (var i = 1; i < frameContent.Length; i++)
 			frameContent[i] = (byte)(i * 17);
 
-		var compressed = CompressZlib (frameContent, CompressionLevel.NoCompression);
+		var compressed = TestBuilders.Id3v2.CompressZlib (frameContent, CompressionLevel.NoCompression);
 		Assert.IsTrue (compressed.Length > 16 * 1024, "Payload must stay large enough that the ratio allows it.");
 		Assert.IsTrue ((long)Declared <= (long)compressed.Length * 1100L);
 		Assert.IsTrue (Declared > 16 * 1024 * 1024);
 
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			compressed,
 			Declared,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -232,16 +232,16 @@ public class Id3v2FrameFlagsTests
 	public void Read_CompressedFrame_RatioRejectsWhenCapWouldNot ()
 	{
 		var frameContent = new byte[] { TestConstants.Id3v2.EncodingLatin1, (byte)'A' };
-		var compressed = CompressZlib (frameContent);
+		var compressed = TestBuilders.Id3v2.CompressZlib (frameContent);
 		var declared = compressed.Length * 1100 + 1;
 		Assert.IsTrue (declared <= 16 * 1024 * 1024);
 
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			compressed,
 			declared,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -258,17 +258,17 @@ public class Id3v2FrameFlagsTests
 		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
 		Array.Fill (frameContent, (byte)'A', 1, TextLength);
 
-		var compressed = CompressZlib (frameContent, CompressionLevel.Optimal);
+		var compressed = TestBuilders.Id3v2.CompressZlib (frameContent, CompressionLevel.Optimal);
 		Assert.IsTrue ((long)frameContent.Length > (long)compressed.Length * 1000L);
 		Assert.IsTrue ((long)frameContent.Length <= (long)compressed.Length * 1100L);
 		Assert.IsTrue (frameContent.Length <= 16 * 1024 * 1024);
 
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			compressed,
 			frameContent.Length,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -286,8 +286,8 @@ public class Id3v2FrameFlagsTests
 	{
 		// Three bytes cannot hold the 4-byte decompressed-size field.
 		var content = new byte[] { TestConstants.Id3v2.EncodingLatin1, (byte)'H', (byte)'i' };
-		var frame = CreateRawFrame (TestConstants.FrameIds.Title, content, (byte)version, (byte)formatFlags);
-		var data = CreateTagWithFrame ((byte)version, frame);
+		var frame = TestBuilders.Id3v2.CreateFrame (TestConstants.FrameIds.Title, content, (byte)version, formatFlags: (byte)formatFlags);
+		var data = TestBuilders.Id3v2.CreateTag ((byte)version, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -304,8 +304,8 @@ public class Id3v2FrameFlagsTests
 		var content = new byte[1 + text.Length];
 		content[0] = TestConstants.Id3v2.EncodingLatin1;
 		text.CopyTo (content, 1);
-		var frame = CreateRawFrame (TestConstants.FrameIds.Title, content, (byte)version, (byte)formatFlags);
-		var data = CreateTagWithFrame ((byte)version, frame);
+		var frame = TestBuilders.Id3v2.CreateFrame (TestConstants.FrameIds.Title, content, (byte)version, formatFlags: (byte)formatFlags);
+		var data = TestBuilders.Id3v2.CreateTag ((byte)version, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -318,13 +318,13 @@ public class Id3v2FrameFlagsTests
 	{
 		// Syncsafe 0x0FFFFFFF over a tiny zlib payload must not allocate hundreds of megabytes.
 		const int Declared = 0x0FFFFFFF;
-		var payload = CompressZlib (new byte[] { TestConstants.Id3v2.EncodingLatin1, (byte)'A' });
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var payload = TestBuilders.Id3v2.CompressZlib (new byte[] { TestConstants.Id3v2.EncodingLatin1, (byte)'A' });
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			payload,
 			Declared,
 			TestConstants.Id3v2.Version4);
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frame);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frame);
 
 		Id3v2Tag.Read (data);
 		TagReadResult<Id3v2Tag> result = default;
@@ -345,12 +345,12 @@ public class Id3v2FrameFlagsTests
 		payload[0] = TestConstants.Id3v2.EncodingLatin1;
 		text.CopyTo (payload, 1);
 
-		var frame = CreateCompressedFrameWithDeclaredSize (
+		var frame = TestBuilders.Id3v2.CreateCompressedFrame (
 			TestConstants.FrameIds.Title,
 			payload,
 			payload.Length,
 			(byte)version);
-		var data = CreateTagWithFrame ((byte)version, frame);
+		var data = TestBuilders.Id3v2.CreateTag ((byte)version, frame);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -373,7 +373,7 @@ public class Id3v2FrameFlagsTests
 			groupId: 0x42,
 			TestConstants.Id3v2.Version4);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -391,7 +391,7 @@ public class Id3v2FrameFlagsTests
 			groupId: 0x01,
 			TestConstants.Id3v2.Version3);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version3, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -415,7 +415,7 @@ public class Id3v2FrameFlagsTests
 			hasGroupingIdentity: true,
 			groupId: 0x10);
 
-		var data = CreateTagWithFrame (TestConstants.Id3v2.Version4, frameData);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frameData);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -427,210 +427,36 @@ public class Id3v2FrameFlagsTests
 	// Helper Methods
 	// ===========================================================================
 
-	static byte[] CreateRawFrame (string frameId, byte[] content, byte version, byte formatFlags)
-	{
-		var frame = new byte[TestConstants.Id3v2.FrameHeaderSize + content.Length];
-		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-		var size = content.Length;
-		if (version == TestConstants.Id3v2.Version4) {
-			frame[4] = (byte)((size >> 21) & 0x7F);
-			frame[5] = (byte)((size >> 14) & 0x7F);
-			frame[6] = (byte)((size >> 7) & 0x7F);
-			frame[7] = (byte)(size & 0x7F);
-		} else {
-			frame[4] = (byte)((size >> 24) & 0xFF);
-			frame[5] = (byte)((size >> 16) & 0xFF);
-			frame[6] = (byte)((size >> 8) & 0xFF);
-			frame[7] = (byte)(size & 0xFF);
-		}
-
-		frame[8] = 0x00;
-		frame[9] = formatFlags;
-		content.CopyTo (frame, TestConstants.Id3v2.FrameHeaderSize);
-		return frame;
-	}
-
-	static byte[] CreateTagWithFrame (byte version, byte[] frame)
-	{
-		var header = TestBuilders.Id3v2.CreateHeader (version, (uint)frame.Length);
-		var data = new byte[header.Length + frame.Length];
-		header.CopyTo (data, 0);
-		frame.CopyTo (data, header.Length);
-		return data;
-	}
-
 	static byte[] CreateFrameWithDataLengthIndicator (string frameId, string text, byte version)
 	{
-		var textBytes = Encoding.Latin1.GetBytes (text);
-		var frameContent = new byte[1 + textBytes.Length];
-		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
-		Array.Copy (textBytes, 0, frameContent, 1, textBytes.Length);
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, text);
 
-		// Data length indicator: 4-byte syncsafe integer representing original content size
-		var dataLengthIndicator = new byte[4];
-		var contentSize = frameContent.Length;
-		dataLengthIndicator[0] = (byte)((contentSize >> 21) & 0x7F);
-		dataLengthIndicator[1] = (byte)((contentSize >> 14) & 0x7F);
-		dataLengthIndicator[2] = (byte)((contentSize >> 7) & 0x7F);
-		dataLengthIndicator[3] = (byte)(contentSize & 0x7F);
-
-		// Frame = header + data length indicator + content
-		var totalContentSize = dataLengthIndicator.Length + frameContent.Length;
-		var frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-
-		// Frame ID
-		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-
-		// Size (syncsafe for v2.4)
-		frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-		frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-		frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-		frame[7] = (byte)(totalContentSize & 0x7F);
-
-		// Flags: data length indicator flag (bit 0 of byte 9)
-		frame[8] = 0x00;
-		frame[9] = 0x01; // Data length indicator flag
-
-		// Data length indicator + content
-		Array.Copy (dataLengthIndicator, 0, frame, TestConstants.Id3v2.FrameHeaderSize, dataLengthIndicator.Length);
-		Array.Copy (frameContent, 0, frame, TestConstants.Id3v2.FrameHeaderSize + dataLengthIndicator.Length, frameContent.Length);
-
-		return frame;
+		// Data length indicator: 4-byte syncsafe integer representing original content size, flag bit 0
+		return TestBuilders.Id3v2.CreateFrame (frameId, [.. Syncsafe.Encode (frameContent.Length), .. frameContent], version, 0, 0x01);
 	}
 
 	static byte[] CreateFrameWithPerFrameUnsync (string frameId, string text, byte version)
 	{
-		var textBytes = Encoding.Latin1.GetBytes (text);
-		var frameContent = new byte[1 + textBytes.Length];
-		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
-		Array.Copy (textBytes, 0, frameContent, 1, textBytes.Length);
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, text);
 
-		// Apply unsynchronization: insert 0x00 after each 0xFF
-		var unsyncContent = ApplyUnsynchronization (frameContent);
-
-		var frame = new byte[TestConstants.Id3v2.FrameHeaderSize + unsyncContent.Length];
-
-		// Frame ID
-		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-
-		// Size (syncsafe for v2.4)
-		frame[4] = (byte)((unsyncContent.Length >> 21) & 0x7F);
-		frame[5] = (byte)((unsyncContent.Length >> 14) & 0x7F);
-		frame[6] = (byte)((unsyncContent.Length >> 7) & 0x7F);
-		frame[7] = (byte)(unsyncContent.Length & 0x7F);
-
-		// Flags: unsynchronization flag (bit 1 of byte 9)
-		frame[8] = 0x00;
-		frame[9] = 0x02; // Unsynchronization flag
-
-		Array.Copy (unsyncContent, 0, frame, TestConstants.Id3v2.FrameHeaderSize, unsyncContent.Length);
-
-		return frame;
+		// Unsynchronization flag: bit 1 of the second flags byte
+		return TestBuilders.Id3v2.CreateFrame (frameId, TestBuilders.Id3v2.ApplyUnsynchronization (frameContent), version, 0, 0x02);
 	}
 
 	static byte[] CreateCompressedFrame (string frameId, string text, byte version)
 	{
-		var textBytes = Encoding.Latin1.GetBytes (text);
-		var frameContent = new byte[1 + textBytes.Length];
-		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
-		Array.Copy (textBytes, 0, frameContent, 1, textBytes.Length);
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, text);
 
-		// Compress using zlib deflate
-		var compressedData = CompressZlib (frameContent);
-
-		byte[] frame;
-		if (version == TestConstants.Id3v2.Version4) {
-			// v2.4: compression requires data length indicator
-			// Data length indicator (4-byte syncsafe) + compressed data
-			var dataLengthIndicator = new byte[4];
-			var originalSize = frameContent.Length;
-			dataLengthIndicator[0] = (byte)((originalSize >> 21) & 0x7F);
-			dataLengthIndicator[1] = (byte)((originalSize >> 14) & 0x7F);
-			dataLengthIndicator[2] = (byte)((originalSize >> 7) & 0x7F);
-			dataLengthIndicator[3] = (byte)(originalSize & 0x7F);
-
-			var totalContentSize = dataLengthIndicator.Length + compressedData.Length;
-			frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-
-			Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-			frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-			frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-			frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-			frame[7] = (byte)(totalContentSize & 0x7F);
-
-			// Flags: compression (bit 3) + data length indicator (bit 0)
-			frame[8] = 0x00;
-			frame[9] = 0x09; // 0x08 (compression) | 0x01 (data length indicator)
-
-			Array.Copy (dataLengthIndicator, 0, frame, TestConstants.Id3v2.FrameHeaderSize, dataLengthIndicator.Length);
-			Array.Copy (compressedData, 0, frame, TestConstants.Id3v2.FrameHeaderSize + dataLengthIndicator.Length, compressedData.Length);
-		} else {
-			// v2.3: 4-byte big-endian decompressed size + compressed data
-			var decompressedSize = new byte[4];
-			var originalSize = frameContent.Length;
-			decompressedSize[0] = (byte)((originalSize >> 24) & 0xFF);
-			decompressedSize[1] = (byte)((originalSize >> 16) & 0xFF);
-			decompressedSize[2] = (byte)((originalSize >> 8) & 0xFF);
-			decompressedSize[3] = (byte)(originalSize & 0xFF);
-
-			var totalContentSize = decompressedSize.Length + compressedData.Length;
-			frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-
-			Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-			frame[4] = (byte)((totalContentSize >> 24) & 0xFF);
-			frame[5] = (byte)((totalContentSize >> 16) & 0xFF);
-			frame[6] = (byte)((totalContentSize >> 8) & 0xFF);
-			frame[7] = (byte)(totalContentSize & 0xFF);
-
-			// Flags: compression (bit 7 of byte 9 for v2.3)
-			frame[8] = 0x00;
-			frame[9] = 0x80; // Compression flag for v2.3
-
-			Array.Copy (decompressedSize, 0, frame, TestConstants.Id3v2.FrameHeaderSize, decompressedSize.Length);
-			Array.Copy (compressedData, 0, frame, TestConstants.Id3v2.FrameHeaderSize + decompressedSize.Length, compressedData.Length);
-		}
-
-		return frame;
+		return TestBuilders.Id3v2.CreateCompressedFrame (frameId, TestBuilders.Id3v2.CompressZlib (frameContent), frameContent.Length, version);
 	}
 
 	static byte[] CreateFrameWithGroupingIdentity (string frameId, string text, byte groupId, byte version)
 	{
-		var textBytes = Encoding.Latin1.GetBytes (text);
-		var frameContent = new byte[1 + textBytes.Length];
-		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
-		Array.Copy (textBytes, 0, frameContent, 1, textBytes.Length);
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, text);
 
-		// Group identifier (1 byte) + content
-		var totalContentSize = 1 + frameContent.Length;
-		var frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-
-		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-
-		if (version == TestConstants.Id3v2.Version4) {
-			frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-			frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-			frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-			frame[7] = (byte)(totalContentSize & 0x7F);
-
-			// Flags: grouping identity (bit 6 of byte 9 for v2.4)
-			frame[8] = 0x00;
-			frame[9] = 0x40;
-		} else {
-			frame[4] = (byte)((totalContentSize >> 24) & 0xFF);
-			frame[5] = (byte)((totalContentSize >> 16) & 0xFF);
-			frame[6] = (byte)((totalContentSize >> 8) & 0xFF);
-			frame[7] = (byte)(totalContentSize & 0xFF);
-
-			// Flags: grouping identity (bit 5 of byte 9 for v2.3)
-			frame[8] = 0x00;
-			frame[9] = 0x20;
-		}
-
-		// Group identifier + content
-		frame[TestConstants.Id3v2.FrameHeaderSize] = groupId;
-		Array.Copy (frameContent, 0, frame, TestConstants.Id3v2.FrameHeaderSize + 1, frameContent.Length);
-
-		return frame;
+		// Group identifier (1 byte) + content; grouping identity is bit 6 of the second flags byte in v2.4, bit 5 in v2.3
+		var groupingFlag = version == TestConstants.Id3v2.Version4 ? (byte)0x40 : (byte)0x20;
+		return TestBuilders.Id3v2.CreateFrame (frameId, [groupId, .. frameContent], version, 0, groupingFlag);
 	}
 
 	static byte[] CreateFrameWithMultipleFlags (
@@ -641,35 +467,16 @@ public class Id3v2FrameFlagsTests
 		bool hasGroupingIdentity,
 		byte groupId = 0)
 	{
-		var textBytes = Encoding.Latin1.GetBytes (text);
-		var frameContent = new byte[1 + textBytes.Length];
-		frameContent[0] = TestConstants.Id3v2.EncodingLatin1;
-		Array.Copy (textBytes, 0, frameContent, 1, textBytes.Length);
+		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, text);
 
-		// Build extra data before content
+		// Extra data before content
 		var extraData = new List<byte> ();
 
 		if (hasGroupingIdentity)
 			extraData.Add (groupId);
 
-		if (hasDataLengthIndicator) {
-			var contentSize = frameContent.Length;
-			extraData.Add ((byte)((contentSize >> 21) & 0x7F));
-			extraData.Add ((byte)((contentSize >> 14) & 0x7F));
-			extraData.Add ((byte)((contentSize >> 7) & 0x7F));
-			extraData.Add ((byte)(contentSize & 0x7F));
-		}
-
-		var totalContentSize = extraData.Count + frameContent.Length;
-		var frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-
-		Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-
-		// Size (syncsafe for v2.4)
-		frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-		frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-		frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-		frame[7] = (byte)(totalContentSize & 0x7F);
+		if (hasDataLengthIndicator)
+			extraData.AddRange (Syncsafe.Encode (frameContent.Length));
 
 		// Build flags byte
 		byte flags = 0;
@@ -678,114 +485,6 @@ public class Id3v2FrameFlagsTests
 		if (hasGroupingIdentity)
 			flags |= 0x40; // Bit 6
 
-		frame[8] = 0x00;
-		frame[9] = flags;
-
-		// Copy extra data and content
-		var offset = TestConstants.Id3v2.FrameHeaderSize;
-		foreach (var b in extraData)
-			frame[offset++] = b;
-		Array.Copy (frameContent, 0, frame, offset, frameContent.Length);
-
-		return frame;
-	}
-
-	static byte[] ApplyUnsynchronization (byte[] data)
-	{
-		var count = 0;
-		foreach (var b in data) {
-			if (b == 0xFF)
-				count++;
-		}
-
-		if (count == 0)
-			return data;
-
-		var output = new byte[data.Length + count];
-		var outIndex = 0;
-		foreach (var b in data) {
-			output[outIndex++] = b;
-			if (b == 0xFF)
-				output[outIndex++] = 0x00;
-		}
-
-		return output;
-	}
-
-	static byte[] CreateCompressedFrameWithDeclaredSize (string frameId, byte[] compressedData, int declaredSize, byte version)
-	{
-		byte[] frame;
-		if (version == TestConstants.Id3v2.Version4) {
-			var dataLengthIndicator = new byte[4];
-			dataLengthIndicator[0] = (byte)((declaredSize >> 21) & 0x7F);
-			dataLengthIndicator[1] = (byte)((declaredSize >> 14) & 0x7F);
-			dataLengthIndicator[2] = (byte)((declaredSize >> 7) & 0x7F);
-			dataLengthIndicator[3] = (byte)(declaredSize & 0x7F);
-
-			var totalContentSize = dataLengthIndicator.Length + compressedData.Length;
-			frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-			Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-			frame[4] = (byte)((totalContentSize >> 21) & 0x7F);
-			frame[5] = (byte)((totalContentSize >> 14) & 0x7F);
-			frame[6] = (byte)((totalContentSize >> 7) & 0x7F);
-			frame[7] = (byte)(totalContentSize & 0x7F);
-			frame[8] = 0x00;
-			frame[9] = 0x09;
-			Array.Copy (dataLengthIndicator, 0, frame, TestConstants.Id3v2.FrameHeaderSize, dataLengthIndicator.Length);
-			Array.Copy (compressedData, 0, frame, TestConstants.Id3v2.FrameHeaderSize + dataLengthIndicator.Length, compressedData.Length);
-		} else {
-			var decompressedSize = new byte[4];
-			decompressedSize[0] = (byte)((declaredSize >> 24) & 0xFF);
-			decompressedSize[1] = (byte)((declaredSize >> 16) & 0xFF);
-			decompressedSize[2] = (byte)((declaredSize >> 8) & 0xFF);
-			decompressedSize[3] = (byte)(declaredSize & 0xFF);
-
-			var totalContentSize = decompressedSize.Length + compressedData.Length;
-			frame = new byte[TestConstants.Id3v2.FrameHeaderSize + totalContentSize];
-			Encoding.ASCII.GetBytes (frameId).CopyTo (frame, 0);
-			frame[4] = (byte)((totalContentSize >> 24) & 0xFF);
-			frame[5] = (byte)((totalContentSize >> 16) & 0xFF);
-			frame[6] = (byte)((totalContentSize >> 8) & 0xFF);
-			frame[7] = (byte)(totalContentSize & 0xFF);
-			frame[8] = 0x00;
-			frame[9] = 0x80;
-			Array.Copy (decompressedSize, 0, frame, TestConstants.Id3v2.FrameHeaderSize, decompressedSize.Length);
-			Array.Copy (compressedData, 0, frame, TestConstants.Id3v2.FrameHeaderSize + decompressedSize.Length, compressedData.Length);
-		}
-
-		return frame;
-	}
-
-	static byte[] CompressZlib (byte[] data) => CompressZlib (data, CompressionLevel.Optimal);
-
-	static byte[] CompressZlib (byte[] data, CompressionLevel level)
-	{
-		using var output = new MemoryStream ();
-		// Write zlib header (CMF=0x78, FLG=0x9C for default compression)
-		output.WriteByte (0x78);
-		output.WriteByte (0x9C);
-
-		using (var deflate = new DeflateStream (output, level, leaveOpen: true))
-			deflate.Write (data, 0, data.Length);
-
-		// Calculate Adler-32 checksum
-		var adler = CalculateAdler32 (data);
-		output.WriteByte ((byte)((adler >> 24) & 0xFF));
-		output.WriteByte ((byte)((adler >> 16) & 0xFF));
-		output.WriteByte ((byte)((adler >> 8) & 0xFF));
-		output.WriteByte ((byte)(adler & 0xFF));
-
-		return output.ToArray ();
-	}
-
-	static uint CalculateAdler32 (byte[] data)
-	{
-		const uint MOD_ADLER = 65521;
-		uint a = 1, b = 0;
-		foreach (var byteVal in data) {
-			a = (a + byteVal) % MOD_ADLER;
-			b = (b + a) % MOD_ADLER;
-		}
-		return (b << 16) | a;
+		return TestBuilders.Id3v2.CreateFrame (frameId, [.. extraData, .. frameContent], version, 0, flags);
 	}
 }

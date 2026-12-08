@@ -29,7 +29,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_SingleStringDescriptor_ExtractsCorrectly ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album"));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -43,7 +43,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_SingleDwordDescriptor_ExtractsCorrectly ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateDword ("WM/TrackNumber", 5));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -57,7 +57,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_SingleQwordDescriptor_ExtractsCorrectly ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateQword ("WM/Duration", 123456789UL));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -71,7 +71,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_SingleBoolDescriptor_ExtractsCorrectly ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateBool ("WM/IsCompilation", true));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -86,7 +86,7 @@ public class AsfExtendedContentDescriptionTests
 	public void Parse_SingleBinaryDescriptor_ExtractsCorrectly ()
 	{
 		var pictureData = new byte[] { 0x89, 0x50, 0x4E, 0x47 }; // PNG magic
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateBinary ("WM/Picture", pictureData));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -100,7 +100,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_MultipleDescriptors_ExtractsAll ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "My Album"),
 			AsfDescriptor.CreateString ("WM/Genre", "Rock"),
 			AsfDescriptor.CreateDword ("WM/TrackNumber", 3),
@@ -119,7 +119,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_UnicodeNames_DecodesCorrectly ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("日本語/タイトル", "Value"));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -131,7 +131,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void Parse_UnicodeValues_DecodesCorrectly ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "Café 中文 日本語"));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -167,7 +167,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void GetDescriptor_ExistingName_ReturnsDescriptor ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album"));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -180,7 +180,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void GetDescriptor_NonExistingName_ReturnsNull ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album"));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -192,7 +192,7 @@ public class AsfExtendedContentDescriptionTests
 	[TestMethod]
 	public void GetDescriptor_CaseInsensitive_Matches ()
 	{
-		var data = CreateExtendedContentData (
+		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album"));
 
 		var result = AsfExtendedContentDescription.Parse (data);
@@ -255,15 +255,5 @@ public class AsfExtendedContentDescriptionTests
 		Assert.AreEqual (5u, parsed.Value.Descriptors[2].DwordValue);
 		Assert.AreEqual (true, parsed.Value.Descriptors[3].BoolValue);
 		Assert.AreEqual (180000000UL, parsed.Value.Descriptors[4].QwordValue);
-	}
-
-	// ═══════════════════════════════════════════════════════════════
-	// Helper Methods
-	// ═══════════════════════════════════════════════════════════════
-
-	static byte[] CreateExtendedContentData (params AsfDescriptor[] descriptors)
-	{
-		// Use the test builder
-		return AsfTestBuilder.CreateExtendedContentDescriptionObject (descriptors)[24..]; // Skip GUID+size
 	}
 }

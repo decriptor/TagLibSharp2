@@ -2,10 +2,10 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using TagLibSharp2.Core;
-using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
 
@@ -24,7 +24,7 @@ public sealed class MpegPsAppendedTagTests
 	public void Read_AppendedTagBeforeId3v1_IsTheId3v2Tag ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (stream, Appended ("Appended"), Id3v1 ("Footer"));
+		var data = Nesting.Concat (stream, Appended ("Appended"), TestBuilders.Id3v1.CreateTag ("Footer"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -39,7 +39,7 @@ public sealed class MpegPsAppendedTagTests
 	[TestMethod]
 	public void Read_AppendedTagAtTheEnd_IsTheId3v2Tag ()
 	{
-		var data = Concat (ProgramStream (), Appended ("Last"));
+		var data = Nesting.Concat (ProgramStream (), Appended ("Last"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -52,7 +52,7 @@ public sealed class MpegPsAppendedTagTests
 	{
 		// Section 5: "Add a tag at the end of the file, before tags from other tagging systems."
 		var ape = TestBuilders.Ape.CreateTag (title: "Ape");
-		var data = Concat (ProgramStream (), Appended ("Before Ape"), ape, Id3v1 ("Footer"));
+		var data = Nesting.Concat (ProgramStream (), Appended ("Before Ape"), ape, TestBuilders.Id3v1.CreateTag ("Footer"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -63,7 +63,7 @@ public sealed class MpegPsAppendedTagTests
 	public void Read_AppendedTagBeforeApeAtTheEnd_IsTheId3v2Tag ()
 	{
 		var ape = TestBuilders.Ape.CreateTag (title: "Ape");
-		var data = Concat (ProgramStream (), Appended ("Before Ape"), ape);
+		var data = Nesting.Concat (ProgramStream (), Appended ("Before Ape"), ape);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -74,7 +74,7 @@ public sealed class MpegPsAppendedTagTests
 	public void Read_ElementaryStreamWithAppendedTag_EndsTheStreamAtTheTag ()
 	{
 		var stream = ElementaryStream (new Options { Mpeg2 = true, VideoFrames = 90 });
-		var data = Concat (stream, Appended ("Video"));
+		var data = Nesting.Concat (stream, Appended ("Video"));
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -92,7 +92,7 @@ public sealed class MpegPsAppendedTagTests
 		// or another size, means the bytes are not that tag.
 		var tag = Appended ("Broken");
 		tag[offset] = value;
-		var data = Concat (ProgramStream (), tag);
+		var data = Nesting.Concat (ProgramStream (), tag);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -109,7 +109,7 @@ public sealed class MpegPsAppendedTagTests
 		var tag = Appended ("Three");
 		tag[3] = 3;
 		tag[^7] = 3;
-		var data = Concat (ProgramStream (), tag);
+		var data = Nesting.Concat (ProgramStream (), tag);
 
 		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
@@ -123,7 +123,7 @@ public sealed class MpegPsAppendedTagTests
 		ape[^19] = 0x00;
 		ape[^18] = 0x00;
 		ape[^17] = 0x80;
-		var data = Concat (ProgramStream (), Appended ("Lost"), ape);
+		var data = Nesting.Concat (ProgramStream (), Appended ("Lost"), ape);
 
 		var result = MpegPsFile.Read (data);
 		var streamed = MediaFile.Read (new MemoryStream (data), "clip.mpg");
@@ -144,7 +144,7 @@ public sealed class MpegPsAppendedTagTests
 		header[9] = 0x07;
 		header[12] = 32;
 		header[23] = 0x20;
-		var data = Concat (ProgramStream (), Appended ("Hidden"), header);
+		var data = Nesting.Concat (ProgramStream (), Appended ("Hidden"), header);
 
 		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
@@ -156,7 +156,7 @@ public sealed class MpegPsAppendedTagTests
 		var tag = Appended ("Flagless");
 		tag[5] = 0x00;
 		tag[^5] = 0x00;
-		var data = Concat (ProgramStream (), tag);
+		var data = Nesting.Concat (ProgramStream (), tag);
 
 		TaglessFixtures.AssertStoresNoTag (MpegPsFile.Read (data).File!);
 	}
@@ -169,21 +169,16 @@ public sealed class MpegPsAppendedTagTests
 		// not start before the stream, so the footer is stream data.
 		var stream = ProgramStream ();
 		byte[] owner = [(byte)'x', 0x00];
-		byte[] fake = [0x49, 0x44, 0x33, 0x04, 0x00, 0x10, 0, 0, 0, 0];
-		var frameSize = owner.Length + fake.Length;
-		byte[] frameHeader = [(byte)'P', (byte)'R', (byte)'I', (byte)'V', 0, 0, 0, (byte)frameSize, 0, 0];
+		var frameSize = owner.Length + TestConstants.Id3v2.HeaderSize;
+		var frameHeader = TestBuilders.Id3v2.CreateFrameHeader ("PRIV", frameSize, 4);
 		var bodySize = frameHeader.Length + frameSize;
-		byte[] tagHeader = [0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0, 0, 0, (byte)bodySize];
+		var tagHeader = TestBuilders.Id3v2.CreateHeader (4, 0, 0, (uint)bodySize);
 		var fakeAt = tagHeader.Length + frameHeader.Length + owner.Length;
 		var length = tagHeader.Length + bodySize + stream.Length + 10;
 		var size = length - fakeAt - 20;
-		byte[] syncsafe = [(byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F)];
-		syncsafe.CopyTo (fake, 6);
-		var footer = (byte[])fake.Clone ();
-		footer[0] = (byte)'3';
-		footer[1] = (byte)'D';
-		footer[2] = (byte)'I';
-		var data = Concat (tagHeader, frameHeader, owner, fake, stream, footer);
+		var fake = TestBuilders.Id3v2.CreateHeader (4, 0, 0x10, (uint)size);
+		var footer = TestBuilders.Id3v2.CreateFooter (4, 0, 0x10, (uint)size);
+		var data = Nesting.Concat (tagHeader, frameHeader, owner, fake, stream, footer);
 		Assert.AreEqual (length, data.Length);
 
 		var result = MpegPsFile.Read (data);
@@ -202,7 +197,7 @@ public sealed class MpegPsAppendedTagTests
 		// A syncsafe size of 256 MiB in the footer only.
 		for (var i = tag.Length - 4; i < tag.Length; i++)
 			tag[i] = 0x7F;
-		var data = Concat (ProgramStream (), tag);
+		var data = Nesting.Concat (ProgramStream (), tag);
 
 		var result = MpegPsFile.Read (data);
 
@@ -217,11 +212,8 @@ public sealed class MpegPsAppendedTagTests
 		var front = Id3v2 ("Front");
 		var footer = Appended ("x").AsSpan (^10).ToArray ();
 		var size = front.Length + 4;
-		footer[6] = (byte)((size >> 21) & 0x7F);
-		footer[7] = (byte)((size >> 14) & 0x7F);
-		footer[8] = (byte)((size >> 7) & 0x7F);
-		footer[9] = (byte)(size & 0x7F);
-		var data = Concat (front, ProgramStream (), footer);
+		Kit.Syncsafe.Write (footer.AsSpan (6), size);
+		var data = Nesting.Concat (front, ProgramStream (), footer);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -233,9 +225,9 @@ public sealed class MpegPsAppendedTagTests
 	{
 		var ape = TestBuilders.Ape.CreateTag (title: "Ape");
 		foreach (var data in new[] {
-			Concat (ProgramStream (), Appended ("A"), Id3v1 ("F")),
-			Concat (ProgramStream (), Appended ("B"), ape, Id3v1 ("F")),
-			Concat (Id3v2 ("Front"), ProgramStream (), Appended ("C"))
+			Nesting.Concat (ProgramStream (), Appended ("A"), TestBuilders.Id3v1.CreateTag ("F")),
+			Nesting.Concat (ProgramStream (), Appended ("B"), ape, TestBuilders.Id3v1.CreateTag ("F")),
+			Nesting.Concat (Id3v2 ("Front"), ProgramStream (), Appended ("C"))
 		}) {
 			var span = MpegPsFile.Read (data).File!;
 			var streamed = (MpegPsFile)MediaFile.Read (new MemoryStream (data), "clip.mpg").File!;
@@ -254,7 +246,7 @@ public sealed class MpegPsAppendedTagTests
 	public async Task ReadFromFile_AppendedTag_IsTheId3v2Tag ()
 	{
 		var fs = new MockFileSystem ();
-		fs.AddFile ("/clip.mpg", Concat (ProgramStream (), Appended ("Disk"), Id3v1 ("F")));
+		fs.AddFile ("/clip.mpg", Nesting.Concat (ProgramStream (), Appended ("Disk"), TestBuilders.Id3v1.CreateTag ("F")));
 
 		Assert.AreEqual ("Disk", MpegPsFile.ReadFromFile ("/clip.mpg", fs).File!.Tag!.Title);
 		Assert.AreEqual ("Disk", (await MpegPsFile.ReadFromFileAsync ("/clip.mpg", fs)).File!.Tag!.Title);
@@ -264,7 +256,7 @@ public sealed class MpegPsAppendedTagTests
 	public void Render_ChangedAppendedTag_IsRewrittenInPlaceAsTheOnlyTag ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (stream, Appended ("Old"), Id3v1 ("Old"));
+		var data = Nesting.Concat (stream, Appended ("Old"), TestBuilders.Id3v1.CreateTag ("Old"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Tag!.Title = "New";
@@ -284,20 +276,20 @@ public sealed class MpegPsAppendedTagTests
 	{
 		var stream = ProgramStream ();
 		var ape = TestBuilders.Ape.CreateTag (title: "Ape");
-		var data = Concat (stream, Appended ("Old"), ape, Id3v1 ("Old"));
+		var data = Nesting.Concat (stream, Appended ("Old"), ape, TestBuilders.Id3v1.CreateTag ("Old"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Id3v2Tag!.Title = "New";
 		var rendered = file.Render (data).ToArray ();
 
 		var expectedTag = file.Id3v2Tag.Render (0, withFooter: true).ToArray ();
-		CollectionAssert.AreEqual (Concat (stream, expectedTag, ape, Id3v1 ("Old")), rendered);
+		CollectionAssert.AreEqual (Nesting.Concat (stream, expectedTag, ape, TestBuilders.Id3v1.CreateTag ("Old")), rendered);
 	}
 
 	[TestMethod]
 	public void Render_UnchangedForeignAppendedTag_KeepsItsBytes ()
 	{
-		var data = Concat (ProgramStream (), ForeignAppended, Id3v1 ("Footer"));
+		var data = Nesting.Concat (ProgramStream (), ForeignAppended, TestBuilders.Id3v1.CreateTag ("Footer"));
 		var file = MpegPsFile.Read (data).File!;
 		Assert.AreEqual ("Foot", file.Id3v2Tag!.Title);
 		Assert.IsFalse (file.Id3v2Tag.Render (0, withFooter: true).Span.SequenceEqual (ForeignAppended), "renders differently");
@@ -310,7 +302,7 @@ public sealed class MpegPsAppendedTagTests
 	{
 		// Section 5: for every new tag found the old one is discarded unless the update flag is set.
 		var stream = ProgramStream ();
-		var data = Concat (Id3v2 ("Front"), stream, Appended ("Back"));
+		var data = Nesting.Concat (Id3v2 ("Front"), stream, Appended ("Back"));
 		var file = MpegPsFile.Read (data).File!;
 		Assert.AreEqual ("Back", file.Tag!.Title);
 		CollectionAssert.AreEqual (data, file.Render (data).ToArray (), "an unchanged save keeps both");
@@ -328,7 +320,7 @@ public sealed class MpegPsAppendedTagTests
 	{
 		var front = new Id3v2Tag (Id3v2Version.V24) { Title = "Front", Album = "Front Album" }.Render ().ToArray ();
 		var update = UpdateTag ("Back");
-		var data = Concat (front, ProgramStream (), update);
+		var data = Nesting.Concat (front, ProgramStream (), update);
 		var file = MpegPsFile.Read (data).File!;
 
 		Assert.AreEqual ("Back", file.Tag!.Title);
@@ -346,7 +338,7 @@ public sealed class MpegPsAppendedTagTests
 	public void Render_AppendedTagReplacedByV23_MovesToTheFront ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (stream, Appended ("Old"), Id3v1 ("F"));
+		var data = Nesting.Concat (stream, Appended ("Old"), TestBuilders.Id3v1.CreateTag ("F"));
 		var file = MpegPsFile.Read (data).File!;
 
 		// A v2.3 tag has no footer, so it cannot be found at the end (section 3.4).
@@ -365,13 +357,13 @@ public sealed class MpegPsAppendedTagTests
 	public void Render_AppendedTagRemoved_LeavesNoId3v2 ()
 	{
 		var stream = ProgramStream ();
-		var data = Concat (Id3v2 ("Front"), stream, Appended ("Back"), Id3v1 ("F"));
+		var data = Nesting.Concat (Id3v2 ("Front"), stream, Appended ("Back"), TestBuilders.Id3v1.CreateTag ("F"));
 		var file = MpegPsFile.Read (data).File!;
 
 		file.Id3v2Tag = null;
 		var rendered = file.Render (data).ToArray ();
 
-		CollectionAssert.AreEqual (Concat (stream, Id3v1 ("F")), rendered);
+		CollectionAssert.AreEqual (Nesting.Concat (stream, TestBuilders.Id3v1.CreateTag ("F")), rendered);
 	}
 
 	[TestMethod]
@@ -379,7 +371,7 @@ public sealed class MpegPsAppendedTagTests
 	{
 		var fs = new MockFileSystem ();
 		var stream = ProgramStream ();
-		fs.AddFile ("/clip.mpg", Concat (stream, Appended ("Old"), Id3v1 ("Old")));
+		fs.AddFile ("/clip.mpg", Nesting.Concat (stream, Appended ("Old"), TestBuilders.Id3v1.CreateTag ("Old")));
 		var file = MpegPsFile.ReadFromFile ("/clip.mpg", fs).File!;
 		file.EnsureId3v2Tag ().Title = "Saved";
 
@@ -395,11 +387,10 @@ public sealed class MpegPsAppendedTagTests
 
 	// A v2.4 tag with a footer and a TIT2 "Foot" whose read-only status flag is set (4.1.1 flag c),
 	// which this library renders with the flags cleared.
-	static readonly byte[] ForeignAppended = [
-		0x49, 0x44, 0x33, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x0F,
-		0x54, 0x49, 0x54, 0x32, 0x00, 0x00, 0x00, 0x05, 0x20, 0x00, 0x00, 0x46, 0x6F, 0x6F, 0x74,
-		0x33, 0x44, 0x49, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x0F
-	];
+	static readonly byte[] ForeignAppended = Nesting.Concat (
+		TestBuilders.Id3v2.CreateHeader (4, 0, 0x10, 15),
+		TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "Foot"u8], 4, statusFlags: 0x20),
+		TestBuilders.Id3v2.CreateFooter (4, 0, 0x10, 15));
 
 	// A v2.4 tag with a footer and an extended header whose "tag is an update" flag is set
 	// (ID3v2.4 structure 3.2: size 7 including itself, one flag byte %0b000000, flag data length $00).
@@ -407,24 +398,9 @@ public sealed class MpegPsAppendedTagTests
 	{
 		var plain = Appended (title);
 		var body = plain.AsSpan (10, plain.Length - 20).ToArray ();
-		// 3.2: each set flag carries a length byte and its data, in flag order: b (update) none,
-		// c (CRC) 5 bytes, d (restrictions) 1 byte. The size counts the whole extended header.
-		var flagData = new List<byte> ();
-		if ((flags & 0x40) != 0)
-			flagData.Add (0x00);
-		if ((flags & 0x20) != 0)
-			flagData.AddRange (new byte[] { 0x05, 0x00, 0x00, 0x00, 0x00, 0x00 });
-		if ((flags & 0x10) != 0)
-			flagData.AddRange (new byte[] { 0x01, 0x00 });
-		var extendedSize = 6 + flagData.Count;
-		var extended = Concat ([0x00, 0x00, 0x00, (byte)extendedSize, (byte)flagBytes, flags], flagData.ToArray ());
-		var size = extended.Length + body.Length;
-		byte[] header = [0x49, 0x44, 0x33, 0x04, 0x00, 0x50, (byte)(size >> 21), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F)];
-		var footer = (byte[])header.Clone ();
-		footer[0] = (byte)'3';
-		footer[1] = (byte)'D';
-		footer[2] = (byte)'I';
-		return Concat (header, extended, body, footer);
+		var extended = TestBuilders.Id3v2.CreateExtendedHeader ((byte)flagBytes, flags);
+		var size = (uint)(extended.Length + body.Length);
+		return Nesting.Concat (TestBuilders.Id3v2.CreateHeader (4, 0, 0x50, size), extended, body, TestBuilders.Id3v2.CreateFooter (4, 0, 0x50, size));
 	}
 
 	internal static int Count (byte[] data, ReadOnlySpan<byte> needle) => TagLibSharp2.Tests.Kit.Bytes.Count (data, needle);

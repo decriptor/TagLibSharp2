@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 
@@ -34,7 +33,7 @@ public class ChapterFrameTests
 	[TestMethod]
 	public void Read_SimpleChapter_ParsesCorrectly ()
 	{
-		var data = BuildChapterFrame ("chp1", 0, 60000, 0xFFFFFFFF, 0xFFFFFFFF);
+		var data = TestBuilders.Id3v2.CreateChapterBody ("chp1", 0, 60000, 0xFFFFFFFF, 0xFFFFFFFF);
 
 		var result = ChapterFrame.Read (data, Id3v2Version.V24);
 
@@ -47,7 +46,7 @@ public class ChapterFrameTests
 	[TestMethod]
 	public void Read_ChapterWithByteOffsets_ParsesCorrectly ()
 	{
-		var data = BuildChapterFrame ("chp2", 60000, 120000, 1000, 2000);
+		var data = TestBuilders.Id3v2.CreateChapterBody ("chp2", 60000, 120000, 1000, 2000);
 
 		var result = ChapterFrame.Read (data, Id3v2Version.V24);
 
@@ -111,39 +110,6 @@ public class ChapterFrameTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("The Beginning", result.Frame!.Title);
 	}
-
-	static byte[] BuildChapterFrame (string elementId, uint startMs, uint endMs, uint startOffset, uint endOffset)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Element ID (null-terminated)
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (elementId));
-		builder.Add ((byte)0x00);
-
-		// Start time (4 bytes, big-endian)
-		AddUInt32BE (builder, startMs);
-
-		// End time (4 bytes, big-endian)
-		AddUInt32BE (builder, endMs);
-
-		// Start byte offset (4 bytes, big-endian)
-		AddUInt32BE (builder, startOffset);
-
-		// End byte offset (4 bytes, big-endian)
-		AddUInt32BE (builder, endOffset);
-
-		// No embedded frames for basic test
-
-		return builder.ToBinaryData ().ToArray ();
-	}
-
-	static void AddUInt32BE (BinaryDataBuilder builder, uint value)
-	{
-		builder.Add ((byte)((value >> 24) & 0xFF));
-		builder.Add ((byte)((value >> 16) & 0xFF));
-		builder.Add ((byte)((value >> 8) & 0xFF));
-		builder.Add ((byte)(value & 0xFF));
-	}
 }
 
 [TestClass]
@@ -184,7 +150,7 @@ public class TableOfContentsFrameTests
 	[TestMethod]
 	public void Read_SimpleTableOfContents_ParsesCorrectly ()
 	{
-		var data = BuildTableOfContentsFrame ("toc", isTopLevel: true, isOrdered: true, "chp1", "chp2", "chp3");
+		var data = TestBuilders.Id3v2.CreateTableOfContentsBody ("toc", isTopLevel: true, isOrdered: true, ["chp1", "chp2", "chp3"]);
 
 		var result = TableOfContentsFrame.Read (data, Id3v2Version.V24);
 
@@ -226,35 +192,5 @@ public class TableOfContentsFrameTests
 		Assert.HasCount (2, result.Frame.ChildElementIds);
 		Assert.AreEqual ("chapter1", result.Frame.ChildElementIds[0]);
 		Assert.AreEqual ("chapter2", result.Frame.ChildElementIds[1]);
-	}
-
-	static byte[] BuildTableOfContentsFrame (string elementId, bool isTopLevel, bool isOrdered, params string[] childIds)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Element ID (null-terminated)
-		builder.Add (System.Text.Encoding.Latin1.GetBytes (elementId));
-		builder.Add ((byte)0x00);
-
-		// Flags: bit 1 = top level, bit 0 = ordered
-		byte flags = 0;
-		if (isTopLevel)
-			flags |= 0x02;
-		if (isOrdered)
-			flags |= 0x01;
-		builder.Add (flags);
-
-		// Entry count (1 byte)
-		builder.Add ((byte)childIds.Length);
-
-		// Child element IDs (null-terminated strings)
-		foreach (var childId in childIds) {
-			builder.Add (System.Text.Encoding.Latin1.GetBytes (childId));
-			builder.Add ((byte)0x00);
-		}
-
-		// No embedded frames for basic test
-
-		return builder.ToBinaryData ().ToArray ();
 	}
 }

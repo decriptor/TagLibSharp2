@@ -6,6 +6,7 @@ using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
@@ -579,7 +580,7 @@ public class Id3v2WrittenEncodingTests
 
 	/// <summary>An MP3 holding an ID3v2 tag of <paramref name="version"/> with no frames, only padding, and some audio bytes.</summary>
 	static byte[] Mp3 (Id3v2Version version) =>
-		[.. TestBuilders.Id3v2.CreateHeader ((byte)version, 64), .. new byte[64], .. new byte[256]];
+		[.. TestBuilders.Id3v2.CreateTagWithPadding ((byte)version, 64), .. new byte[256]];
 
 	/// <summary>The encoding byte of every frame in a rendered tag that has one (<see cref="WrittenFrames"/>).</summary>
 	static List<(string Id, byte Encoding)> EncodingBytes (byte[] tag) =>
@@ -605,7 +606,7 @@ public class Id3v2WrittenEncodingTests
 			var id = System.Text.Encoding.ASCII.GetString (frames.Slice (offset, 4));
 			var s = frames.Slice (offset + 4, 4);
 			var size = syncSafe
-				? (s[0] << 21) | (s[1] << 14) | (s[2] << 7) | s[3]
+				? Syncsafe.Read (s)
 				: (s[0] << 24) | (s[1] << 16) | (s[2] << 8) | s[3];
 			var body = frames.Slice (offset + 10, size);
 			found.Add ((id, body.ToArray ()));

@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Ogg;
 
@@ -275,7 +276,7 @@ public sealed class OggDurationTests
 	{
 		var size = megabytes * 1024 * 1024;
 		byte[] bytes = [.. TestBuilders.Ogg.CreateMinimalFile (), .. Page (88_200, 2), .. Tail (tail, size)];
-		using var stream = new TagLibSharp2.Tests.Aac.AacTestBuilder.CountingStream (bytes);
+		using var stream = new CountingStream (new MemoryStream (bytes, writable: false));
 
 		var page = OggWindow.ReadGranulePage (stream);
 

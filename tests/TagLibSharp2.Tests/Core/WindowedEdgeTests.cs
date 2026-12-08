@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
-using System.Text;
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Ape;
 using TagLibSharp2.Asf;
@@ -16,6 +15,7 @@ using TagLibSharp2.Ogg;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests;
 using TagLibSharp2.Tests.Asf;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.WavPack;
 
 namespace TagLibSharp2.Tests.Core;
@@ -235,8 +235,8 @@ public class WindowedEdgeTests
 	[TestMethod]
 	public void Read_Mp4SizeForms_StopOrMeasureTheBox ()
 	{
-		Assert.IsNotNull (Mp4File.Read (AtStart (Box (4, "ftyp")), null, null).Error);
-		Assert.IsNotNull (Mp4File.Read (AtStart (Box (1, "ftyp")), null, null).Error);
+		Assert.IsNotNull (Mp4File.Read (AtStart (TestBuilders.Mp4.CreateBoxWithDeclaredSize (4, "ftyp", [])), null, null).Error);
+		Assert.IsNotNull (Mp4File.Read (AtStart (TestBuilders.Mp4.CreateBoxWithDeclaredSize (1, "ftyp", [])), null, null).Error);
 
 		var shortExtended = new byte[16];
 		BinaryPrimitives.WriteUInt32BigEndian (shortExtended, 1);
@@ -331,10 +331,10 @@ public class WindowedEdgeTests
 	[TestMethod]
 	public void OggWindow_ContinuedAndTruncatedPages_Stop ()
 	{
-		var continued = Concat (
-			OggPage (0x00, new byte[] { 255 }, new byte[255]),
-			OggPage (0x01, new byte[] { 10 }, new byte[10]),
-			OggPage (0x00, new byte[] { 4 }, new byte[4]));
+		var continued = Nesting.Concat (
+			TestBuilders.Ogg.CreatePage (new byte[255], 0, (OggPageFlags)0x00, serialNumber: 0, calculateCrc: false, segmentTable: new byte[] { 255 }),
+			TestBuilders.Ogg.CreatePage (new byte[10], 0, (OggPageFlags)0x01, serialNumber: 0, calculateCrc: false, segmentTable: new byte[] { 10 }),
+			TestBuilders.Ogg.CreatePage (new byte[4], 0, (OggPageFlags)0x00, serialNumber: 0, calculateCrc: false, segmentTable: new byte[] { 4 }));
 		using var stream = new MemoryStream (continued) { Position = 2 };
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Vorbis);
 		Assert.IsTrue (headers.Length > 0);
@@ -422,69 +422,9 @@ public class WindowedEdgeTests
 
 	static NonSeekableStream Copy (byte[] data) => new (new MemoryStream (data));
 
-	static byte[] Box (uint size, string type)
-	{
-		var bytes = new byte[8];
-		BinaryPrimitives.WriteUInt32BigEndian (bytes, size);
-		Encoding.ASCII.GetBytes (type).CopyTo (bytes, 4);
-		return bytes;
-	}
-
-	static byte[] MatroskaAlbum ()
-	{
-		var title = Element (0x67C8, Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Album"u8)));
-		var targets = Element (0x63C0, Element (0x68CA, new byte[] { 50 }));
-		var tag = Element (0x7373, Concat (targets, title));
-		var tags = Element (0x1254C367, tag);
-		var segment = Element (0x18538067, tags);
-		var ebml = Element (0x1A45DFA3, Element (0x4282, "matroska"u8));
-		return Concat (ebml, segment);
-	}
-
-	static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
-	{
-		var size = payload.Length < 0x7F
-			? new[] { (byte)(0x80 | payload.Length) }
-			: new[] { (byte)(0x40 | (payload.Length >> 8)), (byte)payload.Length };
-		var idBytes = new byte[4];
-		for (var i = 3; i >= 0; i--) {
-			idBytes[i] = (byte)id;
-			id >>= 8;
-		}
-
-		var width = idBytes[0] == 0 ? idBytes[1] == 0 ? idBytes[2] == 0 ? 1 : 2 : 3 : 4;
-		var result = new byte[width + size.Length + payload.Length];
-		idBytes.AsSpan (4 - width).CopyTo (result);
-		size.CopyTo (result, width);
-		payload.CopyTo (result.AsSpan (width + size.Length));
-		return result;
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		foreach (var part in parts)
-			length += part.Length;
-		var result = new byte[length];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
-	}
-
-	static byte[] OggPage (byte flags, byte[] segments, byte[] body)
-	{
-		var page = new byte[27 + segments.Length + body.Length];
-		"OggS"u8.CopyTo (page);
-		page[5] = flags;
-		page[26] = (byte)segments.Length;
-		segments.CopyTo (page, 27);
-		body.CopyTo (page, 27 + segments.Length);
-		return page;
-	}
+	static byte[] MatroskaAlbum () =>
+		TestBuilders.Matroska.DocumentWithSegment (
+		TestBuilders.Matroska.TagsElement (TestBuilders.Matroska.TagElement (50, TestBuilders.Matroska.SimpleTag ("TITLE", "Album"))));
 
 	sealed class ReportedStream : MemoryStream
 	{
@@ -493,36 +433,6 @@ public class WindowedEdgeTests
 		public ReportedStream (byte[] content, long length) : base (content) => _length = length;
 
 		public override long Length => _length;
-	}
-
-	sealed class NonSeekableStream : Stream
-	{
-		readonly Stream _inner;
-
-		public NonSeekableStream (Stream inner) => _inner = inner;
-
-		public override bool CanRead => true;
-
-		public override bool CanSeek => false;
-
-		public override bool CanWrite => false;
-
-		public override long Length => throw new NotSupportedException ();
-
-		public override long Position {
-			get => throw new NotSupportedException ();
-			set => throw new NotSupportedException ();
-		}
-
-		public override void Flush () { }
-
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-
-		public override void SetLength (long value) => throw new NotSupportedException ();
-
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
 	}
 
 	sealed class MissingDirectory : IFileSystem

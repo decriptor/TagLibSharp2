@@ -237,8 +237,8 @@ public sealed class FlacBlockLengthSaveTests
 		var head = TestBuilders.Flac.CreateMinimal ();
 		head[4] &= 0x7F;
 		byte[] blocks = next is { } following
-			? [.. Header (block.Type, block.Body.Length + extra, last: false), .. block.Body, .. Header (following.Type, following.Body.Length + nextExtra, lastFlag), .. following.Body]
-			: [.. Header (block.Type, block.Body.Length + extra, lastFlag), .. block.Body];
+			? [.. TestBuilders.Flac.CreateMetadataBlockHeader (block.Type, block.Body.Length + extra, last: false), .. block.Body, .. TestBuilders.Flac.CreateMetadataBlockHeader (following.Type, following.Body.Length + nextExtra, lastFlag), .. following.Body]
+			: [.. TestBuilders.Flac.CreateMetadataBlockHeader (block.Type, block.Body.Length + extra, lastFlag), .. block.Body];
 		var frames = TestBuilders.Flac.Frames (audio);
 		if (variable)
 			frames[1] = 0xF9;
@@ -247,9 +247,6 @@ public sealed class FlacBlockLengthSaveTests
 		return [.. head, .. blocks, .. frames];
 	}
 
-	static byte[] Header (byte type, int length, bool last) =>
-		[(byte)((last ? 0x80 : 0) | type), (byte)(length >> 16), (byte)(length >> 8), (byte)length];
-
 	static (byte, byte[]) Comment () => (4, new VorbisComment ("TagLibSharp2") { Title = "Title" }.Render ().ToArray ());
 
 	static (byte, byte[]) Padding () => (1, new byte[16]);
@@ -257,9 +254,9 @@ public sealed class FlacBlockLengthSaveTests
 	static (byte, byte[]) StrayPadding () => (1, [.. Enumerable.Range (1, 16).Select (b => (byte)b)]);
 
 	// One seek point: sample 0 at offset 0, 4,096 samples.
-	static (byte, byte[]) SeekTable () => (3, [.. new byte[16], 0x10, 0x00]);
+	static (byte, byte[]) SeekTable () => (3, TestBuilders.Flac.CreateSeekPoint (0, 0, 4096));
 
-	static (byte, byte[]) Application () => (2, [.. "TEST"u8, 1, 2, 3, 4]);
+	static (byte, byte[]) Application () => (2, TestBuilders.Flac.CreateApplicationBody ("TEST", 1, 2, 3, 4));
 
 	static (byte, byte[]) Picture () =>
 		(6, new FlacPicture ("image/png", PictureType.FrontCover, "", new BinaryData ([1, 2, 3]), 1, 1, 24, 0).RenderContent ().ToArray ());

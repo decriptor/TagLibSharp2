@@ -2,7 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using TagLibSharp2.Core;
-using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 using TagLibSharp2.Mpeg;
 
@@ -14,27 +13,11 @@ namespace TagLibSharp2.Tests.Mpeg;
 [TestClass]
 public class Mp3FileRoundTripTests
 {
-	static byte[] CreateMp3WithId3v2 (string? title = null, string? artist = null)
-	{
-		var tag = new Id3v2Tag ();
-		if (!string.IsNullOrEmpty (title))
-			tag.Title = title;
-		if (!string.IsNullOrEmpty (artist))
-			tag.Artist = artist;
-
-		var tagData = tag.Render ();
-		var audioData = new byte[256]; // Minimal "audio" placeholder
-		var result = new byte[tagData.Length + audioData.Length];
-		tagData.Span.CopyTo (result);
-		audioData.CopyTo (result.AsSpan (tagData.Length));
-		return result;
-	}
-
 	[TestMethod]
 	public void MinimalFile_PreservesStructure ()
 	{
 		// Arrange
-		var original = CreateMp3WithId3v2 (title: "Test Title", artist: "Test Artist");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Test Title", artist: "Test Artist");
 
 		// Act
 		var result1 = Mp3File.Read (original);
@@ -57,7 +40,7 @@ public class Mp3FileRoundTripTests
 	public void AllMetadataFields_SurviveRoundTrip ()
 	{
 		// Arrange
-		var original = CreateMp3WithId3v2 (title: "Original");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
 
 		var result = Mp3File.Read (original);
 		Assert.IsTrue (result.IsSuccess, $"Parse failed: {result.Error}");
@@ -109,7 +92,7 @@ public class Mp3FileRoundTripTests
 			0x00, 0x00, 0xFF, 0xD9
 		};
 
-		var original = CreateMp3WithId3v2 (title: "With Art");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "With Art");
 		var result = Mp3File.Read (original);
 		Assert.IsTrue (result.IsSuccess, $"Parse failed: {result.Error}");
 		var file = result.File!;
@@ -134,7 +117,7 @@ public class Mp3FileRoundTripTests
 	public void Unicode_AllScripts ()
 	{
 		// Arrange
-		var original = CreateMp3WithId3v2 (title: "Original");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
 		var result = Mp3File.Read (original);
 		Assert.IsTrue (result.IsSuccess);
 		var file = result.File!;
@@ -162,7 +145,7 @@ public class Mp3FileRoundTripTests
 	public void MusicBrainzIds_SurviveRoundTrip ()
 	{
 		// Arrange
-		var original = CreateMp3WithId3v2 (title: "With MB IDs");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "With MB IDs");
 		var result = Mp3File.Read (original);
 		Assert.IsTrue (result.IsSuccess);
 		var file = result.File!;
@@ -188,7 +171,7 @@ public class Mp3FileRoundTripTests
 	public void ReplayGain_SurvivesRoundTrip ()
 	{
 		// Arrange
-		var original = CreateMp3WithId3v2 (title: "With ReplayGain");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "With ReplayGain");
 		var result = Mp3File.Read (original);
 		Assert.IsTrue (result.IsSuccess);
 		var file = result.File!;
@@ -215,7 +198,7 @@ public class Mp3FileRoundTripTests
 	public void MultipleWrites_NoSignificantDataGrowth ()
 	{
 		// Arrange
-		var original = CreateMp3WithId3v2 (title: "Title", artist: "Artist");
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Title", artist: "Artist");
 
 		// Act: Write multiple times
 		var result1 = Mp3File.Read (original);

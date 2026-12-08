@@ -11,26 +11,12 @@ namespace TagLibSharp2.Tests.Riff;
 [TestCategory ("Riff")]
 public class RiffFileTests
 {
-	static BinaryData CreateMinimalWavRiff ()
-	{
-		return new BinaryData ([
-			(byte)'R', (byte)'I', (byte)'F', (byte)'F',
-			0x04, 0x00, 0x00, 0x00,
-			(byte)'W', (byte)'A', (byte)'V', (byte)'E'
-		]);
-	}
+	static BinaryData CreateMinimalWavRiff () =>
+		TestBuilders.Riff.Form ("WAVE");
 
-	static BinaryData CreateRiffWithFmtChunk ()
-	{
-		using var builder = new BinaryDataBuilder (100);
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (20); // 4 + 8 + 8 (form + chunk header + 4 bytes data)
-		builder.AddStringLatin1 ("WAVE");
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (4);
-		builder.AddUInt32LE (0xDEADBEEF);
-		return builder.ToBinaryData ();
-	}
+	// The form declares 20 bytes (4 + 8 + 8) and the fmt chunk holds 4.
+	static BinaryData CreateRiffWithFmtChunk () =>
+		TestBuilders.Riff.FormDeclaring ("WAVE", 20, TestBuilders.Riff.Chunk ("fmt ", [0xEF, 0xBE, 0xAD, 0xDE]));
 
 	[TestMethod]
 	public void TryParse_ValidWaveFile_Succeeds ()
@@ -177,29 +163,8 @@ public class RiffFileTests
 		Assert.IsNotNull (file.GetChunk ("data"));
 	}
 
-	static BinaryData CreateWaveWithDeclaredSize (uint declaredSize)
-	{
-		using var body = new BinaryDataBuilder (64);
-		body.AddStringLatin1 ("WAVE");
-
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (8000);
-		body.AddUInt32LE (8000);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (8);
-
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (4);
-		body.Add (0x11, 0x22, 0x33, 0x44);
-
-		var bodyData = body.ToBinaryData ();
-		using var file = new BinaryDataBuilder (8 + bodyData.Length);
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE (declaredSize);
-		file.Add (bodyData);
-		return file.ToBinaryData ();
-	}
+	static BinaryData CreateWaveWithDeclaredSize (uint declaredSize) =>
+		TestBuilders.Riff.FormDeclaring ("WAVE", declaredSize,
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (1, 1, 8000, 8)),
+			TestBuilders.Riff.Chunk ("data", [0x11, 0x22, 0x33, 0x44]));
 }

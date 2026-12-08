@@ -64,34 +64,51 @@ public static class Bounds
 	}
 
 	/// <summary>
-	/// Fails when the allocations measured for inputs of n, 2n and 4n grow faster than the input.
+	/// Fails when the allocations (in bytes) measured for inputs of n, 2n and 4n grow faster than the input.
 	/// </summary>
 	/// <remarks>
-	/// An increment under the noise floor — 1 KB, or 1% of the n allocation, whichever is larger — counts as no
-	/// growth, so a flat or noisy-flat series passes. A series that is flat and then jumps still fails. When the
-	/// first increment is below the floor, the baseline is the floor, so a linear step just under it passes. A step
-	/// above the absolute 1 KB floor whose successor reaches <c>2 × slack</c> still fails when both steps sit under
-	/// 1% of a large n: zeroing both would hide that superlinear series. Linear work adds twice as much from 2n to
-	/// 4n as from n to 2n; the bound is <c>2 × slack</c>.
+	/// An increment under the noise floor — <paramref name="noiseFloor"/> (1 KB by default), or 1% of the n allocation,
+	/// whichever is larger — counts as no growth, so a flat or noisy-flat series passes. A series that is flat and then
+	/// jumps still fails. When the first increment is below the floor, the baseline is the floor, so a linear step just
+	/// under it passes. A step above <paramref name="noiseFloor"/> whose successor reaches <c>2 × slack</c> still fails
+	/// when both steps sit under 1% of a large n: zeroing both would hide that superlinear series. Linear work adds
+	/// twice as much from 2n to 4n as from n to 2n; the bound is <c>2 × slack</c>.
 	/// </remarks>
-	public static void AssertGrowsLinearly (long one, long two, long four, double slack = 1.5)
+	public static void AssertGrowsLinearly (long one, long two, long four, double slack = 1.5, long noiseFloor = 1024) =>
+		AssertSeriesGrowsLinearly (one, two, four, slack, noiseFloor, minPercentFloor: 0, what: "allocation", unit: "bytes");
+
+	/// <summary>
+	/// Fails when the operation/call counts measured for inputs of n, 2n and 4n grow faster than the input.
+	/// </summary>
+	/// <remarks>
+	/// Unlike <see cref="AssertGrowsLinearly"/>, there is no 1 KB byte floor: a few thousand calls is a real quadratic
+	/// read. For flat pairs (<c>two &lt;= one</c>), a floor of 16 calls (or 1% of <paramref name="one"/>, whichever is
+	/// larger) absorbs small constant bumps such as 10 → 10 → 11 or 19 → 19 → 28, while any positive first step is
+	/// compared directly against <c>2 × slack</c>.
+	/// </remarks>
+	public static void AssertCallsGrowLinearly (long one, long two, long four, double slack = 1.5) =>
+		AssertSeriesGrowsLinearly (one, two, four, slack, absoluteFloor: 0, minPercentFloor: 16, what: "count", unit: "calls");
+
+	static void AssertSeriesGrowsLinearly (long one, long two, long four, double slack, long absoluteFloor, long minPercentFloor, string what, string unit)
 	{
-		var noise = Math.Max (1024L, one / 100);
+		var percent = Math.Max (one / 100, minPercentFloor);
+		var noise = Math.Max (absoluteFloor, percent);
 		var first = two - one;
 		var second = four - two;
 		var bound = 2 * slack;
-		// Both steps are inside the floor. Compare them to each other when the first step is above the absolute
-		// 1 KB floor: a 3x jump under 1% of a large baseline is still superlinear, and the strict bound would miss
-		// a ratio that lands on 2 × slack exactly.
-		if (second <= noise && Math.Abs (first) <= noise) {
-			if (first > 1024 && second >= first * bound)
-				Assert.Fail ($"allocation grew {second / (double)first:F1}x as fast from 2n to 4n as from n to 2n ({one} -> {two} -> {four} bytes); linear is 2x, the bound {bound:F1}x");
+		// A first step above the absolute floor is real even when it sits under 1% of n. Comparing the next step to
+		// the 1% floor instead would let a larger ratio pass the ratio that already fails (>= rejects exact 3.0x
+		// inside the 1% band, while the main check below allows exact 3.0x from a single ArrayPool bucket miss).
+		if (first > absoluteFloor && first <= noise && second >= first * bound)
+			Assert.Fail ($"{what} grew {second / (double)first:F1}x as fast from 2n to 4n as from n to 2n ({one} -> {two} -> {four} {unit}); linear is 2x, the bound {bound:F1}x");
+		if (second <= noise && Math.Abs (first) <= noise)
 			return;
-		}
 
 		var baseline = Math.Max (first, noise);
-		if (second > baseline * bound)
-			Assert.Fail ($"allocation grew {second / (double)baseline:F1}x as fast from 2n to 4n as from n to 2n ({one} -> {two} -> {four} bytes); linear is 2x, the bound {bound:F1}x");
+		if (second > baseline * bound) {
+			var ratio = baseline > 0 ? $"{second / (double)baseline:F1}x as fast" : $"by {second} {unit} after flat 0";
+			Assert.Fail ($"{what} grew {ratio} from 2n to 4n as from n to 2n ({one} -> {two} -> {four} {unit}); linear is 2x, the bound {bound:F1}x");
+		}
 	}
 
 	/// <summary>
@@ -152,6 +169,19 @@ public sealed class CountingStream (Stream inner) : Stream
 	/// <summary>Number of <see cref="Seek"/> calls and <see cref="Position"/> sets.</summary>
 	public int Seeks { get; private set; }
 
+	/// <summary>The most bytes any one read asked for.</summary>
+	public int MaxRequest { get; private set; }
+
+	/// <summary>Zeroes the counters and rewinds the stream, to measure a second read of the same bytes.</summary>
+	public void Reset ()
+	{
+		BytesRead = 0;
+		ReadCalls = 0;
+		Seeks = 0;
+		MaxRequest = 0;
+		inner.Position = 0;
+	}
+
 	/// <inheritdoc/>
 	public override bool CanRead => inner.CanRead;
 
@@ -174,18 +204,18 @@ public sealed class CountingStream (Stream inner) : Stream
 	}
 
 	/// <inheritdoc/>
-	public override int Read (byte[] buffer, int offset, int count) => Count (inner.Read (buffer, offset, count));
+	public override int Read (byte[] buffer, int offset, int count) => Count (count, inner.Read (buffer, offset, count));
 
 	/// <inheritdoc/>
-	public override int Read (Span<byte> buffer) => Count (inner.Read (buffer));
+	public override int Read (Span<byte> buffer) => Count (buffer.Length, inner.Read (buffer));
 
 	/// <inheritdoc/>
 	public override async Task<int> ReadAsync (byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-		Count (await inner.ReadAsync (buffer.AsMemory (offset, count), cancellationToken).ConfigureAwait (false));
+		Count (count, await inner.ReadAsync (buffer.AsMemory (offset, count), cancellationToken).ConfigureAwait (false));
 
 	/// <inheritdoc/>
 	public override async ValueTask<int> ReadAsync (Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-		Count (await inner.ReadAsync (buffer, cancellationToken).ConfigureAwait (false));
+		Count (buffer.Length, await inner.ReadAsync (buffer, cancellationToken).ConfigureAwait (false));
 
 	/// <inheritdoc/>
 	public override long Seek (long offset, SeekOrigin origin)
@@ -211,9 +241,10 @@ public sealed class CountingStream (Stream inner) : Stream
 		base.Dispose (disposing);
 	}
 
-	int Count (int read)
+	int Count (int requested, int read)
 	{
 		ReadCalls++;
+		MaxRequest = Math.Max (MaxRequest, requested);
 		BytesRead += read;
 		return read;
 	}

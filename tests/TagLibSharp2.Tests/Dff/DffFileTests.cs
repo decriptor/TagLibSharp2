@@ -10,6 +10,7 @@ using TagLibSharp2.Dsf;
 using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Dff;
 
@@ -18,12 +19,6 @@ namespace TagLibSharp2.Tests.Dff;
 [TestCategory ("Dff")]
 public class DffFileTests
 {
-	// DFF magic: "FRM8" + size(8) + "DSD "
-	private static readonly byte[] Frm8Magic = "FRM8"u8.ToArray ();
-	private static readonly byte[] DsdFormType = "DSD "u8.ToArray ();
-
-	#region FRM8 Container Tests
-
 	[TestMethod]
 	public void Parse_ValidFrm8Header_ReturnsSuccess ()
 	{
@@ -88,10 +83,6 @@ public class DffFileTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-	#endregion
-
-	#region FVER Chunk Tests
-
 	[TestMethod]
 	public void Parse_ValidFverChunk_ParsesVersion ()
 	{
@@ -121,10 +112,6 @@ public class DffFileTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsTrue (result.Error!.Contains ("FVER"));
 	}
-
-	#endregion
-
-	#region Audio Properties Tests
 
 	[TestMethod]
 	public void Parse_DSD64_ExtractsSampleRate ()
@@ -236,10 +223,6 @@ public class DffFileTests
 		Assert.AreEqual (TimeSpan.FromMinutes (1), result.File!.Duration);
 	}
 
-	#endregion
-
-	#region Properties Object Tests
-
 	[TestMethod]
 	public void Properties_AllProperties_ReturnCorrectValues ()
 	{
@@ -262,10 +245,6 @@ public class DffFileTests
 		Assert.AreEqual (1, props.BitsPerSample);
 		Assert.AreEqual (DsfSampleRate.DSD128, props.DsdRate);
 	}
-
-	#endregion
-
-	#region ID3v2 Metadata Tests
 
 	[TestMethod]
 	public void Parse_WithId3v2Chunk_ExtractsMetadata ()
@@ -301,10 +280,6 @@ public class DffFileTests
 		Assert.IsNull (result.File!.Id3v2Tag);
 	}
 
-	#endregion
-
-	#region Compression Type Tests
-
 	[TestMethod]
 	public void Parse_UncompressedDsd_IdentifiesCorrectly ()
 	{
@@ -334,10 +309,6 @@ public class DffFileTests
 		Assert.AreEqual (DffCompressionType.Dst, result.File!.CompressionType);
 		Assert.IsTrue (result.File.IsCompressed);
 	}
-
-	#endregion
-
-	#region File I/O Tests
 
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
@@ -389,10 +360,6 @@ public class DffFileTests
 		// Assert
 		Assert.IsFalse (result.IsSuccess);
 	}
-
-	#endregion
-
-	#region Round-Trip Tests
 
 	[TestMethod]
 	public void RoundTrip_AddId3v2_PreservesAudioData ()
@@ -659,7 +626,7 @@ public class DffFileTests
 		// first chunk is odd-sized so its pad byte is part of the skipped range.
 		var payload = new byte[] { 0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87 };
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		var leading = Concat (
+		var leading = Nesting.Concat (
 			CreateId3Chunk ("FirstTitle", forceOddData: true),
 			CreateId3Chunk ("SecondTitle", forceOddData: false));
 		fileBytes = InsertBeforeChunk (fileBytes, soundChunkId, leading);
@@ -724,14 +691,14 @@ public class DffFileTests
 		// payload. DSTI offsets are absolute file positions and must follow that shift.
 		var payload = new byte[] { 0x11, 0x22, 0xD1, 0xD2, 0xD3, 0xD4, 0x33, 0x44 };
 		var fileBytes = CreateSoundFile ("DST ", payload);
-		var leading = Concat (
+		var leading = Nesting.Concat (
 			CreateId3Chunk ("FirstTitle", forceOddData: true),
 			CreateId3Chunk ("SecondTitle", forceOddData: false));
 		fileBytes = InsertBeforeChunk (fileBytes, "DST ", leading);
 
 		var sound = FindChunkOffset (fileBytes, "DST ");
 		var marker = (ulong)(sound + 12 + 2);
-		fileBytes = AppendChunk (fileBytes, CreateDstiChunk ((16, 4), (marker, 4)));
+		fileBytes = AppendChunk (fileBytes, TestBuilders.Dff.DstiChunk ((16, 4), (marker, 4)));
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -770,12 +737,12 @@ public class DffFileTests
 		if (soundChunkId == "DST ") {
 			var sound = FindChunkOffset (fileBytes, soundChunkId);
 			marker = (ulong)(sound + 12 + 2);
-			fileBytes = AppendChunk (fileBytes, CreateDstiChunk ((16, 4), (marker, 4)));
+			fileBytes = AppendChunk (fileBytes, TestBuilders.Dff.DstiChunk ((16, 4), (marker, 4)));
 		}
 
 		fileBytes = AppendChunk (fileBytes, CreateId3Chunk ("SuffixTitle", forceOddData: false));
 		var trailing = new byte[] { 0xC0, 0x01, 0x02, 0x03 };
-		fileBytes = AppendChunk (fileBytes, CreateChunk ("COMT", trailing, includePad: true));
+		fileBytes = AppendChunk (fileBytes, TestBuilders.Dff.Chunk ("COMT", trailing));
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -843,7 +810,7 @@ public class DffFileTests
 		var payload = new byte[] { 0xA1, 0xB2, 0xC3, 0xD4 };
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
 		var comtData = new byte[] { 0x11, 0x22, 0x33 };
-		var comt = CreateChunk ("COMT", comtData, includePad: false);
+		var comt = TestBuilders.Dff.Chunk ("COMT", comtData, padByte: null);
 		BinaryPrimitives.WriteUInt64BigEndian (comt.AsSpan (4, 8), 100_000);
 		fileBytes = AppendChunk (fileBytes, comt);
 
@@ -882,8 +849,7 @@ public class DffFileTests
 		// 2048 zero bytes are size-0 chunks plus an 8-byte remainder, which is not one either.
 		var payload = new byte[] { 0xA1, 0xB2, 0xC3, 0xD4 };
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		fileBytes = Concat (fileBytes, new byte[tailLength]);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, new byte[tailLength]);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -914,8 +880,7 @@ public class DffFileTests
 		Assert.AreEqual ((byte)'T', trailer[0]);
 
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		fileBytes = Concat (fileBytes, trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, trailer);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -941,8 +906,7 @@ public class DffFileTests
 		Assert.IsTrue (ApeTagFooter.Parse (trailer).IsSuccess);
 
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		fileBytes = Concat (fileBytes, trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, trailer);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -965,12 +929,11 @@ public class DffFileTests
 		var payload = new byte[] { 0xA1, 0xB2, 0xC3, 0xD4 };
 		var footer = ApeTagFooter.Create (ApeTagFooter.Size, 0).Render ();
 		var id3v1 = new Id3v1Tag { Title = "OldTitle" }.Render ().ToArray ();
-		var trailer = Concat (footer, id3v1);
+		var trailer = Nesting.Concat (footer, id3v1);
 		Assert.AreEqual (160, trailer.Length);
 
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		fileBytes = Concat (fileBytes, trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, trailer);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -1026,8 +989,7 @@ public class DffFileTests
 		Assert.IsTrue (ApeTagFooter.Parse (trailer.AsSpan (trailer.Length - ApeTagFooter.Size)).IsSuccess);
 
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		fileBytes = Concat (fileBytes, trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, trailer);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -1064,8 +1026,7 @@ public class DffFileTests
 		var flags = trailer.AsSpan (trailer.Length - ApeTagFooter.Size + 20);
 		BinaryPrimitives.WriteUInt32LittleEndian (flags, BinaryPrimitives.ReadUInt32LittleEndian (flags) | 0x80000000);
 
-		var fileBytes = Concat (CreateSoundFile (soundChunkId, payload), trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		var fileBytes = AppendChunk (CreateSoundFile (soundChunkId, payload), trailer);
 
 		BinaryData rendered;
 		if (path) {
@@ -1100,7 +1061,7 @@ public class DffFileTests
 		ApeTagFooter.Magic.CopyTo (sound.AsSpan (4));
 		// The tag ends with the file; its header would start at offset 4: footerEnd - TagSize - 32 = 4.
 		var tagSize = (uint)(sound.Length + ApeTagFooter.Size - 4 - ApeTagFooter.Size);
-		var fileBytes = Concat (sound, ApeTagFooter.Create (tagSize, 0, hasHeader: true).Render ().ToArray ());
+		var fileBytes = Nesting.Concat (sound, ApeTagFooter.Create (tagSize, 0, hasHeader: true).Render ().ToArray ());
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -1131,8 +1092,7 @@ public class DffFileTests
 		Assert.AreEqual (ApeTagFooter.Size, trailer.Length);
 
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
-		fileBytes = Concat (fileBytes, trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, trailer);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -1157,8 +1117,7 @@ public class DffFileTests
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
 		var id3 = CreateId3Chunk ("Old", forceOddData: false);
 		fileBytes = InsertBeforeChunk (fileBytes, soundChunkId, id3);
-		fileBytes = Concat (fileBytes, trailer);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, trailer);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -1196,8 +1155,7 @@ public class DffFileTests
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
 		var id3 = CreateId3Chunk ("Old", forceOddData: false);
 		fileBytes = InsertBeforeChunk (fileBytes, soundChunkId, id3);
-		fileBytes = Concat (fileBytes, tail);
-		BinaryPrimitives.WriteUInt64BigEndian (fileBytes.AsSpan (4, 8), (ulong)(fileBytes.Length - 12));
+		fileBytes = AppendChunk (fileBytes, tail);
 
 		var read = DffFile.Read (fileBytes);
 		Assert.IsTrue (read.IsSuccess, read.Error);
@@ -1264,7 +1222,7 @@ public class DffFileTests
 		var payload = new byte[] { 0xA1, 0xB2, 0xC3, 0xD4 };
 		var fileBytes = CreateSoundFile (soundChunkId, payload);
 		var comtData = new byte[] { 0x11, 0x22, 0x33 };
-		var comt = CreateChunk ("COMT", comtData, includePad: false);
+		var comt = TestBuilders.Dff.Chunk ("COMT", comtData, padByte: null);
 		BinaryPrimitives.WriteUInt64BigEndian (comt.AsSpan (4, 8), 100_000);
 		fileBytes = AppendChunk (fileBytes, comt);
 		fileBytes = InsertBeforeChunk (fileBytes, soundChunkId, CreateId3Chunk ("Old", forceOddData: false));
@@ -1310,10 +1268,6 @@ public class DffFileTests
 		throw new InvalidOperationException ("DSD chunk not found");
 	}
 
-	#endregion
-
-	#region Result Type Tests
-
 	[TestMethod]
 	public void DffFileReadResult_Equality_SameSuccess_AreEqual ()
 	{
@@ -1358,10 +1312,6 @@ public class DffFileTests
 		Assert.IsFalse (result1.Equals (null));
 	}
 
-	#endregion
-
-	#region SaveToFile Tests
-
 	[TestMethod]
 	public void SaveToFile_ValidFile_ReturnsSuccess ()
 	{
@@ -1390,10 +1340,6 @@ public class DffFileTests
 
 		Assert.ThrowsExactly<ObjectDisposedException> (() => file.SaveToFile ("/tmp/test.dff"));
 	}
-
-	#endregion
-
-	#region SaveToFileAsync Tests
 
 	[TestMethod]
 	public async Task SaveToFileAsync_ValidFile_ReturnsSuccess ()
@@ -1466,10 +1412,6 @@ public class DffFileTests
 		}
 	}
 
-	#endregion
-
-	#region Dispose Tests
-
 	[TestMethod]
 	public void Dispose_CalledTwice_NoException ()
 	{
@@ -1505,10 +1447,6 @@ public class DffFileTests
 
 		Assert.ThrowsExactly<ObjectDisposedException> (() => file.Render ());
 	}
-
-	#endregion
-
-	#region Audio Properties Edge Cases
 
 	[TestMethod]
 	public void Properties_DSD512_IdentifiedCorrectly ()
@@ -1562,10 +1500,6 @@ public class DffFileTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (1, result.File!.Properties!.BitsPerSample);
 	}
-
-	#endregion
-
-	#region Format Compliance Tests
 
 	[TestMethod]
 	public void Parse_MissingFsSampleRateInProp_ReturnsFailure ()
@@ -1672,10 +1606,6 @@ public class DffFileTests
 		Assert.IsTrue (result.IsSuccess, $"Failed to parse: {result.Error}");
 	}
 
-	#endregion
-
-	#region Disposal Tests
-
 	[TestMethod]
 	public void Dispose_ClearsPropertiesConsistentWithDsf ()
 	{
@@ -1711,10 +1641,6 @@ public class DffFileTests
 		file.Dispose ();
 	}
 
-	#endregion
-
-	#region Large File Tests (>4GB Boundary)
-
 	/// <summary>
 	/// Tests that DFF correctly handles chunk sizes greater than 4GB (uint.MaxValue).
 	/// DFF uses 64-bit big-endian sizes throughout, supporting files up to ~18 exabytes.
@@ -1724,7 +1650,7 @@ public class DffFileTests
 	{
 		// Arrange - FRM8 with 5GB claimed size (we can't provide all data, but header should parse)
 		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-		var data = CreateFrm8HeaderOnly (fiveGigabytes);
+		var data = TestBuilders.Dff.Frm8Declaring (fiveGigabytes);
 
 		// Act - parse just header
 		var (isValid, frm8Size) = ParseFrm8Header (data);
@@ -1739,7 +1665,7 @@ public class DffFileTests
 	{
 		// Arrange - 10GB chunk size
 		const ulong tenGigabytes = 10UL * 1024 * 1024 * 1024;
-		var data = CreateFrm8HeaderOnly (tenGigabytes);
+		var data = TestBuilders.Dff.Frm8Declaring (tenGigabytes);
 
 		// Act
 		var (isValid, frm8Size) = ParseFrm8Header (data);
@@ -1754,7 +1680,7 @@ public class DffFileTests
 	{
 		// Arrange - exactly at 4GB boundary (uint.MaxValue + 1)
 		const ulong fourGBPlusOne = (ulong)uint.MaxValue + 1;
-		var data = CreateFrm8HeaderOnly (fourGBPlusOne);
+		var data = TestBuilders.Dff.Frm8Declaring (fourGBPlusOne);
 
 		// Act
 		var (isValid, frm8Size) = ParseFrm8Header (data);
@@ -1842,18 +1768,6 @@ public class DffFileTests
 	}
 
 	/// <summary>
-	/// Creates FRM8 header only (20 bytes) for testing large size parsing.
-	/// </summary>
-	private static byte[] CreateFrm8HeaderOnly (ulong frm8Size)
-	{
-		using var ms = new MemoryStream ();
-		ms.Write (Frm8Magic);
-		WriteUInt64BE (ms, frm8Size);
-		ms.Write (DsdFormType);
-		return ms.ToArray ();
-	}
-
-	/// <summary>
 	/// Parses just the FRM8 header to extract size.
 	/// FRM8 header is 16 bytes: 4 (magic) + 8 (size) + 4 (form type)
 	/// </summary>
@@ -1878,76 +1792,6 @@ public class DffFileTests
 
 		return (true, size);
 	}
-
-	/// <summary>
-	/// Creates a DFF file with a large DSD audio chunk size in the header.
-	/// Actual audio data is minimal, but header claims large size.
-	/// </summary>
-	private static byte[] CreateDffWithLargeDsdChunk (ulong claimedAudioSize)
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0); // Placeholder
-		ms.Write (DsdFormType);
-
-		// FVER chunk
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400);
-
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 10);
-		WriteUInt16BE (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 14);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// DSD chunk with LARGE claimed size, but minimal actual data
-		ms.Write ("DSD "u8);
-		WriteUInt64BE (ms, claimedAudioSize); // Claimed size (5GB)
-											  // Only write minimal data - parser should use header size for calculations
-		var actualData = new byte[Math.Min (4096, (long)claimedAudioSize)];
-		ms.Write (actualData);
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	#endregion
-
-	#region DST Compression Tests
 
 	[TestMethod]
 	public void Parse_DstCompressedFile_IndicatesIncompleteProperties ()
@@ -1989,10 +1833,35 @@ public class DffFileTests
 		// The duration may be zero or require frame parsing
 	}
 
-	#endregion
+	private static void WriteUInt64BE (Stream stream, ulong value)
+	{
+		for (int i = 7; i >= 0; i--)
+			stream.WriteByte ((byte)(value >> (i * 8)));
+	}
 
-	#region Helper Methods
+	// A DSD file the way a writer lays it out: FVER, PROP, then a sound chunk that claims what the sample count needs
+	// and holds at most 4,096 bytes of it.
+	private static byte[] CreateMinimalDffFile (
+		uint sampleRate,
+		uint channelCount,
+		ulong sampleCount = 2822400,
+		string compressionType = "DSD ")
+	{
+		var audioDataSize = sampleCount * channelCount / 8;
+		return TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (sampleRate, (ushort)channelCount, compressionType),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[Math.Min ((long)audioDataSize, 4096)], audioDataSize, padByte: null));
+	}
 
+	// A sound chunk of a size the header claims and the file does not hold.
+	private static byte[] CreateDffWithLargeDsdChunk (ulong claimedAudioSize) =>
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (2822400, 2),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[Math.Min (4096, (long)claimedAudioSize)], claimedAudioSize, padByte: null));
+
+	// The file with its sound chunk renamed to soundChunkId and its sound replaced by payload.
 	private static byte[] CreateSoundFile (string soundChunkId, byte[] payload)
 	{
 		var fileBytes = CreateMinimalDffFile (2822400, 2, sampleCount: (ulong)payload.Length * 4);
@@ -2008,73 +1877,84 @@ public class DffFileTests
 	private static byte[] CreateId3Chunk (string title, bool forceOddData)
 	{
 		var id3 = new Id3v2Tag { Title = title }.Render ().ToArray ();
-		if (forceOddData && (id3.Length % 2) == 0) {
-			var odd = new byte[id3.Length + 1];
-			id3.CopyTo (odd, 0);
-			id3 = odd;
-		}
+		if (forceOddData && (id3.Length % 2) == 0)
+			id3 = [.. id3, 0];
 
-		using var ms = new MemoryStream ();
-		ms.Write ("ID3 "u8);
-		WriteUInt64BE (ms, (ulong)id3.Length);
-		ms.Write (id3, 0, id3.Length);
-		if ((id3.Length % 2) != 0)
-			ms.WriteByte (0);
-
-		return ms.ToArray ();
+		return TestBuilders.Dff.Chunk ("ID3 ", id3);
 	}
 
-	private static byte[] InsertBeforeChunk (byte[] file, string chunkId, byte[] insertion)
+	private static byte[] InsertBeforeChunk (byte[] file, string chunkId, byte[] insertion) =>
+		TestBuilders.Dff.Insert (file, FindChunkOffset (file, chunkId), insertion);
+
+	private static byte[] AppendChunk (byte[] file, byte[] chunk) =>
+		TestBuilders.Dff.Insert (file, file.Length, chunk);
+
+	// A FRM8 that goes straight to PROP, with no FVER (invalid per spec), and claims 100 bytes of form data.
+	private static byte[] CreateDffWithoutFver () =>
+		TestBuilders.Dff.Frm8Declaring (100, TestBuilders.Dff.Chunk ("PROP", "SND "u8, 20, padByte: null));
+
+	private static byte[] CreateDffWithId3v2 (
+		uint sampleRate,
+		uint channelCount,
+		string title,
+		string artist) =>
+		// The ID3 chunk comes after the sound, where Render () expects it.
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (sampleRate, (ushort)channelCount),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[4096]),
+			TestBuilders.Dff.Chunk ("ID3 ", TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4, TextEncodingType.Utf8, ("TIT2", title), ("TPE1", artist))));
+
+	// A PROP chunk missing one sub-chunk.
+	private static byte[] CreateDffWithMissingPropSubChunk (string missingChunk)
 	{
-		var at = FindChunkOffset (file, chunkId);
-		var merged = new byte[file.Length + insertion.Length];
-		file.AsSpan (0, at).CopyTo (merged);
-		insertion.CopyTo (merged.AsSpan (at));
-		file.AsSpan (at).CopyTo (merged.AsSpan (at + insertion.Length));
-		BinaryPrimitives.WriteUInt64BigEndian (merged.AsSpan (4, 8), (ulong)(merged.Length - 12));
-		return merged;
+		var subChunks = new List<byte[]> ();
+		if (missingChunk != "FS  ")
+			subChunks.Add (TestBuilders.Dff.SampleRateChunk (2822400));
+		if (missingChunk != "CHNL")
+			subChunks.Add (TestBuilders.Dff.ChannelsChunk (2));
+		if (missingChunk != "CMPR")
+			subChunks.Add (TestBuilders.Dff.CompressionChunk ("DSD ", "not compressed"));
+
+		return TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.Prop ([.. subChunks]),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[1024]));
 	}
 
-	private static byte[] Concat (byte[] left, byte[] right)
-	{
-		var combined = new byte[left.Length + right.Length];
-		left.CopyTo (combined, 0);
-		right.CopyTo (combined, left.Length);
-		return combined;
-	}
+	// A file without a DSD or DST audio chunk.
+	private static byte[] CreateDffWithoutAudioChunk () =>
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (2822400, 2));
 
-	private static byte[] AppendChunk (byte[] file, byte[] chunk)
-	{
-		var merged = new byte[file.Length + chunk.Length];
-		file.CopyTo (merged, 0);
-		chunk.CopyTo (merged, file.Length);
-		BinaryPrimitives.WriteUInt64BigEndian (merged.AsSpan (4, 8), (ulong)(merged.Length - 12));
-		return merged;
-	}
+	// PROP appears before FVER (invalid per spec).
+	private static byte[] CreateDffWithPropBeforeFver () =>
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.StandardProp (2822400, 2),
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[1024]));
 
-	private static byte[] CreateChunk (string id, byte[] data, bool includePad)
-	{
-		using var ms = new MemoryStream ();
-		var idBytes = System.Text.Encoding.ASCII.GetBytes (id);
-		ms.Write (idBytes, 0, idBytes.Length);
-		WriteUInt64BE (ms, (ulong)data.Length);
-		ms.Write (data, 0, data.Length);
-		if (includePad && (data.Length % 2) != 0)
-			ms.WriteByte (0);
+	// DSD audio appears before PROP (invalid per spec).
+	private static byte[] CreateDffWithAudioBeforeProp () =>
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[1024]),
+			TestBuilders.Dff.StandardProp (2822400, 2));
 
-		return ms.ToArray ();
-	}
+	// An odd-sized sound chunk and its pad byte.
+	private static byte[] CreateDffWithOddSizedChunk () =>
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (2822400, 2, compressionName: "hello"),
+			TestBuilders.Dff.Chunk ("DSD ", new byte[1023]));
 
-	private static byte[] CreateDstiChunk (params (ulong Offset, uint Length)[] entries)
-	{
-		using var ms = new MemoryStream ();
-		foreach (var entry in entries) {
-			WriteUInt64BE (ms, entry.Offset);
-			WriteUInt32BE (ms, entry.Length);
-		}
-
-		return CreateChunk ("DSTI", ms.ToArray (), includePad: true);
-	}
+	// DST compression: a DST sound chunk where DSD would be.
+	private static byte[] CreateDstCompressedDffFile () =>
+		TestBuilders.Dff.Frm8 (
+			TestBuilders.Dff.VersionChunk (),
+			TestBuilders.Dff.StandardProp (2822400, 2, "DST ", "DST"),
+			TestBuilders.Dff.Chunk ("DST ", new byte[1024]));
 
 	private static int CountChunks (ReadOnlySpan<byte> data, string chunkId)
 	{
@@ -2118,649 +1998,4 @@ public class DffFileTests
 
 		throw new InvalidOperationException ($"Chunk {chunkId} not found");
 	}
-
-	private static byte[] CreateMinimalDffFile (
-		uint sampleRate,
-		uint channelCount,
-		ulong sampleCount = 2822400,
-		string compressionType = "DSD ")
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header placeholder - will update size later
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0); // Placeholder for size
-		ms.Write (DsdFormType);
-
-		// FVER chunk - Format Version (DSDIFF 1.5 = 0x01050000)
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4); // Chunk size
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk - Properties
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0); // Placeholder
-		ms.Write ("SND "u8); // Property type
-
-		// FS sub-chunk - Sample Rate
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, sampleRate);
-
-		// CHNL sub-chunk - Channels
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 2 + channelCount * 4);
-		WriteUInt16BE (ms, (ushort)channelCount);
-		for (int i = 0; i < channelCount; i++) {
-			// Channel IDs: SLFT, SRGT, etc.
-			if (i == 0) ms.Write ("SLFT"u8);
-			else if (i == 1) ms.Write ("SRGT"u8);
-			else ms.Write ("C   "u8);
-		}
-
-		// CMPR sub-chunk - Compression Type
-		ms.Write ("CMPR"u8);
-		var cmprBytes = System.Text.Encoding.ASCII.GetBytes (compressionType);
-		WriteUInt64BE (ms, 4 + 1 + 14); // compressionType + count + name
-		ms.Write (cmprBytes);
-		ms.WriteByte (14); // Compression name length
-		ms.Write ("not compressed"u8);
-
-		// Update PROP size
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12; // Exclude header
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// DSD chunk - Audio data
-		ms.Write ("DSD "u8);
-		var audioDataSize = sampleCount * channelCount / 8;
-		WriteUInt64BE (ms, audioDataSize);
-		// Write minimal audio data (size in header is authoritative for sample count)
-		var audioData = new byte[Math.Min ((long)audioDataSize, 4096)];
-		ms.Write (audioData);
-
-		// Update FRM8 size (total - 12 for FRM8 header)
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	private static byte[] CreateDffWithoutFver ()
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		WriteUInt64BE (ms, 100);
-		ms.Write (DsdFormType);
-
-		// Skip FVER, go directly to PROP (invalid)
-		ms.Write ("PROP"u8);
-		WriteUInt64BE (ms, 20);
-		ms.Write ("SND "u8);
-
-		return ms.ToArray ();
-	}
-
-	private static byte[] CreateDffWithId3v2 (
-		uint sampleRate,
-		uint channelCount,
-		string title,
-		string artist)
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header placeholder
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0); // Placeholder for size
-		ms.Write (DsdFormType);
-
-		// FVER chunk
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, sampleRate);
-
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 2 + channelCount * 4);
-		WriteUInt16BE (ms, (ushort)channelCount);
-		for (int i = 0; i < channelCount; i++) {
-			if (i == 0) ms.Write ("SLFT"u8);
-			else if (i == 1) ms.Write ("SRGT"u8);
-			else ms.Write ("C   "u8);
-		}
-
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 14);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// DSD chunk - audio data (must come before ID3 for Render() to work)
-		ms.Write ("DSD "u8);
-		WriteUInt64BE (ms, 4096);
-		ms.Write (new byte[4096]);
-
-		// ID3 chunk (placed at END per convention - Render() expects this)
-		ms.Write ("ID3 "u8);
-		var id3ChunkSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-
-		var id3Start = ms.Position;
-		ms.Write ("ID3"u8);
-		ms.WriteByte (4); // v2.4
-		ms.WriteByte (0);
-		ms.WriteByte (0);
-
-		var tagSizePosition = ms.Position;
-		ms.Write (new byte[4]);
-
-		WriteId3v2Frame (ms, "TIT2", System.Text.Encoding.UTF8.GetBytes (title));
-		WriteId3v2Frame (ms, "TPE1", System.Text.Encoding.UTF8.GetBytes (artist));
-
-		var id3End = ms.Position;
-		var id3TagSize = id3End - id3Start - 10;
-
-		ms.Position = tagSizePosition;
-		var syncsafe = new byte[4];
-		syncsafe[0] = (byte)((id3TagSize >> 21) & 0x7F);
-		syncsafe[1] = (byte)((id3TagSize >> 14) & 0x7F);
-		syncsafe[2] = (byte)((id3TagSize >> 7) & 0x7F);
-		syncsafe[3] = (byte)(id3TagSize & 0x7F);
-		ms.Write (syncsafe);
-		ms.Position = id3End;
-
-		var id3ChunkSize = id3End - id3Start;
-		ms.Position = id3ChunkSizePosition;
-		WriteUInt64BE (ms, (ulong)id3ChunkSize);
-		ms.Position = id3End;
-
-		// Add padding byte for odd-sized ID3 chunk (IFF requirement)
-		if (id3ChunkSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	private static void WriteUInt64BE (Stream stream, ulong value)
-	{
-		for (int i = 7; i >= 0; i--)
-			stream.WriteByte ((byte)(value >> (i * 8)));
-	}
-
-	private static void WriteUInt32BE (Stream stream, uint value)
-	{
-		stream.WriteByte ((byte)(value >> 24));
-		stream.WriteByte ((byte)(value >> 16));
-		stream.WriteByte ((byte)(value >> 8));
-		stream.WriteByte ((byte)value);
-	}
-
-	private static void WriteUInt16BE (Stream stream, ushort value)
-	{
-		stream.WriteByte ((byte)(value >> 8));
-		stream.WriteByte ((byte)value);
-	}
-
-	private static void WriteId3v2Frame (Stream stream, string frameId, byte[] content)
-	{
-		// Frame ID (4 bytes)
-		var idBytes = System.Text.Encoding.ASCII.GetBytes (frameId);
-		stream.Write (idBytes, 0, 4);
-
-		// Frame size - syncsafe for 2.4
-		var size = content.Length + 1; // +1 for encoding byte
-		var syncsafe = new byte[4];
-		syncsafe[0] = (byte)((size >> 21) & 0x7F);
-		syncsafe[1] = (byte)((size >> 14) & 0x7F);
-		syncsafe[2] = (byte)((size >> 7) & 0x7F);
-		syncsafe[3] = (byte)(size & 0x7F);
-		stream.Write (syncsafe, 0, 4);
-
-		// Flags (2 bytes)
-		stream.WriteByte (0);
-		stream.WriteByte (0);
-
-		// Encoding byte (UTF-8 = 3)
-		stream.WriteByte (3);
-
-		// Content
-		stream.Write (content, 0, content.Length);
-	}
-
-	/// <summary>
-	/// Creates a DFF file missing a specific PROP sub-chunk.
-	/// </summary>
-	private static byte[] CreateDffWithMissingPropSubChunk (string missingChunk)
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write (DsdFormType);
-
-		// FVER chunk
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk - missing one sub-chunk
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		// FS - Sample Rate (unless skipped)
-		if (missingChunk != "FS  ") {
-			ms.Write ("FS  "u8);
-			WriteUInt64BE (ms, 4);
-			WriteUInt32BE (ms, 2822400);
-		}
-
-		// CHNL - Channels (unless skipped)
-		if (missingChunk != "CHNL") {
-			ms.Write ("CHNL"u8);
-			WriteUInt64BE (ms, 10); // 2 + 2*4
-			WriteUInt16BE (ms, 2);
-			ms.Write ("SLFT"u8);
-			ms.Write ("SRGT"u8);
-		}
-
-		// CMPR - Compression (unless skipped)
-		if (missingChunk != "CMPR") {
-			ms.Write ("CMPR"u8);
-			WriteUInt64BE (ms, 4 + 1 + 14);
-			ms.Write ("DSD "u8);
-			ms.WriteByte (14);
-			ms.Write ("not compressed"u8);
-		}
-
-		// Update PROP size
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// DSD chunk - audio data
-		ms.Write ("DSD "u8);
-		WriteUInt64BE (ms, 1024);
-		ms.Write (new byte[1024]);
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	/// <summary>
-	/// Creates a DFF file without DSD or DST audio chunk.
-	/// </summary>
-	private static byte[] CreateDffWithoutAudioChunk ()
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write (DsdFormType);
-
-		// FVER chunk
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk with all required sub-chunks
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400);
-
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 10);
-		WriteUInt16BE (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 14);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// NO DSD or DST chunk here!
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	/// <summary>
-	/// Creates a DFF file where PROP appears before FVER (invalid per spec).
-	/// </summary>
-	private static byte[] CreateDffWithPropBeforeFver ()
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write (DsdFormType);
-
-		// PROP chunk FIRST (invalid - FVER should be first)
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400);
-
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 10);
-		WriteUInt16BE (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 14);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// FVER chunk SECOND (should be first)
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// DSD chunk
-		ms.Write ("DSD "u8);
-		WriteUInt64BE (ms, 1024);
-		ms.Write (new byte[1024]);
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	/// <summary>
-	/// Creates a DFF file where DSD audio appears before PROP (invalid per spec).
-	/// </summary>
-	private static byte[] CreateDffWithAudioBeforeProp ()
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write (DsdFormType);
-
-		// FVER chunk (correct position)
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// DSD chunk BEFORE PROP (invalid)
-		ms.Write ("DSD "u8);
-		WriteUInt64BE (ms, 1024);
-		ms.Write (new byte[1024]);
-
-		// PROP chunk (should be before DSD)
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400);
-
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 10);
-		WriteUInt16BE (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 14);
-		ms.Write ("DSD "u8);
-		ms.WriteByte (14);
-		ms.Write ("not compressed"u8);
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	/// <summary>
-	/// Creates a DFF file with an odd-sized chunk to test padding alignment.
-	/// </summary>
-	private static byte[] CreateDffWithOddSizedChunk ()
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write (DsdFormType);
-
-		// FVER chunk
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk with odd-sized CMPR sub-chunk
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400);
-
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 10);
-		WriteUInt16BE (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-
-		// CMPR with 5-byte compression name (odd size = 4 + 1 + 5 = 10)
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 5); // 10 bytes = even, try 9
-		ms.Write ("DSD "u8);
-		ms.WriteByte (5);
-		ms.Write ("hello"u8);
-		// No padding added - test if parser handles this
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// DSD chunk with odd size (1023 bytes)
-		ms.Write ("DSD "u8);
-		WriteUInt64BE (ms, 1023); // Odd size
-		ms.Write (new byte[1023]);
-		ms.WriteByte (0); // Padding byte to maintain alignment
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	/// <summary>
-	/// Creates a DFF file with DST compression.
-	/// </summary>
-	private static byte[] CreateDstCompressedDffFile ()
-	{
-		using var ms = new MemoryStream ();
-
-		// FRM8 header
-		ms.Write (Frm8Magic);
-		var sizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write (DsdFormType);
-
-		// FVER chunk
-		ms.Write ("FVER"u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000);
-
-		// PROP chunk
-		var propStart = ms.Position;
-		ms.Write ("PROP"u8);
-		var propSizePosition = ms.Position;
-		WriteUInt64BE (ms, 0);
-		ms.Write ("SND "u8);
-
-		// FS - Sample Rate
-		ms.Write ("FS  "u8);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400);
-
-		// CHNL - Channels
-		ms.Write ("CHNL"u8);
-		WriteUInt64BE (ms, 10);
-		WriteUInt16BE (ms, 2);
-		ms.Write ("SLFT"u8);
-		ms.Write ("SRGT"u8);
-
-		// CMPR - DST compression
-		ms.Write ("CMPR"u8);
-		WriteUInt64BE (ms, 4 + 1 + 3); // "DST " + count byte + "DST"
-		ms.Write ("DST "u8);
-		ms.WriteByte (3);
-		ms.Write ("DST"u8);
-
-		var propEnd = ms.Position;
-		var propSize = propEnd - propStart - 12;
-		ms.Position = propSizePosition;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = propEnd;
-
-		// Add padding byte for odd-sized PROP chunk (IFF requirement)
-		if (propSize % 2 != 0)
-			ms.WriteByte (0);
-
-		// DST chunk (instead of DSD)
-		ms.Write ("DST "u8);
-		WriteUInt64BE (ms, 1024);
-		ms.Write (new byte[1024]);
-
-		// Update FRM8 size
-		var totalSize = ms.Position;
-		ms.Position = sizePosition;
-		WriteUInt64BE (ms, (ulong)(totalSize - 12));
-
-		return ms.ToArray ();
-	}
-
-	#endregion
 }

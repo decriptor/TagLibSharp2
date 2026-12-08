@@ -11,30 +11,10 @@ namespace TagLibSharp2.Tests.Riff;
 [TestCategory ("Riff")]
 public class WavAudioPropertiesTests
 {
-	static BinaryData CreateFmtChunk (
-		ushort formatCode = 1,
-		ushort channels = 2,
-		uint sampleRate = 44100,
-		ushort bitsPerSample = 16)
-	{
-		var blockAlign = (ushort)(channels * bitsPerSample / 8);
-		var byteRate = sampleRate * blockAlign;
-
-		using var builder = new BinaryDataBuilder (16);
-		builder.AddUInt16LE (formatCode);
-		builder.AddUInt16LE (channels);
-		builder.AddUInt32LE (sampleRate);
-		builder.AddUInt32LE (byteRate);
-		builder.AddUInt16LE (blockAlign);
-		builder.AddUInt16LE (bitsPerSample);
-
-		return builder.ToBinaryData ();
-	}
-
 	[TestMethod]
 	public void Parse_ValidPcmFmt_ReturnsProperties ()
 	{
-		var props = WavAudioPropertiesParser.Parse (CreateFmtChunk ());
+		var props = WavAudioPropertiesParser.Parse (TestBuilders.Wav.FmtPayload ());
 
 		Assert.IsNotNull (props);
 		Assert.AreEqual (44100, props.Value.SampleRate);
@@ -52,14 +32,14 @@ public class WavAudioPropertiesTests
 	[TestMethod]
 	public void Parse_ZeroChannels_ReturnsNull ()
 	{
-		var data = CreateFmtChunk (channels: 0);
+		var data = TestBuilders.Wav.FmtPayload (channels: 0);
 		Assert.IsNull (WavAudioPropertiesParser.Parse (data));
 	}
 
 	[TestMethod]
 	public void Parse_WithDataSize_CalculatesDuration ()
 	{
-		var fmtData = CreateFmtChunk ();
+		var fmtData = TestBuilders.Wav.FmtPayload ();
 		var props = WavAudioPropertiesParser.Parse (fmtData, 176400); // 1 second
 
 		Assert.IsNotNull (props);
@@ -69,7 +49,7 @@ public class WavAudioPropertiesTests
 	[TestMethod]
 	public void Parse_CalculatesBitrate ()
 	{
-		var props = WavAudioPropertiesParser.Parse (CreateFmtChunk ());
+		var props = WavAudioPropertiesParser.Parse (TestBuilders.Wav.FmtPayload ());
 
 		Assert.IsNotNull (props);
 		Assert.AreEqual (1411, props.Value.Bitrate);
@@ -78,7 +58,7 @@ public class WavAudioPropertiesTests
 	[TestMethod]
 	public void Parse_MonoAudio_SingleChannel ()
 	{
-		var props = WavAudioPropertiesParser.Parse (CreateFmtChunk (channels: 1));
+		var props = WavAudioPropertiesParser.Parse (TestBuilders.Wav.FmtPayload (channels: 1));
 
 		Assert.IsNotNull (props);
 		Assert.AreEqual (1, props.Value.Channels);
@@ -106,7 +86,7 @@ public class WavAudioPropertiesTests
 	[TestMethod]
 	public void Parse_IeeeFloat_ReturnsCorrectCodec ()
 	{
-		var props = WavAudioPropertiesParser.Parse (CreateFmtChunk (formatCode: 3));
+		var props = WavAudioPropertiesParser.Parse (TestBuilders.Wav.FmtPayload (formatCode: 3));
 
 		Assert.IsNotNull (props);
 		Assert.AreEqual ("IEEE Float", props.Value.Codec);
@@ -116,7 +96,7 @@ public class WavAudioPropertiesTests
 	[TestCategory ("WAVEFORMATEXTENSIBLE")]
 	public void Parse_FormatExtensible_ReturnsExtensibleCodec ()
 	{
-		var props = WavAudioPropertiesParser.Parse (CreateFmtChunk (formatCode: 0xFFFE));
+		var props = WavAudioPropertiesParser.Parse (TestBuilders.Wav.FmtPayload (formatCode: 0xFFFE));
 
 		Assert.IsNotNull (props);
 		Assert.AreEqual ("Extensible", props.Value.Codec);
@@ -180,7 +160,7 @@ public class WavAudioPropertiesTests
 	public void ParseExtended_NotExtensible_ReturnsNull ()
 	{
 		// Standard PCM format, not extensible
-		var data = CreateFmtChunk ();
+		var data = TestBuilders.Wav.FmtPayload ();
 
 		var result = WavAudioPropertiesParser.ParseExtended (data);
 

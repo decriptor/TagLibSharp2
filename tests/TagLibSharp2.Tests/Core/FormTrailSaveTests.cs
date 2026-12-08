@@ -373,16 +373,8 @@ public sealed class FormTrailSaveTests
 	static byte[] EmptyTagChunk (string format) =>
 		Chunk (format, [(byte)'I', (byte)'D', (byte)'3', 3, 0, 0, 0, 0, 0, 40, .. Enumerable.Repeat ((byte)0xFF, 40)]);
 
-	static byte[] Chunk (string format, byte[] tag)
-	{
-		var header = new byte[8];
-		(format == ".wav" ? "id3 "u8 : "ID3 "u8).CopyTo (header);
-		if (format == ".wav")
-			BinaryPrimitives.WriteUInt32LittleEndian (header.AsSpan (4), (uint)tag.Length);
-		else
-			BinaryPrimitives.WriteUInt32BigEndian (header.AsSpan (4), (uint)tag.Length);
-		return [.. header, .. tag, .. (tag.Length % 2 == 1 ? new byte[1] : [])];
-	}
+	static byte[] Chunk (string format, byte[] tag) =>
+		format == ".wav" ? TestBuilders.Riff.Chunk ("id3 ", tag) : TestBuilders.Aiff.Chunk ("ID3 ", tag);
 
 	static void WriteSize (byte[] form, string format, uint size)
 	{

@@ -80,8 +80,8 @@ public class ImageDetectionTests
 	{
 		yield return ["XML", Encoding.UTF8.GetBytes ("<?xml version='1.0'?><root>" + new string ('x', Mib) + "</root>")];
 		yield return ["HTML", Encoding.UTF8.GetBytes ("<!DOCTYPE html><html><body>" + new string ('x', Mib) + "</body></html>")];
-		yield return ["UTF-16 XML", Concat ([0xFF, 0xFE], Encoding.Unicode.GetBytes ("<root>" + new string ('x', Mib / 2) + "</root>"))];
-		yield return ["UTF-16BE XML", Concat ([0xFE, 0xFF], Encoding.BigEndianUnicode.GetBytes ("<root>" + new string ('x', Mib / 2) + "</root>"))];
+		yield return ["UTF-16 XML", Nesting.Concat ([0xFF, 0xFE], Encoding.Unicode.GetBytes ("<root>" + new string ('x', Mib / 2) + "</root>"))];
+		yield return ["UTF-16BE XML", Nesting.Concat ([0xFE, 0xFF], Encoding.BigEndianUnicode.GetBytes ("<root>" + new string ('x', Mib / 2) + "</root>"))];
 		yield return ["long comment", Encoding.UTF8.GetBytes ("<!--" + new string ('x', Mib))];
 		yield return ["unterminated doctype", Encoding.UTF8.GetBytes ("<!DOCTYPE x [" + new string ('"', Mib))];
 	}

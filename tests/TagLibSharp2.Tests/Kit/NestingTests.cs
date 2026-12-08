@@ -65,9 +65,9 @@ public class NestingTests
 	}
 
 	[TestMethod]
-	public void IsoBox_UsesTheLargeSize ()
+	public void CreateExtendedSizeBox_UsesTheLargeSize ()
 	{
-		var box = Nesting.IsoBox ("udta", [0xAA]);
+		var box = TestBuilders.Mp4.CreateExtendedSizeBox ("udta", [0xAA]);
 
 		Assert.AreEqual ("00000001" + "75647461" + "0000000000000011" + "AA", Convert.ToHexString (box));
 	}
@@ -75,7 +75,7 @@ public class NestingTests
 	[TestMethod]
 	public void IsoBoxChain_ReadsBackAsNestedBoxes ()
 	{
-		var chain = Nesting.IsoBoxChain ("udta", 3, innermost: Nesting.IsoBox ("free", []));
+		var chain = Nesting.IsoBoxChain ("udta", 3, innermost: TestBuilders.Mp4.CreateExtendedSizeBox ("free", []));
 
 		var box = Mp4Box.Parse (chain).Box!;
 		for (var level = 0; level < 3; level++) {
@@ -105,7 +105,7 @@ public class NestingTests
 	[TestMethod]
 	public void Id3v2ChapterChain_OneLevel_IsAChapterWithItsTitle ()
 	{
-		var tag = Id3v2Tag.Read (Nesting.Id3v2Tag (Nesting.Id3v2ChapterChain (1, "Deepest"))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, Nesting.Id3v2ChapterChain (1, "Deepest"))).Tag!;
 
 		Assert.HasCount (1, tag.ChapterFrames);
 		Assert.AreEqual ("Deepest", tag.ChapterFrames[0].Title);
@@ -114,7 +114,7 @@ public class NestingTests
 	[TestMethod]
 	public void Id3v2ChapterChain_ManyLevels_IsOneOuterChapter ()
 	{
-		var tag = Id3v2Tag.Read (Nesting.Id3v2Tag (Nesting.Id3v2ChapterChain (5, "Deepest"))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, Nesting.Id3v2ChapterChain (5, "Deepest"))).Tag!;
 
 		Assert.HasCount (1, tag.ChapterFrames);
 		Assert.AreEqual ("c", tag.ChapterFrames[0].ElementId);
@@ -123,16 +123,16 @@ public class NestingTests
 	[TestMethod]
 	public void Id3v2TocChain_OneLevel_IsATableOfContentsWithItsTitle ()
 	{
-		var tag = Id3v2Tag.Read (Nesting.Id3v2Tag (Nesting.Id3v2TocChain (1, "Contents"))).Tag!;
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, Nesting.Id3v2TocChain (1, "Contents"))).Tag!;
 
 		Assert.HasCount (1, tag.TableOfContentsFrames);
 		Assert.AreEqual ("Contents", tag.TableOfContentsFrames[0].Title);
 	}
 
 	[TestMethod]
-	public void Id3v2Tag_UsesAVersion4HeaderWithASyncsafeSize ()
+	public void CreateTag_UsesAVersion4HeaderWithASyncsafeSize ()
 	{
-		var tag = Nesting.Id3v2Tag (new byte[200]);
+		var tag = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, new byte[200]);
 
 		Assert.AreEqual ("494433" + "0400" + "00" + "00000148", Convert.ToHexString (tag, 0, 10));
 		Assert.AreEqual (210, tag.Length);
@@ -155,5 +155,44 @@ public class NestingTests
 		var allocated = Bounds.AllocatedBytes (() => _ = Nesting.IsoBoxChain ("udta", Nesting.HostileDepth, []));
 
 		Assert.IsTrue (allocated < 4 * 16 * Nesting.HostileDepth, $"allocated {allocated}");
+	}
+
+	[TestMethod]
+	[DataRow (1, "85")]
+	[DataRow (2, "4005")]
+	[DataRow (3, "200005")]
+	[DataRow (4, "10000005")]
+	[DataRow (8, "0100000000000005")]
+	public void Element_WithASizeWidth_WritesThatManyOctets (int width, string size)
+	{
+		var element = TestBuilders.Matroska.Element (0xEC, new byte[5], width);
+
+		Assert.AreEqual (1 + width + 5, element.Length);
+		Assert.AreEqual (size, Convert.ToHexString (element, 1, width));
+	}
+
+	[TestMethod]
+	public void Element_WithASizeWidthOfEight_IsTheEightOctetElementOfNesting () =>
+		CollectionAssert.AreEqual (Nesting.EbmlElement (0x1A45DFA3, "matroska"u8), TestBuilders.Matroska.Element (0x1A45DFA3, "matroska"u8, 8));
+
+	[TestMethod]
+	public void Element_WithASizeWidth_ReadsBackThroughTheEbmlReader ()
+	{
+		foreach (var width in new[] { 1, 2, 3, 4, 8 }) {
+			var element = TestBuilders.Matroska.Element (0xEC, new byte[100], width);
+
+			Assert.IsTrue (EbmlReader.TryRead (element, 0, element.Length, out var read), $"width {width}");
+			Assert.AreEqual (element.Length, read.End, $"width {width}");
+		}
+	}
+
+	[TestMethod]
+	public void Element_WithASizeWidth_RefusesALengthTheWidthCannotHold ()
+	{
+		// 126 is the largest 1-octet size: 127 would set every data bit, the unknown size (RFC 8794 section 6.2).
+		Assert.AreEqual ("FE", Convert.ToHexString (TestBuilders.Matroska.Element (0xEC, new byte[126], 1), 1, 1));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Matroska.Element (0xEC, new byte[127], 1));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Matroska.Element (0xEC, [], 0));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Matroska.Element (0xEC, [], 9));
 	}
 }

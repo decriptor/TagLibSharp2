@@ -34,7 +34,7 @@ public class TiffSizeRuleTests
 		return tiff.ToArray ();
 	}
 
-	static byte[] Longs (params long[] values) => [.. values.SelectMany (v => BitConverter.GetBytes ((uint)v))];
+	static byte[] Longs (params long[] values) => ExifTestBuilder.Pack (4, values);
 
 	/// <summary>Every case: its name, its bytes, and the size it reports ("none" for no size).</summary>
 	internal static IEnumerable<(string Name, byte[] Tiff, string Size)> Cases ()

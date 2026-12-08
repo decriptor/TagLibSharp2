@@ -3,7 +3,6 @@
 
 using System.Buffers.Binary;
 using System.Reflection;
-using System.Text;
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Ape;
 using TagLibSharp2.Asf;
@@ -117,28 +116,28 @@ internal static class SkipPicturesFixtures
 			["ogg-flac-ff-midpage"] = (".oga", OggFlacPictureBlock (audioAfterComment: true)),
 			["ogg-flac-many-packets"] = (".oga", OggFlacPictureBlock (emptyPackets: 40 * 255)),
 			["vorbis-junk-after-long-comment"] = (".ogg", VorbisJunkAfterLongComment ()),
-			["mp3"] = (".mp3", Concat (Id3 (picture).Render ().ToArray (), AacTestBuilder.Mp3Frames (2))),
-			["mp3-v22"] = (".mp3", Concat (PictureV22 (), AacTestBuilder.Mp3Frames (2))),
+			["mp3"] = (".mp3", Nesting.Concat (Id3 (picture).Render ().ToArray (), AacTestBuilder.Mp3Frames (2))),
+			["mp3-v22"] = (".mp3", Nesting.Concat (PictureV22 (), AacTestBuilder.Mp3Frames (2))),
 			["mp3-unsync"] = (".mp3", Unsync ()),
-			["mp3-ext-v23"] = (".mp3", Concat (ExtendedHeaderTag (3), AacTestBuilder.Mp3Frames (2))),
+			["mp3-ext-v23"] = (".mp3", Nesting.Concat (ExtendedHeaderTag (3), AacTestBuilder.Mp3Frames (2))),
 			["mp3-xing"] = (".mp3", XingFile (Id3 (picture).Render ().ToArray ())),
 			["mp3-v1-in-tag"] = (".mp3", Id3v1InsideTag ()),
-			["mp3-ext-v24"] = (".mp3", Concat (ExtendedHeaderTag (4), AacTestBuilder.Mp3Frames (2))),
-			["mp3-ext-short-v23"] = (".mp3", Concat (ExtendedHeaderTag (3, [0xFF, 0xFF, 0xFF, 0xFD]), AacTestBuilder.Mp3Frames (2))),
-			["mp3-ext-short-v24"] = (".mp3", Concat (ExtendedHeaderTag (4, [0, 0, 0, 2]), AacTestBuilder.Mp3Frames (2))),
+			["mp3-ext-v24"] = (".mp3", Nesting.Concat (ExtendedHeaderTag (4), AacTestBuilder.Mp3Frames (2))),
+			["mp3-ext-short-v23"] = (".mp3", Nesting.Concat (ExtendedHeaderTag (3, [0xFF, 0xFF, 0xFF, 0xFD]), AacTestBuilder.Mp3Frames (2))),
+			["mp3-ext-short-v24"] = (".mp3", Nesting.Concat (ExtendedHeaderTag (4, [0, 0, 0, 2]), AacTestBuilder.Mp3Frames (2))),
 			["wav"] = (".wav", Id3Carrier (TestBuilders.Wav.CreateMinimal (), ".wav")),
 			["aiff"] = (".aif", Id3Carrier (TestBuilders.Aiff.CreateMinimal (), ".aif")),
 			["dsf"] = (".dsf", Id3Carrier (TestBuilders.Dsf.CreateMinimal (), ".dsf")),
 			["dff"] = (".dff", Id3Carrier (TestBuilders.Dff.CreateMinimal (), ".dff")),
 			["avi"] = (".avi", new AviTestBuilder { ChunkBeforeJunk = ("id3 ", Id3 (picture).Render ().ToArray ()), WithMovi = false }.Build ()),
-			["aac"] = (".aac", Concat (Id3 (picture).Render ().ToArray (), AacTestBuilder.Adts (1))),
-			["aac-ape"] = (".aac", Concat (AacTestBuilder.Adts (1), ApeMixedTag ())),
-			["mpg-leading"] = (".mpg", Concat (new Id3v2Tag (Id3v2Version.V24) { Title = "Hostile", Artist = "Artist", Pictures = [picture] }.Render ().ToArray (), Program ())),
-			["mpg-appended"] = (".mpg", Concat (Program (), new Id3v2Tag (Id3v2Version.V24) { Title = "Hostile", Artist = "Artist", Pictures = [picture] }.Render (0, withFooter: true).ToArray ())),
+			["aac"] = (".aac", Nesting.Concat (Id3 (picture).Render ().ToArray (), AacTestBuilder.Adts (1))),
+			["aac-ape"] = (".aac", Nesting.Concat (AacTestBuilder.Adts (1), ApeMixedTag ())),
+			["mpg-leading"] = (".mpg", Nesting.Concat (new Id3v2Tag (Id3v2Version.V24) { Title = "Hostile", Artist = "Artist", Pictures = [picture] }.Render ().ToArray (), Program ())),
+			["mpg-appended"] = (".mpg", Nesting.Concat (Program (), new Id3v2Tag (Id3v2Version.V24) { Title = "Hostile", Artist = "Artist", Pictures = [picture] }.Render (0, withFooter: true).ToArray ())),
 			["ape"] = (".ape", ApeAudio (ApeCoverTag ())),
 			["ape-text-keys"] = (".ape", ApeAudio (ApeMixedTag ())),
-			["wavpack"] = (".wv", Concat (TestBuilders.WavPack.CreateMinimal (), ApeMixedTag ())),
-			["musepack"] = (".mpc", Concat (TestBuilders.Musepack.CreateMinimal (), ApeMixedTag ())),
+			["wavpack"] = (".wv", Nesting.Concat (TestBuilders.WavPack.CreateMinimal (), ApeMixedTag ())),
+			["musepack"] = (".mpc", Nesting.Concat (TestBuilders.Musepack.CreateMinimal (), ApeMixedTag ())),
 			["asf"] = (".wma", AsfPicture (library: false)),
 			["asf-library"] = (".wma", AsfPicture (library: true)),
 			["asf-cut-descriptor"] = (".wma", AsfCutDescriptor ()),
@@ -154,7 +153,7 @@ internal static class SkipPicturesFixtures
 	public static IEnumerable<(string Name, byte[] Bytes)> Mutations (string fixture, byte[] bytes)
 	{
 		yield return ("identity", bytes);
-		yield return ("trailing", Concat (bytes, new byte[16]));
+		yield return ("trailing", Nesting.Concat (bytes, new byte[16]));
 		yield return ("truncated-3/4", bytes.AsSpan (0, bytes.Length * 3 / 4).ToArray ());
 		var cover = bytes.AsSpan ().IndexOf (Jpeg.AsSpan (0, 12));
 		if (cover > 0)
@@ -177,11 +176,11 @@ internal static class SkipPicturesFixtures
 			// The most items the 11-byte budget allows: more than are there, so the items must fill the region.
 			var itemsSize = BinaryPrimitives.ReadUInt32LittleEndian (bytes.AsSpan (ape + 12)) - 32;
 			yield return ("ape-count-budget", WithU32 (bytes, ape + 16, itemsSize / 11));
-			yield return ("ape-then-id3v1", Concat (bytes, Id3v1 ()));
+			yield return ("ape-then-id3v1", Nesting.Concat (bytes, TestBuilders.Id3v1.CreateTag (title: "Footer")));
 		}
 
 		if (fixture is "aac" or "mp3" or "mp3-v22")
-			yield return ("ape-beside-id3", Concat (bytes, ApeMixedTag ()));
+			yield return ("ape-beside-id3", Nesting.Concat (bytes, ApeMixedTag ()));
 
 		if (fixture is "vorbis" or "opus" && OpenComment (bytes) is { } open)
 			yield return ("truncated-open-comment", open);
@@ -213,7 +212,7 @@ internal static class SkipPicturesFixtures
 		if (pages.Count < 3 || bytes[pages[2] + 5] != (byte)OggPageFlags.Continuation)
 			return null;
 		var audio = OggPageHelper.BuildOggPage ([new byte[10]], OggPageFlags.None, 960, 1, 99);
-		return Concat (bytes.AsSpan (0, pages[2]).ToArray (), new byte[100], audio);
+		return Nesting.Concat (bytes.AsSpan (0, pages[2]).ToArray (), new byte[100], audio);
 	}
 
 	/// <summary>
@@ -234,7 +233,7 @@ internal static class SkipPicturesFixtures
 					? MediaFile.Read (new MemoryStream (bytes, writable: false), options, name)
 					: MediaFile.Read (new MemoryStream (bytes, writable: false), name);
 			case "noseek":
-				return skip ? MediaFile.Read (new OneShot (bytes), options, name) : MediaFile.Read (new OneShot (bytes), name);
+				return skip ? MediaFile.Read (new Kit.NonSeekableStream (bytes), options, name) : MediaFile.Read (new Kit.NonSeekableStream (bytes), name);
 			case "data":
 				return skip ? MediaFile.ReadFromData (bytes, options, name) : MediaFile.ReadFromData (bytes, name);
 			case "async-path": {
@@ -345,7 +344,7 @@ internal static class SkipPicturesFixtures
 	{
 		var seed = TestBuilders.Flac.CreateMinimal ();
 		seed[4] &= 0x7F;
-		return Concat (seed, FlacBlock (4, TestBuilders.VorbisComment.CreateWithFields ("TagLibSharp2", fields), last: true));
+		return Nesting.Concat (seed, TestBuilders.Flac.CreateMetadataBlock (4, TestBuilders.VorbisComment.CreateWithFields ("TagLibSharp2", fields), last: true));
 	}
 
 	static VorbisComment VorbisWithCover ()
@@ -358,8 +357,8 @@ internal static class SkipPicturesFixtures
 	// Identification, comment and setup packets on their own pages, the comment built by hand (see FlacWithFields).
 	static byte[] VorbisWithFields (params (string Name, string Value)[] fields)
 	{
-		var comment = Concat ("\u0003vorbis"u8.ToArray (), TestBuilders.VorbisComment.CreateWithFields ("TagLibSharp2", fields), [1]);
-		return Concat (
+		var comment = Nesting.Concat ("\u0003vorbis"u8.ToArray (), TestBuilders.VorbisComment.CreateWithFields ("TagLibSharp2", fields), [1]);
+		return Nesting.Concat (
 			TestBuilders.Ogg.CreatePage (TestBuilders.Ogg.CreateIdentificationPacket (), 0, OggPageFlags.BeginOfStream),
 			TestBuilders.Ogg.CreatePage (comment, 1, OggPageFlags.None),
 			TestBuilders.Ogg.CreatePage (TestBuilders.Ogg.CreateSetupPacket (), 2, OggPageFlags.None));
@@ -380,7 +379,7 @@ internal static class SkipPicturesFixtures
 			sequence = next;
 		}
 
-		return Concat ([.. pages]);
+		return Nesting.Concat ([.. pages]);
 	}
 
 	static byte[] OggFlacPicture ()
@@ -409,14 +408,14 @@ internal static class SkipPicturesFixtures
 			empties.Add (OggPageHelper.BuildOggPage ([.. Enumerable.Repeat (Array.Empty<byte> (), count)], OggPageFlags.None, 0, 1, (uint)(10 + page)));
 		}
 
-		ident = Concat ([ident, .. empties]);
-		var comment = FlacBlock (4, TestBuilders.VorbisComment.CreateCommentsContent ("Hostile", "Artist"), last: true);
+		ident = Nesting.Concat ([ident, .. empties]);
+		var comment = TestBuilders.Flac.CreateMetadataBlock (4, TestBuilders.VorbisComment.CreateCommentsContent ("Hostile", "Artist"), last: true);
 		var commentPage = audioAfterComment
 			? OggPageHelper.BuildOggPage ([comment, [0xFF, 0xF8, 0x69, 0x08, 0, 0]], OggPageFlags.EndOfStream, 0, 1, 2)
 			: TestBuilders.Ogg.CreatePage (comment, 2, OggPageFlags.EndOfStream);
-		return Concat (
+		return Nesting.Concat (
 			ident,
-			TestBuilders.Ogg.CreatePage (FlacBlock (6, FlacCover ().RenderContent ().ToArray (), last: false), 1, OggPageFlags.None),
+			TestBuilders.Ogg.CreatePage (TestBuilders.Flac.CreateMetadataBlock (6, FlacCover ().RenderContent ().ToArray (), last: false), 1, OggPageFlags.None),
 			commentPage);
 	}
 
@@ -431,9 +430,9 @@ internal static class SkipPicturesFixtures
 		var seed = TestBuilders.OggFlac.CreateWithMetadata ("Hostile", "Artist");
 		var identPage = seed.AsSpan (0, seed.AsSpan (4).IndexOf ("OggS"u8) + 4);
 		var mapping = identPage.Slice (27 + identPage[26]).ToArray ();
-		var picture = FlacBlock (6, FlacCover ().RenderContent ().ToArray (), last: false);
-		var comment = FlacBlock (4, TestBuilders.VorbisComment.CreateCommentsContent ("Hostile", "Artist"), last: true);
-		var padding = FlacBlock (1, [], last: false);
+		var picture = TestBuilders.Flac.CreateMetadataBlock (6, FlacCover ().RenderContent ().ToArray (), last: false);
+		var comment = TestBuilders.Flac.CreateMetadataBlock (4, TestBuilders.VorbisComment.CreateCommentsContent ("Hostile", "Artist"), last: true);
+		var padding = TestBuilders.Flac.CreateMetadataBlock (1, [], last: false);
 		var first = 255 - 1 - ((picture.Length / 255) + 1);
 		var pages = new List<byte[]> {
 			OggPageHelper.BuildOggPage ([mapping, picture, .. Enumerable.Repeat (padding, first)], OggPageFlags.BeginOfStream, 0, 1, 0),
@@ -443,7 +442,7 @@ internal static class SkipPicturesFixtures
 		for (var sequence = 1u; sequence < last; sequence++)
 			pages.Add (OggPageHelper.BuildOggPage (full, OggPageFlags.None, 0, 1, sequence));
 		pages.Add (OggPageHelper.BuildOggPage ([.. Enumerable.Repeat (padding, 254), comment], OggPageFlags.EndOfStream, 0, 1, last));
-		return Concat ([.. pages]);
+		return Nesting.Concat ([.. pages]);
 	}
 
 	// A comment longer than a page with the cover in it, and on its last page a packet that is not a Vorbis header
@@ -460,15 +459,12 @@ internal static class SkipPicturesFixtures
 		uint sequence = 1;
 		for (var at = 0; at < whole; at += 255 * 255) {
 			var flags = at == 0 ? OggPageFlags.None : OggPageFlags.Continuation;
-			pages.Add (OggPageHelper.BuildMultiPagePacket (Concat (packet.AsSpan (at, 255 * 255).ToArray (), [0]), flags, 0, 1, sequence++).Pages[0]);
+			pages.Add (OggPageHelper.BuildMultiPagePacket (Nesting.Concat (packet.AsSpan (at, 255 * 255).ToArray (), [0]), flags, 0, 1, sequence++).Pages[0]);
 		}
 
 		pages.Add (OggPageHelper.BuildOggPage ([packet.AsSpan (whole).ToArray (), [0, 1, 2, 3], TestBuilders.Ogg.CreateSetupPacket ()], OggPageFlags.Continuation, 0, 1, sequence));
-		return Concat ([.. pages]);
+		return Nesting.Concat ([.. pages]);
 	}
-
-	static byte[] FlacBlock (byte type, byte[] body, bool last) =>
-		Concat ([(byte)(type | (last ? 0x80 : 0)), (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length], body);
 
 	// With inMovie, the meta is a moov child in the QuickTime form: a plain container, with no version and flags.
 	static byte[] QuickTimeKeys (bool inMovie = false)
@@ -502,7 +498,7 @@ internal static class SkipPicturesFixtures
 		BinaryPrimitives.WriteUInt32BigEndian (header, 1);
 		"udta"u8.CopyTo (header.AsSpan (4));
 		BinaryPrimitives.WriteUInt64BigEndian (header.AsSpan (8), 1_000_000);
-		return Concat (header, meta);
+		return Nesting.Concat (header, meta);
 	}
 
 	// The cover file with one more box at the end of moov. A covr box there is not an ilst item, so it is not a
@@ -512,7 +508,7 @@ internal static class SkipPicturesFixtures
 		var covered = TestBuilders.Mp4.CreateWithCoverArt (s_cover, 13);
 		var moov = covered.AsSpan ().IndexOf ("moov"u8) - 4;
 		var moovSize = (int)BinaryPrimitives.ReadUInt32BigEndian (covered.AsSpan (moov));
-		var grown = Concat (covered.AsSpan (0, moov + moovSize).ToArray (), inner, covered.AsSpan (moov + moovSize).ToArray ());
+		var grown = Nesting.Concat (covered.AsSpan (0, moov + moovSize).ToArray (), inner, covered.AsSpan (moov + moovSize).ToArray ());
 		BinaryPrimitives.WriteUInt32BigEndian (grown.AsSpan (moov), (uint)(moovSize + inner.Length));
 		return grown;
 	}
@@ -524,12 +520,12 @@ internal static class SkipPicturesFixtures
 	static byte[] ExtendedHeaderTag (byte version, byte[]? extended = null)
 	{
 		extended ??= version == 3 ? [0, 0, 0, 6, 0, 0, 0, 0, 0, 0] : [0, 0, 0, 6, 1, 0];
-		var frames = Concat (
+		var frames = Nesting.Concat (
 			extended,
 			TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "Hostile"u8.ToArray ()], version),
 			TestBuilders.Id3v2.CreateFrame ("TPE1", [0, .. "Artist"u8.ToArray ()], version),
 			TestBuilders.Id3v2.CreateFrame ("APIC", PictureBody (), version));
-		return Concat (TestBuilders.Id3v2.CreateHeaderWithFlags (version, (uint)frames.Length, 0x40), frames);
+		return Nesting.Concat (TestBuilders.Id3v2.CreateHeaderWithFlags (version, (uint)frames.Length, 0x40), frames);
 	}
 
 	// A tag, then MPEG-1 Layer III frames whose first holds a Xing header (after the 4-byte header and 32 bytes of
@@ -538,7 +534,7 @@ internal static class SkipPicturesFixtures
 	static byte[] XingFile (byte[] tag)
 	{
 		var frames = AacTestBuilder.Mp3Frames (8);
-		var file = Concat (tag, frames);
+		var file = Nesting.Concat (tag, frames);
 		var xing = tag.Length + 36;
 		"Xing"u8.CopyTo (file.AsSpan (xing));
 		BinaryPrimitives.WriteUInt32BigEndian (file.AsSpan (xing + 4), 3);
@@ -551,31 +547,31 @@ internal static class SkipPicturesFixtures
 	// reader looks for ID3v1 (https://id3.org/ID3v1), start inside the ID3v2 tag.
 	static byte[] Id3v1InsideTag ()
 	{
-		var cover = Concat (s_cover, Id3v1 ().AsSpan (0, 68).ToArray ());
+		var cover = Nesting.Concat (s_cover, TestBuilders.Id3v1.CreateTag (title: "Footer").AsSpan (0, 68).ToArray ());
 		var tag = new Id3v2Tag { Title = "Hostile", Artist = "Artist", Pictures = [new PictureFrame ("image/jpeg", PictureType.FrontCover, "Front", new BinaryData (cover))] };
 		var audio = new byte[60];
 		AacTestBuilder.Mp3Frames (1).AsSpan (0, 4).CopyTo (audio);
-		return Concat (tag.Render ().ToArray (), audio);
+		return Nesting.Concat (tag.Render ().ToArray (), audio);
 	}
 
 	static byte[] PictureV22 ()
 	{
 		var title = TestBuilders.Id3v2.CreateTextFrameV22 ("TT2", "Hostile");
 		var frame = TestBuilders.Id3v2.CreateFrameV22 ("PIC", PictureBody ());
-		var frames = Concat (title, frame);
-		return Concat (TestBuilders.Id3v2.CreateHeader (2, (uint)frames.Length), frames);
+		var frames = Nesting.Concat (title, frame);
+		return Nesting.Concat (TestBuilders.Id3v2.CreateHeader (2, (uint)frames.Length), frames);
 	}
 
 	// Encoding 0, "image/jpeg" NUL, front cover, empty description, then the JPEG: the layout this reader takes
 	// for both APIC and v2.2 PIC.
-	static byte[] PictureBody () => Concat ([0], "image/jpeg\0"u8.ToArray (), [3, 0], s_cover);
+	static byte[] PictureBody () => Nesting.Concat ([0], "image/jpeg\0"u8.ToArray (), [3, 0], s_cover);
 
 	static byte[] Unsync ()
 	{
 		var title = TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "Hostile"u8.ToArray ()], 3);
 		var apic = TestBuilders.Id3v2.CreateFrame ("APIC", PictureBody (), 3);
-		var tag = TestBuilders.Id3v2.CreateTagWithUnsynchronization (3, Concat (title, apic));
-		return Concat (tag, AacTestBuilder.Mp3Frames (2));
+		var tag = TestBuilders.Id3v2.CreateTagWithUnsynchronization (3, Nesting.Concat (title, apic));
+		return Nesting.Concat (tag, AacTestBuilder.Mp3Frames (2));
 	}
 
 	static byte[] Id3Carrier (byte[] seed, string ext)
@@ -626,20 +622,8 @@ internal static class SkipPicturesFixtures
 
 	static byte[] ApeAudio (byte[] tag)
 	{
-		var audio = new byte[180];
-		"MAC "u8.CopyTo (audio);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (4), 3990);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (8), 52);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (12), 24);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (24), 1000);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (52), 2000);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (56), 4410);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (60), 4410);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (64), 100);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (68), 16);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (70), 2);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (72), 44100);
-		return Concat (audio, tag);
+		var audio = TestBuilders.MonkeysAudio.CreateNewFormat (blocksPerFrame: 4410, finalFrameBlocks: 4410, trailingBytes: 104);
+		return Nesting.Concat (audio, tag);
 	}
 
 	static byte[] ApeCoverTag ()
@@ -654,35 +638,15 @@ internal static class SkipPicturesFixtures
 	static byte[] ApeMixedTag () => TestBuilders.Ape.CreateTagFromItems ([
 		TestBuilders.Ape.CreateItem ("Title", "Hostile"),
 		TestBuilders.Ape.CreateItem ("Cover Art URL", "http://example.test/a"),
-		ApeItem ("Cover Art (Front)", Concat ("cover.jpg\0"u8.ToArray (), s_cover), flags: 2),
-		ApeItem ("Cover Art (Back)", "http://example.test/b"u8.ToArray (), flags: 4),
+		TestBuilders.Ape.CreateItem ("Cover Art (Front)", 2, Nesting.Concat ("cover.jpg\0"u8.ToArray (), s_cover)),
+		TestBuilders.Ape.CreateItem ("Cover Art (Back)", 4, "http://example.test/b"u8.ToArray ()),
 	]);
-
-	static byte[] ApeItem (string key, byte[] value, uint flags)
-	{
-		var keyBytes = Encoding.ASCII.GetBytes (key);
-		var item = new byte[8 + keyBytes.Length + 1 + value.Length];
-		BinaryPrimitives.WriteUInt32LittleEndian (item, (uint)value.Length);
-		BinaryPrimitives.WriteUInt32LittleEndian (item.AsSpan (4), flags);
-		keyBytes.CopyTo (item, 8);
-		value.CopyTo (item, 9 + keyBytes.Length);
-		return item;
-	}
-
-	static byte[] Id3v1 ()
-	{
-		var tag = new byte[128];
-		"TAG"u8.CopyTo (tag);
-		"Footer"u8.CopyTo (tag.AsSpan (3));
-		tag[127] = 255;
-		return tag;
-	}
 
 	static byte[] AsfPicture (bool library)
 	{
 		var picture = new AsfPicture ("image/jpeg", PictureType.FrontCover, "Front", new BinaryData (s_cover)).Render ().ToArray ();
 		var extra = library
-			? AsfMetadataLibraryTests.HeaderExtension (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord ("WM/Picture", 1, picture)))
+			? AsfTestBuilder.CreateHeaderExtensionObject (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord ("WM/Picture", 1, picture)))
 			: AsfTestBuilder.CreateExtendedContentDescriptionObject (
 				AsfDescriptor.CreateString ("WM/AlbumTitle", "Kept"), AsfDescriptor.CreateBinary ("WM/Picture", picture));
 		var header = AsfTestBuilder.CreateHeaderObject (
@@ -690,7 +654,7 @@ internal static class SkipPicturesFixtures
 			AsfTestBuilder.CreateAudioStreamPropertiesObject (),
 			AsfTestBuilder.CreateContentDescriptionObject ("Hostile", "Artist"),
 			extra);
-		return Concat (header, AsfTestBuilder.CreateDataObject (0));
+		return Nesting.Concat (header, AsfTestBuilder.CreateDataObject (0));
 	}
 
 	// The Extended Content Description ends inside its second descriptor, after the name: the shape of
@@ -711,7 +675,7 @@ internal static class SkipPicturesFixtures
 			AsfTestBuilder.CreateAudioStreamPropertiesObject (),
 			cut,
 			AsfTestBuilder.CreateContentDescriptionObject ("Hostile", "Artist"));
-		return Concat (header, AsfTestBuilder.CreateDataObject (0));
+		return Nesting.Concat (header, AsfTestBuilder.CreateDataObject (0));
 	}
 
 	static byte[] DescriptorBytes (AsfDescriptor descriptor)
@@ -766,42 +730,7 @@ internal static class SkipPicturesFixtures
 		return copy;
 	}
 
-	public static byte[] Concat (params byte[][] parts)
-	{
-		var result = new byte[parts.Sum (part => part.Length)];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
-	}
-
 	delegate BinaryData RenderData (ReadOnlySpan<byte> originalData);
 
 	delegate byte[] RenderBytes (ReadOnlySpan<byte> originalData);
-
-	/// <summary>A stream that reads once and cannot seek.</summary>
-	public sealed class OneShot (byte[] data) : Stream
-	{
-		int _at;
-
-		public override bool CanRead => true;
-		public override bool CanSeek => false;
-		public override bool CanWrite => false;
-		public override long Length => throw new NotSupportedException ();
-		public override long Position { get => throw new NotSupportedException (); set => throw new NotSupportedException (); }
-		public override void Flush () { }
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			var n = Math.Min (count, data.Length - _at);
-			data.AsSpan (_at, n).CopyTo (buffer.AsSpan (offset));
-			_at += n;
-			return n;
-		}
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-		public override void SetLength (long value) => throw new NotSupportedException ();
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-	}
 }

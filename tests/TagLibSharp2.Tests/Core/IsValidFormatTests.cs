@@ -187,7 +187,7 @@ public class IsValidFormatTests
 	public void OggVorbisFile_IsValidFormat_OggSWithVorbis_ReturnsTrue ()
 	{
 		// OggS + header + first packet with vorbis identification
-		var data = CreateOggPage (new byte[] { 0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73 }); // 0x01 + "vorbis"
+		var data = TestBuilders.Ogg.CreatePage (new byte[] { 0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73 }, 0, OggPageFlags.BeginOfStream, calculateCrc: false); // 0x01 + "vorbis"
 		Assert.IsTrue (OggVorbisFile.IsValidFormat (data));
 	}
 
@@ -195,7 +195,7 @@ public class IsValidFormatTests
 	public void OggVorbisFile_IsValidFormat_OggSWithOpus_ReturnsFalse ()
 	{
 		// OggS with Opus magic should return false for Vorbis check
-		var data = CreateOggPage (new byte[] { 0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64 }); // "OpusHead"
+		var data = TestBuilders.Ogg.CreatePage (new byte[] { 0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64 }, 0, OggPageFlags.BeginOfStream, calculateCrc: false); // "OpusHead"
 		Assert.IsFalse (OggVorbisFile.IsValidFormat (data));
 	}
 
@@ -207,7 +207,7 @@ public class IsValidFormatTests
 	public void OggOpusFile_IsValidFormat_OggSWithOpus_ReturnsTrue ()
 	{
 		// OggS + header + first packet with "OpusHead"
-		var data = CreateOggPage (new byte[] { 0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64 }); // "OpusHead"
+		var data = TestBuilders.Ogg.CreatePage (new byte[] { 0x4F, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64 }, 0, OggPageFlags.BeginOfStream, calculateCrc: false); // "OpusHead"
 		Assert.IsTrue (OggOpusFile.IsValidFormat (data));
 	}
 
@@ -215,7 +215,7 @@ public class IsValidFormatTests
 	public void OggOpusFile_IsValidFormat_OggSWithVorbis_ReturnsFalse ()
 	{
 		// OggS with Vorbis magic should return false for Opus check
-		var data = CreateOggPage (new byte[] { 0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73 }); // 0x01 + "vorbis"
+		var data = TestBuilders.Ogg.CreatePage (new byte[] { 0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73 }, 0, OggPageFlags.BeginOfStream, calculateCrc: false); // 0x01 + "vorbis"
 		Assert.IsFalse (OggOpusFile.IsValidFormat (data));
 	}
 
@@ -227,7 +227,7 @@ public class IsValidFormatTests
 	public void OggFlacFile_IsValidFormat_OggSWithFlac_ReturnsTrue ()
 	{
 		// OggS + header + first packet with 0x7F + "FLAC"
-		var data = CreateOggPage (new byte[] { 0x7F, 0x46, 0x4C, 0x41, 0x43 }); // 0x7F + "FLAC"
+		var data = TestBuilders.Ogg.CreatePage (new byte[] { 0x7F, 0x46, 0x4C, 0x41, 0x43 }, 0, OggPageFlags.BeginOfStream, calculateCrc: false); // 0x7F + "FLAC"
 		Assert.IsTrue (OggFlacFile.IsValidFormat (data));
 	}
 
@@ -235,7 +235,7 @@ public class IsValidFormatTests
 	public void OggFlacFile_IsValidFormat_OggSWithVorbis_ReturnsFalse ()
 	{
 		// OggS with Vorbis magic should return false for FLAC check
-		var data = CreateOggPage (new byte[] { 0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73 }); // 0x01 + "vorbis"
+		var data = TestBuilders.Ogg.CreatePage (new byte[] { 0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73 }, 0, OggPageFlags.BeginOfStream, calculateCrc: false); // 0x01 + "vorbis"
 		Assert.IsFalse (OggFlacFile.IsValidFormat (data));
 	}
 
@@ -375,58 +375,5 @@ public class IsValidFormatTests
 	{
 		var data = new byte[] { 0x00, 0x00, 0x00, 0x00 };
 		Assert.IsFalse (MusepackFile.IsValidFormat (data));
-	}
-
-	// ═══════════════════════════════════════════════════════════════
-	// Helper Methods
-	// ═══════════════════════════════════════════════════════════════
-
-	/// <summary>
-	/// Creates a minimal Ogg page with the given packet data.
-	/// </summary>
-	static byte[] CreateOggPage (byte[] packetData)
-	{
-		// Ogg page structure:
-		// Magic "OggS" (4) + version (1) + flags (1) + granule (8) +
-		// serial (4) + seq (4) + crc (4) + seg_count (1) + segment_table (n) + data
-		var segmentCount = 1;
-		var headerSize = 27 + segmentCount;
-		var totalSize = headerSize + packetData.Length;
-		var result = new byte[totalSize];
-
-		// Magic "OggS"
-		result[0] = 0x4F; // 'O'
-		result[1] = 0x67; // 'g'
-		result[2] = 0x67; // 'g'
-		result[3] = 0x53; // 'S'
-
-		// Version (0)
-		result[4] = 0x00;
-
-		// Flags (BOS = 0x02)
-		result[5] = 0x02;
-
-		// Granule position (8 bytes, 0)
-		// Already 0 from array initialization
-
-		// Serial number (4 bytes)
-		result[14] = 0x01;
-
-		// Sequence number (4 bytes, 0)
-		// Already 0 from array initialization
-
-		// CRC (4 bytes, not calculated for test)
-		// Already 0 from array initialization
-
-		// Segment count
-		result[26] = (byte)segmentCount;
-
-		// Segment table
-		result[27] = (byte)packetData.Length;
-
-		// Packet data
-		Array.Copy (packetData, 0, result, headerSize, packetData.Length);
-
-		return result;
 	}
 }

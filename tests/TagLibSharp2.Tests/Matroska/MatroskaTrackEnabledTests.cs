@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -19,9 +21,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_DisabledDefaultAudio_LosesToAnEnabledTrack ()
 	{
-		var disabled = AudioEntry (1, 22050, Enabled (0));
-		var enabled = AudioEntry (2, 48000, Default (0));
-		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (disabled, enabled)))).File!;
+		var disabled = AudioTrackEntry (1, 22050, TrackFlagEnabled (0));
+		var enabled = AudioTrackEntry (2, 48000, TrackFlagDefault (0));
+		IMediaFile media = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (disabled, enabled)))).File!;
 
 		Assert.AreEqual (48000, media.AudioProperties!.SampleRate);
 	}
@@ -29,9 +31,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_DisabledDefaultVideo_LosesToAnEnabledTrack ()
 	{
-		var disabled = VideoEntry (1, 320, Enabled (0));
-		var enabled = VideoEntry (2, 640, Default (0));
-		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (disabled, enabled)))).File!;
+		var disabled = VideoTrackEntry (1, 320, TrackFlagEnabled (0));
+		var enabled = VideoTrackEntry (2, 640, TrackFlagDefault (0));
+		IMediaFile media = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (disabled, enabled)))).File!;
 
 		Assert.AreEqual (640, media.VideoProperties!.Value.Width);
 	}
@@ -39,11 +41,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_EnabledDefault_WinsOverEnabledAndDisabledTracks ()
 	{
-		var disabledDefault = AudioEntry (1, 8000, Enabled (0));
-		var enabledPlain = AudioEntry (2, 16000, Default (0));
-		var enabledDefault = AudioEntry (3, 32000);
-		var later = AudioEntry (4, 44100);
-		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (disabledDefault, enabledPlain, enabledDefault, later)))).File!;
+		var disabledDefault = AudioTrackEntry (1, 8000, TrackFlagEnabled (0));
+		var enabledPlain = AudioTrackEntry (2, 16000, TrackFlagDefault (0));
+		var enabledDefault = AudioTrackEntry (3, 32000);
+		var later = AudioTrackEntry (4, 44100);
+		IMediaFile media = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (disabledDefault, enabledPlain, enabledDefault, later)))).File!;
 
 		Assert.AreEqual (32000, media.AudioProperties!.SampleRate);
 	}
@@ -51,10 +53,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_EveryAudioTrackDisabled_FallsBackToTheDisabledDefault ()
 	{
-		var plain = AudioEntry (1, 22050, Enabled (0), Default (0));
-		var preferred = AudioEntry (2, 44100, Enabled (0));
-		var video = VideoEntry (3, 640);
-		var parsed = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (plain, preferred, video)))).File!;
+		var plain = AudioTrackEntry (1, 22050, TrackFlagEnabled (0), TrackFlagDefault (0));
+		var preferred = AudioTrackEntry (2, 44100, TrackFlagEnabled (0));
+		var video = VideoTrackEntry (3, 640);
+		var parsed = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (plain, preferred, video)))).File!;
 		IMediaFile media = parsed;
 
 		Assert.IsTrue ((parsed.MediaTypes & MediaTypes.Audio) != 0);
@@ -66,11 +68,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_MissingOrEmptyFlag_IsEnabled ()
 	{
-		var missing = AudioEntry (1, 22050);
-		var empty = AudioEntry (2, 44100, Element (0xB9, Array.Empty<byte> ()));
-		var one = AudioEntry (3, 48000, Enabled (1));
-		var zero = AudioEntry (4, 96000, Element (0xB9, new byte[] { 0, 0 }));
-		var tracks = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (missing, empty, one, zero)))).File!.Tracks;
+		var missing = AudioTrackEntry (1, 22050);
+		var empty = AudioTrackEntry (2, 44100, Element (0xB9, Array.Empty<byte> ()));
+		var one = AudioTrackEntry (3, 48000, TrackFlagEnabled (1));
+		var zero = AudioTrackEntry (4, 96000, Element (0xB9, new byte[] { 0, 0 }));
+		var tracks = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (missing, empty, one, zero)))).File!.Tracks;
 
 		Assert.AreEqual (4, tracks.Count);
 		Assert.IsTrue (tracks[0].IsEnabled);
@@ -82,15 +84,15 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_Tracks_ExposeEachEntryInFileOrder ()
 	{
-		var video = VideoEntry (1, 640, Element (0x86, "V_VP9"u8));
-		var audio = AudioEntry (2, 48000, Element (0x86, "A_OPUS"u8), Default (0));
-		var subtitle = Master (0xAE, Concat (
+		var video = VideoTrackEntry (1, 640, Element (0x86, "V_VP9"u8));
+		var audio = AudioTrackEntry (2, 48000, Element (0x86, "A_OPUS"u8), TrackFlagDefault (0));
+		var subtitle = Master (0xAE, Nesting.Concat (
 			Element (0xD7, new byte[] { 3 }),
 			Element (0x73C5, new byte[] { 0x01, 0x02, 0x03 }),
 			Element (0x83, new byte[] { 17 }),
 			Element (0x86, "S_TEXT/UTF8"u8),
-			Enabled (0)));
-		var tracks = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (video, audio, subtitle)))).File!.Tracks;
+			TrackFlagEnabled (0)));
+		var tracks = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (video, audio, subtitle)))).File!.Tracks;
 
 		Assert.AreEqual (3, tracks.Count);
 		Assert.AreEqual (1ul, tracks[0].TrackNumber);
@@ -110,10 +112,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnlistedTrackType_KeepsItsNumber ()
 	{
-		var odd = Master (0xAE, Concat (Element (0xD7, new byte[] { 1 }), Element (0x83, new byte[] { 0x40 })));
+		var odd = Master (0xAE, Nesting.Concat (Element (0xD7, new byte[] { 1 }), Element (0x83, new byte[] { 0x40 })));
 		var missing = Master (0xAE, Element (0xD7, new byte[] { 2 }));
-		var huge = Master (0xAE, Concat (Element (0xD7, new byte[] { 3 }), Element (0x83, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF })));
-		var tracks = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Concat (odd, missing, huge)))).File!.Tracks;
+		var huge = Master (0xAE, Nesting.Concat (Element (0xD7, new byte[] { 3 }), Element (0x83, new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF })));
+		var tracks = MatroskaFile.Read (DocumentWithSegment (TracksElement (Nesting.Concat (odd, missing, huge)))).File!.Tracks;
 
 		Assert.AreEqual ((MatroskaTrackType)0x40, tracks[0].TrackType);
 		Assert.AreEqual (MatroskaTrackType.Unknown, tracks[1].TrackType);
@@ -130,10 +132,10 @@ public partial class MatroskaFileTests
 		var entries = new List<byte[]> ();
 		for (var i = 0; i < MatroskaFile.MaxTracks + 500; i++)
 			entries.Add (new byte[] { 0xAE, 0x80 });
-		entries.Insert (0, AudioEntry (1, 22050, Enabled (0)));
-		entries.Add (AudioEntry (2, 48000));
-		var tracks = Concat (entries.ToArray ());
-		var file = Concat (
+		entries.Insert (0, AudioTrackEntry (1, 22050, TrackFlagEnabled (0)));
+		entries.Add (AudioTrackEntry (2, 48000));
+		var tracks = Nesting.Concat (entries.ToArray ());
+		var file = Nesting.Concat (
 			Master (0x1A45DFA3, Element (0x4282, "matroska"u8)),
 			new byte[] { 0x18, 0x53, 0x80, 0x67, 0x10, 0, (byte)((tracks.Length + 8) >> 8), (byte)(tracks.Length + 8) },
 			new byte[] { 0x16, 0x54, 0xAE, 0x6B, 0x10, 0, (byte)(tracks.Length >> 8), (byte)tracks.Length },
@@ -152,8 +154,8 @@ public partial class MatroskaFileTests
 		var entries = new List<byte[]> ();
 		for (var i = 0; i < MatroskaFile.MaxTracks; i++)
 			entries.Add (new byte[] { 0xAE, 0x80 });
-		var tracks = Concat (entries.ToArray ());
-		var file = Concat (
+		var tracks = Nesting.Concat (entries.ToArray ());
+		var file = Nesting.Concat (
 			Master (0x1A45DFA3, Element (0x4282, "matroska"u8)),
 			new byte[] { 0x18, 0x53, 0x80, 0x67, 0x10, 0, (byte)((tracks.Length + 8) >> 8), (byte)(tracks.Length + 8) },
 			new byte[] { 0x16, 0x54, 0xAE, 0x6B, 0x10, 0, (byte)(tracks.Length >> 8), (byte)tracks.Length },
@@ -162,13 +164,13 @@ public partial class MatroskaFileTests
 
 		Assert.AreEqual (MatroskaFile.MaxTracks, parsed.Tracks.Count);
 		Assert.IsFalse (parsed.IsTrackListTruncated);
-		Assert.IsFalse (MatroskaFile.Read (TracksFile (AudioEntry (1, 22050), withVoid: 0)).File!.IsTrackListTruncated);
+		Assert.IsFalse (MatroskaFile.Read (TracksFile (AudioTrackEntry (1, 22050), withVoid: 0)).File!.IsTrackListTruncated);
 	}
 
 	[TestMethod]
 	public void Read_NoTracks_IsEmpty ()
 	{
-		var parsed = MatroskaFile.Read (FileWith (Tags (Tag (50, Simple ("TITLE", "Movie"))))).File!;
+		var parsed = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Movie"))))).File!;
 
 		Assert.AreEqual (0, parsed.Tracks.Count);
 	}
@@ -176,7 +178,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_StreamWithClusters_SeesTheFlag ()
 	{
-		var original = TracksFile (Concat (AudioEntry (1, 22050, Enabled (0)), AudioEntry (2, 44100)), withVoid: 0);
+		var original = TracksFile (Nesting.Concat (AudioTrackEntry (1, 22050, TrackFlagEnabled (0)), AudioTrackEntry (2, 44100)), withVoid: 0);
 		using var stream = new MemoryStream (original);
 
 		var opened = MediaFile.Read (stream, "/stream.mkv");
@@ -190,7 +192,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_TruncatedTracks_NeverThrows ()
 	{
-		var original = TracksFile (Concat (AudioEntry (1, 22050, Enabled (0)), VideoEntry (2, 640, Enabled (1))), withVoid: 0);
+		var original = TracksFile (Nesting.Concat (AudioTrackEntry (1, 22050, TrackFlagEnabled (0)), VideoTrackEntry (2, 640, TrackFlagEnabled (1))), withVoid: 0);
 		for (var length = 0; length < original.Length; length++) {
 			var result = MatroskaFile.Read (original.AsSpan (0, length));
 			if (result.IsSuccess)
@@ -198,41 +200,20 @@ public partial class MatroskaFileTests
 		}
 	}
 
-	static byte[] Enabled (byte value) => Element (0xB9, new[] { value });
-
-	static byte[] Default (byte value) => Element (0x88, new[] { value });
-
-	static byte[] AudioBody (ulong number, int rate, params byte[][] extra) => Concat (
-		Element (0xD7, new[] { (byte)number }),
-		Element (0x73C5, new[] { (byte)(100 + number) }),
-		Element (0x83, new byte[] { 2 }),
-		Concat (extra),
-		Master (0xE1, Element (0xB5, Float32 (rate))));
-
-	static byte[] AudioEntry (ulong number, int rate, params byte[][] extra) =>
-		Master (0xAE, AudioBody (number, rate, extra));
-
-	static byte[] VideoEntry (ulong number, int width, params byte[][] extra) => Master (0xAE, Concat (
-		Element (0xD7, new[] { (byte)number }),
-		Element (0x73C5, new[] { (byte)(100 + number) }),
-		Element (0x83, new byte[] { 1 }),
-		Concat (extra),
-		Master (0xE0, Concat (Element (0xB0, UIntBytes ((ulong)width)), Element (0xBA, new byte[] { 0xF0 })))));
-
 	static byte[] TracksFile (byte[] entries, int withVoid) =>
-		TracksFileWith (Master (0x1654AE6B, entries), withVoid);
+		TracksFileWith (TracksElement (entries), withVoid);
 
 	/// <summary>
 	/// SeekHead, Info, Tracks, an optional Void, Tags, Cues, Cluster. The SeekHead and Cues carry CRC-32s.
 	/// </summary>
 	static byte[] TracksFileWith (byte[] tracks, int withVoid)
 	{
-		var info = Master (0x1549A966, Element (0x2AD7B1, new byte[] { 0x0F, 0x42, 0x40 }));
-		var hole = withVoid == 0 ? Array.Empty<byte> () : MakeVoid (withVoid);
-		var tags = Tags (Tag (50, Simple ("TITLE", "Movie")));
+		var info = Info ();
+		var hole = withVoid == 0 ? Array.Empty<byte> () : Void (withVoid);
+		var tags = TagsElement (TagElement (50, SimpleTag ("TITLE", "Movie")));
 		var cluster = Master (0x1F43B675, ClusterMarker);
 		return Layout (new[] { MatroskaIds.Info, MatroskaIds.Tracks, MatroskaIds.Tags, MatroskaIds.Cues, MatroskaIds.Cluster },
-			(seekHead, positions) => Concat (seekHead, info, tracks, hole, tags, CueElement (positions[4]), cluster));
+			(seekHead, positions) => Nesting.Concat (seekHead, info, tracks, hole, tags, CuesWithCrc (CuePoint (0, UIntPayload (positions[4]))), cluster));
 	}
 
 	/// <summary>
@@ -240,14 +221,11 @@ public partial class MatroskaFileTests
 	/// leaves such a header alone (RFC 9559 section 7 is already met).
 	/// </summary>
 	static byte[] TrackFile (params byte[][] segmentChildren) =>
-		TrackMatroska (Master (0x18538067, Concat (segmentChildren)));
+		TrackMatroska (Master (0x18538067, Nesting.Concat (segmentChildren)));
 
-	static byte[] TrackMatroska (byte[] segment) => Concat (
-		Master (0x1A45DFA3, Concat (Element (0x4282, "matroska"u8), Element (0x4287, new byte[] { 4 }), Element (0x4285, new byte[] { 2 }))),
+	static byte[] TrackMatroska (byte[] segment) => Nesting.Concat (
+		Master (0x1A45DFA3, Nesting.Concat (Element (0x4282, "matroska"u8), Element (0x4287, new byte[] { 4 }), Element (0x4285, new byte[] { 2 }))),
 		segment);
-
-	static byte[] MakeVoid (int total) =>
-		total == 2 ? new byte[] { 0xEC, 0x80 } : Element (0xEC, new byte[total - 2]);
 
 	/// <summary>
 	/// Lays out a segment twice: once to learn each element's position, then with a SeekHead that points at them.
@@ -260,7 +238,7 @@ public partial class MatroskaFileTests
 			var seeks = new byte[ids.Length][];
 			for (var i = 0; i < ids.Length; i++)
 				seeks[i] = SeekEntry (ids[i], positions[i]);
-			var body = build (WithCrc (MatroskaIds.SeekHead, Concat (seeks)), positions);
+			var body = build (WithCrc (MatroskaIds.SeekHead, Nesting.Concat (seeks)), positions);
 			var found = new ulong[ids.Length];
 			for (var i = 0; i < ids.Length; i++)
 				found[i] = (ulong)FirstChild (body, ids[i]);

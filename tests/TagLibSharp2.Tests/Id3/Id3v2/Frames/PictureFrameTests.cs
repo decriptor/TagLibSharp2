@@ -26,10 +26,10 @@ public class PictureFrameTests
 	public void Read_JpegFrontCover_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }; // JPEG magic
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Latin1,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "Cover",
 			imageData: imageData);
 
@@ -47,10 +47,10 @@ public class PictureFrameTests
 	public void Read_PngBackCover_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0x89, 0x50, 0x4E, 0x47 }; // PNG magic
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Latin1,
 			mimeType: "image/png",
-			pictureType: PictureType.BackCover,
+			pictureType: (byte)PictureType.BackCover,
 			description: "Back",
 			imageData: imageData);
 
@@ -65,10 +65,10 @@ public class PictureFrameTests
 	public void Read_EmptyDescription_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0x01, 0x02, 0x03 };
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Latin1,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "",
 			imageData: imageData);
 
@@ -83,10 +83,10 @@ public class PictureFrameTests
 	public void Read_Utf16Description_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0x01, 0x02 };
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Utf16WithBom,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "Album Art",
 			imageData: imageData);
 
@@ -145,7 +145,7 @@ public class PictureFrameTests
 	public void Read_PictureTypes_ParseCorrectly (PictureType expectedType, byte typeValue)
 	{
 		var imageData = new byte[] { 0x01 };
-		var data = CreateApicFrameWithType (typeValue, imageData);
+		var data = TestBuilders.Id3v2.CreatePictureBody (TextEncodingType.Latin1, "img", typeValue, "", imageData);
 
 		var result = PictureFrame.Read (data, Id3v2Version.V24);
 
@@ -217,10 +217,10 @@ public class PictureFrameTests
 	public void Read_Utf8Description_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0x01, 0x02 };
-		var data = CreateApicFrameWithEncoding (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Utf8,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "Test UTF-8 こんにちは",
 			imageData: imageData);
 
@@ -235,10 +235,10 @@ public class PictureFrameTests
 	public void Read_Utf16BEDescription_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0x01, 0x02 };
-		var data = CreateApicFrameWithEncoding (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Utf16BE,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "Test",
 			imageData: imageData);
 
@@ -292,10 +292,10 @@ public class PictureFrameTests
 	public void Read_Latin1InV23_ParsesCorrectly ()
 	{
 		var imageData = new byte[] { 0x01, 0x02 };
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Latin1,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "Cover",
 			imageData: imageData);
 
@@ -310,10 +310,10 @@ public class PictureFrameTests
 	[TestMethod]
 	public void Read_ZeroLengthImage_ParsesCorrectly ()
 	{
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Latin1,
 			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "",
 			imageData: []);
 
@@ -330,10 +330,10 @@ public class PictureFrameTests
 		for (var i = 0; i < largeImage.Length; i++)
 			largeImage[i] = (byte)(i % 256);
 
-		var data = CreateApicFrame (
+		var data = TestBuilders.Id3v2.CreatePictureBody (
 			encoding: TextEncodingType.Latin1,
 			mimeType: "image/png",
-			pictureType: PictureType.FrontCover,
+			pictureType: (byte)PictureType.FrontCover,
 			description: "Large image",
 			imageData: largeImage);
 
@@ -443,90 +443,6 @@ public class PictureFrameTests
 	}
 
 
-
-	static byte[] CreateApicFrameWithEncoding (TextEncodingType encoding, string mimeType,
-		PictureType pictureType, string description, byte[] imageData)
-	{
-		var bytes = new List<byte> { (byte)encoding };
-
-		// MIME type (null-terminated ASCII)
-		bytes.AddRange (System.Text.Encoding.ASCII.GetBytes (mimeType));
-		bytes.Add (0);
-
-		// Picture type
-		bytes.Add ((byte)pictureType);
-
-		// Description (null-terminated in encoding)
-		switch (encoding) {
-			case TextEncodingType.Utf16WithBom:
-				bytes.Add (0xFF); // BOM
-				bytes.Add (0xFE);
-				bytes.AddRange (System.Text.Encoding.Unicode.GetBytes (description));
-				bytes.Add (0); // null terminator
-				bytes.Add (0);
-				break;
-			case TextEncodingType.Utf16BE:
-				bytes.AddRange (System.Text.Encoding.BigEndianUnicode.GetBytes (description));
-				bytes.Add (0);
-				bytes.Add (0);
-				break;
-			case TextEncodingType.Utf8:
-				bytes.AddRange (System.Text.Encoding.UTF8.GetBytes (description));
-				bytes.Add (0);
-				break;
-			default: // Latin1
-				bytes.AddRange (System.Text.Encoding.Latin1.GetBytes (description));
-				bytes.Add (0);
-				break;
-		}
-
-		// Image data
-		bytes.AddRange (imageData);
-
-		return bytes.ToArray ();
-	}
-
-	static byte[] CreateApicFrame (TextEncodingType encoding, string mimeType,
-		PictureType pictureType, string description, byte[] imageData)
-	{
-		var bytes = new List<byte> { (byte)encoding };
-
-		// MIME type (null-terminated ASCII)
-		bytes.AddRange (System.Text.Encoding.ASCII.GetBytes (mimeType));
-		bytes.Add (0);
-
-		// Picture type
-		bytes.Add ((byte)pictureType);
-
-		// Description (null-terminated in encoding)
-		if (encoding == TextEncodingType.Utf16WithBom) {
-			bytes.Add (0xFF); // BOM
-			bytes.Add (0xFE);
-			bytes.AddRange (System.Text.Encoding.Unicode.GetBytes (description));
-			bytes.Add (0); // null terminator
-			bytes.Add (0);
-		} else {
-			bytes.AddRange (System.Text.Encoding.Latin1.GetBytes (description));
-			bytes.Add (0);
-		}
-
-		// Image data
-		bytes.AddRange (imageData);
-
-		return bytes.ToArray ();
-	}
-
-	static byte[] CreateApicFrameWithType (byte pictureType, byte[] imageData)
-	{
-		var bytes = new List<byte> {
-			0x00, // Latin-1 encoding
-			(byte)'i', (byte)'m', (byte)'g', 0x00, // MIME type
-			pictureType, // Picture type
-			0x00 // Empty description
-		};
-		bytes.AddRange (imageData);
-		return bytes.ToArray ();
-	}
 
 	static bool ContainsSequence (ReadOnlySpan<byte> data, ReadOnlySpan<byte> sequence)
 	{
