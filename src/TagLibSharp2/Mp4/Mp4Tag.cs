@@ -1042,16 +1042,20 @@ public sealed class Mp4Tag : Tag
 
 	void SetTrackDisc (string atomId, uint number, uint total)
 	{
-		// trkn has 8 value bytes (2 reserved, track u16, total u16, 2 reserved);
-		// disk has 6 value bytes (2 reserved, disc u16, total u16) (#288).
+		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeBinary, EncodeTrackDisc (atomId, number, total));
+		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+	}
+
+	// trkn has 8 value bytes (2 reserved, track u16, total u16, 2 reserved);
+	// disk has 6 value bytes (2 reserved, disc u16, total u16) (#288).
+	static BinaryData EncodeTrackDisc (string atomId, uint number, uint total)
+	{
 		var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
 		data[2] = (byte)((number >> 8) & 0xFF);
 		data[3] = (byte)(number & 0xFF);
 		data[4] = (byte)((total >> 8) & 0xFF);
 		data[5] = (byte)(total & 0xFF);
-
-		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeBinary, new BinaryData (data));
-		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+		return new BinaryData (data);
 	}
 
 	internal string? GetFreeform (string mean, string name)
@@ -1321,7 +1325,7 @@ public sealed class Mp4Tag : Tag
 	public override BinaryData Render ()
 	{
 		if (_keys is not null)
-			return RenderKeyed (_keys);
+			return RenderKeyedIlst (_keys.Clone ());
 
 		// Every item in its place (#252). A field whose value still comes from kept items is not written here. A field
 		// set after it was read from a second meta is written both there and here, so every reader shows it.
@@ -1377,9 +1381,22 @@ public sealed class Mp4Tag : Tag
 	}
 
 	/// <summary>
-	/// The second meta's keys, including any a render added, or null when it has no keys atom.
+	/// Renders the ilst and, when keyed, the keys payload from an independent copy of the key table
+	/// so neither a plain render nor a save to another path mutates the tag (#278).
 	/// </summary>
-	internal BinaryData? RenderMovieKeys () => _movieKeys?.Render ();
+	internal (BinaryData Ilst, BinaryData? Keys) RenderWithKeys (Mp4QuickTimeKeys? fallbackKeys = null)
+	{
+		var sourceKeys = _keys ?? fallbackKeys;
+		if (sourceKeys is null)
+			return (Render (), null);
+
+		var workingKeys = sourceKeys.Clone ();
+		var ilst = RenderKeyedIlst (workingKeys);
+		return (ilst, workingKeys.Render ());
+	}
+
+	BinaryData RenderKeyedIlst (Mp4QuickTimeKeys workingKeys) =>
+		RenderOrdered (_preservedAtoms.ConvertAll (preserved => preserved?.Box), workingKeys, _slotByField, _keyIndexByField, movie: false);
 
 	/// <summary>
 	/// A copy holding this tag's values and its kept iTunes atoms, without where they were read
@@ -1530,11 +1547,16 @@ public sealed class Mp4Tag : Tag
 	}
 
 	/// <summary>
-	/// Renders the second meta's ilst: its items as they were, less those a set dropped, and the
-	/// fields that live there and were set, where their first item was.
+	/// Renders the second meta's ilst and keys from an independent copy of its key table: its items
+	/// as they were, less those a set dropped, and the fields that live there and were set, where
+	/// their first item was (#278).
 	/// </summary>
-	internal BinaryData RenderMovieIlst () =>
-		RenderOrdered (_movieItems, _movieKeys, _movieSlotByField, _movieKeyIndexByField, movie: true);
+	internal (BinaryData Ilst, BinaryData? Keys) RenderMovie ()
+	{
+		var workingKeys = _movieKeys?.Clone ();
+		var ilst = RenderOrdered (_movieItems, workingKeys, _movieSlotByField, _movieKeyIndexByField, movie: true);
+		return (ilst, workingKeys?.Render ());
+	}
 
 	// Every field that has a value, with its place, its iTunes form and its keyed form, in place order (#252).
 	List<ValuedField> ValuedFields ()
@@ -1587,9 +1609,6 @@ public sealed class Mp4Tag : Tag
 
 	static string FreeformId (string mean, string name) => Mp4AtomMapping.FreeformAtom + "\n" + mean + "\n" + name;
 
-	BinaryData RenderKeyed (Mp4QuickTimeKeys keys) =>
-		RenderOrdered (_preservedAtoms.ConvertAll (preserved => preserved?.Box), keys, _slotByField, _keyIndexByField, movie: false);
-
 	// Every item is written in file order. A kept item goes back as it was; a field that was set
 	// is written where its first item was, and in a keyed meta as an item typed by its key index,
 	// never as an iTunes atom: "The atom type for each metadata item atom should be set equal to the
@@ -1606,10 +1625,8 @@ public sealed class Mp4Tag : Tag
 			if (keys is null) {
 				box = field.Itunes ();
 			} else {
-				if (!keyIndexes.TryGetValue (field.Id, out var index)) {
+				if (!keyIndexes.TryGetValue (field.Id, out var index))
 					index = keys.IndexFor (field.Field);
-					keyIndexes[field.Id] = index;
-				}
 
 				var atoms = field.Field.Kind == Mp4KeyedKind.Atom && keys.IsTextKey (index) ? ToKeyedText (field.Id, field.Atoms) : field.Atoms;
 				box = RenderItem (index, atoms);
@@ -1665,12 +1682,7 @@ public sealed class Mp4Tag : Tag
 				return [];
 			ushort.TryParse (totalText, NumberStyles.None, CultureInfo.InvariantCulture, out var total);
 
-			var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
-			data[2] = (byte)(number >> 8);
-			data[3] = (byte)number;
-			data[4] = (byte)(total >> 8);
-			data[5] = (byte)total;
-			return [new Mp4DataAtom (Mp4AtomMapping.TypeBinary, new BinaryData (data), locale)];
+			return [new Mp4DataAtom (Mp4AtomMapping.TypeBinary, EncodeTrackDisc (atomId, number, total), locale)];
 		}
 
 		if (!byte.TryParse (text, NumberStyles.None, CultureInfo.InvariantCulture, out var value))

@@ -2720,7 +2720,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 			if (!replacedMeta && child.Type == "meta" && (inMovieMeta || movieSource is not null)) {
 				replacedMeta = true;
-				var (ilst, keys) = inMovieMeta ? RenderTag (child, tag) : (movieSource!.RenderMovieIlst (), movieSource.RenderMovieKeys ());
+				var (ilst, keys) = inMovieMeta ? RenderTag (child, tag) : movieSource!.RenderMovie ();
 				var rebuilt = RebuildMeta (child, ilst, keys, tag?.DropsUnreadKeys == true);
 				if (!rebuilt.IsEmpty)
 					moovContent.Add (rebuilt);
@@ -2843,18 +2843,17 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 	/// <summary>
 	/// Renders the ilst, and the keys when the target meta's handler is "mdta". A tag that was not
-	/// read from such a meta takes its keys, so no iTunes atom is written into it.
+	/// read from such a meta uses its keys for this render without mutating the tag (#278).
 	/// </summary>
 	static (BinaryData Ilst, BinaryData? Keys) RenderTag (Mp4Box? targetMeta, Mp4Tag? tag)
 	{
 		if (tag is null)
 			return (BinaryData.Empty, null);
 
-		if (tag.QuickTimeKeys is null && targetMeta is not null && Mp4QuickTimeKeys.Read (targetMeta) is { } keys)
-			tag.UseQuickTimeKeys (keys);
-
-		var ilst = tag.Render ();
-		return (ilst, tag.QuickTimeKeys?.Render ());
+		var fallbackKeys = tag.QuickTimeKeys is null && targetMeta is not null
+			? Mp4QuickTimeKeys.Read (targetMeta)
+			: null;
+		return tag.RenderWithKeys (fallbackKeys);
 	}
 
 	static BinaryData RebuildUdta (Mp4Box udta, BinaryData ilstContent, BinaryData? keysContent, bool dropUnreadKeys, BinaryData? chpl)
