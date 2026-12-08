@@ -273,11 +273,66 @@ public class Mp4MeasuredBitrateTests
 		(fromPath.File as IDisposable)?.Dispose ();
 	}
 
+	static byte[] Progressive (uint mvhdTimescale, uint mvhdDuration, uint mdhdTimescale, uint mdhdDuration, uint sampleSize, uint sampleCount)
+	{
+		var b = new Builder ();
+		b.Box ("ftyp", payload: Concat ("M4A "u8.ToArray (), U32 (0), "M4A "u8.ToArray ()));
+		b.Box ("moov", moov => {
+			moov.Box ("mvhd", payload: Concat (U32 (0, 0, 0, mvhdTimescale, mvhdDuration), new byte[80]));
+			moov.Box ("trak", trak => {
+				trak.Box ("tkhd", payload: Concat (U32 (3, 0, 0, 1), new byte[68]));
+				trak.Box ("mdia", mdia => {
+					mdia.Box ("mdhd", payload: Concat (U32 (0, 0, 0, mdhdTimescale, mdhdDuration), [0x55, 0xC4, 0, 0]));
+					mdia.Box ("hdlr", payload: Concat (U32 (0, 0), "soun"u8.ToArray (), new byte[13]));
+					mdia.Box ("minf", minf => minf.Box ("stbl", stbl => {
+						stbl.Box ("stsd", stsd => stsd.Box ("Opus", payload:
+							Concat (new byte[6], [0, 1], new byte[8], [0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])),
+							payload: U32 (0, 1));
+						stbl.Box ("stsz", payload: U32 (0, sampleSize, sampleCount));
+					}));
+				});
+			});
+		});
+		b.Box ("mdat", payload: new byte[sampleSize * sampleCount]);
+		return b.ToArray ();
+	}
+
 	[TestMethod]
+	public void Progressive_DifferingMvhdAndMdhd_ParserAndFileBothUseMdhd ()
+	{
+		// mvhd says 10 s, mdhd says 5 s; 40000 sample bytes over 5 s = 64 kbps (over 10 s would be 32 kbps) (#307).
+		var file = Progressive (mvhdTimescale: 1000, mvhdDuration: 10000, mdhdTimescale: 48000, mdhdDuration: 240000, sampleSize: 400, sampleCount: 100);
+
+		var parsed = Mp4AudioPropertiesParser.Parse (file);
+		var read = Mp4File.Read (file).File!.Properties;
+
+		Assert.AreEqual (TimeSpan.FromSeconds (5), read.Duration);
+		Assert.AreEqual (read.Duration, parsed.Duration);
+		Assert.AreEqual (64, read.Bitrate);
+		Assert.AreEqual (read.Bitrate, parsed.Bitrate);
+	}
+
+	[TestMethod]
+	public void Progressive_ZeroMdhd_ParserAndFileBothFallBackToMvhd ()
+	{
+		// mdhd duration is 0, mvhd says 5 s; 40000 sample bytes over 5 s = 64 kbps (#307).
+		var file = Progressive (mvhdTimescale: 1000, mvhdDuration: 5000, mdhdTimescale: 48000, mdhdDuration: 0, sampleSize: 400, sampleCount: 100);
+
+		var parsed = Mp4AudioPropertiesParser.Parse (file);
+		var read = Mp4File.Read (file).File!.Properties;
+
+		Assert.AreEqual (TimeSpan.FromSeconds (5), read.Duration);
+		Assert.AreEqual (read.Duration, parsed.Duration);
+		Assert.AreEqual (64, read.Bitrate);
+		Assert.AreEqual (read.Bitrate, parsed.Bitrate);
+	}
+
+	[TestMethod]
+	[DataRow ("generated-covers/qt-artwork.mov")]
 	[DataRow ("opus/correctness_trimming_nobeeps.mp4")]
 	[DataRow ("opus/correctness_trimming_nobeeps-0duration.mp4")]
 	[DataRow ("opus/correctness_trimming_nobeeps-non-0duration.mp4")]
-	public void Parse_FragmentedCorpusFile_AgreesWithMp4File (string sample)
+	public void Parse_CorpusFile_AgreesWithMp4File (string sample)
 	{
 		var bytes = File.ReadAllBytes (Corpus.Sample (sample));
 

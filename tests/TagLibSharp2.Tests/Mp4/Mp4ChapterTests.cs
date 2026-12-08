@@ -180,6 +180,25 @@ public class Mp4ChapterTests
 		AssertChapters (file.Chapters, (0, "Intro"), (1.5, "Cafè über 日本"), (3.5, "Outro"));
 	}
 
+	// A chapter ends where the next starts, and the last where the movie ends: the presentation (mvhd, ISO/IEC
+	// 14496-12 §8.2.2), as the save's chapter plan already takes it. In a muxed file the audio track can end sooner
+	// (here 5 s of audio in a 10 s movie); the audio duration is the audio properties' duration, not the chapters' end.
+	[TestMethod]
+	public void LastChapter_EndsWithTheMovie_NotTheShorterAudio ()
+	{
+		var options = new Mp4ChapterTestBuilder.Options {
+			Chpl = [(TimeSpan.Zero, "One"), (TimeSpan.FromSeconds (7), "Two")],
+			AudioDuration = 5_000,
+		};
+
+		var read = Mp4ChapterTestBuilder.ReadFile (Mp4ChapterTestBuilder.Build (options));
+		var set = Mp4ChapterTestBuilder.ReadFile (Mp4ChapterTestBuilder.Build (options));
+		set.Chapters = [new Mp4Chapter (TimeSpan.Zero, "A"), new Mp4Chapter (TimeSpan.FromSeconds (7), "B")];
+
+		Assert.AreEqual (TimeSpan.FromSeconds (10), read.Chapters[^1].EndTime, "read");
+		Assert.AreEqual (TimeSpan.FromSeconds (10), set.Chapters[^1].EndTime, "set");
+	}
+
 	[TestMethod]
 	public void Read_TextSampleOutsideFile_FallsBackToChpl ()
 	{

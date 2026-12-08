@@ -638,7 +638,7 @@ public static partial class TestBuilders
 
 			using var moovContent = new BinaryDataBuilder ();
 			moovContent.Add (CreateMvhd (durationUnits, timescale));
-			moovContent.Add (CreateTrak (Mp4CodecType.Aac));
+			moovContent.Add (CreateTrakWithProperties (Mp4CodecType.Aac, 44100, 2, 16, 128, timescale, durationUnits));
 
 			builder.Add (CreateBox ("moov", moovContent.ToArray ()));
 			builder.Add (CreateBox ("mdat", new byte[4]));
@@ -679,7 +679,7 @@ public static partial class TestBuilders
 
 			using var moovContent = new BinaryDataBuilder ();
 			moovContent.Add (CreateMvhd (44100, 0)); // Invalid: timescale=0
-			moovContent.Add (CreateTrak (Mp4CodecType.Aac));
+			moovContent.Add (CreateTrakWithProperties (Mp4CodecType.Aac, 44100, 2, 16, 128, mdhdTimescale: 0, mdhdDuration: 44100));
 
 			builder.Add (CreateBox ("moov", moovContent.ToArray ()));
 			builder.Add (CreateBox ("mdat", new byte[4]));
@@ -1038,6 +1038,12 @@ public static partial class TestBuilders
 			CreateFullBox ("smhd", 0, 0, [0, 0, 0, 0]);
 
 		/// <summary>
+		/// Creates a vmhd box (ISO/IEC 14496-12 section 12.1.2): flags 1, graphicsmode 0 (copy) and opcolor 0, 0, 0.
+		/// </summary>
+		public static byte[] CreateVmhd () =>
+			CreateFullBox ("vmhd", 0, 1, new byte[8]);
+
+		/// <summary>
 		/// Creates a dinf box (ISO/IEC 14496-12 section 8.7.1) whose dref holds one self-contained "url " entry
 		/// (section 8.7.2).
 		/// </summary>
@@ -1214,14 +1220,23 @@ public static partial class TestBuilders
 		/// <paramref name="sampleRate"/> as timescale and duration, and an AAC or ALAC sample entry of the given
 		/// channels, bit depth and (for AAC) bitrate in kilobits per second. Any other codec has an empty stsd entry.
 		/// </summary>
-		static byte[] CreateTrakWithProperties (Mp4CodecType codec, int sampleRate, int channels, int bitsPerSample, int bitrate)
+		static byte[] CreateTrakWithProperties (
+			Mp4CodecType codec,
+			int sampleRate,
+			int channels,
+			int bitsPerSample,
+			int bitrate,
+			uint? mdhdTimescale = null,
+			ulong? mdhdDuration = null)
 		{
 			var entry = codec switch {
 				Mp4CodecType.Aac => CreateAudioSampleEntry ("mp4a", (uint)sampleRate, (ushort)channels, CreateAacEsds ((uint)(bitrate * 1000), (uint)(bitrate * 1000))),
 				Mp4CodecType.Alac => CreateAudioSampleEntry ("alac", (uint)sampleRate, (ushort)channels, CreateAlacCookieBox ((uint)sampleRate, (byte)channels, (byte)bitsPerSample), (ushort)bitsPerSample),
 				_ => [],
 			};
-			return CreateAudioTrak (null, (uint)sampleRate, (uint)sampleRate, entry);
+			var ts = mdhdTimescale ?? (uint)sampleRate;
+			var dur = mdhdDuration ?? (ulong)sampleRate;
+			return CreateAudioTrak (null, ts, dur, entry);
 		}
 
 		static byte[] CreateTrak (Mp4CodecType codec) =>
