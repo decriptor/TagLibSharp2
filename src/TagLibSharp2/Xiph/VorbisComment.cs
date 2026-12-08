@@ -105,13 +105,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ARTIST");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("ARTIST");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ARTIST", value[i]);
-		}
+		set => ReplaceFields ("ARTIST", value);
 	}
 #pragma warning restore CA1819
 
@@ -156,13 +150,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("GENRE");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("GENRE");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("GENRE", value[i]);
-		}
+		set => ReplaceFields ("GENRE", value);
 	}
 #pragma warning restore CA1819
 
@@ -201,13 +189,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ALBUMARTIST");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("ALBUMARTIST");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ALBUMARTIST", value[i]);
-		}
+		set => ReplaceFields ("ALBUMARTIST", value);
 	}
 #pragma warning restore CA1819
 
@@ -240,13 +222,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("COMPOSER");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("COMPOSER");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("COMPOSER", value[i]);
-		}
+		set => ReplaceFields ("COMPOSER", value);
 	}
 #pragma warning restore CA1819
 
@@ -484,14 +460,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ARTISTSORT");
 			return values.Count > 0 ? [.. values] : null;
 		}
-		set {
-			RemoveAll ("ARTISTSORT");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ARTISTSORT", value[i]);
-		}
+		set => ReplaceFields ("ARTISTSORT", value);
 	}
 
 	/// <inheritdoc/>
@@ -504,14 +473,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ALBUMARTISTSORT");
 			return values.Count > 0 ? [.. values] : null;
 		}
-		set {
-			RemoveAll ("ALBUMARTISTSORT");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ALBUMARTISTSORT", value[i]);
-		}
+		set => ReplaceFields ("ALBUMARTISTSORT", value);
 	}
 
 	/// <inheritdoc/>
@@ -524,14 +486,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("COMPOSERSORT");
 			return values.Count > 0 ? [.. values] : null;
 		}
-		set {
-			RemoveAll ("COMPOSERSORT");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("COMPOSERSORT", value[i]);
-		}
+		set => ReplaceFields ("COMPOSERSORT", value);
 	}
 #pragma warning restore CA1819
 
@@ -696,14 +651,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("PERFORMER_ROLE");
 			return values.Count > 0 ? values.ToArray () : null;
 		}
-		set {
-			RemoveAll ("PERFORMER_ROLE");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("PERFORMER_ROLE", value[i]);
-		}
+		set => ReplaceFields ("PERFORMER_ROLE", value);
 	}
 #pragma warning restore CA1819
 
@@ -966,15 +914,42 @@ public sealed class VorbisComment : Tag
 	}
 
 	/// <summary>
-	/// Sets a single value for a field, replacing all existing values.
+	/// Sets a single value for a field, replacing all existing values in the position of the first (#287).
 	/// </summary>
 	/// <param name="name">The field name (case-insensitive).</param>
 	/// <param name="value">The value, or null to remove all fields with this name.</param>
 	public void SetValue (string name, string? value)
 	{
-		RemoveAll (name);
-		if (value is not null)
-			AddField (name, value);
+		ReplaceFields (name, value is null ? null : [value]);
+	}
+
+	void ReplaceFields (string name, IReadOnlyList<string>? values)
+	{
+#if NETSTANDARD2_0 || NETSTANDARD2_1
+		if (name is null)
+			throw new ArgumentNullException (nameof (name));
+#else
+		ArgumentNullException.ThrowIfNull (name);
+#endif
+		var upperName = name.ToUpperInvariant ();
+		var at = _fields.FindIndex (f => f.Name == upperName);
+		_fields.RemoveAll (f => f.Name == upperName);
+		if (values is null || values.Count == 0)
+			return;
+		var insertAt = at < 0 ? _fields.Count : at;
+		if (values.Count == 1) {
+			if (values[0] is not null)
+				_fields.Insert (insertAt, new VorbisCommentField (upperName, values[0]));
+			return;
+		}
+
+		var added = new List<VorbisCommentField> (values.Count);
+		for (var i = 0; i < values.Count; i++) {
+			if (values[i] is not null)
+				added.Add (new VorbisCommentField (upperName, values[i]));
+		}
+		if (added.Count > 0)
+			_fields.InsertRange (insertAt, added);
 	}
 
 	/// <summary>
@@ -1103,13 +1078,7 @@ public sealed class VorbisComment : Tag
 		if (!IsCustomFieldName (name) || !CustomFieldValues.TryNormalize (values, out var kept))
 			return false;
 
-		var upperName = name.ToUpperInvariant ();
-		var at = _fields.FindIndex (f => f.Name == upperName);
-		_fields.RemoveAll (f => f.Name == upperName);
-		if (at < 0)
-			at = _fields.Count;
-		for (var i = 0; i < kept.Count; i++)
-			_fields.Insert (at + i, new VorbisCommentField (upperName, kept[i]));
+		ReplaceFields (name, kept);
 		return true;
 	}
 

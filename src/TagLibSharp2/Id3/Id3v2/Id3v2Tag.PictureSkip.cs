@@ -54,7 +54,7 @@ public sealed partial class Id3v2Tag
 		var parsed = Read (stripped.Bytes);
 		if (!parsed.IsSuccess || parsed.Tag is null)
 			return parsed;
-		parsed.Tag._pictures.Clear ();
+		parsed.Tag.ClearPlaced (parsed.Tag._pictures);
 		return TagReadResult<Id3v2Tag>.Success (parsed.Tag, stripped.Consumed, parsed.HasDuplicateTag);
 	}
 
