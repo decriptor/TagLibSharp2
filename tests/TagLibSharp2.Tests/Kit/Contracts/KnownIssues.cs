@@ -24,21 +24,9 @@ internal static class KnownIssues
 	/// <summary>Corpus AIFF extensions.</summary>
 	public const string CorpusAiff = "corpus:*.aif|corpus:*.aifc|corpus:*.aiff";
 
-	/// <summary>Corpus ASF / WMA / WMV extensions.</summary>
-	public const string CorpusAsf = "corpus:*.asf|corpus:*.wma|corpus:*.wmv";
-
-	/// <summary>Corpus Musepack extensions.</summary>
-	public const string CorpusMpc = "corpus:*.mp+|corpus:*.mpc|corpus:*.mpp";
-
-	/// <summary>Corpus MP4 / QuickTime extensions.</summary>
-	public const string CorpusMp4 = "corpus:*.aax|corpus:*.m4a|corpus:*.m4b|corpus:*.m4p|corpus:*.m4v|corpus:*.mov|corpus:*.mp4";
-
 	/// <summary>Corpus files that carry an ID3v2 tag.</summary>
 	public const string CorpusId3v2 = "corpus:*.aac|" + CorpusAiff + "|corpus:*.avi|corpus:*.dff|corpus:*.dsf|corpus:*.mp3|" + CorpusMpegPs + "|corpus:*.wav";
 
 	/// <summary>Corpus ID3v2 formats that hit #269 when initially untagged.</summary>
 	public const string CorpusId3v2Bare = "corpus:*.aac|corpus:*.dff|corpus:*.dsf|corpus:*.mp3|" + CorpusMpegPs;
-
-	/// <summary>Corpus formats whose second span save after a stream/data read refuses (#280).</summary>
-	public const string CorpusRefusedSpan = "corpus:*.aa|corpus:*.aac|corpus:*.flac|corpus:*.mp3|" + CorpusMpegPs;
 }

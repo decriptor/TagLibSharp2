@@ -51,10 +51,6 @@ public sealed class SaveAfterSaveContract
 		}
 	}
 
-	// Each known failure covers exactly the built rows its list names (KnownFailureRows), and corpus rows of the formats,
-	// edits, saves and reads it was seen on.
-	internal const string EmptiedWhy = "a tag the view created and a save wrote, then emptied, is dropped by the same object, as it should be, while a fresh read of that file writes it again as a frameless ID3v2 tag or an empty Vorbis comment; the fix writes no tag that holds nothing";
-
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
 	public void SecondSave_WritesWhatAFreshReadWrites (string fixtureName, string firstName, string secondName, string saveName, string readName)

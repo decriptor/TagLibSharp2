@@ -2817,6 +2817,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		return false;
 	}
 
+	static bool IsEmptyKeysBox (ReadOnlySpan<byte> data) =>
+		data.Length == 8 && BinaryPrimitives.ReadUInt32BigEndian (data.Slice (4, 4)) == 0;
+
 	/// <summary>
 	/// Builds moov/udta. An existing udta keeps every child except meta, and meta keeps
 	/// every child except ilst. Chapters and the meta version/flags survive a tag edit.
@@ -2930,6 +2933,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	{
 		var children = new List<Mp4Box> ();
 		var sawHandler = false;
+		var hadIlst = false;
 		var placedList = false;
 		var placedKeys = keysContent is null;
 		foreach (var child in meta.Children) {
@@ -2951,6 +2955,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				placedKeys = true;
 			}
 			if (child.Type == "ilst") {
+				hadIlst = true;
 				if (!placedList && !ilstContent.IsEmpty) {
 					children.Add (new Mp4Box ("ilst", ilstContent));
 					placedList = true;
@@ -2969,7 +2974,8 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			children.Add (new Mp4Box ("keys", keysContent!.Value));
 		if (!placedList && !ilstContent.IsEmpty)
 			children.Add (new Mp4Box ("ilst", ilstContent));
-		if (children.Count == 0 && meta.UnparsedTail.Length == 0)
+		if (meta.UnparsedTail.Length == 0 && (children.Count == 0
+			|| (ilstContent.IsEmpty && hadIlst && children.TrueForAll (static c => c.Type == "hdlr" || (c.Type == "keys" && IsEmptyKeysBox (c.Data.Span))))))
 			return BinaryData.Empty;
 
 		var rebuilt = new Mp4Box (
