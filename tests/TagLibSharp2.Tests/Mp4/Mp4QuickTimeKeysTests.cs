@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
+using TagLibSharp2.Tests.Core;
 
 namespace TagLibSharp2.Tests.Mp4;
 
@@ -1285,6 +1286,80 @@ public class Mp4QuickTimeKeysTests
 
 		file.Tag!.Artist = "A";
 		Assert.AreEqual (1, Count (file.Render (data).ToArray (), padding));
+	}
+
+	static readonly string[] TitleOnlyKeys = ["title"];
+	static readonly string[] TitleAndMoodKeys = ["title", "MOOD"];
+
+	// #278: a plain Render or a save to another path must not mutate the tag's own key table,
+	// so removing the newly added field before saving over the source leaves no unused key behind.
+	[TestMethod]
+	[DataRow (false, "save-elsewhere")]
+	[DataRow (false, "file-render")]
+	[DataRow (false, "tag-render")]
+	[DataRow (true, "save-elsewhere")]
+	[DataRow (true, "file-render")]
+	[DataRow (true, "tag-render")]
+	public void RenderOrSaveElsewhere_DoesNotLeaveAddedKeyWhenFieldRemoved (bool inMovie, string step)
+	{
+		var original = TestBuilders.Mp4.CreateWithKeyedMeta (
+			"mdta",
+			TestBuilders.Mp4.KeysPayload (["title"]),
+			[TestBuilders.Mp4.CreateMdtaItem (1, "Original")],
+			inMovie,
+			udtaExtra: null);
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/src.mov", original);
+
+		var read = Mp4File.ReadFromFile ("/src.mov", fs);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		var file = read.File!;
+
+		file.Tag!.SetCustomField ("MOOD", "x");
+		switch (step) {
+			case "save-elsewhere":
+				var other = file.SaveToFile ("/other.mov", fs);
+				Assert.IsTrue (other.IsSuccess, other.Error);
+				CollectionAssert.AreEqual (TitleAndMoodKeys, Keys (fs.ReadAllBytes ("/other.mov")));
+				break;
+			case "file-render":
+				var rendered = file.Render (original).ToArray ();
+				CollectionAssert.AreEqual (TitleAndMoodKeys, Keys (rendered));
+				break;
+			case "tag-render":
+				_ = file.Tag.Render ();
+				break;
+		}
+
+		file.Tag.RemoveCustomField ("MOOD");
+		var saved = file.SaveToFile (fs);
+		Assert.IsTrue (saved.IsSuccess, saved.Error);
+
+		var finalBytes = fs.ReadAllBytes ("/src.mov");
+		CollectionAssert.AreEqual (TitleOnlyKeys, Keys (finalBytes));
+		AssertOnlyKeyedItems (finalBytes, keyCount: 1);
+		CollectionAssert.AreEqual (original, finalBytes);
+	}
+
+	[TestMethod]
+	public void SaveElsewhere_WithAssignedNonKeyedTag_DoesNotMutateTagKeys ()
+	{
+		var keyed = TestBuilders.Mp4.CreateWithKeyedMeta (
+			"mdta",
+			TestBuilders.Mp4.KeysPayload (["title"]),
+			[TestBuilders.Mp4.CreateMdtaItem (1, "Original")],
+			inMovie: false,
+			udtaExtra: null);
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/src.mov", keyed);
+
+		var file = Mp4File.ReadFromFile ("/src.mov", fs).File!;
+		var plainTag = new Mp4Tag { Title = "New" };
+		file.Tag = plainTag;
+
+		var other = file.SaveToFile ("/other.mov", fs);
+		Assert.IsTrue (other.IsSuccess, other.Error);
+		Assert.IsNull (plainTag.QuickTimeKeys, "saving into a keyed target must not mutate the assigned tag");
 	}
 
 	// The types of the first ilst's items.
