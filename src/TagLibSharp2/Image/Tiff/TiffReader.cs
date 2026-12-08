@@ -274,4 +274,14 @@ readonly ref struct TiffReader
 readonly record struct PointerValues (long From, long Count, int Size, bool Signed);
 
 /// <summary>One SHORT or LONG value array: where it starts, how many values, and the size of each.</summary>
-readonly record struct ValueArray (long At, long Count, int Size);
+readonly record struct ValueArray (long At, long Count, int Size) : IComparable<ValueArray>
+{
+	public int CompareTo (ValueArray other)
+	{
+		var cmp = At.CompareTo (other.At);
+		if (cmp != 0)
+			return cmp;
+		cmp = Count.CompareTo (other.Count);
+		return cmp != 0 ? cmp : Size.CompareTo (other.Size);
+	}
+}

@@ -22,7 +22,7 @@ internal static class Mp4PictureSkip
 			stream.Position = 0;
 
 		using var kept = new MemoryStream ();
-		CopyLevel (stream, stream.Length, kept, new HashSet<uint> (), positions, depth: 0, top: true, parent: "");
+		CopyLevel (stream, stream.Length, kept, NoArtwork, positions, depth: 0, top: true, parent: "");
 		return kept.ToArray ();
 	}
 
@@ -30,7 +30,7 @@ internal static class Mp4PictureSkip
 	// of the level are copied as they are, so the parser meets the same box. A top-level box that runs past the file
 	// is copied as it is too, as a full read copies it. Past Mp4BoxParser.MaxContainerDepth the parser keeps a
 	// container as its bytes, so the walk copies it as it is and recurses no deeper either.
-	static void CopyLevel (Stream stream, long limit, MemoryStream kept, HashSet<uint> artwork, List<long>? positions, int depth, bool top, string parent)
+	static void CopyLevel (Stream stream, long limit, MemoryStream kept, SortedSet<uint> artwork, List<long>? positions, int depth, bool top, string parent)
 	{
 		while (stream.Position + Mp4Box.HeaderSize <= limit) {
 			var start = stream.Position;
@@ -92,7 +92,7 @@ internal static class Mp4PictureSkip
 		return Mp4BoxParser.IsIsoMeta (probe.AsSpan (0, read), end - at);
 	}
 
-	static void CopyContainer (Stream stream, string type, int headerSize, long boxEnd, MemoryStream kept, HashSet<uint> artwork, int depth)
+	static void CopyContainer (Stream stream, string type, int headerSize, long boxEnd, MemoryStream kept, SortedSet<uint> artwork, int depth)
 	{
 		var header = StreamBytes.ReadAtMost (stream, headerSize);
 		var origin = kept.Position;
@@ -115,7 +115,7 @@ internal static class Mp4PictureSkip
 
 	// The ilst item types of this meta that are artwork, by the rule a full read uses: Mp4QuickTimeKeys.Read on the
 	// meta's first hdlr and keys children (an "mdta" handler and undamaged keys), then the key each type names.
-	static HashSet<uint> KeyedArtwork (Stream stream, long metaEnd)
+	static SortedSet<uint> KeyedArtwork (Stream stream, long metaEnd)
 	{
 		var start = stream.Position;
 		Mp4Box? hdlr = null;
@@ -154,7 +154,7 @@ internal static class Mp4PictureSkip
 		if (keys is null || keys.Count == 0)
 			return NoArtwork;
 
-		var artwork = new HashSet<uint> ();
+		var artwork = new SortedSet<uint> ();
 		for (uint index = 1; index <= (uint)keys.Count; index++) {
 			if (keys.TryResolve (index, out var field) && field.Kind == Mp4KeyedKind.Artwork)
 				artwork.Add (index);
@@ -163,7 +163,7 @@ internal static class Mp4PictureSkip
 		return artwork;
 	}
 
-	static readonly HashSet<uint> NoArtwork = [];
+	static readonly SortedSet<uint> NoArtwork = [];
 
 	static void PatchSize (MemoryStream kept, long origin, int headerSize)
 	{

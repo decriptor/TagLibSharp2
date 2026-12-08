@@ -79,14 +79,14 @@ static class TiffSize
 		Span<long> visitedSmall = stackalloc long[SmallIfdCount];
 		Span<long> subs = stackalloc long[MaxSubIfds];
 		var stack = new IfdStack (pending);
-		Dictionary<long, byte>? visited = null;
+		SortedSet<long>? visited = null;
 		IfdInfo root = default;
 		var entries = tiff.EntryBound;
 		stack.Push (first, 0);
 		var seen = 0;
 		while (stack.Count > 0 && seen < MaxTiffIfds) {
 			var (offset, depth) = stack.Pop ();
-			if (!tiff.TryTable (offset, out var count) || !Visit (visitedSmall, ref visited, seen, offset, tiff.Length))
+			if (!tiff.TryTable (offset, out var count) || !Visit (visitedSmall, ref visited, seen, offset))
 				continue;
 			// 1 or 3 bytes of a classic next-IFD field: exiftool drops the directory. Do not read its entries or follow it.
 			if (ClassicNextIsUnread (tiff, offset, count))
@@ -145,9 +145,8 @@ static class TiffSize
 	}
 
 	// True the first time a table's offset is seen. The first SmallIfdCount offsets are kept in a stack span and
-	// scanned; past that in a set sized by the IFDs the data can hold (the smallest is a 2-byte count and a 4-byte
-	// next offset), at most the IFD cap.
-	static bool Visit (Span<long> small, ref Dictionary<long, byte>? set, int seen, long offset, int length)
+	// scanned; past that in a comparison-based set (#248), at most the IFD cap.
+	static bool Visit (Span<long> small, ref SortedSet<long>? set, int seen, long offset)
 	{
 		if (set is null) {
 			for (var n = 0; n < seen; n++) {
@@ -160,15 +159,12 @@ static class TiffSize
 				return true;
 			}
 
-			set = new Dictionary<long, byte> (Math.Min (MaxTiffIfds, length / 6));
+			set = [];
 			foreach (var known in small)
-				set[known] = 0;
+				set.Add (known);
 		}
 
-		if (set.ContainsKey (offset))
-			return false;
-		set[offset] = 0;
-		return true;
+		return set.Add (offset);
 	}
 
 	readonly record struct IfdInfo (int Width, int Height, bool FullResolutionType, bool SawDng, long Next)

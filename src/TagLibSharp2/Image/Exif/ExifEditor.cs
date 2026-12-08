@@ -188,7 +188,7 @@ static class ExifEditor
 	}
 
 	// The sorted ranges of the tables being compacted, or null when one of them shares a byte with another table.
-	static CountedList<(long Start, long End)>? CompactedRanges (IfdGraph graph, Dictionary<long, CountedList<bool>> removing)
+	static CountedList<(long Start, long End)>? CompactedRanges (IfdGraph graph, SortedDictionary<long, CountedList<bool>> removing)
 	{
 		var ranges = new CountedList<(long Start, long End, bool Compacted)> ();
 		for (var t = 0; t < graph.Tables.Count; t++) {

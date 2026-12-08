@@ -85,7 +85,7 @@ static class AppleHeadroom
 	{
 		var (headroom, gain) = (default (Winner), default (Winner));
 		var budget = tiff.EntryBound;
-		var seen = new HashSet<long> ();
+		var seen = new SortedSet<long> ();
 		for (var p = pointers.Count - 1; p >= 0 && (!headroom.Found || !gain.Found); p--) {
 			var ifd = pointers[p];
 			if (!seen.Add (ifd))

@@ -351,7 +351,7 @@ public sealed class MatroskaTag : Tag
 			return;
 		}
 
-		var broaderAlbumArtistSorts = new SortedSet<ulong> (CountedUInt64Order.Instance);
+		var broaderAlbumArtistSorts = new SortedSet<ulong> ();
 		foreach (var at in OwnSortLevels (AlbumLevel, "ARTIST", AlbumArtistSortName, explicitAlbumOnly: true)) {
 			if (at > AlbumLevel)
 				broaderAlbumArtistSorts.Add (at);
@@ -1249,7 +1249,7 @@ public sealed class MatroskaTag : Tag
 		// for another reader to show; a flat set replaces the copy the getter reads and drops the rest of its run.
 		if (level is ulong fixedAt) {
 			// The flat sorts of the level's run: a set keeps one, in the value's Tag, and a clear none.
-			var flats = new HashSet<ulong> ();
+			var flats = new SortedSet<ulong> ();
 			foreach (var holding in RunFrom (fixedAt, name, flatName)) {
 				if (holding.HasFlat && (value is null || replaced || holding.Level != fixedAt))
 					flats.Add (holding.Level);
@@ -1381,7 +1381,7 @@ public sealed class MatroskaTag : Tag
 	void RemovePairedFlat (string name, string flatName, ulong? keep = null)
 	{
 		// A copy at the level about to be written is replaced in place there, so its position stays.
-		var levels = new HashSet<ulong> ();
+		var levels = new SortedSet<ulong> ();
 		foreach (var holding in PairedLevels (name, flatName)) {
 			if (holding.HasFlat && holding.Level != keep)
 				levels.Add (holding.Level);
@@ -1391,7 +1391,7 @@ public sealed class MatroskaTag : Tag
 	}
 
 	// One pass, so a clear over many levels stays linear in the Tags.
-	void RemoveAtLevels (HashSet<ulong> levels, string name)
+	void RemoveAtLevels (SortedSet<ulong> levels, string name)
 	{
 		if (levels.Count == 0)
 			return;
@@ -1934,7 +1934,7 @@ public sealed class MatroskaTag : Tag
 		if (string.IsNullOrEmpty (value))
 			value = null;
 		var replaced = ReplaceNestedSortOf (SortParentWhere (IsExplicitAlbum, "ARTIST"), value);
-		var flats = new SortedSet<ulong> (CountedUInt64Order.Instance);
+		var flats = new SortedSet<ulong> ();
 		foreach (var holding in RunFrom (AlbumLevel, "ARTIST", AlbumArtistSortName, explicitAlbumOnly: true)) {
 			if (holding.HasFlat && (value is null || replaced || holding.Level != AlbumLevel))
 				flats.Add (holding.Level);
@@ -2500,7 +2500,7 @@ public sealed class MatroskaTag : Tag
 			SetAtValues (level, name, values);
 		if (had && !HasFileLevelName (level, name)) {
 			foreach (var flat in owned) {
-				var levels = new HashSet<ulong> ();
+				var levels = new SortedSet<ulong> ();
 				foreach (var (runFlat, at) in run) {
 					if (runFlat == flat && !kept.Contains ((flat, at)))
 						levels.Add (at);
@@ -2992,3 +2992,4 @@ internal sealed class CountedByteOrder : IComparer<byte[]>
 		return ByteOrder.Compare (x, y);
 	}
 }
+
