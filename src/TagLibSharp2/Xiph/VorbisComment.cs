@@ -105,13 +105,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ARTIST");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("ARTIST");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ARTIST", value[i]);
-		}
+		set => ReplaceFields ("ARTIST", value);
 	}
 #pragma warning restore CA1819
 
@@ -156,13 +150,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("GENRE");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("GENRE");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("GENRE", value[i]);
-		}
+		set => ReplaceFields ("GENRE", value);
 	}
 #pragma warning restore CA1819
 
@@ -201,13 +189,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ALBUMARTIST");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("ALBUMARTIST");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ALBUMARTIST", value[i]);
-		}
+		set => ReplaceFields ("ALBUMARTIST", value);
 	}
 #pragma warning restore CA1819
 
@@ -240,13 +222,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("COMPOSER");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			RemoveAll ("COMPOSER");
-			if (value is null || value.Length == 0)
-				return;
-			for (var i = 0; i < value.Length; i++)
-				AddField ("COMPOSER", value[i]);
-		}
+		set => ReplaceFields ("COMPOSER", value);
 	}
 #pragma warning restore CA1819
 
@@ -348,10 +324,7 @@ public sealed class VorbisComment : Tag
 	/// </remarks>
 	public override uint? MovementTotal {
 		get => ParseUIntField ("MOVEMENTTOTAL") ?? ParseUIntField ("MOVEMENTCOUNT");
-		set {
-			SetValue ("MOVEMENTTOTAL", value?.ToString (System.Globalization.CultureInfo.InvariantCulture));
-			RemoveAll ("MOVEMENTCOUNT");
-		}
+		set => SetAliasedTotal ("MOVEMENTTOTAL", "MOVEMENTCOUNT", value, MovementTotal);
 	}
 
 	/// <inheritdoc/>
@@ -484,14 +457,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ARTISTSORT");
 			return values.Count > 0 ? [.. values] : null;
 		}
-		set {
-			RemoveAll ("ARTISTSORT");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ARTISTSORT", value[i]);
-		}
+		set => ReplaceFields ("ARTISTSORT", value);
 	}
 
 	/// <inheritdoc/>
@@ -504,14 +470,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("ALBUMARTISTSORT");
 			return values.Count > 0 ? [.. values] : null;
 		}
-		set {
-			RemoveAll ("ALBUMARTISTSORT");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("ALBUMARTISTSORT", value[i]);
-		}
+		set => ReplaceFields ("ALBUMARTISTSORT", value);
 	}
 
 	/// <inheritdoc/>
@@ -524,14 +483,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("COMPOSERSORT");
 			return values.Count > 0 ? [.. values] : null;
 		}
-		set {
-			RemoveAll ("COMPOSERSORT");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("COMPOSERSORT", value[i]);
-		}
+		set => ReplaceFields ("COMPOSERSORT", value);
 	}
 #pragma warning restore CA1819
 
@@ -696,14 +648,7 @@ public sealed class VorbisComment : Tag
 			var values = GetValues ("PERFORMER_ROLE");
 			return values.Count > 0 ? values.ToArray () : null;
 		}
-		set {
-			RemoveAll ("PERFORMER_ROLE");
-			if (value is null || value.Length == 0)
-				return;
-
-			for (var i = 0; i < value.Length; i++)
-				AddField ("PERFORMER_ROLE", value[i]);
-		}
+		set => ReplaceFields ("PERFORMER_ROLE", value);
 	}
 #pragma warning restore CA1819
 
@@ -727,9 +672,8 @@ public sealed class VorbisComment : Tag
 		}
 		set {
 			// Setting the value canonicalizes the stored total to TOTALTRACKS.
-			SetValue ("TOTALTRACKS", value?.ToString (System.Globalization.CultureInfo.InvariantCulture));
-			RemoveAll ("TRACKTOTAL");
-			StripEmbeddedTotal ("TRACKNUMBER");
+			if (SetAliasedTotal ("TOTALTRACKS", "TRACKTOTAL", value, TotalTracks))
+				StripEmbeddedTotal ("TRACKNUMBER");
 		}
 	}
 
@@ -753,9 +697,8 @@ public sealed class VorbisComment : Tag
 		}
 		set {
 			// Setting the value canonicalizes the stored total to TOTALDISCS.
-			SetValue ("TOTALDISCS", value?.ToString (System.Globalization.CultureInfo.InvariantCulture));
-			RemoveAll ("DISCTOTAL");
-			StripEmbeddedTotal ("DISCNUMBER");
+			if (SetAliasedTotal ("TOTALDISCS", "DISCTOTAL", value, TotalDiscs))
+				StripEmbeddedTotal ("DISCNUMBER");
 		}
 	}
 
@@ -966,15 +909,42 @@ public sealed class VorbisComment : Tag
 	}
 
 	/// <summary>
-	/// Sets a single value for a field, replacing all existing values.
+	/// Sets a single value for a field, replacing all existing values in the position of the first (#287).
 	/// </summary>
 	/// <param name="name">The field name (case-insensitive).</param>
 	/// <param name="value">The value, or null to remove all fields with this name.</param>
 	public void SetValue (string name, string? value)
 	{
-		RemoveAll (name);
-		if (value is not null)
-			AddField (name, value);
+		ReplaceFields (name, value is null ? null : [value]);
+	}
+
+	void ReplaceFields (string name, IReadOnlyList<string>? values)
+	{
+#if NETSTANDARD2_0 || NETSTANDARD2_1
+		if (name is null)
+			throw new ArgumentNullException (nameof (name));
+#else
+		ArgumentNullException.ThrowIfNull (name);
+#endif
+		var upperName = name.ToUpperInvariant ();
+		var at = _fields.FindIndex (f => f.Name == upperName);
+		_fields.RemoveAll (f => f.Name == upperName);
+		if (values is null || values.Count == 0)
+			return;
+		var insertAt = at < 0 ? _fields.Count : at;
+		if (values.Count == 1) {
+			if (values[0] is not null)
+				_fields.Insert (insertAt, new VorbisCommentField (upperName, values[0]));
+			return;
+		}
+
+		var added = new List<VorbisCommentField> (values.Count);
+		for (var i = 0; i < values.Count; i++) {
+			if (values[i] is not null)
+				added.Add (new VorbisCommentField (upperName, values[i]));
+		}
+		if (added.Count > 0)
+			_fields.InsertRange (insertAt, added);
 	}
 
 	/// <summary>
@@ -1052,6 +1022,28 @@ public sealed class VorbisComment : Tag
 	}
 
 	/// <summary>
+	/// Writes a total under <paramref name="name"/>, which this library writes, in place of <paramref name="alias"/>, the
+	/// name rippers write: renamed where it stands when <paramref name="name"/> is not there yet (#287), and false, with
+	/// nothing changed, when <paramref name="value"/> is the total read (<paramref name="current"/>).
+	/// </summary>
+	bool SetAliasedTotal (string name, string alias, uint? value, uint? current)
+	{
+		if (IsWriteBack (value, current))
+			return false;
+		var text = value?.ToString (System.Globalization.CultureInfo.InvariantCulture);
+		var aliasAt = _fields.FindIndex (f => f.Name == alias);
+		if (text is not null && aliasAt >= 0 && !_fields.Exists (f => f.Name == name)) {
+			_fields[aliasAt] = new VorbisCommentField (name, text);
+			RemoveAll (alias);
+			return true;
+		}
+
+		SetValue (name, text);
+		RemoveAll (alias);
+		return true;
+	}
+
+	/// <summary>
 	/// Removes all fields with the specified name.
 	/// </summary>
 	/// <param name="name">The field name (case-insensitive).</param>
@@ -1103,13 +1095,7 @@ public sealed class VorbisComment : Tag
 		if (!IsCustomFieldName (name) || !CustomFieldValues.TryNormalize (values, out var kept))
 			return false;
 
-		var upperName = name.ToUpperInvariant ();
-		var at = _fields.FindIndex (f => f.Name == upperName);
-		_fields.RemoveAll (f => f.Name == upperName);
-		if (at < 0)
-			at = _fields.Count;
-		for (var i = 0; i < kept.Count; i++)
-			_fields.Insert (at + i, new VorbisCommentField (upperName, kept[i]));
+		ReplaceFields (name, kept);
 		return true;
 	}
 

@@ -260,7 +260,7 @@ public sealed partial class Id3v2Tag
 		var parsed = ReadStack (stripped.Bytes, new InflateBudget (), out tags);
 		if (!parsed.IsSuccess || parsed.Tag is null)
 			return parsed;
-		parsed.Tag._pictures.Clear ();
+		parsed.Tag.ClearPlaced (parsed.Tag._pictures);
 		return TagReadResult<Id3v2Tag>.Success (parsed.Tag, stripped.Consumed);
 	}
 
@@ -276,7 +276,7 @@ public sealed partial class Id3v2Tag
 	/// the other file icon (types 1 and 2) once each. The ID3v2.3 date frames (TYER, TDAT, TIME, TRDA) are one field with
 	/// the ID3v2.4 TDRC, and TORY with TDOR, so a tag with a date of either form keeps it whole. Frames of one tag are
 	/// checked against the tags before it only, so a frame that tag repeats (two RVA2s, TYER with TDAT and TIME) stays.
-	/// The keys are kept in a set, so a merge is linear in the frames.
+	/// The keys are kept in a comparison-based set, so a merge takes O(n log n) in the frames (#248).
 	/// </summary>
 	sealed class StackMerge
 	{
@@ -344,19 +344,22 @@ public sealed partial class Id3v2Tag
 					held |= _keys.Contains (key);
 				if (held)
 					continue;
-				into.Add (frame);
+				_tag.AddPlaced (into, frame);
 				_added.AddRange (frameKeys);
 			}
 
 			from.Clear ();
 		}
 
-		// The frames a tag holds once are keyed by ID; the v2.3 date frames by the v2.4 frame that replaces them.
+		// The frames a tag holds once are keyed by ID; the v2.3 date and sort frames by their v2.4 counterparts.
 		static string[] Single (string id) => [
 			"ID:" + id switch {
 				"TYER" or "TDAT" or "TIME" or "TRDA" => "TDRC",
 				"TORY" => "TDOR",
 				"IPLS" => "TIPL",
+				"XSOA" => "TSOA",
+				"XSOP" => "TSOP",
+				"XSOT" => "TSOT",
 				_ => id
 			}];
 
@@ -720,11 +723,7 @@ public sealed partial class Id3v2Tag
 		if (people.Count == 0)
 			return;
 		tag._involvedPeopleFrames.RemoveAll (f => f.Id is "TIPL" or "TMCL");
-		var merged = people[0].WithId ("IPLS");
-		foreach (var more in people.Skip (1))
-			foreach (var (role, person) in more.Pairs)
-				merged.Add (role, person);
-		tag._involvedPeopleFrames.Add (merged);
+		tag._involvedPeopleFrames.Add (InvolvedPeopleFrame.Merge ("IPLS", people));
 	}
 
 	static TextFrame? TakeText (Id3v2Tag tag, string id)
@@ -766,6 +765,8 @@ public sealed partial class Id3v2Tag
 		_unreadFrames.Clear ();
 		_chapterFrames.Clear ();
 		_tableOfContentsFrames.Clear ();
+		_framePlaces.Clear ();
+		_nextFramePlace = 0;
 		_performersRoleCacheValid = false;
 	}
 }
