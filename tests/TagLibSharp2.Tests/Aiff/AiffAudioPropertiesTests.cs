@@ -14,7 +14,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void TryParse_ValidCommChunk_ReturnsTrue ()
 	{
-		var commData = CreateCommChunkData (2, 44100, 16, 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (2, 44100, 16, 44100.0);
 
 		var result = AiffAudioProperties.TryParse (commData, out var props);
 
@@ -35,7 +35,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void Channels_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -45,7 +45,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void Channels_Mono_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 1, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 1, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -55,7 +55,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void SampleFrames_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 123456, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 123456, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -65,7 +65,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void BitsPerSample_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 1000, bitsPerSample: 24, sampleRate: 48000.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 1000, bitsPerSample: 24, sampleRate: 48000.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -75,7 +75,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void SampleRate_44100_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -85,7 +85,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void SampleRate_48000_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 48000.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 1000, bitsPerSample: 16, sampleRate: 48000.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -95,7 +95,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void SampleRate_96000_ParsedCorrectly ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 1000, bitsPerSample: 24, sampleRate: 96000.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 1000, bitsPerSample: 24, sampleRate: 96000.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -106,7 +106,7 @@ public class AiffAudioPropertiesTests
 	public void Duration_OneSecond_CalculatedCorrectly ()
 	{
 		// 44100 frames at 44100 Hz = 1 second
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 44100, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 44100, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -117,7 +117,7 @@ public class AiffAudioPropertiesTests
 	public void Duration_TwoMinutes_CalculatedCorrectly ()
 	{
 		// 2 minutes = 120 seconds = 120 * 48000 = 5,760,000 frames
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 5760000, bitsPerSample: 24, sampleRate: 48000.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 5760000, bitsPerSample: 24, sampleRate: 48000.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -127,7 +127,7 @@ public class AiffAudioPropertiesTests
 	[TestMethod]
 	public void Duration_ZeroFrames_ReturnsZero ()
 	{
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 0, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 0, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -138,7 +138,7 @@ public class AiffAudioPropertiesTests
 	public void Bitrate_CdQuality_CalculatedCorrectly ()
 	{
 		// CD quality: 44100 Hz * 16 bit * 2 channels = 1,411,200 bps = 1411 kbps
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 44100, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 44100, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -149,7 +149,7 @@ public class AiffAudioPropertiesTests
 	public void Bitrate_HighRes_CalculatedCorrectly ()
 	{
 		// High-res: 96000 Hz * 24 bit * 2 channels = 4,608,000 bps = 4608 kbps
-		var commData = CreateCommChunkData (channels: 2, sampleFrames: 96000, bitsPerSample: 24, sampleRate: 96000.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 2, sampleFrames: 96000, bitsPerSample: 24, sampleRate: 96000.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
@@ -160,23 +160,11 @@ public class AiffAudioPropertiesTests
 	public void Bitrate_Mono_CalculatedCorrectly ()
 	{
 		// Mono 44100 Hz * 16 bit * 1 channel = 705,600 bps = 705 kbps
-		var commData = CreateCommChunkData (channels: 1, sampleFrames: 44100, bitsPerSample: 16, sampleRate: 44100.0);
+		var commData = TestBuilders.Aiff.CommPayload (channels: 1, sampleFrames: 44100, bitsPerSample: 16, sampleRate: 44100.0);
 
 		AiffAudioProperties.TryParse (commData, out var props);
 
 		Assert.AreEqual (705, props!.Bitrate);
 	}
 
-	// Helper to create COMM chunk data (without the chunk header)
-	static BinaryData CreateCommChunkData (int channels, uint sampleFrames, int bitsPerSample, double sampleRate)
-	{
-		var builder = new BinaryDataBuilder ();
-
-		builder.AddUInt16BE ((ushort)channels);
-		builder.AddUInt32BE (sampleFrames);
-		builder.AddUInt16BE ((ushort)bitsPerSample);
-		builder.Add (ExtendedFloat.FromDouble (sampleRate));
-
-		return builder.ToBinaryData ();
-	}
 }

@@ -11,7 +11,6 @@ using TagLibSharp2.Musepack;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Asf;
-using TagLibSharp2.Tests.Musepack;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Core;
@@ -240,7 +239,7 @@ public class MediaFileTests
 	public void OpenFromData_ValidMp3WithId3v2_ReturnsMp3File ()
 	{
 		// Build a minimal valid MP3 with ID3v2 tag
-		var data = CreateMinimalMp3WithId3v2 ();
+		var data = TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version4, 0);
 
 		var result = MediaFile.ReadFromData (data);
 
@@ -299,61 +298,8 @@ public class MediaFileTests
 		StringAssert.Contains (result.Error!, "Unknown");
 	}
 
-	static byte[] CreateMinimalFlac ()
-	{
-		// Create minimal valid FLAC file:
-		// fLaC magic (4) + STREAMINFO block header (4) + STREAMINFO data (34)
-		var data = new byte[4 + 4 + 34];
-
-		// Magic: "fLaC"
-		data[0] = 0x66;
-		data[1] = 0x4C;
-		data[2] = 0x61;
-		data[3] = 0x43;
-
-		// STREAMINFO block header: type=0, is_last=true (0x80), size=34 (0x000022)
-		data[4] = 0x80; // type 0 (STREAMINFO) + is_last flag
-		data[5] = 0x00;
-		data[6] = 0x00;
-		data[7] = 0x22; // size = 34
-
-		// STREAMINFO data (34 bytes) - minimal valid values
-		// min/max block size (2+2), min/max frame size (3+3),
-		// sample rate/channels/bits/samples (8), MD5 (16)
-		data[8] = 0x00;
-		data[9] = 0x10; // min block size
-		data[10] = 0xFF;
-		data[11] = 0xFF; // max block size
-
-		return data;
-	}
-
-	static byte[] CreateMinimalMp3WithId3v2 ()
-	{
-		// Create minimal ID3v2.4 tag with empty content
-		// Header: "ID3" (3) + version (2) + flags (1) + syncsafe size (4)
-		var data = new byte[10];
-
-		// Magic: "ID3"
-		data[0] = 0x49;
-		data[1] = 0x44;
-		data[2] = 0x33;
-
-		// Version: 2.4.0
-		data[3] = 0x04;
-		data[4] = 0x00;
-
-		// Flags: none
-		data[5] = 0x00;
-
-		// Size: 0 (syncsafe)
-		data[6] = 0x00;
-		data[7] = 0x00;
-		data[8] = 0x00;
-		data[9] = 0x00;
-
-		return data;
-	}
+	// STREAMINFO with block sizes 16 and 65535 and everything else zero.
+	static byte[] CreateMinimalFlac () => TestBuilders.Flac.CreateWithStreamInfo (0, 1, 1, 0, minBlockSize: 16, maxBlockSize: 0xFFFF);
 
 	[TestMethod]
 	public void OpenFromData_ValidDsf_ReturnsDsfFile ()
@@ -466,7 +412,7 @@ public class MediaFileTests
 	[TestMethod]
 	public void OpenFromData_ValidMusepack_ReturnsMusepackFile ()
 	{
-		var data = MusepackFileTests.CreateMinimalMusepackSV7FilePublic ();
+		var data = TestBuilders.Musepack.CreateSv7 ();
 
 		var result = MediaFile.ReadFromData (data);
 
@@ -479,7 +425,7 @@ public class MediaFileTests
 	[TestMethod]
 	public void GetFileAs_MusepackFile_ReturnsCorrectType ()
 	{
-		var data = MusepackFileTests.CreateMinimalMusepackSV7FilePublic ();
+		var data = TestBuilders.Musepack.CreateSv7 ();
 		var result = MediaFile.ReadFromData (data);
 
 		var mpcFile = result.GetFileAs<MusepackFile> ();
@@ -487,156 +433,19 @@ public class MediaFileTests
 		Assert.IsNotNull (mpcFile);
 	}
 
-	static byte[] CreateMinimalDsf ()
-	{
-		// DSF structure matches DsfFileTests.CreateMinimalDsfFile
-		// DSD chunk (28) + fmt chunk (52) + data chunk (12 header + 88 audio = 100)
-		// Total: 28 + 52 + 100 = 180 bytes
+	// DSD chunk (28) + fmt chunk (52) + data chunk (12 header + 88 audio): 180 bytes.
+	static byte[] CreateMinimalDsf () => TestBuilders.Dsf.File (
+		TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 2822400, 4096),
+		TestBuilders.Dsf.DataChunk (new byte[88]));
 
-		// Build DSD chunk (28 bytes)
-		var dsd = new byte[28];
-		dsd[0] = (byte)'D';
-		dsd[1] = (byte)'S';
-		dsd[2] = (byte)'D';
-		dsd[3] = (byte)' ';
-		BitConverter.GetBytes (28UL).CopyTo (dsd, 4);  // chunk size
-		BitConverter.GetBytes (180UL).CopyTo (dsd, 12); // file size
-		BitConverter.GetBytes (0UL).CopyTo (dsd, 20);  // metadata offset (none)
-
-		// Build fmt chunk (52 bytes)
-		var fmt = new byte[52];
-		fmt[0] = (byte)'f';
-		fmt[1] = (byte)'m';
-		fmt[2] = (byte)'t';
-		fmt[3] = (byte)' ';
-		BitConverter.GetBytes (52UL).CopyTo (fmt, 4);  // chunk size
-		BitConverter.GetBytes (1U).CopyTo (fmt, 12);   // format version
-		BitConverter.GetBytes (0U).CopyTo (fmt, 16);   // format id (DSD raw)
-		BitConverter.GetBytes (2U).CopyTo (fmt, 20);   // channel type (stereo)
-		BitConverter.GetBytes (2U).CopyTo (fmt, 24);   // channel count
-		BitConverter.GetBytes (2822400U).CopyTo (fmt, 28); // sample rate (DSD64)
-		BitConverter.GetBytes (1U).CopyTo (fmt, 32);   // bits per sample
-		BitConverter.GetBytes (2822400UL).CopyTo (fmt, 36); // sample count
-		BitConverter.GetBytes (4096U).CopyTo (fmt, 44); // block size per channel
-														// reserved 4 bytes at end are already 0
-
-		// Build data chunk header (12 bytes) + audio data (88 bytes) = 100 bytes
-		var dataHeader = new byte[12];
-		dataHeader[0] = (byte)'d';
-		dataHeader[1] = (byte)'a';
-		dataHeader[2] = (byte)'t';
-		dataHeader[3] = (byte)'a';
-		BitConverter.GetBytes (100UL).CopyTo (dataHeader, 4); // chunk size (header + data)
-
-		var audioData = new byte[88]; // padding to make data chunk 100 bytes total
-
-		// Combine all parts
-		var result = new byte[180];
-		dsd.CopyTo (result, 0);
-		fmt.CopyTo (result, 28);
-		dataHeader.CopyTo (result, 80);
-		audioData.CopyTo (result, 92);
-
-		return result;
-	}
-
-	static byte[] CreateMinimalDff ()
-	{
-		// DFF (DSDIFF) structure: FRM8 + FVER + PROP + DSD
-		using var ms = new MemoryStream ();
-
-		// FRM8 container header
-		ms.Write (TestConstants.Magic.Frm8, 0, 4); // "FRM8"
-		var sizePos = ms.Position;
-		WriteUInt64BE (ms, 0); // placeholder for size
-		ms.Write (TestConstants.Magic.DsdType, 0, 4); // "DSD "
-
-		// FVER chunk
-		var fver = new byte[] { 0x46, 0x56, 0x45, 0x52 }; // "FVER"
-		ms.Write (fver, 0, 4);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 0x01050000); // Version 1.5
-
-		// PROP chunk
-		var prop = new byte[] { 0x50, 0x52, 0x4F, 0x50 }; // "PROP"
-		ms.Write (prop, 0, 4);
-		var propSizePos = ms.Position;
-		WriteUInt64BE (ms, 0); // placeholder
-		var snd = new byte[] { 0x53, 0x4E, 0x44, 0x20 }; // "SND "
-		ms.Write (snd, 0, 4);
-
-		// FS sub-chunk
-		var fs = new byte[] { 0x46, 0x53, 0x20, 0x20 }; // "FS  "
-		ms.Write (fs, 0, 4);
-		WriteUInt64BE (ms, 4);
-		WriteUInt32BE (ms, 2822400); // DSD64
-
-		// CHNL sub-chunk
-		var chnl = new byte[] { 0x43, 0x48, 0x4E, 0x4C }; // "CHNL"
-		ms.Write (chnl, 0, 4);
-		WriteUInt64BE (ms, 10); // 2 + 2*4
-		WriteUInt16BE (ms, 2);  // channel count
-		var slft = new byte[] { 0x53, 0x4C, 0x46, 0x54 }; // "SLFT"
-		var srgt = new byte[] { 0x53, 0x52, 0x47, 0x54 }; // "SRGT"
-		ms.Write (slft, 0, 4);
-		ms.Write (srgt, 0, 4);
-
-		// CMPR sub-chunk
-		var cmpr = new byte[] { 0x43, 0x4D, 0x50, 0x52 }; // "CMPR"
-		ms.Write (cmpr, 0, 4);
-		WriteUInt64BE (ms, 14); // 4 + 1 + 9
-		ms.Write (TestConstants.Magic.DsdType, 0, 4); // "DSD "
-		ms.WriteByte (9); // compressionName length
-		var notCompressed = System.Text.Encoding.ASCII.GetBytes ("not compr");
-		ms.Write (notCompressed, 0, 9);
-
-		// Update PROP size
-		var propSize = ms.Position - propSizePos - 8;
-		var currentPos = ms.Position;
-		ms.Position = propSizePos;
-		WriteUInt64BE (ms, (ulong)propSize);
-		ms.Position = currentPos;
-
-		// DSD chunk (audio data)
-		var dsd = new byte[] { 0x44, 0x53, 0x44, 0x20 }; // "DSD "
-		ms.Write (dsd, 0, 4);
-		WriteUInt64BE (ms, 100); // chunk size
-		var audioData = new byte[100];
-		ms.Write (audioData, 0, audioData.Length);
-
-		// Update FRM8 size
-		var frm8Size = ms.Length - 12; // excludes "FRM8" and size field
-		currentPos = ms.Position;
-		ms.Position = sizePos;
-		WriteUInt64BE (ms, (ulong)frm8Size);
-		ms.Position = currentPos;
-
-		return ms.ToArray ();
-	}
-
-	static void WriteUInt64BE (Stream s, ulong value)
-	{
-		var bytes = BitConverter.GetBytes (value);
-		if (BitConverter.IsLittleEndian)
-			Array.Reverse (bytes);
-		s.Write (bytes, 0, 8);
-	}
-
-	static void WriteUInt32BE (Stream s, uint value)
-	{
-		var bytes = BitConverter.GetBytes (value);
-		if (BitConverter.IsLittleEndian)
-			Array.Reverse (bytes);
-		s.Write (bytes, 0, 4);
-	}
-
-	static void WriteUInt16BE (Stream s, ushort value)
-	{
-		var bytes = BitConverter.GetBytes (value);
-		if (BitConverter.IsLittleEndian)
-			Array.Reverse (bytes);
-		s.Write (bytes, 0, 2);
-	}
+	// FRM8 + FVER + PROP (FS, CHNL, CMPR) + a 100-byte DSD chunk.
+	static byte[] CreateMinimalDff () => TestBuilders.Dff.Frm8 (
+		TestBuilders.Dff.VersionChunk (),
+		TestBuilders.Dff.Prop (
+			TestBuilders.Dff.SampleRateChunk (2822400),
+			TestBuilders.Dff.ChannelsChunk (2, "SLFT", "SRGT"),
+			TestBuilders.Dff.CompressionChunk ("DSD ", "not compr")),
+		TestBuilders.Dff.Chunk ("DSD ", new byte[100], padByte: null));
 
 	[TestMethod]
 	[DataRow ("clip.aac")]
@@ -699,14 +508,9 @@ public class MediaFileTests
 		Assert.AreEqual ("Tail", fromPath.Tag!.Title);
 	}
 
-	static byte[] BareMp3 ()
-	{
-		var header = new byte[] { 0xFF, 0xFB, 0x90, 0x00 };
-		Assert.IsTrue (MpegFrame.TryParse (new BinaryData (header), 0, out var frame));
-		var audio = new byte[frame!.FrameSize * 2];
-		header.CopyTo (audio, 0);
-		header.CopyTo (audio, frame.FrameSize);
-		var id3v1 = new TagLibSharp2.Id3.Id3v1Tag { Title = "Tail" }.Render ().ToArray ();
-		return [.. audio, .. id3v1];
-	}
+	// Two MPEG-1 Layer III frames, then an ID3v1 tag titled "Tail".
+	static byte[] BareMp3 () => [
+		.. TestBuilders.Mpeg.CreateAudioFrame (),
+		.. TestBuilders.Mpeg.CreateAudioFrame (),
+		.. new TagLibSharp2.Id3.Id3v1Tag { Title = "Tail" }.Render ().Span];
 }

@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using TagLibSharp2.Image.Jpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -70,7 +71,7 @@ public class MpfIndexTests
 
 		U32 (entry, layout.Next);
 
-		var first = Concat ([0xFF, 0xD8], layout.Before, JpegSegment (0xE2, Concat ("MPF\0"u8.ToArray (), mp)), layout.Between,
+		var first = Nesting.Concat ([0xFF, 0xD8], layout.Before, JpegSegment (0xE2, Nesting.Concat ("MPF\0"u8.ToArray (), mp)), layout.Between,
 			JpegSegment (0xC0, [0x08, 0x00, 0x03, 0x00, 0x02, 0x01, 0x01, 0x11, 0x00]),
 			JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]), layout.Scan, [0xFF, 0xD9]);
 		var header = 2 + layout.Before.Length + 4 + 4;
@@ -95,7 +96,7 @@ public class MpfIndexTests
 			}
 		}
 
-		return Concat ([first, .. later]);
+		return Nesting.Concat ([first, .. later]);
 	}
 
 	static int Header (byte[] file) => file.AsSpan ().IndexOf ("MPF\0"u8) + 4;
@@ -133,7 +134,7 @@ public class MpfIndexTests
 	[TestMethod]
 	public void Read_OfAnMpHeaderTooShortForItsIfdOffset_IsUnreadable ()
 	{
-		var file = Concat ([0xFF, 0xD8], JpegSegment (0xE2, Concat ("MPF\0"u8.ToArray (), "MM\0*\0\0\0"u8.ToArray ())), Jpeg ()[2..]);
+		var file = Nesting.Concat ([0xFF, 0xD8], JpegSegment (0xE2, Nesting.Concat ("MPF\0"u8.ToArray (), "MM\0*\0\0\0"u8.ToArray ())), Jpeg ()[2..]);
 
 		Assert.IsTrue (MpfIndex.Read (file).Unreadable);
 	}
@@ -232,7 +233,7 @@ public class MpfIndexTests
 			tiff[7] = 8;
 		}
 
-		var file = Jpeg (JpegSegment (0xE2, Concat ("MPF\0"u8.ToArray (), tiff)), JpegSegment (0xFE, "c"u8.ToArray ()));
+		var file = Jpeg (JpegSegment (0xE2, Nesting.Concat ("MPF\0"u8.ToArray (), tiff)), JpegSegment (0xFE, "c"u8.ToArray ()));
 		var index = MpfIndex.Read (file);
 		var order = littleEndian ? "little-endian" : "big-endian";
 		Assert.IsFalse (index.Unreadable, order);
@@ -357,7 +358,7 @@ public class MpfIndexTests
 		BinaryPrimitives.WriteUInt16BigEndian (mp.AsSpan (12), 7);
 		BinaryPrimitives.WriteInt32BigEndian (mp.AsSpan (14), 16);
 		BinaryPrimitives.WriteInt32BigEndian (mp.AsSpan (18), 26);
-		var file = File (new Layout { Between = JpegSegment (0xE2, Concat ("MPF\0"u8.ToArray (), mp)) }, Two);
+		var file = File (new Layout { Between = JpegSegment (0xE2, Nesting.Concat ("MPF\0"u8.ToArray (), mp)) }, Two);
 
 		Assert.AreEqual (1, MpfIndex.Read (file).Images.Count);
 	}

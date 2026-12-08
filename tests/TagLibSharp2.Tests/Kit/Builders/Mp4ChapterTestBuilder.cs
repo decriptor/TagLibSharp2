@@ -264,7 +264,7 @@ internal static class Mp4ChapterTestBuilder
 	{
 		var hasTrack = options.Track is not null || options.RawSamples is not null;
 		var nextId = options.ChapSoundTrack ? 6u : options.UrlTrack ? 5u : options.ImageTrack ? 4u : hasTrack ? 3u : 2u;
-		var children = new List<byte[]> { Mvhd (nextId, options.Fragment is null ? MovieDuration : 0) };
+		var children = new List<byte[]> { TestBuilders.Mp4.CreateMvhd (options.Fragment is null ? MovieDuration : 0, MovieTimescale, nextTrackId: nextId) };
 		uint[] extra = [
 			.. options.ExtraChapReferences,
 			.. options.ImageTrack ? [ImageTrackId] : Array.Empty<uint> (),
@@ -286,34 +286,21 @@ internal static class Mp4ChapterTestBuilder
 		if (options.ChapSoundTrack)
 			children.Add (EmptyTrak (SoundTrackId, "soun"));
 
-		if (options.Fragment is not null) {
-			byte[] Trex (uint id) => Mp4TestBuilder.CreateFullBox ("trex", 0, 0, [.. U32 (id), .. U32 (1), .. new byte[12]]);
-			children.Add (Mp4TestBuilder.CreateBox ("mvex", [.. Trex (AudioTrackId), .. Trex (TextTrackId)]));
-		} else if (options.Mvex) {
-			byte[] Trex (uint id) => Mp4TestBuilder.CreateFullBox ("trex", 0, 0, [.. U32 (id), .. U32 (1), .. new byte[12]]);
-			children.Add (Mp4TestBuilder.CreateBox ("mvex", [.. Trex (AudioTrackId), .. (hasTrack ? Trex (TextTrackId) : [])]));
+		if (options.Fragment is not null || options.Mvex) {
+			static byte[] Trex (uint id) => Mp4TestBuilder.CreateFullBox ("trex", 0, 0, [.. U32 (id), .. U32 (1), .. new byte[12]]);
+			var includeText = options.Fragment is not null || hasTrack;
+			children.Add (Mp4TestBuilder.CreateBox ("mvex", [.. Trex (AudioTrackId), .. (includeText ? Trex (TextTrackId) : [])]));
 		}
 
 		var udta = new List<byte[]> ();
 		if (options.Title is not null)
-			udta.Add (Mp4TestBuilder.CreateBox ("meta", [0, 0, 0, 0, .. MetaChildren (options.Title)]));
+			udta.Add (TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateIlstChild ("©nam", 1, Encoding.UTF8.GetBytes (options.Title))));
 		if (options.Chpl is not null)
 			udta.Add (Chpl (options.Chpl, options.ChplVersion));
 		if (udta.Count > 0)
 			children.Add (Mp4TestBuilder.CreateBox ("udta", [.. udta.SelectMany (b => b)]));
 
 		return Mp4TestBuilder.CreateMoovBox ([.. children]);
-	}
-
-	static byte[] MetaChildren (string title)
-	{
-		var hdlr = Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. "mdir"u8, .. "appl"u8, .. new byte[9]]);
-		// data: type indicator 1 (UTF-8), locale 0, then the text.
-		var data = Mp4TestBuilder.CreateBox ("data", [0, 0, 0, 1, 0, 0, 0, 0, .. Encoding.UTF8.GetBytes (title)]);
-		// The item type has a non-ASCII byte, so it is written as Latin-1.
-		byte[] item = [0, 0, 0, (byte)(8 + data.Length), 0xA9, (byte)'n', (byte)'a', (byte)'m', .. data];
-		var ilst = Mp4TestBuilder.CreateBox ("ilst", item);
-		return [.. hdlr, .. ilst];
 	}
 
 	internal static byte[] Chpl ((TimeSpan Start, string Title)[] entries, byte version = 1)
@@ -332,163 +319,72 @@ internal static class Mp4ChapterTestBuilder
 		return Mp4TestBuilder.CreateFullBox ("chpl", version, 0, body.ToArray ());
 	}
 
-	static byte[] Mvhd (uint nextTrackId, uint duration)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (MovieTimescale);
-		body.AddUInt32BE (duration);
-		body.AddUInt32BE (0x00010000);
-		body.AddUInt16BE (0x0100);
-		body.AddZeros (10);
-		AddMatrix (body);
-		body.AddZeros (24);
-		body.AddUInt32BE (nextTrackId);
-		return Mp4TestBuilder.CreateFullBox ("mvhd", 0, 0, body.ToArray ());
-	}
-
-	static byte[] Tkhd (uint trackId, uint flags, uint duration)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (trackId);
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (duration);
-		body.AddZeros (8);
-		body.AddZeros (8);
-		AddMatrix (body);
-		body.AddZeros (8);
-		return Mp4TestBuilder.CreateFullBox ("tkhd", 0, flags, body.ToArray ());
-	}
-
-	static byte[] Mdhd (uint timescale, uint duration, ushort language = 0x55C4)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (0);
-		body.AddUInt32BE (timescale);
-		body.AddUInt32BE (duration);
-		body.AddUInt16BE (language);
-		body.AddUInt16BE (0);
-		return Mp4TestBuilder.CreateFullBox ("mdhd", 0, 0, body.ToArray ());
-	}
-
-	static byte[] Hdlr (string type, string name = "") =>
-		Mp4TestBuilder.CreateFullBox ("hdlr", 0, 0, [0, 0, 0, 0, .. Encoding.ASCII.GetBytes (type), .. new byte[12], .. Encoding.UTF8.GetBytes (name), 0]);
-
-	static byte[] Dinf ()
-	{
-		var url = Mp4TestBuilder.CreateFullBox ("url ", 0, 1, []);
-		var dref = Mp4TestBuilder.CreateFullBox ("dref", 0, 0, [0, 0, 0, 1, .. url]);
-		return Mp4TestBuilder.CreateBox ("dinf", dref);
-	}
-
-	static byte[] Table (string type, params uint[] values)
-	{
-		using var body = new BinaryDataBuilder ();
-		foreach (var value in values)
-			body.AddUInt32BE (value);
-		return Mp4TestBuilder.CreateFullBox (type, 0, 0, body.ToArray ());
-	}
-
 	static byte[] AudioTrak (uint chunkOffset, uint[] chap, int sampleSize)
 	{
-		var entry = new BinaryDataBuilder ();
-		entry.AddZeros (6);
-		entry.AddUInt16BE (1);
-		entry.AddZeros (8);
-		entry.AddUInt16BE (2);
-		entry.AddUInt16BE (16);
-		entry.AddZeros (4);
-		entry.AddUInt32BE (44100u << 16);
-		var stsd = Mp4TestBuilder.CreateFullBox ("stsd", 0, 0, [0, 0, 0, 1, .. Mp4TestBuilder.CreateBox ("mp4a", entry.ToArray ())]);
-		var stsz = Table ("stsz", [0, AudioSampleCount, .. Enumerable.Repeat ((uint)sampleSize, AudioSampleCount)]);
-		var stbl = Mp4TestBuilder.CreateBox ("stbl", [
-			.. stsd,
-			.. Table ("stts", 1, AudioSampleCount, 1250),
-			.. Table ("stsc", 1, 1, AudioSampleCount, 1),
-			.. stsz,
-			.. Table ("stco", 1, chunkOffset),
-		]);
-		var smhd = Mp4TestBuilder.CreateFullBox ("smhd", 0, 0, [0, 0, 0, 0]);
-		var minf = Mp4TestBuilder.CreateBox ("minf", [.. smhd, .. Dinf (), .. stbl]);
-		var mdia = Mp4TestBuilder.CreateBox ("mdia", [.. Mdhd (1000, MovieDuration), .. Hdlr ("soun"), .. minf]);
-
-		var children = new List<byte> ();
-		children.AddRange (Tkhd (AudioTrackId, 3, MovieDuration));
-		if (chap.Length > 0) {
-			var ids = chap.SelectMany (id => new[] { (byte)(id >> 24), (byte)(id >> 16), (byte)(id >> 8), (byte)id });
-			children.AddRange (Mp4TestBuilder.CreateBox ("tref", Mp4TestBuilder.CreateBox ("chap", [.. ids])));
-		}
-
-		children.AddRange (mdia);
-		return Mp4TestBuilder.CreateBox ("trak", [.. children]);
+		var stsd = TestBuilders.Mp4.CreateEntryListBox ("stsd", TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, []));
+		var stbl = TestBuilders.Mp4.CreateContainerBox (
+			"stbl",
+			stsd,
+			TestBuilders.Mp4.CreateTimeToSampleBox ((AudioSampleCount, 1250)),
+			TestBuilders.Mp4.CreateSampleToChunkRunsBox ((1, AudioSampleCount, 1)),
+			TestBuilders.Mp4.CreateSampleSizeBox (0, [.. Enumerable.Repeat ((uint)sampleSize, AudioSampleCount)]),
+			TestBuilders.Mp4.CreateChunkOffsetBox (chunkOffset));
+		var minf = TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateSmhd (), TestBuilders.Mp4.CreateDinf (), stbl);
+		var mdia = TestBuilders.Mp4.CreateContainerBox ("mdia", TestBuilders.Mp4.CreateMdhd (1000, MovieDuration), TestBuilders.Mp4.CreateHdlr ("soun"), minf);
+		return TestBuilders.Mp4.CreateContainerBox (
+			"trak",
+			TestBuilders.Mp4.CreateTkhd (AudioTrackId, MovieDuration),
+			chap.Length > 0 ? TestBuilders.Mp4.CreateTrackReferenceBox ("chap", chap) : [],
+			mdia);
 	}
 
 	static byte[] TextTrak (Options options, uint chunkOffset, uint[] sizes, uint[] durations)
 	{
-		var entry = new byte[8];
-		BinaryPrimitives.WriteUInt16BigEndian (entry.AsSpan (6), 1);
-		var stsd = Mp4TestBuilder.CreateFullBox ("stsd", 0, 0, [0, 0, 0, 1, .. Mp4TestBuilder.CreateBox ("text", entry)]);
-		var stts = new List<uint> { (uint)durations.Length };
-		foreach (var duration in durations) {
-			stts.Add (1);
-			stts.Add (duration);
-		}
+		var stsd = TestBuilders.Mp4.CreateEntryListBox ("stsd", TestBuilders.Mp4.CreateBareSampleEntry ("text", 1));
 
 		// In a fragmented movie the samples are in the moof, and moov's tables are empty, as ffmpeg writes them.
 		var stbl = options.Fragment is not null
-			? Mp4TestBuilder.CreateBox ("stbl", [.. stsd, .. Table ("stts", 0), .. Table ("stsc", 0), .. Table ("stsz", 0, 0), .. Table ("stco", 0)])
-			: Mp4TestBuilder.CreateBox ("stbl", [
-				.. stsd,
-				.. Table ("stts", [.. stts]),
-				.. Table ("stsc", 1, 1, (uint)sizes.Length, 1),
-				.. Table ("stsz", [0, (uint)sizes.Length, .. sizes]),
-				.. (options.TextCo64 ? Table ("co64", 1, 0, chunkOffset) : Table ("stco", 1, chunkOffset)),
-			]);
-		var nmhd = Mp4TestBuilder.CreateFullBox ("nmhd", 0, 0, []);
-		var minf = Mp4TestBuilder.CreateBox ("minf", [.. nmhd, .. Dinf (), .. stbl]);
+			? TestBuilders.Mp4.CreateContainerBox (
+				"stbl",
+				stsd,
+				TestBuilders.Mp4.CreateTimeToSampleBox (),
+				TestBuilders.Mp4.CreateSampleToChunkBox (),
+				TestBuilders.Mp4.CreateSampleSizeBox (0),
+				TestBuilders.Mp4.CreateChunkOffsetBox ())
+			: TestBuilders.Mp4.CreateContainerBox (
+				"stbl",
+				stsd,
+				TestBuilders.Mp4.CreateTimeToSampleBox ([.. durations.Select (duration => (1u, duration))]),
+				TestBuilders.Mp4.CreateSampleToChunkRunsBox ((1, (uint)sizes.Length, 1)),
+				TestBuilders.Mp4.CreateSampleSizeBox (0, sizes),
+				options.TextCo64 ? TestBuilders.Mp4.CreateChunkOffset64Box (chunkOffset) : TestBuilders.Mp4.CreateChunkOffsetBox (chunkOffset));
+		var nmhd = TestBuilders.Mp4.CreateFullBox ("nmhd", 0, 0, []);
+		var minf = TestBuilders.Mp4.CreateContainerBox ("minf", nmhd, TestBuilders.Mp4.CreateDinf (), stbl);
 		var total = (uint)durations.Sum (d => (long)d);
-		var mdia = Mp4TestBuilder.CreateBox ("mdia", [
-			.. Mdhd (options.TrackTimescale, options.Fragment is null ? total : 0, options.TextLanguage),
-			.. Hdlr (options.TextHandler, options.TextHandlerName),
-			.. minf,
-		]);
+		var mdia = TestBuilders.Mp4.CreateContainerBox (
+			"mdia",
+			TestBuilders.Mp4.CreateMdhd (options.TrackTimescale, options.Fragment is null ? total : 0, options.TextLanguage),
+			TestBuilders.Mp4.CreateHdlr (options.TextHandler, options.TextHandlerName),
+			minf);
 
-		var children = new List<byte> ();
-		children.AddRange (Tkhd (TextTrackId, options.TextTkhdFlags, MovieDuration));
-		if (options.EmptyEdit > 0) {
-			var elst = Table ("elst", 2, options.EmptyEdit, 0xFFFFFFFF, 0x00010000, MovieDuration - options.EmptyEdit, 0, 0x00010000);
-			children.AddRange (Mp4TestBuilder.CreateBox ("edts", elst));
-		}
-
-		children.AddRange (mdia);
-		return Mp4TestBuilder.CreateBox ("trak", [.. children]);
+		var edts = options.EmptyEdit > 0
+			? TestBuilders.Mp4.CreateContainerBox ("edts", TestBuilders.Mp4.CreateEditListBox ((options.EmptyEdit, 0xFFFFFFFF), (MovieDuration - options.EmptyEdit, 0)))
+			: [];
+		return TestBuilders.Mp4.CreateContainerBox ("trak", TestBuilders.Mp4.CreateTkhd (TextTrackId, MovieDuration, flags: options.TextTkhdFlags), edts, mdia);
 	}
 
 	static byte[] EmptyTrak (uint trackId, string handler)
 	{
-		var stbl = Mp4TestBuilder.CreateBox ("stbl", [
-			.. Mp4TestBuilder.CreateFullBox ("stsd", 0, 0, [0, 0, 0, 0]),
-			.. Table ("stts", 0),
-			.. Table ("stsc", 0),
-			.. Table ("stsz", 0, 0),
-			.. Table ("stco", 0),
-		]);
-		var minf = Mp4TestBuilder.CreateBox ("minf", [.. Dinf (), .. stbl]);
-		var mdia = Mp4TestBuilder.CreateBox ("mdia", [.. Mdhd (1000, MovieDuration), .. Hdlr (handler), .. minf]);
-		return Mp4TestBuilder.CreateBox ("trak", [.. Tkhd (trackId, 2, MovieDuration), .. mdia]);
-	}
-
-	static void AddMatrix (BinaryDataBuilder body)
-	{
-		body.AddUInt32BE (0x00010000);
-		body.AddZeros (12);
-		body.AddUInt32BE (0x00010000);
-		body.AddZeros (12);
-		body.AddUInt32BE (0x40000000);
+		var stbl = TestBuilders.Mp4.CreateContainerBox (
+			"stbl",
+			TestBuilders.Mp4.CreateEntryListBox ("stsd"),
+			TestBuilders.Mp4.CreateTimeToSampleBox (),
+			TestBuilders.Mp4.CreateSampleToChunkBox (),
+			TestBuilders.Mp4.CreateSampleSizeBox (0),
+			TestBuilders.Mp4.CreateChunkOffsetBox ());
+		var minf = TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateDinf (), stbl);
+		var mdia = TestBuilders.Mp4.CreateContainerBox ("mdia", TestBuilders.Mp4.CreateMdhd (1000, MovieDuration), TestBuilders.Mp4.CreateHdlr (handler), minf);
+		return TestBuilders.Mp4.CreateContainerBox ("trak", TestBuilders.Mp4.CreateTkhd (trackId, MovieDuration, flags: 2), mdia);
 	}
 
 	// ---- inspection

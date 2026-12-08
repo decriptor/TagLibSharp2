@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using TagLibSharp2.Tests.Kit;
+
 namespace TagLibSharp2.Tests.Mpeg;
 
 /// <summary>
@@ -113,7 +115,7 @@ internal static class MpegPsTestBuilder
 
 			if (i < videoFrames) {
 				var payload = i == 0
-					? Concat (SequenceHeader (o, o.BitRateValue), GopHeader (0, 0, 0, 0, false), Picture (o.VideoFrameBytes))
+					? Nesting.Concat (SequenceHeader (o, o.BitRateValue), GopHeader (0, 0, 0, 0, false), Picture (o.VideoFrameBytes))
 					: Picture (o.VideoFrameBytes);
 				long? pts = o.WritePts ? o.StartPts + (long)Math.Round (i * frameTicks) : null;
 				Write (output, Pes (0xE0, pts, payload, o.Mpeg2));
@@ -244,7 +246,7 @@ internal static class MpegPsTestBuilder
 		else if (audio != Audio.None)
 			Write (body, [0xBD, 0xE0, 0x3A]);
 		var bytes = body.ToArray ();
-		return Concat ([0x00, 0x00, 0x01, 0xBB, (byte)(bytes.Length >> 8), (byte)bytes.Length], bytes);
+		return Nesting.Concat ([0x00, 0x00, 0x01, 0xBB, (byte)(bytes.Length >> 8), (byte)bytes.Length], bytes);
 	}
 
 	/// <summary>
@@ -271,7 +273,7 @@ internal static class MpegPsTestBuilder
 		}
 
 		var length = header.Length + payload.Length;
-		return Concat ([0x00, 0x00, 0x01, streamId, (byte)(length >> 8), (byte)length], header, payload);
+		return Nesting.Concat ([0x00, 0x00, 0x01, streamId, (byte)(length >> 8), (byte)length], header, payload);
 	}
 
 	/// <summary>A padding stream packet (stream_id 0xBE). Its payload has no PES header.</summary>
@@ -288,7 +290,7 @@ internal static class MpegPsTestBuilder
 			if (first && marker is not null)
 				Array.Copy (marker, body, Math.Min (marker.Length, body.Length));
 			first = false;
-			Write (output, Concat ([0x00, 0x00, 0x01, 0xBE, (byte)(size >> 8), (byte)size], body));
+			Write (output, Nesting.Concat ([0x00, 0x00, 0x01, 0xBE, (byte)(size >> 8), (byte)size], body));
 			left -= size;
 		}
 
@@ -328,7 +330,7 @@ internal static class MpegPsTestBuilder
 		ext[7] = (byte)(((o.BitRateExtension & 0x7F) << 1) | 0x01);
 		ext[8] = 0x00;
 		ext[9] = (byte)((o.FrameRateExtensionN << 5) | o.FrameRateExtensionD);
-		return Concat (header, ext);
+		return Nesting.Concat (header, ext);
 	}
 
 	/// <summary>ISO/IEC 13818-2 6.2.2.6 group_of_pictures_header with a 25-bit time_code.</summary>
@@ -364,15 +366,7 @@ internal static class MpegPsTestBuilder
 	}
 
 	/// <summary>An MPEG-1 Layer II frame: 48 kHz, 192 kbps, stereo (ISO/IEC 11172-3 2.4.1.3).</summary>
-	public static byte[] Mp2Frame ()
-	{
-		var frame = new byte[144 * 192_000 / 48_000];
-		frame[0] = 0xFF;
-		frame[1] = 0xFD;
-		frame[2] = 0xA4;
-		frame[3] = 0x00;
-		return frame;
-	}
+	public static byte[] Mp2Frame () => TestBuilders.Mpeg.CreateAudioFrame (layer: 2, bitrateKbps: 192, sampleRate: 48_000);
 
 	/// <summary>
 	/// An AC-3 sync frame (ATSC A/52 5.3): 48 kHz, 192 kbps, the given acmod and LFE flag.
@@ -395,7 +389,7 @@ internal static class MpegPsTestBuilder
 		if (acmod == 0x2)
 			bits.Write (0, 2);
 		bits.Write (lfe ? 1 : 0, 1);
-		bits.CopyTo (frame, 5);
+		bits.OrInto (frame, 5);
 		return frame;
 	}
 
@@ -406,54 +400,21 @@ internal static class MpegPsTestBuilder
 	};
 
 	static byte[] AudioPes (Options o, long? pts, byte[] frames) => o.AudioKind switch {
-		Audio.Ac3 => Pes (0xBD, pts, Concat ([0x80, 0x01, 0x00, 0x01], frames), o.Mpeg2),
-		Audio.Lpcm => Pes (0xBD, pts, Concat ([0xA0, 0x07, 0x00, 0x04, 0x0C, 0x01, 0x80], frames), o.Mpeg2),
+		Audio.Ac3 => Pes (0xBD, pts, Nesting.Concat ([0x80, 0x01, 0x00, 0x01], frames), o.Mpeg2),
+		Audio.Lpcm => Pes (0xBD, pts, Nesting.Concat ([0xA0, 0x07, 0x00, 0x04, 0x0C, 0x01, 0x80], frames), o.Mpeg2),
 		_ => Pes (0xC0, pts, frames, o.Mpeg2)
 	};
 
-	/// <summary>ISO/IEC 13818-1 2.4.3.7 / 11172-1 2.4.3.3: a 4-bit prefix and a 33-bit value with marker bits.</summary>
-	static void WriteTimestamp (byte[] buffer, int offset, int prefix, long value)
-	{
-		buffer[offset] = (byte)((prefix << 4) | (int)((value >> 29) & 0x0E) | 0x01);
-		buffer[offset + 1] = (byte)(value >> 22);
-		buffer[offset + 2] = (byte)((int)((value >> 14) & 0xFE) | 0x01);
-		buffer[offset + 3] = (byte)(value >> 7);
-		buffer[offset + 4] = (byte)((int)((value << 1) & 0xFE) | 0x01);
-	}
+	/// <summary>ISO/IEC 13818-1 2.4.3.7 / 11172-1 2.4.3.3: a 4-bit prefix and a 33-bit value with marker bits, 5 bytes.</summary>
+	public static byte[] Timestamp (int prefix, long value) => [
+		(byte)((prefix << 4) | (int)((value >> 29) & 0x0E) | 0x01),
+		(byte)(value >> 22),
+		(byte)((int)((value >> 14) & 0xFE) | 0x01),
+		(byte)(value >> 7),
+		(byte)((int)((value << 1) & 0xFE) | 0x01)
+	];
 
-	public static byte[] Concat (params byte[][] parts)
-	{
-		var total = 0;
-		foreach (var part in parts)
-			total += part.Length;
-		var result = new byte[total];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
-	}
+	static void WriteTimestamp (byte[] buffer, int offset, int prefix, long value) => Timestamp (prefix, value).CopyTo (buffer, offset);
 
 	static void Write (MemoryStream stream, byte[] bytes) => stream.Write (bytes, 0, bytes.Length);
-
-	sealed class BitWriter
-	{
-		readonly List<bool> _bits = [];
-
-		public void Write (int value, int count)
-		{
-			for (var i = count - 1; i >= 0; i--)
-				_bits.Add (((value >> i) & 1) != 0);
-		}
-
-		public void CopyTo (byte[] buffer, int offset)
-		{
-			for (var i = 0; i < _bits.Count; i++) {
-				if (_bits[i])
-					buffer[offset + (i / 8)] |= (byte)(0x80 >> (i % 8));
-			}
-		}
-	}
 }

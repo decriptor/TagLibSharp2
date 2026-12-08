@@ -15,29 +15,6 @@ namespace TagLibSharp2.Tests.Riff;
 [TestClass]
 public class WavFileRoundTripTests
 {
-	static BinaryData CreateMinimalWav ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (36);
-		builder.AddStringLatin1 ("WAVE");
-
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
-
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
 	[TestMethod]
 	public void Save_Id3HoldingAnySingleMember_KeepsTheId3Chunk ()
 	{
@@ -49,7 +26,7 @@ public class WavFileRoundTripTests
 			p.SetValue (id3, TagMemberSamples.Sample (p));
 			var expected = TagMemberSamples.Describe (p, Id3v2Tag.Read (id3.Render ().Span).Tag);
 
-			WavFile.TryRead (CreateMinimalWav (), out var wav);
+			WavFile.TryRead (TestBuilders.Wav.CreateMinimal (), out var wav);
 			wav!.Id3v2Tag = id3;
 			WavFile.TryRead (wav.Render (), out var again);
 			var actual = TagMemberSamples.Describe (p, again!.Id3v2Tag);
@@ -64,7 +41,7 @@ public class WavFileRoundTripTests
 	public void MinimalFile_PreservesStructure ()
 	{
 		// Arrange
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 
 		// Act
 		WavFile.TryRead (original, out var file1);
@@ -86,7 +63,7 @@ public class WavFileRoundTripTests
 	public void Id3v2Tag_AllMetadataFields_SurviveRoundTrip ()
 	{
 		// Arrange
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 		WavFile.TryRead (original, out var file);
 		Assert.IsNotNull (file);
 
@@ -128,7 +105,7 @@ public class WavFileRoundTripTests
 	public void InfoTag_SurvivesRoundTrip ()
 	{
 		// Arrange
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 		WavFile.TryRead (original, out var file);
 		Assert.IsNotNull (file);
 
@@ -166,7 +143,7 @@ public class WavFileRoundTripTests
 			0x00, 0x00, 0xFF, 0xD9
 		};
 
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 		WavFile.TryRead (original, out var file);
 		Assert.IsNotNull (file);
 
@@ -190,7 +167,7 @@ public class WavFileRoundTripTests
 	public void AudioProperties_PreservedAfterMetadataChange ()
 	{
 		// Arrange
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 		WavFile.TryRead (original, out var file);
 		Assert.IsNotNull (file?.Properties);
 
@@ -218,7 +195,7 @@ public class WavFileRoundTripTests
 	public void MultipleWrites_NoSignificantDataGrowth ()
 	{
 		// Arrange
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 
 		// Act: Write multiple times
 		WavFile.TryRead (original, out var file1);
@@ -251,7 +228,7 @@ public class WavFileRoundTripTests
 	public void BothTags_PreferenceMaintained ()
 	{
 		// Arrange: Set both InfoTag and Id3v2Tag
-		var original = CreateMinimalWav ();
+		var original = TestBuilders.Wav.CreateMinimal ();
 		WavFile.TryRead (original, out var file);
 		Assert.IsNotNull (file);
 
@@ -272,7 +249,7 @@ public class WavFileRoundTripTests
 	[TestMethod]
 	public void Id3TagWithOnlyAlbumArtist_IsWritten ()
 	{
-		WavFile.TryRead (CreateMinimalWav (), out var file);
+		WavFile.TryRead (TestBuilders.Wav.CreateMinimal (), out var file);
 		file!.Id3v2Tag = new Id3v2Tag { AlbumArtist = "Various" };
 
 		WavFile.TryRead (file.Render (), out var reloaded);

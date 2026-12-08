@@ -3,13 +3,15 @@
 
 using System.Text;
 using TagLibSharp2.Matroska;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
 // The sort ownership model, as an oracle that reads rendered bytes (the PR body states it in prose):
 // - A nested SORT_WITH sorts the SimpleTag it is in (tagging.html, "Nested Information").
-// - A flat X_SORT sorts the X in its own Tag (the ffmpeg convention). A Tag with no X passes its X_SORT down.
+// - A flat X_SORT sorts the X in its own TagElement (the ffmpeg convention). A Tag with no X passes its X_SORT down.
 // - Climbing from the item, levels form runs of one value. A broader Tag that repeats the same X is the
 //   same value (tagging.html, "Target types": "you can also repeat the value for each track"); a Tag with a
 //   different X starts the next run. The item's sort is the nested sort on the X it reads, else the first
@@ -19,7 +21,7 @@ namespace TagLibSharp2.Tests.Matroska;
 // - Only file-level Tags count: a Tag that targets a chapter, attachment, track or edition is another item's.
 // Every operation must keep: the library reads what the oracle reads; a write-back changes no byte; a copy
 // of the values read changes no value; a sort set leaves exactly one copy in the item's run, in the value's
-// Tag (at 50 or below), and a clear leaves none; a Tag of another item is untouched; and no other value's
+// TagElement (at 50 or below), and a clear leaves none; a Tag of another item is untouched; and no other value's
 // sort changes. A value write that makes two levels equal joins their runs and one that makes them differ
 // splits them; only then may the item's sort change with its value unchanged.
 public partial class MatroskaFileTests
@@ -152,7 +154,7 @@ public partial class MatroskaFileTests
 		CollectionAssert.AreEqual (OtherItemTags (beforeBytes), OtherItemTags (afterBytes), "a Tag of a chapter, attachment, track or edition changed");
 		var (afterKey, afterSort, afterRuns) = Oracle (after, pair);
 		Assert.AreEqual (afterSort, ReadSort (tag, pair), "after: the library reads what the model reads");
-		Assert.AreEqual (afterSort, ReadSort (MatroskaFile.Read (FileWith (afterBytes)).File!.Tag, pair), "after a render");
+		Assert.AreEqual (afterSort, ReadSort (MatroskaFile.Read (DocumentWithSegment (afterBytes)).File!.Tag, pair), "after a render");
 
 		if (op.Then is not null) {
 			// The sort sits in its value's Tag, so a later write of the item's value leaves it there.
@@ -172,13 +174,13 @@ public partial class MatroskaFileTests
 			case "copyread":
 				// A copy replaces (Tag.IsWriteBack): the bytes may change, but every value and sort reads the same,
 				// and a sort the copy wrote leaves one copy.
-				Assert.AreEqual (ModelState (MatroskaFile.Read (FileWith (beforeBytes)).File!.Tag), ModelState (tag), "a copy of the values read changed what is read");
+				Assert.AreEqual (ModelState (MatroskaFile.Read (DocumentWithSegment (beforeBytes)).File!.Tag), ModelState (tag), "a copy of the values read changed what is read");
 				if (afterSort is not null && beforeBytes.AsSpan ().SequenceEqual (afterBytes) is false)
 					AssertOneCopy (after, pair, afterSort);
 				break;
 			case "copyone":
 				// One artist copied over a list replaces the list (a value write); nothing else changes.
-				Assert.AreEqual (ModelState (MatroskaFile.Read (FileWith (beforeBytes)).File!.Tag, values: false), ModelState (tag, values: false), "a copy of the artist read changed another property");
+				Assert.AreEqual (ModelState (MatroskaFile.Read (DocumentWithSegment (beforeBytes)).File!.Tag, values: false), ModelState (tag, values: false), "a copy of the artist read changed another property");
 				break;
 			case "unrelated":
 				// A write to another property, even one that adds a track level, leaves every value and sort of the
@@ -447,8 +449,6 @@ public partial class MatroskaFileTests
 			Assert.IsFalse (flats.Contains (old));
 	}
 
-	static HashSet<ulong> ItemRunLevels (SortedDictionary<ulong, List<ModelTag>> layout, SortPair pair) => [.. ItemRun (layout, pair).Levels];
-
 	static (List<string> Flats, string? Nested) ItemRunSorts (SortedDictionary<ulong, List<ModelTag>> layout, SortPair pair)
 	{
 		var (run, head) = ItemRun (layout, pair);
@@ -626,50 +626,50 @@ public partial class MatroskaFileTests
 
 		// Tags of other items, holding the pair's names, beside every distinct shape with a track title.
 		byte[][] others = [
-			ChapterTag (30, Chapter (1), Simple (pair.Value, "Ch"), Simple (pair.Flat, "ch")),
-			ChapterTag (50, Element (0x63C6, new byte[] { 1 }), Simple (pair.Value, "At"), Simple (pair.Flat, "at")),
-			ChapterTag (30, Track (1), Simple (pair.Value, "Tr"), Simple (pair.Flat, "tr")),
-			ChapterTag (50, Edition (1), Simple (pair.Value, "Ed"), SimpleSorted (pair.Value, "Ed2", "ed2"), Simple (pair.Flat, "ed")),
+			ChapterTagElement (30, TagChapterUid (1), SimpleTag (pair.Value, "Ch"), SimpleTag (pair.Flat, "ch")),
+			ChapterTagElement (50, Element (0x63C6, new byte[] { 1 }), SimpleTag (pair.Value, "At"), SimpleTag (pair.Flat, "at")),
+			ChapterTagElement (30, TagTrackUid (1), SimpleTag (pair.Value, "Tr"), SimpleTag (pair.Flat, "tr")),
+			ChapterTagElement (50, TagEditionUid (1), SimpleTag (pair.Value, "Ed"), SimpleTagWithSort (pair.Value, "Ed2", "ed2"), SimpleTag (pair.Flat, "ed")),
 		];
 		foreach (var (name, data) in OwnershipShapes (pair, others: others))
 			yield return ($"with other items {name}", data);
 
 		// Two values at a level: a run needs the whole list to repeat.
-		yield return ("two values at 50", FileWith (Tags (Tag (50, Simple (pair.Value, "X"), Simple (pair.Value, "Y"), Simple (pair.Flat, "xy")), Tag (30, Simple ("TITLE", "Song"), Simple (pair.Value, "X")))));
-		yield return ("two values repeated", FileWith (Tags (Tag (50, Simple (pair.Value, "X"), Simple (pair.Value, "Y"), Simple (pair.Flat, "xy")), Tag (30, Simple ("TITLE", "Song"), Simple (pair.Value, "X"), Simple (pair.Value, "Y")))));
-		yield return ("two values, the first repeated at 70", FileWith (Tags (Tag (70, Simple (pair.Value, "X"), Simple (pair.Flat, "x70")), Tag (50, Simple (pair.Value, "X"), Simple (pair.Value, "Y")), Tag (30, Simple ("TITLE", "Song")))));
-		yield return ("value-less 70 album artist sort", FileWith (Tags (Tag (70, Simple (pair.Flat, "x")), Tag (50, Simple (pair.Value, "Band")), Tag (30, Simple ("ARTIST", "Solo"), Simple ("TITLE", "Song")))));
-		yield return ("value-less 60 sort over an album", FileWith (Tags (Tag (60, Simple (pair.Flat, "x")), Tag (50, Simple (pair.Value, "Band"), Simple ("TITLE", "Alb")))));
-		static byte[] Untargeted (params byte[][] simple) => Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Concat (simple)));
-		yield return ("ffmpeg untargeted", FileWith (Tags (Untargeted (Simple ("TITLE", "Song"), Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort"),
-			Simple ("COMPOSER", "Bach"), Simple ("COMPOSER_SORT", "Bach, J"), Simple ("ALBUM_ARTIST", "AA"), Simple ("ALBUM_ARTIST_SORT", "aa sort")))));
-		yield return ("50 + 30 title", FileWith (Tags (Tag (50, Simple ("TITLE", "Alb"), Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort")), Tag (30, Simple ("TITLE", "Song")))));
-		yield return ("nested 50 + 30 title", FileWith (Tags (Tag (50, Simple ("TITLE", "Alb"), SimpleSorted ("ARTIST", "Ada", "ada nested")), Tag (30, Simple ("TITLE", "Song")))));
-		yield return ("R1 different composers", FileWith (Tags (Tag (50, Simple ("COMPOSER", "Bach"), Simple ("COMPOSER_SORT", "Bach, J")), Tag (30, Simple ("TITLE", "Song"), Simple ("COMPOSER", "Mozart")))));
-		yield return ("R2 different artists", FileWith (Tags (Tag (50, Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort")), Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "Solo")))));
-		yield return ("R3 different album artists", FileWith (Tags (Tag (50, Simple ("ALBUM_ARTIST", "AA50"), Simple ("ALBUM_ARTIST_SORT", "aa50 sort")), Tag (30, Simple ("TITLE", "Song"), Simple ("ALBUM_ARTIST", "AA30")))));
-		yield return ("R4 value-less 50 sort", FileWith (Tags (Tag (50, Simple ("TITLE", "Alb"), Simple ("COMPOSER_SORT", "Bach, J")), Tag (30, Simple ("TITLE", "Song"), Simple ("COMPOSER", "Bach")))));
-		yield return ("R5 repeated artist", FileWith (Tags (Tag (50, Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort")), Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "Ada")))));
-		yield return ("R5 repeated composer", FileWith (Tags (Tag (50, Simple ("COMPOSER", "Bach"), Simple ("COMPOSER_SORT", "Bach, J")), Tag (30, Simple ("TITLE", "Song"), Simple ("COMPOSER", "Bach")))));
-		yield return ("R5 repeated album artist", FileWith (Tags (Tag (50, Simple ("ALBUM_ARTIST", "X"), Simple ("ALBUM_ARTIST_SORT", "x sort")), Tag (30, Simple ("TITLE", "Song"), Simple ("ALBUM_ARTIST", "X")))));
-		yield return ("value-less 70 sort above the track", FileWith (Tags (Tag (70, Simple ("ARTIST_SORT", "x")), Tag (50, Simple ("TITLE", "Alb")), Tag (30, Simple ("ARTIST", "Solo"), Simple ("TITLE", "Song")))));
-		yield return ("value-less 60 sort above the track", FileWith (Tags (Tag (60, Simple ("ARTIST_SORT", "x")), Tag (50, Simple ("TITLE", "Alb")), Tag (30, Simple ("ARTIST", "Solo"), Simple ("TITLE", "Song")))));
-		yield return ("performers with sorts", FileWith (Tags (Tag (50, Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "ada")), Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "Solo"), Simple ("ARTIST_SORT", "solo")))));
-		yield return ("70 collection artist", FileWith (Tags (Tag (70, Simple ("ARTIST", "Coll"), Simple ("ARTIST_SORT", "coll")), Tag (30, Simple ("TITLE", "Song")))));
+		yield return ("two values at 50", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag (pair.Value, "X"), SimpleTag (pair.Value, "Y"), SimpleTag (pair.Flat, "xy")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag (pair.Value, "X")))));
+		yield return ("two values repeated", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag (pair.Value, "X"), SimpleTag (pair.Value, "Y"), SimpleTag (pair.Flat, "xy")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag (pair.Value, "X"), SimpleTag (pair.Value, "Y")))));
+		yield return ("two values, the first repeated at 70", DocumentWithSegment (TagsElement (TagElement (70, SimpleTag (pair.Value, "X"), SimpleTag (pair.Flat, "x70")), TagElement (50, SimpleTag (pair.Value, "X"), SimpleTag (pair.Value, "Y")), TagElement (30, SimpleTag ("TITLE", "Song")))));
+		yield return ("value-less 70 album artist sort", DocumentWithSegment (TagsElement (TagElement (70, SimpleTag (pair.Flat, "x")), TagElement (50, SimpleTag (pair.Value, "Band")), TagElement (30, SimpleTag ("ARTIST", "Solo"), SimpleTag ("TITLE", "Song")))));
+		yield return ("value-less 60 sort over an album", DocumentWithSegment (TagsElement (TagElement (60, SimpleTag (pair.Flat, "x")), TagElement (50, SimpleTag (pair.Value, "Band"), SimpleTag ("TITLE", "Alb")))));
+		static byte[] Untargeted (params byte[][] simple) => Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), Nesting.Concat (simple)));
+		yield return ("ffmpeg untargeted", DocumentWithSegment (TagsElement (Untargeted (SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort"),
+			SimpleTag ("COMPOSER", "Bach"), SimpleTag ("COMPOSER_SORT", "Bach, J"), SimpleTag ("ALBUM_ARTIST", "AA"), SimpleTag ("ALBUM_ARTIST_SORT", "aa sort")))));
+		yield return ("50 + 30 title", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Alb"), SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort")), TagElement (30, SimpleTag ("TITLE", "Song")))));
+		yield return ("nested 50 + 30 title", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Alb"), SimpleTagWithSort ("ARTIST", "Ada", "ada nested")), TagElement (30, SimpleTag ("TITLE", "Song")))));
+		yield return ("R1 different composers", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("COMPOSER", "Bach"), SimpleTag ("COMPOSER_SORT", "Bach, J")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("COMPOSER", "Mozart")))));
+		yield return ("R2 different artists", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Solo")))));
+		yield return ("R3 different album artists", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("ALBUM_ARTIST", "AA50"), SimpleTag ("ALBUM_ARTIST_SORT", "aa50 sort")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ALBUM_ARTIST", "AA30")))));
+		yield return ("R4 value-less 50 sort", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Alb"), SimpleTag ("COMPOSER_SORT", "Bach, J")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("COMPOSER", "Bach")))));
+		yield return ("R5 repeated artist", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Ada")))));
+		yield return ("R5 repeated composer", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("COMPOSER", "Bach"), SimpleTag ("COMPOSER_SORT", "Bach, J")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("COMPOSER", "Bach")))));
+		yield return ("R5 repeated album artist", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("ALBUM_ARTIST", "X"), SimpleTag ("ALBUM_ARTIST_SORT", "x sort")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ALBUM_ARTIST", "X")))));
+		yield return ("value-less 70 sort above the track", DocumentWithSegment (TagsElement (TagElement (70, SimpleTag ("ARTIST_SORT", "x")), TagElement (50, SimpleTag ("TITLE", "Alb")), TagElement (30, SimpleTag ("ARTIST", "Solo"), SimpleTag ("TITLE", "Song")))));
+		yield return ("value-less 60 sort above the track", DocumentWithSegment (TagsElement (TagElement (60, SimpleTag ("ARTIST_SORT", "x")), TagElement (50, SimpleTag ("TITLE", "Alb")), TagElement (30, SimpleTag ("ARTIST", "Solo"), SimpleTag ("TITLE", "Song")))));
+		yield return ("performers with sorts", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "ada")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Solo"), SimpleTag ("ARTIST_SORT", "solo")))));
+		yield return ("70 collection artist", DocumentWithSegment (TagsElement (TagElement (70, SimpleTag ("ARTIST", "Coll"), SimpleTag ("ARTIST_SORT", "coll")), TagElement (30, SimpleTag ("TITLE", "Song")))));
 	}
 
 	[TestMethod]
 	public void SortModel_ValuesInAnotherOrder_AreAnotherValue ()
 	{
 		// The same artists in another order are another list: the album's ARTIST_SORT is not the track's.
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "B"), Simple ("ARTIST", "A"), Simple ("ARTIST_SORT", "b, a")),
-			Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "A"), Simple ("ARTIST", "B"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "B"), SimpleTag ("ARTIST", "A"), SimpleTag ("ARTIST_SORT", "b, a")),
+			TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "A"), SimpleTag ("ARTIST", "B"))))).File!.Tag;
 		Assert.IsNull (tag.ArtistSort);
 
-		var same = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "A"), Simple ("ARTIST", "B"), Simple ("ARTIST_SORT", "a, b")),
-			Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "A"), Simple ("ARTIST", "B"))))).File!.Tag;
+		var same = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "A"), SimpleTag ("ARTIST", "B"), SimpleTag ("ARTIST_SORT", "a, b")),
+			TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "A"), SimpleTag ("ARTIST", "B"))))).File!.Tag;
 		Assert.AreEqual ("a, b", same.ArtistSort);
 	}
 
@@ -677,14 +677,14 @@ public partial class MatroskaFileTests
 	public void SortModel_RunsCompareTheDefaultLanguageTexts_EmptyOnesIncluded ()
 	{
 		// A run compares the values the getter reads: the default-language ones, in order, an empty one included.
-		var languages = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Ada"), Simple ("ARTIST", "Ada-fr", isDefault: false), Simple ("ARTIST_SORT", "ada")),
-			Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "Ada"))))).File!.Tag;
+		var languages = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST", "Ada-fr", isDefault: false), SimpleTag ("ARTIST_SORT", "ada")),
+			TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Ada"))))).File!.Tag;
 		Assert.AreEqual ("ada", languages.ArtistSort);
 
-		var empty = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", ""), Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "ada")),
-			Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "Ada"))))).File!.Tag;
+		var empty = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", ""), SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "ada")),
+			TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Ada"))))).File!.Tag;
 		Assert.IsNull (empty.ArtistSort);
 	}
 
@@ -692,13 +692,13 @@ public partial class MatroskaFileTests
 	public void SortModel_FlatSet_GoesInTheValuesTag ()
 	{
 		// One copy, beside the value it sorts: a value-less broader Tag's copy is replaced by one in the value's Tag.
-		var original = FileWith (Tags (Tag (50, Simple ("TITLE", "Alb"), Simple ("ARTIST_SORT", "old")), Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST", "Solo"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Alb"), SimpleTag ("ARTIST_SORT", "old")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST", "Solo"))));
 		var tag = MatroskaFile.Read (original).File!.Tag;
 		Assert.AreEqual ("old", tag.ArtistSort);
 
 		tag.ArtistSort = "new";
 
-		var bytes = FileWith (tag.Render ().ToArray ());
+		var bytes = DocumentWithSegment (tag.Render ().ToArray ());
 		Assert.IsTrue (FileTargetHas (bytes, 30, "ARTIST_SORT"));
 		Assert.IsFalse (FileTargetHas (bytes, 50, "ARTIST_SORT"));
 		Assert.AreEqual ("new", MatroskaFile.Read (bytes).File!.Tag.ArtistSort);
@@ -709,8 +709,8 @@ public partial class MatroskaFileTests
 	{
 		// The track's ARTIST_SORT goes beside its ARTIST at 30; a new field still goes to 50, as it did before.
 		foreach (var setFirst in new[] { false, true }) {
-			var original = FileWith (
-				Tags (Tag (50, Simple ("GENRE", "Rock")), Tag (30, Simple ("ARTIST", "Solo"))),
+			var original = DocumentWithSegment (
+				TagsElement (TagElement (50, SimpleTag ("GENRE", "Rock")), TagElement (30, SimpleTag ("ARTIST", "Solo"))),
 				Master (0x1F43B675, SortClusterMarker));
 			var parsed = MatroskaFile.Read (original).File!;
 
@@ -726,7 +726,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SortSet_ReplacesTheFlatCopyInPlace ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (50, Simple ("COMPOSER", "Bach"), Simple ("COMPOSER_SORT", "bach"), Simple ("GENRE", "Rock"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("COMPOSER", "Bach"), SimpleTag ("COMPOSER_SORT", "bach"), SimpleTag ("GENRE", "Rock"))))).File!.Tag;
 		var before = tag.Render ().ToArray ();
 
 		tag.ComposerSort = "BACH";

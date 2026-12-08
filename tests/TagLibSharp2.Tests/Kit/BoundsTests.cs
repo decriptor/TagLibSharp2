@@ -56,6 +56,27 @@ public class BoundsTests
 	}
 
 	[TestMethod]
+	public void AssertCallsGrowLinearly_ACallCountJustOverTheBound_Fails () =>
+		Assert.ThrowsExactly<AssertFailedException> (() => Bounds.AssertCallsGrowLinearly (1_000, 1_003, 1_015));
+
+	[TestMethod]
+	public void AssertCallsGrowLinearly_OneMoreCallAfterAFlatPair_Passes () =>
+		Bounds.AssertCallsGrowLinearly (10, 10, 11);
+
+	[TestMethod]
+	public void AssertCallsGrowLinearly_AHandfulOfReadsAfterAFlatPair_Passes () =>
+		Bounds.AssertCallsGrowLinearly (19, 19, 28);
+
+	[TestMethod]
+	public void AssertCallsGrowLinearly_AQuadraticCallCountUnderTheByteFloor_Fails ()
+	{
+		var error = Assert.ThrowsExactly<AssertFailedException> (() => Bounds.AssertCallsGrowLinearly (250, 1_000, 4_000));
+
+		Assert.Contains ("grew", error.Message);
+		Assert.Contains ("calls", error.Message);
+	}
+
+	[TestMethod]
 	public void AssertLinearAllocation_QuadraticWork_Fails ()
 	{
 		// One copy per remaining suffix: the shape of a parser that copies each nested payload.
@@ -185,6 +206,7 @@ public class BoundsTests
 	[DataRow (1_000_000L, 1_008_000L, 1_024_000L, false)]
 	[DataRow (10_000_000L, 10_030_000L, 10_090_000L, false)]
 	[DataRow (10_000_000L, 10_030_000L, 10_120_000L, true)]
+	[DataRow (10_000_000L, 10_030_000L, 10_150_000L, true)]
 	public void AssertGrowsLinearly_NoiseFloorEdges_MatchTheSeries (long one, long two, long four, bool superlinear)
 	{
 		if (!superlinear) {
@@ -236,5 +258,37 @@ public class BoundsTests
 
 		Assert.IsFalse (stream.CanWrite);
 		Assert.ThrowsExactly<NotSupportedException> (() => stream.Write ([1], 0, 1));
+	}
+
+	[TestMethod]
+	public void CountingStream_RecordsTheLargestRequest ()
+	{
+		using var stream = new CountingStream (new MemoryStream (new byte[1_000]));
+		var buffer = new byte[300];
+
+		_ = stream.Read (buffer, 0, 64);
+		_ = stream.Read (buffer.AsSpan (0, 300));
+		_ = stream.Read (buffer, 0, 10);
+
+		Assert.AreEqual (300, stream.MaxRequest);
+	}
+
+	[TestMethod]
+	public void CountingStream_ResetZeroesTheCountersAndRewinds ()
+	{
+		var bytes = new byte[100];
+		bytes[0] = 7;
+		using var stream = new CountingStream (new MemoryStream (bytes));
+		var buffer = new byte[40];
+		_ = stream.Read (buffer, 0, buffer.Length);
+		stream.Position = 10;
+
+		stream.Reset ();
+
+		Assert.AreEqual (0, stream.BytesRead);
+		Assert.AreEqual (0, stream.ReadCalls);
+		Assert.AreEqual (0, stream.Seeks);
+		Assert.AreEqual (0, stream.MaxRequest);
+		Assert.AreEqual (7, stream.ReadByte ());
 	}
 }

@@ -3,6 +3,8 @@
 
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -16,12 +18,12 @@ public partial class MatroskaFileTests
 	public void Save_CuePointsNestedDeep_DoesNotOverflowTheStack ()
 	{
 		var marker = new byte[] { 0xC1, 0xC2, 0xC3, 0xC4 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var info = SegmentInfo ("Live");
 		var inner = Master (MatroskaIds.CueTrackPositions,
 			Element (0xF7, new byte[] { 1 }),
 			Element (MatroskaIds.CueClusterPosition, new byte[] { 0x10 }));
-		var cues = Wide (MatroskaIds.Cues, Nested (MatroskaIds.CuePoint, HostileDepth, [], inner));
-		var cluster = Unknown (0x1F43B675, Element (0xEC, marker));
+		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.EbmlChain (MatroskaIds.CuePoint, HostileDepth, [], inner));
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, marker));
 		var original = DeepWideFile (info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('N', 400);
@@ -41,11 +43,11 @@ public partial class MatroskaFileTests
 	{
 		// RFC 9559 §5.1.5 places CueClusterPosition only in Cues\CuePoint\CueTrackPositions.
 		var marker = new byte[] { 0xC1, 0xC2, 0xC3, 0xC4 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var info = SegmentInfo ("Live");
 		var stray = Element (MatroskaIds.CueClusterPosition, new byte[] { 0x00, 0x7E });
 		var cues = Master (MatroskaIds.Cues, Master (MatroskaIds.CuePoint, Element (0xB3, new byte[] { 0 }), stray));
-		var cluster = Unknown (0x1F43B675, Element (0xEC, marker));
-		var original = FileWith (info, cues, cluster);
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, marker));
+		var original = DocumentWithSegment (info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('N', 400);
 
@@ -61,10 +63,10 @@ public partial class MatroskaFileTests
 	public void Read_SimpleTagsNestedDeep_DoesNotOverflowAndSaveKeepsTheNesting ()
 	{
 		var leaf = Master (0x67C8, Element (0x45A3, "LEAF"u8), Element (0x4487, "deepest"u8));
-		var chain = Nested (0x67C8, HostileDepth, Element (0x45A3, "N"u8), leaf);
-		var title = Wide (0x67C8, Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
-		var tags = Wide (0x1254C367, Wide (0x7373, Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title)));
-		var original = DeepWideFile (Master (0x1549A966, Element (0x7BA9, "Deep"u8)), tags);
+		var chain = Nesting.EbmlChain (0x67C8, HostileDepth, Element (0x45A3, "N"u8), leaf);
+		var title = Nesting.EbmlElement (0x67C8, Nesting.Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
+		var tags = Nesting.EbmlElement (0x1254C367, Nesting.EbmlElement (0x7373, Nesting.Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title)));
+		var original = DeepWideFile (SegmentInfo ("Deep"), tags);
 
 		var read = MatroskaFile.Read (original);
 
@@ -94,12 +96,12 @@ public partial class MatroskaFileTests
 	[DataRow (MatroskaFile.MaxSimpleTagDepth + 5, true)]
 	public void Save_SimpleTagsAtAndPastTheParseDepth_KeepOnlyTheDeeperOnesAsStored (int depth, bool kept)
 	{
-		var leaf = Wide (0x67C8, Concat (Element (0x45A3, "LEAF"u8), Element (0x4487, "v"u8)));
-		var chain = Nested (0x67C8, depth, Element (0x45A3, "N"u8), leaf);
-		var title = Wide (0x67C8, Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
+		var leaf = Nesting.EbmlElement (0x67C8, Nesting.Concat (Element (0x45A3, "LEAF"u8), Element (0x4487, "v"u8)));
+		var chain = Nesting.EbmlChain (0x67C8, depth, Element (0x45A3, "N"u8), leaf);
+		var title = Nesting.EbmlElement (0x67C8, Nesting.Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
 		var original = DeepWideFile (
-			Master (0x1549A966, Element (0x7BA9, "Deep"u8)),
-			Wide (0x1254C367, Wide (0x7373, Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title))));
+			SegmentInfo ("Deep"),
+			Nesting.EbmlElement (0x1254C367, Nesting.EbmlElement (0x7373, Nesting.Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title))));
 		var file = MatroskaFile.Read (original).File!;
 
 		file.Tag.Artist = "Someone";
@@ -122,11 +124,11 @@ public partial class MatroskaFileTests
 	public void Save_SimpleTagsNestedPastTheParseDepth_AreByteIdenticalAfterAnEdit (int depth)
 	{
 		var leaf = Master (0x67C8, Element (0x45A3, "LEAF"u8), Element (0x4487, "v"u8));
-		var chain = Nested (0x67C8, depth, Element (0x45A3, "N"u8), leaf);
-		var title = Wide (0x67C8, Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
+		var chain = Nesting.EbmlChain (0x67C8, depth, Element (0x45A3, "N"u8), leaf);
+		var title = Nesting.EbmlElement (0x67C8, Nesting.Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
 		var original = DeepWideFile (
-			Master (0x1549A966, Element (0x7BA9, "Deep"u8)),
-			Wide (0x1254C367, Wide (0x7373, Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title))));
+			SegmentInfo ("Deep"),
+			Nesting.EbmlElement (0x1254C367, Nesting.EbmlElement (0x7373, Nesting.Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title))));
 		var file = MatroskaFile.Read (original).File!;
 
 		file.Tag.Artist = "Someone";
@@ -144,11 +146,11 @@ public partial class MatroskaFileTests
 	public void Save_NewValueOnATagNestedPastTheParseDepth_KeepsItsNesting (int depth)
 	{
 		var leaf = Master (0x67C8, Element (0x45A3, "LEAF"u8), Element (0x4487, "v"u8));
-		var chain = Nested (0x67C8, depth, Element (0x45A3, "N"u8), leaf);
-		var title = Wide (0x67C8, Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
+		var chain = Nesting.EbmlChain (0x67C8, depth, Element (0x45A3, "N"u8), leaf);
+		var title = Nesting.EbmlElement (0x67C8, Nesting.Concat (Element (0x45A3, "TITLE"u8), Element (0x4487, "Outer"u8), chain));
 		var original = DeepWideFile (
-			Master (0x1549A966, Element (0x7BA9, "Deep"u8)),
-			Wide (0x1254C367, Wide (0x7373, Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title))));
+			SegmentInfo ("Deep"),
+			Nesting.EbmlElement (0x1254C367, Nesting.EbmlElement (0x7373, Nesting.Concat (Master (0x63C0, Element (0x68CA, new byte[] { 30 })), title))));
 		var file = MatroskaFile.Read (original).File!;
 
 		file.Tag.Title = "Renamed";
@@ -163,7 +165,7 @@ public partial class MatroskaFileTests
 	// (link i is level i + 2), through the end of the chain, which is that link's whole subtree.
 	static byte[] KeptSlice (byte[] chain)
 	{
-		var link = Id (0x67C8).Length + 8 + Element (0x45A3, "N"u8).Length;
+		var link = Nesting.EbmlId (0x67C8).Length + 8 + Element (0x45A3, "N"u8).Length;
 		return chain.AsSpan ((MatroskaFile.MaxSimpleTagDepth - 1) * link).ToArray ();
 	}
 
@@ -199,43 +201,7 @@ public partial class MatroskaFileTests
 		return count;
 	}
 
-	// Each level is the element ID, an 8-octet size (RFC 8794 §4.4), the prefix, then the next level.
-	static byte[] Nested (ulong id, int depth, byte[] prefix, byte[] innermost)
-	{
-		var idBytes = Id (id);
-		var level = idBytes.Length + 8 + prefix.Length;
-		var result = new byte[(level * depth) + innermost.Length];
-		for (var i = 0; i < depth; i++) {
-			var at = i * level;
-			idBytes.CopyTo (result, at);
-			WriteWideSize (result, at + idBytes.Length, (ulong)(result.Length - at - level + prefix.Length));
-			prefix.CopyTo (result, at + idBytes.Length + 8);
-		}
-
-		innermost.CopyTo (result, level * depth);
-		return result;
-	}
-
-	static byte[] Wide (ulong id, byte[] payload)
-	{
-		var idBytes = Id (id);
-		var result = new byte[idBytes.Length + 8 + payload.Length];
-		idBytes.CopyTo (result, 0);
-		WriteWideSize (result, idBytes.Length, (ulong)payload.Length);
-		payload.CopyTo (result, idBytes.Length + 8);
-		return result;
-	}
-
-	static byte[] DeepWideFile (params byte[][] segmentChildren) => Matroska (Wide (0x18538067, Concat (segmentChildren)));
-
-	static void WriteWideSize (byte[] buffer, int at, ulong size)
-	{
-		buffer[at] = 0x01;
-		for (var i = 7; i >= 1; i--) {
-			buffer[at + i] = (byte)size;
-			size >>= 8;
-		}
-	}
+	static byte[] DeepWideFile (params byte[][] segmentChildren) => Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (segmentChildren)));
 
 	[TestMethod]
 	public void SortWrites_ThatCopyAnArtist_KeepItsSimpleTagsPastTheParseDepth ()
@@ -243,21 +209,21 @@ public partial class MatroskaFileTests
 		// The split and an equal shadow copy a whole ARTIST SimpleTag. Its children nested past the parse depth are
 		// kept as stored (#151), so each copy carries them, and the original keeps its own.
 		var leaf = Master (0x67C8, Element (0x45A3, "LEAF"u8), Element (0x4487, "v"u8));
-		var chain = Nested (0x67C8, MatroskaFile.MaxSimpleTagDepth + 5, Element (0x45A3, "N"u8), leaf);
-		byte[] Artist (string text, string sort) => Master (0x67C8, Concat (
+		var chain = Nesting.EbmlChain (0x67C8, MatroskaFile.MaxSimpleTagDepth + 5, Element (0x45A3, "N"u8), leaf);
+		byte[] Artist (string text, string sort) => Master (0x67C8, Nesting.Concat (
 			Element (0x45A3, "ARTIST"u8), Element (0x4487, System.Text.Encoding.UTF8.GetBytes (text)),
-			Master (0x67C8, Concat (Element (0x45A3, "SORT_WITH"u8), Element (0x4487, System.Text.Encoding.UTF8.GetBytes (sort)))), chain));
+			Master (0x67C8, Nesting.Concat (Element (0x45A3, "SORT_WITH"u8), Element (0x4487, System.Text.Encoding.UTF8.GetBytes (sort)))), chain));
 
-		var single = MatroskaFile.Read (FileWith (Tags (Tag (50, Artist ("Band", "band"))))).File!;
+		var single = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (50, Artist ("Band", "band"))))).File!;
 		single.Tag.ArtistSort = "new";
 		var split = single.Tag.Render ().ToArray ();
 		Assert.AreEqual (2, Occurrences (split, KeptSlice (chain)), "the split's track copy carries the kept children");
-		Assert.AreEqual ("band", MatroskaFile.Read (FileWith (split)).File!.Tag.AlbumArtistSort);
+		Assert.AreEqual ("band", MatroskaFile.Read (DocumentWithSegment (split)).File!.Tag.AlbumArtistSort);
 
-		var shadow = MatroskaFile.Read (FileWith (Tags (Tag (70, Artist ("Coll", "coll")), Tag (30, Simple ("TITLE", "Song"))))).File!;
+		var shadow = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (70, Artist ("Coll", "coll")), TagElement (30, SimpleTag ("TITLE", "Song"))))).File!;
 		shadow.Tag.AlbumArtists = ["Coll"];
 		var copied = shadow.Tag.Render ().ToArray ();
 		Assert.AreEqual (2, Occurrences (copied, KeptSlice (chain)), "the album's repeat carries the kept children");
-		Assert.AreEqual ("coll", MatroskaFile.Read (FileWith (copied)).File!.Tag.ArtistSort);
+		Assert.AreEqual ("coll", MatroskaFile.Read (DocumentWithSegment (copied)).File!.Tag.ArtistSort);
 	}
 }

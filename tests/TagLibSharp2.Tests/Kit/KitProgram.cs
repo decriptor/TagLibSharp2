@@ -13,7 +13,14 @@ namespace TagLibSharp2.Tests.Kit;
 /// test SDK generates. The test host never calls it; <c>dotnet exec TagLibSharp2.Tests.dll</c> does.
 /// <list type="bullet">
 /// <item><c>kit-depth &lt;case&gt; &lt;depth&gt;</c>: runs <see cref="DepthProbe"/> on a 1 MiB stack.</item>
+/// <item><c>kit-dff-chunk &lt;id&gt; &lt;hex size&gt;</c> / <c>kit-dff-size &lt;id&gt; &lt;hex size&gt;</c>: probes huge DFF chunk sizes.</item>
+/// <item><c>kit-mp4-skip &lt;depth&gt; [box]</c>: probes deeply nested MP4 SkipPictures reads on a 1 MiB stack.</item>
 /// <item><c>kit-selftest ok|overflow|stack|throw|allocate|hang</c>: proves the runner reports each way a child ends.</item>
+/// <item><c>kit-exif-cross &lt;tables&gt;</c>: runs the cross-linked Exif IFD save probe for <c>tables</c> tables.</item>
+/// <item><c>kit-seq &lt;seeds&gt; &lt;steps&gt; &lt;file|dir&gt;...</c>: runs <see cref="Contracts.SaveSequence"/> on real
+/// files of any size, printing each sequence that fails with its seed and steps, and the issue when a known failure
+/// explains it. A known failure does not stop the later seeds. Exits 1 when one failed that no known failure explains,
+/// or when no file was read.</item>
 /// </list>
 /// </remarks>
 public static class KitProgram
@@ -58,13 +65,75 @@ public static class KitProgram
 			return TagLibSharp2.Tests.Core.SkipPicturesHostileTests.ReadDffWithHugeChunk (args[1], hugeSize);
 		if (args.Length == 2 && args[0] == "kit-selftest")
 			return OnSmallStack (() => SelfTest (args[1]));
+		if (args.Length >= 4 && args[0] == "kit-seq"
+			&& int.TryParse (args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var seeds)
+			&& int.TryParse (args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var steps))
+			return Sequences (seeds, steps, args[3..]);
 		if (args.Length == 2 && args[0] == "kit-exif-cross"
 			&& int.TryParse (args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var tables))
 			return Image.ExifPlainTests.CrossInChild (tables);
 
-		Console.Error.WriteLine ("usage: TagLibSharp2.Tests kit-depth <case> <depth> | kit-dff-chunk <id> <hex size> | kit-selftest ok|overflow|stack|throw|allocate|hang | kit-exif-cross <s>");
+		Console.Error.WriteLine ("usage: TagLibSharp2.Tests kit-depth <case> <depth> | kit-dff-chunk <id> <hex size> | kit-dff-size <id> <hex size> | kit-mp4-skip <depth> [box] | kit-selftest ok|overflow|stack|throw|allocate|hang | kit-exif-cross <tables> | kit-seq <seeds> <steps> <file|dir>...");
 		Console.Error.WriteLine ($"cases: {string.Join (", ", DepthCases.All.Select (c => c.Name))}");
 		return UsageExitCode;
+	}
+
+	internal static int Sequences (int seeds, int steps, string[] roots, TextWriter? output = null)
+	{
+		output ??= Console.Out;
+		if (seeds < 1 || steps < 1) {
+			output.WriteLine ("kit-seq needs at least one seed and one step");
+			return UsageExitCode;
+		}
+
+		var skipped = new List<string> ();
+		var files = SequenceFiles (roots, skipped);
+		foreach (var line in skipped)
+			output.WriteLine ("skipped " + line);
+		if (files.Count == 0) {
+			output.WriteLine ($"files=0 seeds={seeds} steps={steps} failed=0 known=0");
+			return 1;
+		}
+
+		var failed = 0;
+		var known = 0;
+		var activeKnown = KnownSequences ();
+		foreach (var fixture in files) {
+			var (fileFailed, fileKnown) = CountSeeds (seeds, seed =>
+				Contracts.SaveSequenceTests.Judge (Contracts.SaveSequence.Run (fixture, seed, steps), activeKnown), output);
+			failed += fileFailed;
+			known += fileKnown;
+		}
+
+		output.WriteLine ($"files={files.Count} seeds={seeds} steps={steps} failed={failed} known={known}");
+		return failed == 0 ? 0 : 1;
+	}
+
+	/// <summary>The known sequence failures for this run. <c>TAGLIBSHARP2_KNOWN_FAILURES=off</c> reports every one.</summary>
+	internal static IReadOnlyList<Contracts.KnownSequenceFailure> KnownSequences () =>
+		Contracts.SaveSequenceTests.ActiveKnown ();
+
+	/// <summary>The files <c>kit-seq</c> runs. The contract suite's size cutoff does not apply: a sample is the point.</summary>
+	internal static List<Contracts.ContractFixture> SequenceFiles (IReadOnlyList<string> roots, List<string> skipped) =>
+		Contracts.FormatRegistry.FilesUnder (roots, skipped, maxBytes: null);
+
+	/// <summary>Records every seed. A known failure is counted and the later seeds still run.</summary>
+	internal static (int Failed, int Known) CountSeeds (int seeds, Func<int, (UnitTestOutcome Outcome, string? Message)> judge, TextWriter output)
+	{
+		var failed = 0;
+		var known = 0;
+		for (var seed = 1; seed <= seeds; seed++) {
+			var (outcome, message) = judge (seed);
+			if (outcome == UnitTestOutcome.Passed)
+				continue;
+			if (outcome == UnitTestOutcome.Inconclusive)
+				known++;
+			else
+				failed++;
+			output.WriteLine (message);
+		}
+
+		return (failed, known);
 	}
 
 	static int OnSmallStack (Func<int> body)

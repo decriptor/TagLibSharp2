@@ -8,6 +8,7 @@ using TagLibSharp2.Image;
 using TagLibSharp2.Image.Exif;
 using TagLibSharp2.Image.Tiff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.GainMapTestData;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
@@ -23,7 +24,7 @@ public class GainMapClearTests
 	{
 		var secondImage = Jpeg (GpsExif (), JpegXmpBytes (AppleGainMapXmp));
 		var input = MpfJpeg (
-			Concat (GpsExif (), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private")), [0])),
+			Nesting.Concat (GpsExif (), JpegXmpBytes (XmpPacket (Seq ("dc:creator", "Jane Private")), [0])),
 			[], secondImage, out _);
 		var file = Open (input, "a.jpg");
 		file.Tag!.Clear ();
@@ -64,7 +65,7 @@ public class GainMapClearTests
 	public void Clear_KeepsUltraHdrGainMapXmp_AndRewritesItemLength ()
 	{
 		var secondImage = Jpeg (GpsExif (), JpegXmpBytes (UltraHdrGainMap));
-		var input = MpfJpeg (Concat (GpsExif (), JpegXmpBytes (UltraHdrPrimary (secondImage.Length))), [], secondImage, out _);
+		var input = MpfJpeg (Nesting.Concat (GpsExif (), JpegXmpBytes (UltraHdrPrimary (secondImage.Length))), [], secondImage, out _);
 		var file = Open (input, "a.jpg");
 		file.Tag!.Clear ();
 
@@ -202,7 +203,7 @@ public class GainMapClearTests
 			$"<rdf:li rdf:parseType='Resource'><Container:Item Item:Semantic='GainMap' Item:Mime='image/jpeg' Item:Length='{gainMap.Length}'/></rdf:li>" +
 			"<rdf:li rdf:parseType='Resource'><Container:Item Item:Semantic='MotionPhoto' Item:Mime='video/mp4' Item:Length='64'/></rdf:li>" +
 			"</rdf:Seq></Container:Directory></rdf:Description>");
-		var input = Concat (MpfJpeg (JpegXmpBytes (primary), [], gainMap, out _), video);
+		var input = Nesting.Concat (MpfJpeg (JpegXmpBytes (primary), [], gainMap, out _), video);
 		var file = Open (input, "a.jpg");
 		file.Tag!.Clear ();
 
@@ -226,7 +227,7 @@ public class GainMapClearTests
 	[TestMethod]
 	public void Clear_KeepsTheGainMapBehindASpacedXmpSignature ()
 	{
-		var segment = JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (RdfPacket ($"<rdf:Description rdf:about='' {Kept} dc:format='x'/>"))));
+		var segment = JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), Encoding.UTF8.GetBytes (RdfPacket ($"<rdf:Description rdf:about='' {Kept} dc:format='x'/>"))));
 		var file = Open (Jpeg (segment, JpegSegment (0xFE, "c"u8.ToArray ())), "a.jpg");
 		file.Tag!.Clear ();
 		var output = file.Render ().ToArray ();
@@ -261,7 +262,7 @@ public class GainMapClearTests
 			"<rdf:li><rdf:Description><Container:Item Item:Semantic='Primary' Item:Mime='image/jpeg'/></rdf:Description></rdf:li>" +
 			$"<rdf:li rdf:parseType='Resource'><Container:Item Item:Semantic='GainMap' Item:Mime='image/jpeg' Item:Length='{gainMap.Length}'/></rdf:li>" +
 			"</rdf:Seq></Container:Directory></rdf:Description>");
-		var file = Open (MpfJpeg (Concat (GpsExif (), JpegXmpBytes (primary)), [], gainMap, out _), "a.jpg");
+		var file = Open (MpfJpeg (Nesting.Concat (GpsExif (), JpegXmpBytes (primary)), [], gainMap, out _), "a.jpg");
 		file.Tag!.Clear ();
 
 		var output = file.Render ().ToArray ();
@@ -285,7 +286,7 @@ public class GainMapClearTests
 			$"<rdf:li rdf:parseType='Resource'><Container:Item Item:Semantic='GainMap' Item:Mime='image/jpeg' Item:Length='{gainMap.Length}'/></rdf:li>" +
 			"<rdf:li rdf:parseType='Resource'><Container:Item rdf:parseType='Resource'><Item:Semantic>HomeAtElmStreet</Item:Semantic><Item:Mime>video/mp4</Item:Mime><Item:Length>64</Item:Length></Container:Item></rdf:li>" +
 			"</rdf:Seq></Container:Directory></rdf:Description>");
-		var file = Open (Concat (MpfJpeg (JpegXmpBytes (primary), [], gainMap, out _), video), "a.jpg");
+		var file = Open (Nesting.Concat (MpfJpeg (JpegXmpBytes (primary), [], gainMap, out _), video), "a.jpg");
 		file.Tag!.Clear ();
 
 		var output = file.Render ().ToArray ();

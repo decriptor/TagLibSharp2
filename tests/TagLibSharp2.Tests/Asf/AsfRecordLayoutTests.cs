@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using System.Reflection;
 using System.Text;
 using TagLibSharp2.Asf;
@@ -44,38 +43,26 @@ public class AsfRecordLayoutTests
 	public static IEnumerable<object[]> NumberCells =>
 		NumberProperties.SelectMany (p => NumberLayouts.Select (l => new object[] { p[0], p[1], l[0] }));
 
-	static byte[] Dword (uint value)
-	{
-		var data = new byte[4];
-		BinaryPrimitives.WriteUInt32LittleEndian (data, value);
-		return data;
-	}
-
-	/// <summary>A BOOL in the Metadata and Metadata Library Objects is a WORD (ASF §4.7, §4.8).</summary>
-	static byte[] RecordBool (bool value) => [value ? (byte)1 : (byte)0, 0];
-
 	static byte[] NumberFile (string attribute, string layout) => layout switch {
-		"empty ECD string, Metadata string" => File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.Record (attribute, "7")),
+		"empty ECD string, Metadata string" => File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateMetadataRecord (attribute, "7")),
 			AsfDescriptor.CreateString (attribute, "")),
-		"empty ECD string, Library DWORD" => File (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord (attribute, 3, Dword (7))),
+		"empty ECD string, Library DWORD" => File (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord (attribute, 3, AsfTestBuilder.CreateDwordValue (7))),
 			AsfDescriptor.CreateString (attribute, "")),
-		"Metadata DWORD only" => File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord (attribute, 3, Dword (7)))),
-		"Library string only" => File (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.Record (attribute, "7"))),
+		"Metadata DWORD only" => File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord (attribute, 3, AsfTestBuilder.CreateDwordValue (7)))),
+		"Library string only" => File (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateMetadataRecord (attribute, "7"))),
 		"empty Metadata string, Library DWORD" => File ([
-			.. AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.Record (attribute, "")),
-			.. AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord (attribute, 3, Dword (7)))]),
-		"ECD DWORD, Library DWORD 8" => File (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord (attribute, 3, Dword (8))),
+			.. AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateMetadataRecord (attribute, "")),
+			.. AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord (attribute, 3, AsfTestBuilder.CreateDwordValue (7)))]),
+		"ECD DWORD, Library DWORD 8" => File (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord (attribute, 3, AsfTestBuilder.CreateDwordValue (8))),
 			AsfDescriptor.CreateDword (attribute, 7)),
 		_ => throw new ArgumentOutOfRangeException (nameof (layout))
 	};
 
 	static byte[] File (byte[] records, params AsfDescriptor[] descriptors) =>
-		[.. AsfTestBuilder.CreateHeaderObject ([
-			AsfTestBuilder.CreateFilePropertiesObject (1000, 128000),
-			AsfTestBuilder.CreateAudioStreamPropertiesObject (),
-			AsfMetadataLibraryTests.HeaderExtension (records),
+		AsfTestBuilder.CreateWmaFile ([
+			AsfTestBuilder.CreateHeaderExtensionObject (records),
 			.. descriptors.Length == 0 ? Array.Empty<byte[]> () : [AsfTestBuilder.CreateExtendedContentDescriptionObject (descriptors)],
-		]), .. AsfTestBuilder.CreateDataObject (0)];
+		]);
 
 	static AsfFile Read (byte[] data)
 	{
@@ -174,15 +161,15 @@ public class AsfRecordLayoutTests
 	{
 		const string name = "WM/IsCompilation";
 		return layout switch {
-			"Metadata true only" => File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord (name, 2, RecordBool (true)))),
-			"Library true only" => File (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord (name, 2, RecordBool (true)))),
-			"empty ECD string, Metadata true" => File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord (name, 2, RecordBool (true))),
+			"Metadata true only" => File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord (name, 2, AsfTestBuilder.CreateRecordBoolValue (true)))),
+			"Library true only" => File (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord (name, 2, AsfTestBuilder.CreateRecordBoolValue (true)))),
+			"empty ECD string, Metadata true" => File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord (name, 2, AsfTestBuilder.CreateRecordBoolValue (true))),
 				AsfDescriptor.CreateString (name, "")),
-			"ECD true, Library false" => File (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord (name, 2, RecordBool (false))),
+			"ECD true, Library false" => File (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord (name, 2, AsfTestBuilder.CreateRecordBoolValue (false))),
 				AsfDescriptor.CreateBool (name, true)),
-			"Metadata false only" => File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord (name, 2, RecordBool (false)))),
-			"Metadata DWORD 1 only" => File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord (name, 3, Dword (1)))),
-			"ECD false, Library true" => File (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.RawRecord (name, 2, RecordBool (true))),
+			"Metadata false only" => File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord (name, 2, AsfTestBuilder.CreateRecordBoolValue (false)))),
+			"Metadata DWORD 1 only" => File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord (name, 3, AsfTestBuilder.CreateDwordValue (1)))),
+			"ECD false, Library true" => File (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateRawMetadataRecord (name, 2, AsfTestBuilder.CreateRecordBoolValue (true))),
 				AsfDescriptor.CreateBool (name, false)),
 			_ => throw new ArgumentOutOfRangeException (nameof (layout))
 		};
@@ -249,7 +236,7 @@ public class AsfRecordLayoutTests
 	public void IsCompilation_NullBoolRecord_IsNotTrue ()
 	{
 		// A BOOL record too short to hold its WORD reads as no value.
-		var original = File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord ("WM/IsCompilation", 2, [])));
+		var original = File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord ("WM/IsCompilation", 2, [])));
 		Assert.IsFalse (Read (original).Tag.IsCompilation);
 	}
 
@@ -258,7 +245,7 @@ public class AsfRecordLayoutTests
 	{
 		// mutagen's WM/AlbumTitle = [Unicode '', DWORD 5]: Album reads null, as an empty value is no value (#211),
 		// yet another value of the attribute is not empty. So "" is a clear.
-		var original = File (AsfMetadataLibraryTests.Metadata (AsfMetadataLibraryTests.RawRecord ("WM/AlbumTitle", 3, Dword (5))),
+		var original = File (AsfTestBuilder.CreateMetadataObject (AsfTestBuilder.CreateRawMetadataRecord ("WM/AlbumTitle", 3, AsfTestBuilder.CreateDwordValue (5))),
 			AsfDescriptor.CreateString ("WM/AlbumTitle", ""));
 		var file = Read (original);
 		Assert.IsNull (file.Tag.Album);
@@ -480,7 +467,7 @@ public class AsfRecordLayoutTests
 	public void OtherName_SetAndRemove_MatchAnySpelling ()
 	{
 		static byte[] Stored () => File (
-			AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.Record ("wm/albumtitle", "lib")),
+			AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateMetadataRecord ("wm/albumtitle", "lib")),
 			AsfDescriptor.CreateString ("WM/AlbumTitle", "old"));
 
 		var file = Read (Stored ());

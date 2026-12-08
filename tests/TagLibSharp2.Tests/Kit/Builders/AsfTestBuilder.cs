@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Text;
 
 using TagLibSharp2.Asf;
+using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Tests.Asf;
 
@@ -40,11 +41,30 @@ public static class AsfTestBuilder
 		// Build minimal data object (just header, no packets)
 		var data = CreateDataObject (0);
 
-		// Combine
-		var result = new byte[header.Length + data.Length];
-		Array.Copy (header, result, header.Length);
-		Array.Copy (data, 0, result, header.Length, data.Length);
-		return result;
+		return WithFileSize ([.. header, .. data]);
+	}
+
+	/// <summary>
+	/// <paramref name="file"/> with its File Properties Object's File Size set to the file's length (ASF specification,
+	/// section 3.2: the size of the entire file, in bytes).
+	/// </summary>
+	public static byte[] WithFileSize (byte[] file)
+	{
+		// Header Object: GUID (16), size (8), object count (4), two reserved bytes, then the objects.
+		var headerEnd = (int)BinaryPrimitives.ReadUInt64LittleEndian (file.AsSpan (16));
+		var guid = new byte[16];
+		WriteGuid (guid, AsfGuids.FilePropertiesObject);
+		for (var at = 30; at + 24 <= headerEnd;) {
+			var size = (int)BinaryPrimitives.ReadUInt64LittleEndian (file.AsSpan (at + 16));
+			if (file.AsSpan (at, 16).SequenceEqual (guid)) {
+				// The File Size follows the object header (24) and the File ID (16).
+				BinaryPrimitives.WriteUInt64LittleEndian (file.AsSpan (at + 40), (ulong)file.Length);
+				break;
+			}
+			at += size;
+		}
+
+		return file;
 	}
 
 	/// <summary>
@@ -87,74 +107,81 @@ public static class AsfTestBuilder
 	}
 
 	/// <summary>
-	/// Creates a File Properties Object.
+	/// Creates a File Properties Object whose File ID is the Header Object GUID, with a play and send duration of
+	/// <paramref name="durationMs"/> milliseconds and no preroll (ASF specification, section 3.2).
 	/// </summary>
-	public static byte[] CreateFilePropertiesObject (uint durationMs, uint bitrate)
+	public static byte[] CreateFilePropertiesObject (uint durationMs, uint bitrate) =>
+		FilePropertiesObject (AsfGuids.HeaderObject, 0, (ulong)durationMs * 10000, 0, bitrate);
+
+	/// <summary>
+	/// Creates a File Properties Object with a zero File ID, a play and send duration of
+	/// <paramref name="playDuration"/> (100-nanosecond units), a preroll in milliseconds, a File Size and a Maximum
+	/// Bitrate (ASF specification, section 3.2).
+	/// </summary>
+	public static byte[] CreateFilePropertiesObject (ulong playDuration, ulong prerollMs, uint bitrate, ulong fileSize) =>
+		FilePropertiesObject (null, fileSize, playDuration, prerollMs, bitrate);
+
+	static byte[] FilePropertiesObject (AsfGuid? fileId, ulong fileSize, ulong playDuration, ulong prerollMs, uint bitrate)
 	{
 		const int contentSize = 80; // Fixed size per spec
 		var result = new byte[24 + contentSize];
 		var offset = 0;
 
-		// Write GUID
 		WriteGuid (result.AsSpan (offset), AsfGuids.FilePropertiesObject);
 		offset += 16;
 
-		// Write size
 		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), (ulong)result.Length);
 		offset += 8;
 
-		// File ID (random GUID)
-		WriteGuid (result.AsSpan (offset), AsfGuids.HeaderObject); // Use any GUID
+		// File ID
+		if (fileId is { } id)
+			WriteGuid (result.AsSpan (offset), id);
 		offset += 16;
 
-		// File size (placeholder)
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), 0);
+		// File size
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), fileSize);
 		offset += 8;
 
-		// Creation date (FILETIME)
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), 0);
+		// Creation date (FILETIME) is left zero.
 		offset += 8;
 
 		// Data packets count
 		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), 1);
 		offset += 8;
 
-		// Play duration (100-nanosecond units)
-		var durationNs = (ulong)durationMs * 10000;
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), durationNs);
+		// Play duration and send duration (100-nanosecond units)
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), playDuration);
 		offset += 8;
-
-		// Send duration
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), durationNs);
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), playDuration);
 		offset += 8;
 
 		// Preroll (ms)
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), 0);
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), prerollMs);
 		offset += 8;
 
-		// Flags
-		BinaryPrimitives.WriteUInt32LittleEndian (result.AsSpan (offset), 0x02); // Seekable
+		// Flags: seekable
+		BinaryPrimitives.WriteUInt32LittleEndian (result.AsSpan (offset), 0x02);
 		offset += 4;
 
-		// Min/Max packet size
-		BinaryPrimitives.WriteUInt32LittleEndian (result.AsSpan (offset), 0);
-		offset += 4;
-		BinaryPrimitives.WriteUInt32LittleEndian (result.AsSpan (offset), 0);
-		offset += 4;
+		// Minimum and maximum data packet size are left zero.
+		offset += 8;
 
-		// Max bitrate
+		// Maximum bitrate
 		BinaryPrimitives.WriteUInt32LittleEndian (result.AsSpan (offset), bitrate);
 
 		return result;
 	}
 
 	/// <summary>
-	/// Creates an Audio Stream Properties Object.
+	/// Creates an Audio Stream Properties Object: a WAVEFORMATEX of <paramref name="codecId"/> in stream
+	/// <paramref name="streamNumber"/> (ASF specification, section 3.3).
 	/// </summary>
 	public static byte[] CreateAudioStreamPropertiesObject (
 		uint sampleRate = 44100,
 		ushort channels = 2,
-		ushort bitsPerSample = 16)
+		ushort bitsPerSample = 16,
+		ushort codecId = 0x0161,
+		ushort streamNumber = 1)
 	{
 		// Type-specific data: WAVEFORMATEX (18 bytes min)
 		const int waveFormatSize = 18;
@@ -190,8 +217,8 @@ public static class AsfTestBuilder
 		BinaryPrimitives.WriteUInt32LittleEndian (result.AsSpan (offset), 0);
 		offset += 4;
 
-		// Flags (stream number = 1)
-		BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), 0x0001);
+		// Flags (stream number)
+		BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), streamNumber);
 		offset += 2;
 
 		// Reserved
@@ -199,8 +226,8 @@ public static class AsfTestBuilder
 		offset += 4;
 
 		// WAVEFORMATEX structure
-		// wFormatTag (WMA = 0x0161)
-		BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), 0x0161);
+		// wFormatTag (WMA standard = 0x0161)
+		BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), codecId);
 		offset += 2;
 
 		// nChannels
@@ -289,60 +316,28 @@ public static class AsfTestBuilder
 	/// <summary>
 	/// Creates an Extended Content Description Object with the specified descriptors.
 	/// </summary>
-	public static byte[] CreateExtendedContentDescriptionObject (params AsfDescriptor[] descriptors)
+	public static byte[] CreateExtendedContentDescriptionObject (params AsfDescriptor[] descriptors) =>
+		CreateObject (AsfGuids.ExtendedContentDescriptionObject, CreateExtendedContentDescriptionData (descriptors));
+
+	/// <summary>
+	/// Creates the content of an Extended Content Description Object (ASF specification, section 3.11): the
+	/// descriptor count WORD, then each descriptor as its name length, name, value type, value length and value.
+	/// </summary>
+	public static byte[] CreateExtendedContentDescriptionData (params AsfDescriptor[] descriptors)
 	{
-		// Calculate content size
-		var contentSize = 2; // Descriptor count
-		foreach (var desc in descriptors) {
-			contentSize += 2; // Name length
-			contentSize += desc.RenderName ().Length;
-			contentSize += 2; // Value type
-			contentSize += 2; // Value length
-			contentSize += desc.RenderValue ().Length;
+		using var data = new BinaryDataBuilder ();
+		data.AddUInt16LE ((ushort)descriptors.Length);
+		foreach (var descriptor in descriptors) {
+			var name = descriptor.RenderName ().ToArray ();
+			var value = descriptor.RenderValue ().ToArray ();
+			data.AddUInt16LE ((ushort)name.Length);
+			data.Add (name);
+			data.AddUInt16LE ((ushort)descriptor.Type);
+			data.AddUInt16LE ((ushort)value.Length);
+			data.Add (value);
 		}
 
-		var result = new byte[24 + contentSize];
-		var offset = 0;
-
-		// Write GUID
-		WriteGuid (result.AsSpan (offset), AsfGuids.ExtendedContentDescriptionObject);
-		offset += 16;
-
-		// Write size
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), (ulong)result.Length);
-		offset += 8;
-
-		// Write descriptor count
-		BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), (ushort)descriptors.Length);
-		offset += 2;
-
-		// Write descriptors
-		foreach (var desc in descriptors) {
-			var nameBytes = desc.RenderName ().ToArray ();
-			var valueBytes = desc.RenderValue ().ToArray ();
-
-			// Name length
-			BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), (ushort)nameBytes.Length);
-			offset += 2;
-
-			// Name
-			Array.Copy (nameBytes, 0, result, offset, nameBytes.Length);
-			offset += nameBytes.Length;
-
-			// Value type
-			BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), (ushort)desc.Type);
-			offset += 2;
-
-			// Value length
-			BinaryPrimitives.WriteUInt16LittleEndian (result.AsSpan (offset), (ushort)valueBytes.Length);
-			offset += 2;
-
-			// Value
-			Array.Copy (valueBytes, 0, result, offset, valueBytes.Length);
-			offset += valueBytes.Length;
-		}
-
-		return result;
+		return data.ToArray ();
 	}
 
 	/// <summary>
@@ -402,10 +397,7 @@ public static class AsfTestBuilder
 		var header = CreateHeaderObject (fileProps, streamProps, extendedDesc);
 		var data = CreateDataObject (0);
 
-		var result = new byte[header.Length + data.Length];
-		Array.Copy (header, result, header.Length);
-		Array.Copy (data, 0, result, header.Length, data.Length);
-		return result;
+		return WithFileSize ([.. header, .. data]);
 	}
 
 	/// <summary>
@@ -420,11 +412,111 @@ public static class AsfTestBuilder
 	}
 
 	/// <summary>
+	/// ASF_Reserved_1, the fixed Reserved Field 1 of the Header Extension Object (ASF specification, section 3.4).
+	/// </summary>
+	public static readonly byte[] HeaderExtensionReserved1 = Guid.Parse ("ABD3D211-A9BA-11CF-8EE6-00C00C205365").ToByteArray ();
+
+	/// <summary>
+	/// Creates one Metadata or Metadata Library record holding a UTF-16 string: first WORD, stream number, name
+	/// length, type 0 (Unicode string), data length, name, data (ASF specification, sections 4.7 and 4.8).
+	/// </summary>
+	public static byte[] CreateMetadataRecord (string name, string value, ushort stream = 0, ushort first = 0) =>
+		CreateRawMetadataRecord (name, 0, Encoding.Unicode.GetBytes (value + "\0"), stream, first);
+
+	/// <summary>
+	/// Creates one Metadata or Metadata Library record with an explicit data type and raw data.
+	/// </summary>
+	public static byte[] CreateRawMetadataRecord (string name, ushort type, byte[] data, ushort stream = 0, ushort first = 0)
+	{
+		var nameBytes = Encoding.Unicode.GetBytes (name + "\0");
+		var record = new byte[12 + nameBytes.Length + data.Length];
+		BinaryPrimitives.WriteUInt16LittleEndian (record, first);
+		BinaryPrimitives.WriteUInt16LittleEndian (record.AsSpan (2), stream);
+		BinaryPrimitives.WriteUInt16LittleEndian (record.AsSpan (4), (ushort)nameBytes.Length);
+		BinaryPrimitives.WriteUInt16LittleEndian (record.AsSpan (6), type);
+		BinaryPrimitives.WriteUInt32LittleEndian (record.AsSpan (8), (uint)data.Length);
+		nameBytes.CopyTo (record, 12);
+		data.CopyTo (record, 12 + nameBytes.Length);
+		return record;
+	}
+
+	/// <summary>
+	/// Creates an ASF object: the object GUID, a 64-bit size that includes the 24-byte header, then the content
+	/// (ASF specification, section 3).
+	/// </summary>
+	public static byte[] CreateObject (AsfGuid objectId, byte[] content)
+	{
+		var result = new byte[24 + content.Length];
+		objectId.Render ().Span.CopyTo (result);
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (16), (ulong)result.Length);
+		content.CopyTo (result, 24);
+		return result;
+	}
+
+	/// <summary>
+	/// Creates a Metadata or Metadata Library object: a record count WORD, then the records.
+	/// </summary>
+	public static byte[] CreateRecordsObject (AsfGuid objectId, params byte[][] records)
+	{
+		var body = new byte[2 + records.Sum (r => r.Length)];
+		BinaryPrimitives.WriteUInt16LittleEndian (body, (ushort)records.Length);
+		var offset = 2;
+		foreach (var r in records) {
+			r.CopyTo (body, offset);
+			offset += r.Length;
+		}
+		return CreateObject (objectId, body);
+	}
+
+	/// <summary>Creates a Metadata Library Object (ASF specification, section 4.8).</summary>
+	public static byte[] CreateMetadataLibraryObject (params byte[][] records) =>
+		CreateRecordsObject (AsfGuids.MetadataLibraryObject, records);
+
+	/// <summary>Creates a Metadata Object (ASF specification, section 4.7).</summary>
+	public static byte[] CreateMetadataObject (params byte[][] records) =>
+		CreateRecordsObject (AsfGuids.MetadataObject, records);
+
+	/// <summary>
+	/// Creates a Header Extension Object around <paramref name="children"/>: Reserved Field 1, Reserved Field 2 (6),
+	/// the data size, then the child objects (ASF specification, section 3.4).
+	/// </summary>
+	public static byte[] CreateHeaderExtensionObject (params byte[][] children)
+	{
+		var data = children.SelectMany (c => c).ToArray ();
+		var content = new byte[16 + 2 + 4 + data.Length];
+		HeaderExtensionReserved1.CopyTo (content, 0);
+		BinaryPrimitives.WriteUInt16LittleEndian (content.AsSpan (16), 6);
+		BinaryPrimitives.WriteUInt32LittleEndian (content.AsSpan (18), (uint)data.Length);
+		data.CopyTo (content, 22);
+		return CreateObject (AsfGuids.HeaderExtensionObject, content);
+	}
+
+	/// <summary>
+	/// Creates a DWORD attribute value: four little-endian bytes (ASF specification, section 3.7).
+	/// </summary>
+	public static byte[] CreateDwordValue (uint value)
+	{
+		var data = new byte[4];
+		BinaryPrimitives.WriteUInt32LittleEndian (data, value);
+		return data;
+	}
+
+	/// <summary>
+	/// Creates a BOOL value as stored in the Metadata and Metadata Library Objects: a WORD (ASF specification,
+	/// sections 4.7 and 4.8).
+	/// </summary>
+	public static byte[] CreateRecordBoolValue (bool value) => [value ? (byte)1 : (byte)0, 0];
+
+	/// <summary>
+	/// Creates a WMA file: a Header Object holding File Properties (1000 ms, 128000 bps), an Audio Stream
+	/// Properties object, then <paramref name="headerObjects"/>, followed by an empty Data Object.
+	/// </summary>
+	public static byte[] CreateWmaFile (params byte[][] headerObjects) =>
+		WithFileSize ([.. CreateHeaderObject ([CreateFilePropertiesObject (1000, 128000), CreateAudioStreamPropertiesObject (), .. headerObjects]), .. CreateDataObject (0)]);
+
+	/// <summary>
 	/// Writes an AsfGuid to a span.
 	/// </summary>
-	static void WriteGuid (Span<byte> destination, AsfGuid guid)
-	{
-		var bytes = guid.Render ().ToArray ();
-		bytes.CopyTo (destination);
-	}
+	static void WriteGuid (Span<byte> destination, AsfGuid guid) =>
+		guid.Render ().Span.CopyTo (destination);
 }

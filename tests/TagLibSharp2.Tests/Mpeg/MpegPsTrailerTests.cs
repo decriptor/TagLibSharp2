@@ -5,6 +5,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Mpeg.MpegPsAppendedTagTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsFileTests;
 using static TagLibSharp2.Tests.Mpeg.MpegPsTestBuilder;
@@ -27,7 +28,7 @@ public sealed class MpegPsTrailerTests
 		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Appended Title", Comment = "TAG" + new string ('y', 115) }
 			.Render (0, withFooter: true).ToArray ();
 		var stream = ProgramStream ();
-		var data = Concat (stream, tag);
+		var data = Nesting.Concat (stream, tag);
 		Assert.IsTrue (data.AsSpan (data.Length - 128, 3).SequenceEqual ("TAG"u8), "TAG sits at EOF-128");
 
 		AssertAppendedOnly (data, stream, "Appended Title");
@@ -39,7 +40,7 @@ public sealed class MpegPsTrailerTests
 		// The APE item value puts "TAG" 128 bytes before the end: 96 value bytes, then the footer.
 		var ape = TestBuilders.Ape.CreateTag (title: "TAG" + new string ('z', 93));
 		var stream = ProgramStream ();
-		var data = Concat (stream, Appended ("App Title"), ape);
+		var data = Nesting.Concat (stream, Appended ("App Title"), ape);
 		Assert.IsTrue (data.AsSpan (data.Length - 128, 3).SequenceEqual ("TAG"u8), "TAG sits at EOF-128");
 
 		var file = MpegPsFile.Read (data).File!;
@@ -58,7 +59,7 @@ public sealed class MpegPsTrailerTests
 	{
 		var ape = TestBuilders.Ape.CreateTag (title: "TAG" + new string ('z', 93));
 		var stream = ProgramStream ();
-		var data = Concat (stream, ape);
+		var data = Nesting.Concat (stream, ape);
 
 		var file = MpegPsFile.Read (data).File!;
 
@@ -66,7 +67,7 @@ public sealed class MpegPsTrailerTests
 		Assert.IsNull (file.Id3v2Tag);
 		file.EnsureId3v2Tag ().Title = "Front";
 		var rendered = file.Render (data).ToArray ();
-		CollectionAssert.AreEqual (Concat (stream, ape), rendered.AsSpan (rendered.Length - stream.Length - ape.Length).ToArray ());
+		CollectionAssert.AreEqual (Nesting.Concat (stream, ape), rendered.AsSpan (rendered.Length - stream.Length - ape.Length).ToArray ());
 	}
 
 	[TestMethod]
@@ -75,8 +76,8 @@ public sealed class MpegPsTrailerTests
 		// A pack and an MPEG audio PES stamped before the stream's first PTS, inside a PRIV frame
 		// of the appended tag. The stream is shorter than the head window.
 		var stream = ProgramStream (new Options { AudioKind = Audio.None, VideoFrames = 75 });
-		var fake = Concat (PackHeader1 (0), Pes (0xC0, 0, Concat (Mp2Frame (), Mp2Frame ()), mpeg2: false));
-		var data = Concat (stream, PrivAppended (fake));
+		var fake = Nesting.Concat (PackHeader1 (0), Pes (0xC0, 0, Nesting.Concat (Mp2Frame (), Mp2Frame ()), mpeg2: false));
+		var data = Nesting.Concat (stream, PrivAppended (fake));
 		var plain = MpegPsFile.Read (stream).File!;
 
 		foreach (var file in new[] {
@@ -95,9 +96,9 @@ public sealed class MpegPsTrailerTests
 	{
 		// TagLib#'s order: stream, APEv2, appended ID3v2, ID3v1. The stream ends at the APE tag.
 		var stream = ProgramStream (new Options { AudioKind = Audio.None, VideoFrames = 75 });
-		var fake = Concat (PackHeader1 (0), Pes (0xC0, 0, Concat (Mp2Frame (), Mp2Frame ()), mpeg2: false));
+		var fake = Nesting.Concat (PackHeader1 (0), Pes (0xC0, 0, Nesting.Concat (Mp2Frame (), Mp2Frame ()), mpeg2: false));
 		var ape = ApeWithBinary (fake);
-		var data = Concat (stream, ape, Appended ("After Ape"), Id3v1 ("F"));
+		var data = Nesting.Concat (stream, ape, Appended ("After Ape"), TestBuilders.Id3v1.CreateTag ("F"));
 		var plain = MpegPsFile.Read (stream).File!;
 
 		var file = MpegPsFile.Read (data).File!;
@@ -107,7 +108,7 @@ public sealed class MpegPsTrailerTests
 		Assert.IsNull (file.AudioProperties);
 		file.Tag.Title = "Changed";
 		var rendered = file.Render (data).ToArray ();
-		CollectionAssert.AreEqual (Concat (stream, ape), rendered.AsSpan (0, stream.Length + ape.Length).ToArray ());
+		CollectionAssert.AreEqual (Nesting.Concat (stream, ape), rendered.AsSpan (0, stream.Length + ape.Length).ToArray ());
 	}
 
 	[TestMethod]
@@ -116,9 +117,9 @@ public sealed class MpegPsTrailerTests
 		// An APEv2 footer whose size measures back into the prepended ID3v2 tag.
 		var front = Id3v2 ("Front");
 		var stream = ProgramStream ();
-		var footer = Concat ("APETAGEX"u8.ToArray (), BitConverter.GetBytes (2000), BitConverter.GetBytes (stream.Length + 32 + 5),
+		var footer = Nesting.Concat ("APETAGEX"u8.ToArray (), BitConverter.GetBytes (2000), BitConverter.GetBytes (stream.Length + 32 + 5),
 			BitConverter.GetBytes (0), BitConverter.GetBytes (0), new byte[8]);
-		var data = Concat (front, stream, footer);
+		var data = Nesting.Concat (front, stream, footer);
 
 		var result = MpegPsFile.Read (data);
 
@@ -132,9 +133,9 @@ public sealed class MpegPsTrailerTests
 	{
 		var front = Id3v2 ("Front");
 		var stream = ProgramStream ();
-		var footer = Concat ("APETAGEX"u8.ToArray (), BitConverter.GetBytes (2000), BitConverter.GetBytes (stream.Length + 32 + 5),
+		var footer = Nesting.Concat ("APETAGEX"u8.ToArray (), BitConverter.GetBytes (2000), BitConverter.GetBytes (stream.Length + 32 + 5),
 			BitConverter.GetBytes (0), BitConverter.GetBytes (0), new byte[8]);
-		var data = Concat (front, stream, footer, Id3v1 ("Footer"));
+		var data = Nesting.Concat (front, stream, footer, TestBuilders.Id3v1.CreateTag ("Footer"));
 
 		var result = MpegPsFile.Read (data);
 
@@ -149,9 +150,9 @@ public sealed class MpegPsTrailerTests
 	{
 		// No sequence header, so the head asks for a larger window; it already holds the whole
 		// stream up to ID3v1, so a second pass would read the same bytes again.
-		var stream = Concat (PackHeader1 (0), Pes (0xE0, Start, Picture (4000), mpeg2: false), PackHeader1 (3600), Pes (0xE0, Start + 3600, Picture (4000), mpeg2: false));
-		var data = Concat (stream, Id3v1 ("Footer"));
-		using var counting = new CountingStream (data);
+		var stream = Nesting.Concat (PackHeader1 (0), Pes (0xE0, Start, Picture (4000), mpeg2: false), PackHeader1 (3600), Pes (0xE0, Start + 3600, Picture (4000), mpeg2: false));
+		var data = Nesting.Concat (stream, TestBuilders.Id3v1.CreateTag ("Footer"));
+		using var counting = new CountingStream (new MemoryStream (data));
 
 		var opened = MediaFile.Read (counting, "clip.mpg");
 
@@ -161,27 +162,15 @@ public sealed class MpegPsTrailerTests
 
 	const long Start = 45_000;
 
-	sealed class CountingStream (byte[] data) : MemoryStream (data)
-	{
-		public long BytesRead { get; private set; }
-
-		public override int Read (byte[] buffer, int offset, int count)
-		{
-			var read = base.Read (buffer, offset, count);
-			BytesRead += read;
-			return read;
-		}
-	}
-
 	[TestMethod]
 	public void Read_TagInsideAnApeTagAfterAShortStream_DoesNotChangeTheProperties ()
 	{
 		var stream = ProgramStream (new Options { AudioKind = Audio.None, VideoFrames = 75 });
-		var fake = Concat (PackHeader1 (0), Pes (0xC0, 0, Concat (Mp2Frame (), Mp2Frame ()), mpeg2: false));
+		var fake = Nesting.Concat (PackHeader1 (0), Pes (0xC0, 0, Nesting.Concat (Mp2Frame (), Mp2Frame ()), mpeg2: false));
 		var ape = ApeWithBinary (fake);
 		var plain = MpegPsFile.Read (stream).File!;
 
-		var file = MpegPsFile.Read (Concat (stream, ape)).File!;
+		var file = MpegPsFile.Read (Nesting.Concat (stream, ape)).File!;
 
 		Assert.AreEqual (plain.Duration, file.Duration);
 		Assert.IsNull (file.AudioProperties);
@@ -211,25 +200,11 @@ public sealed class MpegPsTrailerTests
 	// A v2.4 tag with a footer holding one PRIV frame (4.27): owner "x", then the bytes.
 	static byte[] PrivAppended (byte[] payload)
 	{
-		var frameSize = 2 + payload.Length;
-		var body = Concat ("PRIV"u8.ToArray (), Syncsafe (frameSize), [0x00, 0x00, (byte)'x', 0x00], payload);
-		var header = Concat ([0x49, 0x44, 0x33, 0x04, 0x00, 0x10], Syncsafe (body.Length));
-		var footer = (byte[])header.Clone ();
-		footer[0] = (byte)'3';
-		footer[1] = (byte)'D';
-		footer[2] = (byte)'I';
-		return Concat (header, body, footer);
+		var body = TestBuilders.Id3v2.CreateFrame ("PRIV", TestBuilders.Id3v2.CreateOwnedDataBody ("x", payload), 4);
+		return Nesting.Concat (TestBuilders.Id3v2.CreateHeader (4, 0, 0x10, (uint)body.Length), body, TestBuilders.Id3v2.CreateFooter (4, 0, 0x10, (uint)body.Length));
 	}
 
 	// An APEv2 tag (footer only) with one binary item.
-	static byte[] ApeWithBinary (byte[] value)
-	{
-		var item = Concat (BitConverter.GetBytes (value.Length), BitConverter.GetBytes (2), "Cover"u8.ToArray (), [0x00], value);
-		var footer = Concat ("APETAGEX"u8.ToArray (), BitConverter.GetBytes (2000), BitConverter.GetBytes (item.Length + 32),
-			BitConverter.GetBytes (1), BitConverter.GetBytes (0), new byte[8]);
-		return Concat (item, footer);
-	}
-
-	static byte[] Syncsafe (int value) =>
-		[(byte)((value >> 21) & 0x7F), (byte)((value >> 14) & 0x7F), (byte)((value >> 7) & 0x7F), (byte)(value & 0x7F)];
+	static byte[] ApeWithBinary (byte[] value) =>
+		TestBuilders.Ape.CreateFramedTag ([TestBuilders.Ape.CreateItem ("Cover"u8.ToArray (), 2, value)], headerFlags: null, footerFlags: 0);
 }

@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -12,13 +14,13 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_SecondUnknownSegment_StaysOutOfTheFirst ()
 	{
-		var first = Unknown (0x18538067, Concat (
-			Tags (Tag (50, Simple ("TITLE", "Movie"))),
+		var first = ElementOfUnknownSize (0x18538067, Nesting.Concat (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "Movie"))),
 			Master (0x1F43B675, new byte[] { 0x11 })));
-		var second = Unknown (0x18538067, Concat (
-			Tags (Tag (30, Simple ("TITLE", "Later"))),
+		var second = ElementOfUnknownSize (0x18538067, Nesting.Concat (
+			TagsElement (TagElement (30, SimpleTag ("TITLE", "Later"))),
 			Master (0x1F43B675, new byte[] { 0x22 })));
-		var parsed = MatroskaFile.Read (Matroska (Concat (first, second)));
+		var parsed = MatroskaFile.Read (Document (Nesting.Concat (first, second)));
 
 		Assert.IsTrue (parsed.IsSuccess, parsed.Error);
 		Assert.AreEqual ("Movie", parsed.File!.Tag.Title);
@@ -30,13 +32,13 @@ public partial class MatroskaFileTests
 	public void Save_UnknownSizeSegment_StopsBeforeTheNextSegment ()
 	{
 		var marker = new byte[] { 0x11, 0x11, 0x11, 0x11 };
-		var first = Unknown (0x18538067, Concat (
-			Tags (Tag (50, Simple ("TITLE", "First"))),
+		var first = ElementOfUnknownSize (0x18538067, Nesting.Concat (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "First"))),
 			Master (0x1F43B675, marker)));
-		var second = Master (0x18538067, Concat (
-			Tags (Tag (50, Simple ("TITLE", "Second"))),
+		var second = Master (0x18538067, Nesting.Concat (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "Second"))),
 			Master (0x1F43B675, new byte[] { 0x22, 0x22, 0x22, 0x22 })));
-		var original = Matroska (Concat (first, second));
+		var original = Document (Nesting.Concat (first, second));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Artist = "Added";
 
@@ -59,10 +61,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_ChapterTitle_StaysOffTheFile ()
 	{
-		var original = FileWith (
-			Tags (
-				Tag (50, Simple ("TITLE", "Movie")),
-				ChapterTag (30, Chapter (7), Simple ("TITLE", "Chapter"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (50, SimpleTag ("TITLE", "Movie")),
+				ChapterTagElement (30, TagChapterUid (7), SimpleTag ("TITLE", "Chapter"))),
 			Master (0x1F43B675, new byte[] { 0x33 }));
 		var parsed = MatroskaFile.Read (original);
 		Assert.AreEqual ("Movie", parsed.File!.Tag.Title);
@@ -85,12 +87,12 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_FileLevelLanguage_IsWrittenBack ()
 	{
-		var title = Master (0x67C8, Concat (
+		var title = Master (0x67C8, Nesting.Concat (
 			Element (0x45A3, "TITLE"u8),
 			Element (0x447A, "eng"u8),
 			Element (0x4487, "Movie"u8)));
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (Master (0x63C0, Element (0x68CA, new byte[] { 50 })), title))),
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Element (0x68CA, new byte[] { 50 })), title))),
 			Master (0x1F43B675, new byte[] { 0x44 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Artist = "Someone";
@@ -112,34 +114,34 @@ public partial class MatroskaFileTests
 	{
 		var marker = new byte[] { 0xDE, 0xAD, 0xBE, 0xEF, 0x11, 0x22 };
 		var scale = Element (0x2AD7B1, new byte[] { 0x0F, 0x42, 0x40 });
-		var info = Master (0x1549A966, Concat (scale, Element (0x4489, Float32 (1500f))));
-		var audio = Master (0x1654AE6B, Master (0xAE, Concat (
+		var info = Master (0x1549A966, Nesting.Concat (scale, Element (0x4489, FloatData4 (1500f))));
+		var audio = TracksElement (Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x86, "A_VORBIS"u8),
-			Master (0xE1, Element (0xB5, Float32 (44100f))))));
-		var pictures = Master (0x1941A469, Master (0x61A7, Concat (
+			Master (0xE1, Element (0xB5, FloatData4 (44100f))))));
+		var pictures = Master (0x1941A469, Master (0x61A7, Nesting.Concat (
 			Element (0x4660, "image/png"u8),
 			Element (0x466E, "cover.png"u8),
 			Element (0x465C, new byte[] { 9, 8, 7, 6, 5 }))));
 		var cluster = Master (0x1F43B675, marker);
-		var original = FileWith (
+		var original = DocumentWithSegment (
 			info,
 			audio,
-			Tags (
-				Tag (50, Simple ("TITLE", "Old Album"), Simple ("ARTIST", "Old Album Artist"), Simple ("TOTAL_PARTS", "8")),
-				Tag (30,
-					Simple ("TITLE", "Old Title"),
-					Simple ("ARTIST", "Old Artist"),
-					Simple ("DATE_RELEASED", "1991"),
-					Simple ("COMMENT", "Old"),
-					Simple ("GENRE", "Old Genre"),
-					Simple ("PART_NUMBER", "1"),
-					Simple ("COMPOSER", "Old Composer"),
-					Simple ("COPYRIGHT", "Old Copy"),
-					Simple ("DESCRIPTION", "Old Desc"),
-					Simple ("LYRICS", "Old Lyrics"),
-					Simple ("CONDUCTOR", "Old Conductor"),
-					Simple ("PUBLISHER", "Old Label"))),
+			TagsElement (
+				TagElement (50, SimpleTag ("TITLE", "Old Album"), SimpleTag ("ARTIST", "Old Album Artist"), SimpleTag ("TOTAL_PARTS", "8")),
+				TagElement (30,
+					SimpleTag ("TITLE", "Old Title"),
+					SimpleTag ("ARTIST", "Old Artist"),
+					SimpleTag ("DATE_RELEASED", "1991"),
+					SimpleTag ("COMMENT", "Old"),
+					SimpleTag ("GENRE", "Old Genre"),
+					SimpleTag ("PART_NUMBER", "1"),
+					SimpleTag ("COMPOSER", "Old Composer"),
+					SimpleTag ("COPYRIGHT", "Old Copy"),
+					SimpleTag ("DESCRIPTION", "Old Desc"),
+					SimpleTag ("LYRICS", "Old Lyrics"),
+					SimpleTag ("CONDUCTOR", "Old Conductor"),
+					SimpleTag ("PUBLISHER", "Old Label"))),
 			pictures,
 			cluster);
 		Assert.IsTrue (IndexOf (original, marker) > 0);
@@ -174,7 +176,7 @@ public partial class MatroskaFileTests
 		// No SeekHead: the grown Tags go before the Cluster, where a reader looks (RFC 9559 section 25.3.4).
 		// The Cluster moves whole.
 		Assert.AreEqual (1, CountOf (bytes, cluster));
-		Assert.IsTrue (IndexOf (bytes, Id (MatroskaIds.Tags)) < IndexOf (bytes, cluster));
+		Assert.IsTrue (IndexOf (bytes, Nesting.EbmlId (MatroskaIds.Tags)) < IndexOf (bytes, cluster));
 		var again = MatroskaFile.Read (bytes);
 		Assert.IsTrue (again.IsSuccess, again.Error);
 		var round = again.File!.Tag;
@@ -206,8 +208,8 @@ public partial class MatroskaFileTests
 	public void Save_InsertsTagsWhenTheFileHasNone ()
 	{
 		var marker = new byte[] { 0xC0, 0xFF, 0xEE };
-		var info = Master (0x1549A966, Element (0x7BA9, "Segment Title"u8));
-		var original = FileWith (info, Master (0x1F43B675, marker));
+		var info = SegmentInfo ("Segment Title");
+		var original = DocumentWithSegment (info, Master (0x1F43B675, marker));
 		var parsed = MatroskaFile.Read (original).File!;
 
 		parsed.Tag.Title = "Added";
@@ -230,11 +232,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_ClearingAValue_RemovesItAndKeepsTheOthers ()
 	{
-		var original = FileWith (Tags (Tag (30,
-			Simple ("TITLE", "Keep"),
-			Simple ("ARTIST", "Drop"),
-			Simple ("GENRE", "Drop Genre"),
-			Simple ("COMMENT", "Drop Comment"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30,
+			SimpleTag ("TITLE", "Keep"),
+			SimpleTag ("ARTIST", "Drop"),
+			SimpleTag ("GENRE", "Drop Genre"),
+			SimpleTag ("COMMENT", "Drop Comment"))));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Artist = null;
 		parsed.Tag.Genre = null;
@@ -256,7 +258,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_ClearingTheOnlyTitle_LeavesNoTitle ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Gone"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Gone"))));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = null;
 
@@ -271,7 +273,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_WebM_RoundTripsTheDocTypeAndTitle ()
 	{
-		var original = Matroska (Master (0x18538067, Tags (Tag (30, Simple ("TITLE", "Clip")))), "webm");
+		var original = Document (Master (0x18538067, TagsElement (TagElement (30, SimpleTag ("TITLE", "Clip")))), "webm");
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Web Clip";
 		parsed.Tag.Artist = "Camera";
@@ -292,9 +294,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_TwoTagsElements_DoNotKeepTheReplacedValues ()
 	{
-		var original = FileWith (
-			Tags (Tag (30, Simple ("TITLE", "First"))),
-			Tags (Tag (30, Simple ("ARTIST", "Second"))));
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (30, SimpleTag ("TITLE", "First"))),
+			TagsElement (TagElement (30, SimpleTag ("ARTIST", "Second"))));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("Second", parsed.Tag.Artist);
 		parsed.Tag.Title = "Third";
@@ -311,7 +313,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_NoSourcePath_DoesNotWrite ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Stay"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Stay"))));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Changed";
 		var fs = new MockFileSystem ();
@@ -326,7 +328,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task SaveAsync_RoundTripsBackToTheSourcePath ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Before"), Simple ("ARTIST", "A"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Before"), SimpleTag ("ARTIST", "A"))));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/async.mkv", original);
 		var opened = await MatroskaFile.ReadFromFileAsync ("/async.mkv", fs);
@@ -344,7 +346,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_ToAnotherPath_LeavesTheSourceUntouched ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Source"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Source"))));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/src.mkv", original);
 		var parsed = MatroskaFile.ReadFromFile ("/src.mkv", fs).File!;
@@ -361,9 +363,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_UnknownSizeThatCannotBeBounded_DoesNotWrite ()
 	{
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
-		var unbounded = Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF }, new byte[] { 0x00, 0x11, 0x22 });
-		var original = FileWith (tags, unbounded);
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
+		var unbounded = Nesting.Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF }, new byte[] { 0x00, 0x11, 0x22 });
+		var original = DocumentWithSegment (tags, unbounded);
 		Assert.AreEqual ("Old", MatroskaFile.Read (original).File!.Tag.Title);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "New";
@@ -381,7 +383,7 @@ public partial class MatroskaFileTests
 	public void Save_InPlaceSeekAndCue_KeepsNestedCrc32 ()
 	{
 		var marker = new byte[] { 0xC0, 0x1A };
-		var info = Master (0x1549A966, Element (0x7BA9, "I"u8));
+		var info = SegmentInfo ("I");
 		var cues = CueTreeWithCrc (0);
 		var seek = SeekHeadWithNestedCrc (0);
 		ulong clusterPos = 0;
@@ -392,8 +394,8 @@ public partial class MatroskaFileTests
 		}
 
 		Assert.IsTrue (clusterPos is > 0 and < 0x80);
-		var cluster = Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF }, Element (0xEC, marker));
-		var original = FileWith (seek, info, cues, cluster);
+		var cluster = Nesting.Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF }, Element (0xEC, marker));
+		var original = DocumentWithSegment (seek, info, cues, cluster);
 		Assert.IsTrue (EveryCrcMatches (original));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Moved";
@@ -415,7 +417,7 @@ public partial class MatroskaFileTests
 		var wrapped = WithCrc (0x1549A966, Element (0x7BA9, "Title"u8));
 		wrapped[^1] ^= 0xFF;
 
-		Assert.IsFalse (EveryCrcMatches (FileWith (wrapped)));
+		Assert.IsFalse (EveryCrcMatches (DocumentWithSegment (wrapped)));
 		Assert.IsFalse (EveryCrcMatches (new byte[] { 1, 2, 3, 4 }));
 	}
 
@@ -426,7 +428,7 @@ public partial class MatroskaFileTests
 		inner[^1] ^= 0xFF;
 		var outer = WithCrc (0x7373, inner);
 
-		Assert.IsFalse (EveryCrcMatches (FileWith (outer)));
+		Assert.IsFalse (EveryCrcMatches (DocumentWithSegment (outer)));
 	}
 
 	[TestMethod]
@@ -435,7 +437,7 @@ public partial class MatroskaFileTests
 		var inner = WithCrc (0x1549A966, Element (0x7BA9, "Title"u8));
 		inner[^1] ^= 0xFF;
 
-		Assert.IsFalse (EveryCrcMatches (FileWith (Master (0x7373, inner))));
+		Assert.IsFalse (EveryCrcMatches (DocumentWithSegment (Master (0x7373, inner))));
 	}
 
 	/// <summary>
@@ -446,17 +448,17 @@ public partial class MatroskaFileTests
 	public void CrcCheck_LeafValueThatLooksLikeACrcElement_IsNotAChild ()
 	{
 		byte[] looksLikeCrc = [0xBF, 0x84, 0, 0, 0, 0, 0x12, 0x34];
-		var attachments = Master (0x1941A469, Master (0x61A7, Concat (
+		var attachments = Master (0x1941A469, Master (0x61A7, Nesting.Concat (
 			Element (0x466E, "a.bin"u8),
 			Element (0x4660, "application/octet-stream"u8),
 			Element (0x465C, new byte[] { 1 }),
 			Element (0x46AE, looksLikeCrc))));
-		var chapters = Master (0x1043A770, Master (0x45B9, Concat (
+		var chapters = Master (0x1043A770, Master (0x45B9, Nesting.Concat (
 			Element (0x45BC, looksLikeCrc),
-			Master (0xB6, Concat (Element (0x73C4, looksLikeCrc), Element (0x91, new byte[] { 0 }))))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, looksLikeCrc)));
+			Master (0xB6, Nesting.Concat (Element (0x73C4, looksLikeCrc), Element (0x91, new byte[] { 0 }))))));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, looksLikeCrc)));
 
-		Assert.IsTrue (EveryCrcMatches (FileWith (attachments, chapters, cluster)));
+		Assert.IsTrue (EveryCrcMatches (DocumentWithSegment (attachments, chapters, cluster)));
 	}
 
 	/// <summary>
@@ -518,19 +520,19 @@ public partial class MatroskaFileTests
 		var inner = WithCrc (id, Element (0xEC, new byte[] { 0 }));
 		inner[^1] ^= 0xFF;
 
-		Assert.IsFalse (EveryCrcMatches (FileWith (inner)), name);
+		Assert.IsFalse (EveryCrcMatches (DocumentWithSegment (inner)), name);
 	}
 
 	[TestMethod]
 	public void Save_SettingTitle_KeepsSortAndOtherLanguages ()
 	{
-		var french = Master (0x67C8, Concat (
+		var french = Master (0x67C8, Nesting.Concat (
 			Element (0x45A3, "TITLE"u8),
 			Element (0x447A, "fre"u8),
 			Element (0x4484, new byte[] { 0 }),
 			Element (0x4487, "Bonjour"u8)));
-		var original = FileWith (
-			Tags (Tag (30, french, SimpleSorted ("TITLE", "Hello", "Sort"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (30, french, SimpleTagWithSort ("TITLE", "Hello", "Sort"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("Hello", parsed.Tag.Title);
@@ -552,7 +554,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_Parameterless_WritesTheFileSystemFromRead ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Media"))), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Media"))), Master (0x1F43B675, new byte[] { 1 }));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/virtual.mkv", original);
 		var opened = MediaFile.Read ("/virtual.mkv", fs);
@@ -571,7 +573,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_MediaFileRead_SetsSourcePath ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Media"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Media"))));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/media.mkv", original);
 
@@ -591,7 +593,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task Save_MediaFileReadAsync_SetsSourcePath ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Media"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Media"))));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/media-async.mkv", original);
 
@@ -611,7 +613,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_StreamPathHint_DoesNotBecomeTheMatroskaSource ()
 	{
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Media"))));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Media"))));
 		using var stream = new MemoryStream (original);
 
 		var opened = MediaFile.Read (stream, "/hint.mkv");
@@ -625,24 +627,24 @@ public partial class MatroskaFileTests
 	{
 		var marker = new byte[] { 0xAB, 0xCD };
 		var cluster = Master (0x1F43B675, marker);
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var probe = Concat (SeekEntry (MatroskaIds.Tags, 0), info, tags, cluster);
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
+		var info = SegmentInfo ("Info");
+		var probe = Nesting.Concat (SeekEntry (MatroskaIds.Tags, 0), info, tags, cluster);
 		var tagsAt = probe.Length - tags.Length - cluster.Length;
 		Assert.IsTrue (tagsAt < 0x80);
-		var seek = Master (0x114D9B74, Concat (
+		var seek = Master (0x114D9B74, Nesting.Concat (
 			SeekEntry (MatroskaIds.Info, (ulong)SeekEntry (MatroskaIds.Tags, 0).Length),
 			SeekEntry (MatroskaIds.Tags, (ulong)tagsAt)));
 		// Recompute once the real SeekHead length is known. Both seeks use a one-byte position.
-		var body = Concat (seek, info, tags, cluster);
+		var body = Nesting.Concat (seek, info, tags, cluster);
 		tagsAt = seek.Length + info.Length;
 		var infoAt = seek.Length;
 		Assert.IsTrue (tagsAt < 0x80);
-		seek = Master (0x114D9B74, Concat (
+		seek = Master (0x114D9B74, Nesting.Concat (
 			SeekEntry (MatroskaIds.Info, (ulong)infoAt),
 			SeekEntry (MatroskaIds.Tags, (ulong)tagsAt)));
 		Assert.AreEqual (body.Length - info.Length - tags.Length - cluster.Length, seek.Length);
-		var original = FileWith (seek, info, tags, cluster);
+		var original = DocumentWithSegment (seek, info, tags, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "New";
 
@@ -668,14 +670,14 @@ public partial class MatroskaFileTests
 		// The new Tags element is appended past offset 255. A one-byte SeekPosition cannot
 		// hold that offset, and the Seek element has no spare byte, so the entry is removed.
 		var marker = new byte[] { 0x11, 0x22, 0x33, 0x44 };
-		var cluster = Master (0x1F43B675, Concat (marker, new byte[240]));
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
-		var info = Master (0x1549A966, Element (0x7BA9, "I"u8));
+		var cluster = Master (0x1F43B675, Nesting.Concat (marker, new byte[240]));
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
+		var info = SegmentInfo ("I");
 		var seekProbe = Master (0x114D9B74, SeekEntry (MatroskaIds.Tags, 1));
 		var tagsAt = seekProbe.Length + info.Length;
 		Assert.IsTrue (tagsAt < 0x80);
 		var seek = Master (0x114D9B74, SeekEntry (MatroskaIds.Tags, (ulong)tagsAt));
-		var original = FileWith (seek, info, tags, cluster);
+		var original = DocumentWithSegment (seek, info, tags, cluster);
 		Assert.IsTrue (seek.Length + info.Length + tags.Length + cluster.Length > 255);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('N', 80);
@@ -702,18 +704,18 @@ public partial class MatroskaFileTests
 	{
 		var marker = new byte[] { 0xCA, 0xFE, 0xBA, 0xBE };
 		var clusterPayload = Element (0xEC, marker);
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
-		var cues = CueElement (0);
+		var info = SegmentInfo ("Live");
+		var cues = CuesWithCrc (CuePoint (0, UIntPayload (0)));
 		ulong clusterPos = 0;
 		for (var i = 0; i < 4; i++) {
 			clusterPos = (ulong)(info.Length + cues.Length);
-			cues = CueElement (clusterPos);
+			cues = CuesWithCrc (CuePoint (0, UIntPayload (clusterPos)));
 		}
 
 		Assert.AreEqual (clusterPos, (ulong)(info.Length + cues.Length));
 		Assert.IsTrue (clusterPos < 0x80);
-		var cluster = Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF }, clusterPayload);
-		var original = FileWith (info, cues, cluster);
+		var cluster = Nesting.Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF }, clusterPayload);
+		var original = DocumentWithSegment (info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Shifted";
 
@@ -736,14 +738,14 @@ public partial class MatroskaFileTests
 	{
 		var marker = new byte[] { 0xCA, 0xFE, 0xBA, 0xBE };
 		var earlyMarker = new byte[] { 0x11, 0x22, 0x33, 0x44 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var info = SegmentInfo ("Live");
 		// 256 is past the insertion point, so a value-only shift would move these.
 		// PrevSize is a length. CueRelativePosition is relative to the cluster.
 		var prevSize = Element (0xAB, new byte[] { 0x01, 0x00 });
 		var relative = Element (0xF0, new byte[] { 0x01, 0x00 });
 		var live = Element (MatroskaIds.Position, new byte[] { 0 });
 		var initialState = Element (MatroskaIds.CueCodecState, new byte[] { 0 });
-		var cues = CueElement (0);
+		var cues = CuesWithCrc (CuePoint (0, UIntPayload (0)));
 		byte[] early = [];
 		byte[] earlyPosition = [];
 		byte[] cluster = [];
@@ -752,18 +754,18 @@ public partial class MatroskaFileTests
 		ulong clusterPos = 0;
 		for (var i = 0; i < 6; i++) {
 			earlyPos = (ulong)(info.Length + cues.Length);
-			earlyPosition = Element (MatroskaIds.Position, UIntBytes (earlyPos));
-			early = Master (0x1F43B675, Concat (earlyPosition, Element (0xEC, earlyMarker)));
+			earlyPosition = Element (MatroskaIds.Position, UIntPayload (earlyPos));
+			early = Master (0x1F43B675, Nesting.Concat (earlyPosition, Element (0xEC, earlyMarker)));
 			clusterPos = earlyPos + (ulong)early.Length;
-			var positionElement = Element (MatroskaIds.Position, UIntBytes (clusterPos));
-			cluster = UnknownWithCrc (0x1F43B675, Concat (positionElement, live, prevSize, Element (0xEC, marker)));
-			codecState = Element (MatroskaIds.CueCodecState, UIntBytes (clusterPos));
+			var positionElement = Element (MatroskaIds.Position, UIntPayload (clusterPos));
+			cluster = UnknownWithCrc (0x1F43B675, Nesting.Concat (positionElement, live, prevSize, Element (0xEC, marker)));
+			codecState = Element (MatroskaIds.CueCodecState, UIntPayload (clusterPos));
 			cues = CuesWithCodecState (clusterPos, relative, codecState, initialState);
 		}
 
 		Assert.AreEqual (clusterPos, (ulong)(info.Length + cues.Length + early.Length));
 		Assert.IsTrue (clusterPos < 0x80, "fixture Position must stay one octet wide");
-		var original = FileWith (info, cues, early, cluster);
+		var original = DocumentWithSegment (info, cues, early, cluster);
 		Assert.IsTrue (IsElementAt (original, clusterPos, MatroskaIds.Cluster));
 		Assert.IsTrue (IsElementAt (original, earlyPos, MatroskaIds.Cluster));
 		Assert.IsTrue (TryReadUnknownClusterPosition (original, out var originalPosition, out var originalCrc, out var originalLive));
@@ -794,7 +796,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (cuePosition, position);
 		Assert.IsTrue (position <= 0xFF);
 		Assert.IsTrue (IsElementAt (bytes, position, MatroskaIds.Cluster));
-		Assert.AreEqual (1, CountOf (bytes, Element (MatroskaIds.Position, UIntBytes (position))));
+		Assert.AreEqual (1, CountOf (bytes, Element (MatroskaIds.Position, UIntPayload (position))));
 
 		// The known-size cluster moves or stays depending on where the Tags go. Either way its Position is its offset.
 		Assert.IsTrue (EveryClusterPositionIsItsOffset (bytes, out var clusters));
@@ -807,7 +809,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (1, CountOf (bytes, live));
 		Assert.AreEqual (1, CountOf (original, codecState));
 		Assert.AreEqual (0, CountOf (bytes, codecState));
-		Assert.AreEqual (1, CountOf (bytes, Element (MatroskaIds.CueCodecState, UIntBytes (position))));
+		Assert.AreEqual (1, CountOf (bytes, Element (MatroskaIds.CueCodecState, UIntPayload (position))));
 		Assert.AreEqual (1, CountOf (original, initialState));
 		Assert.AreEqual (1, CountOf (bytes, initialState));
 	}
@@ -815,7 +817,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_ManyClusters_UpdatesTheLastClusterPosition ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "I"u8));
+		var info = SegmentInfo ("I");
 		var small = Master (0x1F43B675, new byte[] { 0x11 });
 		var children = new List<byte[]> { info };
 		for (var i = 0; i < 199; i++)
@@ -824,10 +826,10 @@ public partial class MatroskaFileTests
 		foreach (var child in children)
 			lastPos += child.Length;
 		var marker = new byte[] { 0xAB, 0xCD, 0xEF };
-		var position = Element (MatroskaIds.Position, UIntBytes ((ulong)lastPos));
-		var last = UnknownWithCrc (0x1F43B675, Concat (position, Element (0xEC, marker)));
+		var position = Element (MatroskaIds.Position, UIntPayload ((ulong)lastPos));
+		var last = UnknownWithCrc (0x1F43B675, Nesting.Concat (position, Element (0xEC, marker)));
 		children.Add (last);
-		var original = FileWith (children.ToArray ());
+		var original = DocumentWithSegment (children.ToArray ());
 		Assert.IsTrue (IsElementAt (original, (ulong)lastPos, MatroskaIds.Cluster));
 		Assert.IsTrue (TryReadUnknownClusterPosition (original, out var originalPosition, out var originalCrc, out _));
 		Assert.IsTrue (originalCrc);
@@ -854,7 +856,7 @@ public partial class MatroskaFileTests
 	{
 		// Each cluster's segment offset is piece.Offset minus the segment payload start, which is O(1).
 		// Summing the preceding pieces once per cluster instead visits about count^2 / 2 = 200 million pieces.
-		var info = Master (0x1549A966, Element (0x7BA9, "I"u8));
+		var info = SegmentInfo ("I");
 		var small = Master (0x1F43B675, new byte[] { 0x11 });
 		const int count = 20_000;
 		var children = new List<byte[]> (count + 2) { info };
@@ -864,11 +866,11 @@ public partial class MatroskaFileTests
 		foreach (var child in children)
 			lastPos += child.Length;
 		var marker = new byte[] { 0xAB, 0xCD, 0xEF };
-		var position = Element (MatroskaIds.Position, UIntBytes ((ulong)lastPos));
-		var last = UnknownWithCrc (0x1F43B675, Concat (position, Element (0xEC, marker)));
+		var position = Element (MatroskaIds.Position, UIntPayload ((ulong)lastPos));
+		var last = UnknownWithCrc (0x1F43B675, Nesting.Concat (position, Element (0xEC, marker)));
 		children.Add (last);
 		// The segment payload is past the 14-bit size the shared Element helper writes.
-		var original = Matroska (WideElement (0x18538067, Concat (children.ToArray ())));
+		var original = Document (Nesting.EbmlElement (0x18538067, Nesting.Concat (children.ToArray ())));
 		Assert.IsTrue (IsElementAt (original, (ulong)lastPos, MatroskaIds.Cluster));
 		Assert.IsTrue (TryReadUnknownClusterPosition (original, out var originalPosition, out var originalCrc, out _));
 		Assert.IsTrue (originalCrc);
@@ -900,10 +902,10 @@ public partial class MatroskaFileTests
 	public void Save_EmptyClusterPosition_KeepsThePayloadWhenTheClusterGrows ()
 	{
 		var marker = new byte[] { 0xE1, 0xE2, 0xE3, 0xE4 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var info = SegmentInfo ("Live");
 		var position = EmptyElement (MatroskaIds.Position);
-		var cluster = Unknown (0x1F43B675, Concat (position, Element (0xEC, marker)));
-		var original = FileWith (info, cluster);
+		var cluster = ElementOfUnknownSize (0x1F43B675, Nesting.Concat (position, Element (0xEC, marker)));
+		var original = DocumentWithSegment (info, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Shifted";
 
@@ -922,12 +924,12 @@ public partial class MatroskaFileTests
 	public void Save_PositionPastOneByte_VoidsTheElementAndKeepsThePayload ()
 	{
 		var marker = new byte[] { 0xD1, 0xD2, 0xD3, 0xD4 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var info = SegmentInfo ("Live");
 		var clusterPos = (ulong)info.Length;
 		Assert.IsTrue (clusterPos <= 0x7F);
 		var position = Element (MatroskaIds.Position, new[] { (byte)clusterPos });
-		var cluster = Unknown (0x1F43B675, Concat (position, Element (0xEC, marker)));
-		var original = FileWith (info, cluster);
+		var cluster = ElementOfUnknownSize (0x1F43B675, Nesting.Concat (position, Element (0xEC, marker)));
+		var original = DocumentWithSegment (info, cluster);
 		Assert.IsTrue (IsElementAt (original, clusterPos, MatroskaIds.Cluster));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('N', 400);
@@ -951,7 +953,7 @@ public partial class MatroskaFileTests
 	public void Save_CueCodecStatePastOneByte_WidensAndFollowsTheCluster ()
 	{
 		var marker = new byte[] { 0xC1, 0xC2, 0xC3, 0xC4 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Live"u8));
+		var info = SegmentInfo ("Live");
 		var cues = Array.Empty<byte> ();
 		byte[] codecState = [];
 		ulong clusterPos = 0;
@@ -959,16 +961,16 @@ public partial class MatroskaFileTests
 			clusterPos = (ulong)(info.Length + cues.Length);
 			codecState = Element (MatroskaIds.CueCodecState, new[] { (byte)clusterPos });
 			var wide = Element (MatroskaIds.CueClusterPosition, new byte[] { (byte)(clusterPos >> 8), (byte)clusterPos });
-			var point = Master (0xBB, Concat (
+			var point = Master (0xBB, Nesting.Concat (
 				Element (0xB3, new byte[] { 0 }),
-				Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), wide, codecState))));
+				Master (0xB7, Nesting.Concat (Element (0xF7, new byte[] { 1 }), wide, codecState))));
 			cues = WithCrc (MatroskaIds.Cues, point);
 		}
 
 		Assert.IsTrue (clusterPos <= 0x7F, "fixture CueCodecState must stay one octet wide");
 		Assert.AreEqual (clusterPos, (ulong)(info.Length + cues.Length));
-		var cluster = Unknown (0x1F43B675, Element (0xEC, marker));
-		var original = FileWith (info, cues, cluster);
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, marker));
+		var original = DocumentWithSegment (info, cues, cluster);
 		Assert.IsTrue (IsElementAt (original, clusterPos, MatroskaIds.Cluster));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('N', 400);
@@ -995,11 +997,11 @@ public partial class MatroskaFileTests
 	public void Save_AddedTags_KeepEachClusterPositionAtItsCluster ()
 	{
 		var marker = new byte[] { 0x0D, 0x1C };
-		var info = Master (0x1549A966, Element (0x7BA9, "Kept"u8));
-		var position = Element (MatroskaIds.Position, UIntBytes ((ulong)info.Length));
-		var cluster = WithCrc (0x1F43B675, Concat (position, Element (0xEC, marker)));
+		var info = SegmentInfo ("Kept");
+		var position = Element (MatroskaIds.Position, UIntPayload ((ulong)info.Length));
+		var cluster = WithCrc (0x1F43B675, Nesting.Concat (position, Element (0xEC, marker)));
 		Assert.IsTrue (info.Length < 0x80);
-		var original = FileWith (info, cluster);
+		var original = DocumentWithSegment (info, cluster);
 		Assert.IsTrue (IsElementAt (original, (ulong)info.Length, MatroskaIds.Cluster));
 
 		var parsed = MatroskaFile.Read (original).File!;
@@ -1021,15 +1023,15 @@ public partial class MatroskaFileTests
 	public void Save_SeekHeadCrc32_ReadsAndKeepsAValidCrc ()
 	{
 		var marker = new byte[] { 0xC0, 0x1A, 0x42 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
+		var info = SegmentInfo ("Info");
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
 		var cluster = Master (0x1F43B675, marker);
 		var seek = SeekHeadWithCrc (0, 0);
 		var infoAt = seek.Length;
 		var tagsAt = seek.Length + info.Length;
 		seek = SeekHeadWithCrc ((ulong)infoAt, (ulong)tagsAt);
 		Assert.AreEqual (infoAt, seek.Length);
-		var original = FileWith (seek, info, tags, cluster);
+		var original = DocumentWithSegment (seek, info, tags, cluster);
 		var parsed = MatroskaFile.Read (original);
 		Assert.IsTrue (parsed.IsSuccess, parsed.Error);
 		Assert.AreEqual ("Old", parsed.File!.Tag.Title);
@@ -1052,7 +1054,7 @@ public partial class MatroskaFileTests
 	{
 		var title = "So schön anders";
 		var marker = new byte[] { 0x11, 0x22 };
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", title))), Master (0x1F43B675, marker));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", title))), Master (0x1F43B675, marker));
 		var parsed = MatroskaFile.Read (original);
 		Assert.AreEqual (title, parsed.File!.Tag.Title);
 		parsed.File.Tag.Comment = "Anmerkung";
@@ -1071,7 +1073,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_Level70Title_StaysOnThatTarget ()
 	{
-		var original = FileWith (Tags (Tag (70, Simple ("TITLE", "Collection"))), Master (0x1F43B675, new byte[] { 3 }));
+		var original = DocumentWithSegment (TagsElement (TagElement (70, SimpleTag ("TITLE", "Collection"))), Master (0x1F43B675, new byte[] { 3 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.IsNull (parsed.Tag.Title);
 		Assert.IsNull (parsed.Tag.Album);
@@ -1094,11 +1096,11 @@ public partial class MatroskaFileTests
 	public void Save_ExistingAttachmentName_IsLeftAlone ()
 	{
 		var picture = new byte[] { 9, 8, 7, 6 };
-		var attachment = Master (0x1941A469, Master (0x61A7, Concat (
+		var attachment = Master (0x1941A469, Master (0x61A7, Nesting.Concat (
 			Element (0x4660, "image/png"u8),
 			Element (0x466E, "cover.png"u8),
 			Element (0x465C, picture))));
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Film"))), attachment, Master (0x1F43B675, new byte[] { 4 }));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Film"))), attachment, Master (0x1F43B675, new byte[] { 4 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (1, parsed.Tag.Pictures.Length);
 		parsed.Tag.Artist = "Someone";
@@ -1121,7 +1123,7 @@ public partial class MatroskaFileTests
 	public void Save_ClearingEveryTag_VoidsTheTagsElement ()
 	{
 		var marker = new byte[] { 0xC1, 0xC2, 0xC3 };
-		var original = FileWith (Tags (Tag (30, Simple ("TITLE", "Gone"))), Master (0x1F43B675, marker));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Gone"))), Master (0x1F43B675, marker));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Clear ();
 
@@ -1139,7 +1141,7 @@ public partial class MatroskaFileTests
 	public void Save_VoidAfterSeekHead_GainsATagsPointer ()
 	{
 		var marker = new byte[] { 0xD1, 0xD2 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
+		var info = SegmentInfo ("Info");
 		var hole = Element (0xEC, new byte[24]);
 		var cluster = Master (0x1F43B675, marker);
 		var seek = Master (0x114D9B74, SeekEntry (MatroskaIds.Info, 0));
@@ -1147,7 +1149,7 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (infoAt < 0x80);
 		seek = Master (0x114D9B74, SeekEntry (MatroskaIds.Info, (ulong)infoAt));
 		Assert.AreEqual (infoAt, seek.Length + hole.Length);
-		var original = FileWith (seek, hole, info, cluster);
+		var original = DocumentWithSegment (seek, hole, info, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Added";
 
@@ -1167,10 +1169,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_UnknownChildInSeekHead_DoesNotWriteWhenTheClusterMoves ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var seek = Master (0x114D9B74, Concat (SeekEntry (MatroskaIds.Info, 20), new byte[] { 0xEC, 0xFF }));
-		var cluster = Unknown (0x1F43B675, Element (0xEC, new byte[] { 1, 2, 3, 4 }));
-		var original = FileWith (seek, info, cluster);
+		var info = SegmentInfo ("Info");
+		var seek = Master (0x114D9B74, Nesting.Concat (SeekEntry (MatroskaIds.Info, 20), new byte[] { 0xEC, 0xFF }));
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, new byte[] { 1, 2, 3, 4 }));
+		var original = DocumentWithSegment (seek, info, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Nope";
 
@@ -1186,10 +1188,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_UnknownChildInCues_DoesNotWriteWhenTheClusterMoves ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var cues = Master (0x1C53BB6B, Concat (Element (0xBB, new byte[] { 0 }), new byte[] { 0xEC, 0xFF }));
-		var cluster = Unknown (0x1F43B675, Element (0xEC, new byte[] { 9, 8, 7 }));
-		var original = FileWith (info, cues, cluster);
+		var info = SegmentInfo ("Info");
+		var cues = Master (0x1C53BB6B, Nesting.Concat (Element (0xBB, new byte[] { 0 }), new byte[] { 0xEC, 0xFF }));
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, new byte[] { 9, 8, 7 }));
+		var original = DocumentWithSegment (info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Nope";
 
@@ -1205,14 +1207,14 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Render_UnreadableContainer_ReturnsEmpty ()
 	{
-		var file = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var file = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!;
 		Assert.AreEqual (0, file.Render (new byte[] { 1, 2, 3 }).Length);
 	}
 
 	[TestMethod]
 	public void Save_WithoutASourcePath_DoesNotWrite ()
 	{
-		var file = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var file = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!;
 		var saved = file.SaveToFile ();
 		Assert.IsFalse (saved.IsSuccess);
 		Assert.AreEqual ("No source path available. File was not read from disk.", saved.Error);
@@ -1223,7 +1225,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task SaveAsync_WithoutASourcePath_DoesNotWrite ()
 	{
-		var file = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var file = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!;
 		var saved = await file.SaveToFileAsync ();
 		Assert.AreEqual ("No source path available. File was not read from disk.", saved.Error);
 		saved = await file.SaveToFileAsync ("/song.mkv");
@@ -1233,7 +1235,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_MissingSourceFile_DoesNotWrite ()
 	{
-		var file = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var file = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!;
 		file.SetSourcePath ("/missing.mkv", new MockFileSystem ());
 		var saved = file.SaveToFile ();
 		Assert.IsFalse (saved.IsSuccess);
@@ -1243,7 +1245,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public async Task SaveAsync_MissingSourceFile_DoesNotWrite ()
 	{
-		var file = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var file = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!;
 		file.SetSourcePath ("/missing.mkv", new MockFileSystem ());
 		var saved = await file.SaveToFileAsync ();
 		Assert.IsFalse (saved.IsSuccess);
@@ -1253,15 +1255,15 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_FileLevelLanguageAndBinary_AreWrittenBack ()
 	{
-		var targets = Master (0x63C0, Concat (
+		var targets = Master (0x63C0, Nesting.Concat (
 			Element (0x68CA, new byte[] { 50 }),
 			Element (0x63CA, "MOVIE"u8)));
-		var title = Master (0x67C8, Concat (
+		var title = Master (0x67C8, Nesting.Concat (
 			Element (0x45A3, "TITLE"u8),
 			Element (0x447B, "en-US"u8),
 			Element (0x4485, new byte[] { 1, 2, 3 }),
 			Element (0x4487, "Movie"u8)));
-		var original = FileWith (Tags (Master (0x7373, Concat (targets, title))), Master (0x1F43B675, new byte[] { 9 }));
+		var original = DocumentWithSegment (TagsElement (Master (0x7373, Nesting.Concat (targets, title))), Master (0x1F43B675, new byte[] { 9 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("Movie", parsed.Tag.Title);
 		Assert.AreEqual ("Movie", parsed.Tag.Album);
@@ -1283,9 +1285,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownClusterEndingAtAnInfoElement_KeepsTheTitle ()
 	{
-		var cluster = Unknown (0x1F43B675, Element (0xEC, new byte[] { 1, 2, 3, 4 }));
-		var info = Master (0x1549A966, Element (0x7BA9, "After"u8));
-		var parsed = MatroskaFile.Read (Matroska (Unknown (0x18538067, Concat (cluster, info))));
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, new byte[] { 1, 2, 3, 4 }));
+		var info = SegmentInfo ("After");
+		var parsed = MatroskaFile.Read (Document (ElementOfUnknownSize (0x18538067, Nesting.Concat (cluster, info))));
 		Assert.IsTrue (parsed.IsSuccess, parsed.Error);
 		Assert.AreEqual ("After", parsed.File!.Tag.Title);
 	}
@@ -1293,8 +1295,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownClusterThatDoesNotParse_StillOpens ()
 	{
-		var cluster = Unknown (0x1F43B675, new byte[] { 0xFF });
-		var parsed = MatroskaFile.Read (Matroska (Unknown (0x18538067, cluster)));
+		var cluster = ElementOfUnknownSize (0x1F43B675, new byte[] { 0xFF });
+		var parsed = MatroskaFile.Read (Document (ElementOfUnknownSize (0x18538067, cluster)));
 		Assert.IsTrue (parsed.IsSuccess, parsed.Error);
 		Assert.IsNull (parsed.File!.Tag.Title);
 	}
@@ -1302,20 +1304,20 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownClusterOfOnlyAVoid_RunsToTheEnd ()
 	{
-		var cluster = Unknown (0x1F43B675, Element (0xEC, new byte[] { 9 }));
-		var parsed = MatroskaFile.Read (Matroska (Unknown (0x18538067, cluster)));
+		var cluster = ElementOfUnknownSize (0x1F43B675, Element (0xEC, new byte[] { 9 }));
+		var parsed = MatroskaFile.Read (Document (ElementOfUnknownSize (0x18538067, cluster)));
 		Assert.IsTrue (parsed.IsSuccess, parsed.Error);
 	}
 
 	[TestMethod]
 	public void Save_RejectsAContainerThatCannotBeRewritten ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!;
+		var tag = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!;
 		var fs = new MockFileSystem ();
 		AssertFailure (tag, fs, "/a.mkv", new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }, "truncated");
-		AssertFailure (tag, fs, "/b.mkv", Matroska (Array.Empty<byte> (), "avi"), "DocType is avi");
+		AssertFailure (tag, fs, "/b.mkv", Document (Array.Empty<byte> (), "avi"), "DocType is avi");
 		AssertFailure (tag, fs, "/c.mkv", Master (0x1A45DFA3, Element (0x4286, new byte[] { 1 })), "DocType is missing");
-		AssertFailure (tag, fs, "/d.mkv", Concat (Master (0x1A45DFA3, Element (0x4282, "matroska"u8)), new byte[] { 0xEC, 0xFF }), "unknown before Segment");
+		AssertFailure (tag, fs, "/d.mkv", Nesting.Concat (Master (0x1A45DFA3, Element (0x4282, "matroska"u8)), new byte[] { 0xEC, 0xFF }), "unknown before Segment");
 		AssertFailure (tag, fs, "/e.mkv", Master (0x1A45DFA3, Element (0x4282, "matroska"u8)), "no Segment");
 	}
 
@@ -1323,7 +1325,7 @@ public partial class MatroskaFileTests
 	public void Save_LeadingPaddingInsideTheSegment_IsKept ()
 	{
 		var cluster = Master (0x1F43B675, new byte[] { 0xAB, 0xCD });
-		var original = Matroska (Master (0x18538067, Concat (new byte[] { 0x00, 0x00 }, cluster)));
+		var original = Document (Master (0x18538067, Nesting.Concat (new byte[] { 0x00, 0x00 }, cluster)));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Padded";
 		var fs = new MockFileSystem ();
@@ -1340,8 +1342,8 @@ public partial class MatroskaFileTests
 	{
 		// Bytes that are not an element are filler wherever they are in the Segment, as the reads skip them (#208);
 		// the save used to be refused once an element had been seen.
-		var info = Master (0x1549A966, Element (0x7BA9, "T"u8));
-		var original = Matroska (Master (0x18538067, Concat (info, new byte[] { 0x01 })));
+		var info = SegmentInfo ("T");
+		var original = Document (Master (0x18538067, Nesting.Concat (info, new byte[] { 0x01 })));
 		var parsed = MatroskaFile.Read (original).File!;
 		var fs = new MockFileSystem ();
 		var saved = parsed.SaveToFile ("/bad.mkv", original, fs);
@@ -1356,54 +1358,6 @@ public partial class MatroskaFileTests
 		Assert.IsFalse (saved.IsSuccess, path);
 		Assert.IsTrue (saved.Error!.Contains (error, StringComparison.Ordinal), saved.Error);
 		Assert.AreEqual (1, fs.ReadAllBytes (path).Length);
-	}
-
-	static byte[] Unknown (ulong id, byte[] payload)
-	{
-		var idBytes = Id (id);
-		var result = new byte[idBytes.Length + 1 + payload.Length];
-		idBytes.CopyTo (result, 0);
-		result[idBytes.Length] = 0xFF;
-		payload.CopyTo (result, idBytes.Length + 1);
-		return result;
-	}
-
-	static byte[] SeekEntry (ulong id, ulong position) =>
-		Master (0x4DBB, Concat (Element (0x53AB, Id (id)), Element (0x53AC, UIntBytes (position))));
-
-	static byte[] UIntBytes (ulong value)
-	{
-		if (value <= 0xFF)
-			return new[] { (byte)value };
-		if (value <= 0xFFFF)
-			return new[] { (byte)(value >> 8), (byte)value };
-		return new[] { (byte)(value >> 16), (byte)(value >> 8), (byte)value };
-	}
-
-	// An element with an 8-byte size, for a payload too large for the shared Element helper.
-	static byte[] WideElement (ulong id, byte[] payload)
-	{
-		var idBytes = Id (id);
-		var result = new byte[idBytes.Length + 8 + payload.Length];
-		idBytes.CopyTo (result, 0);
-		result[idBytes.Length] = 0x01;
-		var size = (ulong)payload.Length;
-		for (var i = 7; i >= 1; i--) {
-			result[idBytes.Length + i] = (byte)size;
-			size >>= 8;
-		}
-
-		payload.CopyTo (result, idBytes.Length + 8);
-		return result;
-	}
-
-	static byte[] EmptyElement (ulong id)
-	{
-		var idBytes = Id (id);
-		var result = new byte[idBytes.Length + 1];
-		idBytes.CopyTo (result, 0);
-		result[idBytes.Length] = 0x80;
-		return result;
 	}
 
 	static int SegmentOffsetOf (byte[] file, byte[] marker)
@@ -1452,56 +1406,28 @@ public partial class MatroskaFileTests
 		return false;
 	}
 
-	static byte[] CueElement (ulong clusterPos, params byte[][] extra)
-	{
-		var positions = new List<byte[]> {
-			Element (0xF7, new byte[] { 1 }),
-			Element (0xF1, UIntBytes (clusterPos))
-		};
-		positions.AddRange (extra);
-		var inner = Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (positions.ToArray ()))));
-		return WithCrc (MatroskaIds.Cues, inner);
-	}
-
-	static byte[] CuesWithCodecState (ulong clusterPos, byte[] relative, byte[] codecState, byte[] initialState)
-	{
-		var moved = Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (
-				Element (0xF7, new byte[] { 1 }),
-				Element (0xF1, UIntBytes (clusterPos)),
-				relative,
-				codecState))));
-		var sentinel = Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 1 }),
-			Master (0xB7, Concat (
-				Element (0xF7, new byte[] { 1 }),
-				Element (0xF1, UIntBytes (clusterPos)),
-				initialState))));
-		return WithCrc (MatroskaIds.Cues, Concat (moved, sentinel));
-	}
+	static byte[] CuesWithCodecState (ulong clusterPos, byte[] relative, byte[] codecState, byte[] initialState) =>
+		CuesWithCrc (CuePoint (0, UIntPayload (clusterPos), relative, codecState), CuePoint (1, UIntPayload (clusterPos), initialState));
 
 	static byte[] UnknownWithCrc (ulong id, byte[] payload)
 	{
 		var crc = new BinaryData (payload).ComputeCrc32 ();
 		var crcBytes = new byte[4];
 		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crcBytes, crc);
-		return Unknown (id, Concat (Element (0xBF, crcBytes), payload));
+		return ElementOfUnknownSize (id, Nesting.Concat (Element (0xBF, crcBytes), payload));
 	}
 
 	static byte[] SeekHeadWithNestedCrc (ulong clusterPos) =>
-		WithCrc (MatroskaIds.SeekHead, WithCrc (0x4DBB, Concat (
-			Element (0x53AB, Id (MatroskaIds.Cluster)),
-			Element (0x53AC, UIntBytes (clusterPos)))));
+		WithCrc (MatroskaIds.SeekHead, WithCrc (0x4DBB, Nesting.Concat (
+			Element (0x53AB, Nesting.EbmlId (MatroskaIds.Cluster)),
+			Element (0x53AC, UIntPayload (clusterPos)))));
 
 	static byte[] CueTreeWithCrc (ulong clusterPos)
 	{
-		var positions = WithCrc (0xB7, Concat (
+		var positions = WithCrc (0xB7, Nesting.Concat (
 			Element (0xF7, new byte[] { 1 }),
-			Element (0xF1, UIntBytes (clusterPos))));
-		var point = WithCrc (0xBB, Concat (Element (0xB3, new byte[] { 0 }), positions));
+			Element (0xF1, UIntPayload (clusterPos))));
+		var point = WithCrc (0xBB, Nesting.Concat (Element (0xB3, new byte[] { 0 }), positions));
 		return WithCrc (MatroskaIds.Cues, point);
 	}
 
@@ -1564,7 +1490,7 @@ public partial class MatroskaFileTests
 	}
 
 	static byte[] SeekHeadWithCrc (ulong infoAt, ulong tagsAt) =>
-		WithCrc (MatroskaIds.SeekHead, Concat (
+		WithCrc (MatroskaIds.SeekHead, Nesting.Concat (
 			SeekEntry (MatroskaIds.Info, infoAt),
 			SeekEntry (MatroskaIds.Tags, tagsAt)));
 
@@ -1580,14 +1506,6 @@ public partial class MatroskaFileTests
 		}
 
 		return false;
-	}
-
-	static byte[] WithCrc (ulong id, byte[] payload)
-	{
-		var crc = new BinaryData (payload).ComputeCrc32 ();
-		var crcBytes = new byte[4];
-		System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian (crcBytes, crc);
-		return Master (id, Concat (Element (0xBF, crcBytes), payload));
 	}
 
 	readonly struct SeekRef
@@ -1658,7 +1576,7 @@ public partial class MatroskaFileTests
 		if (!TrySegmentBody (file, out _, out var bodyAt))
 			return false;
 		var at = bodyAt + (int)segmentPosition;
-		var idBytes = Id (id);
+		var idBytes = Nesting.EbmlId (id);
 		return at >= 0 && at + idBytes.Length <= file.Length && file.AsSpan (at, idBytes.Length).SequenceEqual (idBytes);
 	}
 

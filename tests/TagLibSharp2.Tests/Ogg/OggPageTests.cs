@@ -155,90 +155,15 @@ public class OggPageTests
 	}
 
 
+	// One packet in one page with the CRC left zero (validation is skipped in the basic tests).
 	static byte[] BuildSimpleOggPage (OggPageFlags flags, ulong granulePosition, uint serialNumber,
-		uint sequenceNumber, byte[] segmentData)
-	{
-		using var builder = new BinaryDataBuilder ();
+		uint sequenceNumber, byte[] segmentData) =>
+		TestBuilders.Ogg.CreatePage (segmentData, sequenceNumber, flags, serialNumber, calculateCrc: false, granulePosition: granulePosition);
 
-		// Magic: "OggS"
-		builder.Add (System.Text.Encoding.ASCII.GetBytes ("OggS"));
-
-		// Version: 0
-		builder.Add ((byte)0);
-
-		// Flags
-		builder.Add ((byte)flags);
-
-		// Granule position (8 bytes LE)
-		builder.Add (BitConverter.GetBytes (granulePosition));
-
-		// Serial number (4 bytes LE)
-		builder.Add (BitConverter.GetBytes (serialNumber));
-
-		// Sequence number (4 bytes LE)
-		builder.Add (BitConverter.GetBytes (sequenceNumber));
-
-		// CRC (4 bytes) - we'll set to 0 for now (validation skipped in basic tests)
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 });
-
-		// Segment count
-		builder.Add ((byte)1);
-
-		// Segment table (1 entry with size of data)
-		builder.Add ((byte)segmentData.Length);
-
-		// Data
-		builder.Add (segmentData);
-
-		return builder.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] BuildOggPageWithData (byte[] data)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Magic
-		builder.Add (System.Text.Encoding.ASCII.GetBytes ("OggS"));
-
-		// Version
-		builder.Add ((byte)0);
-
-		// Flags
-		builder.Add ((byte)OggPageFlags.None);
-
-		// Granule position
-		builder.Add (BitConverter.GetBytes (0UL));
-
-		// Serial number
-		builder.Add (BitConverter.GetBytes (1U));
-
-		// Sequence number
-		builder.Add (BitConverter.GetBytes (0U));
-
-		// CRC
-		builder.Add (new byte[] { 0x00, 0x00, 0x00, 0x00 });
-
-		// Build segment table
-		var segments = new List<byte> ();
-		var remaining = data.Length;
-		while (remaining > 0) {
-			var segSize = Math.Min (remaining, 255);
-			segments.Add ((byte)segSize);
-			remaining -= segSize;
-		}
-
-		// Segment count
-		builder.Add ((byte)segments.Count);
-
-		// Segment table
-		foreach (var seg in segments)
-			builder.Add (seg);
-
-		// Data
-		builder.Add (data);
-
-		return builder.ToBinaryData ().ToArray ();
-	}
+	// A page of 300 bytes or so, one lacing value for every 255 bytes the data holds.
+	static byte[] BuildOggPageWithData (byte[] data) =>
+		TestBuilders.Ogg.CreatePage (data, 0, OggPageFlags.None, calculateCrc: false,
+			segmentTable: TestBuilders.Ogg.CreateSegmentTable (data.Length, packetEnds: false));
 
 	[TestMethod]
 	public void Read_ValidCrc_Succeeds ()
@@ -300,24 +225,7 @@ public class OggPageTests
 	}
 
 	static byte[] BuildSimpleOggPageWithCrc (OggPageFlags flags, ulong granulePosition, uint serialNumber,
-		uint sequenceNumber, byte[] segmentData)
-	{
-		var pageData = BuildSimpleOggPage (flags, granulePosition, serialNumber, sequenceNumber, segmentData);
-
-		// Calculate and insert proper CRC
-		// Zero out CRC field first (positions 22-25)
-		pageData[22] = 0;
-		pageData[23] = 0;
-		pageData[24] = 0;
-		pageData[25] = 0;
-
-		var crc = OggCrc.Calculate (pageData);
-		pageData[22] = (byte)(crc & 0xFF);
-		pageData[23] = (byte)((crc >> 8) & 0xFF);
-		pageData[24] = (byte)((crc >> 16) & 0xFF);
-		pageData[25] = (byte)((crc >> 24) & 0xFF);
-
-		return pageData;
-	}
+		uint sequenceNumber, byte[] segmentData) =>
+		TestBuilders.Ogg.CreatePage (segmentData, sequenceNumber, flags, serialNumber, granulePosition: granulePosition);
 
 }

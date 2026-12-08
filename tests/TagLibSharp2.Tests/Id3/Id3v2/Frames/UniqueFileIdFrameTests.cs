@@ -1,8 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Linq;
-
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
@@ -124,7 +122,7 @@ public class UniqueFileIdFrameTests
 		// Build UFID frame: owner (null-terminated) + identifier
 		var owner = "http://musicbrainz.org";
 		var identifier = "12345678-1234-1234-1234-123456789012";
-		var data = BuildUfidFrame (owner, identifier);
+		var data = TestBuilders.Id3v2.CreateOwnedDataBody (owner, System.Text.Encoding.ASCII.GetBytes (identifier));
 
 		var result = UniqueFileIdFrame.Read (data, Id3v2Version.V24);
 
@@ -138,7 +136,7 @@ public class UniqueFileIdFrameTests
 	{
 		var owner = "http://example.com";
 		var identifier = new byte[] { 0x01, 0x02, 0x03, 0x04, 0xFF };
-		var data = BuildUfidFrame (owner, identifier);
+		var data = TestBuilders.Id3v2.CreateOwnedDataBody (owner, identifier);
 
 		var result = UniqueFileIdFrame.Read (data, Id3v2Version.V24);
 
@@ -361,17 +359,4 @@ public class UniqueFileIdFrameTests
 		Assert.IsNotNull (result.Tag.GetUniqueFileId ("http://musicbrainz.org"));
 		Assert.IsNotNull (result.Tag.GetUniqueFileId ("http://cddb.com"));
 	}
-
-	static byte[] BuildUfidFrame (string owner, byte[] identifier)
-	{
-		var ownerBytes = System.Text.Encoding.ASCII.GetBytes (owner);
-		var result = new byte[ownerBytes.Length + 1 + identifier.Length];
-		Array.Copy (ownerBytes, 0, result, 0, ownerBytes.Length);
-		result[ownerBytes.Length] = 0; // Null terminator
-		Array.Copy (identifier, 0, result, ownerBytes.Length + 1, identifier.Length);
-		return result;
-	}
-
-	static byte[] BuildUfidFrame (string owner, string identifier)
-		=> BuildUfidFrame (owner, System.Text.Encoding.ASCII.GetBytes (identifier));
 }

@@ -59,7 +59,7 @@ public class ApeTagTailId3Tests
 	[DataRow ("mpc", "v1")]
 	public async Task Open_Lyrics3BetweenApeAndId3_KeepsArtistWhenAlbumIsSaved (string extension, string lyricsVersion)
 	{
-		var lyrics = lyricsVersion == "v1" ? Lyrics3V1 ("Line") : Lyrics3V2 ();
+		var lyrics = lyricsVersion == "v1" ? TestBuilders.Lyrics3.CreateV1 ("Line") : TestBuilders.Lyrics3.CreateV2 ();
 		var data = AudioWithApeLyricsAndId3 (extension, lyrics);
 		var name = "/song." + extension;
 
@@ -142,7 +142,7 @@ public class ApeTagTailId3Tests
 	public async Task Open_Lyrics3V1LongerThanOneKilobyte_KeepsArtistWhenAlbumIsSaved (string extension)
 	{
 		// The v1 search is 64 KB. A 1 KB window would miss LYRICSBEGIN.
-		var lyrics = Lyrics3V1 (new string ('L', 2048));
+		var lyrics = TestBuilders.Lyrics3.CreateV1 (new string ('L', 2048));
 		var data = AudioWithApeLyricsAndId3 (extension, lyrics);
 		var name = "/song." + extension;
 
@@ -173,7 +173,7 @@ public class ApeTagTailId3Tests
 	public void Open_Lyrics3V1LongerThanTheSearchWindow_DoesNotReadArtist (string extension)
 	{
 		// LYRICSBEGIN is more than 64 KB before LYRICSEND, so the block stays audio.
-		var lyrics = Lyrics3V1 (new string ('L', (64 * 1024) + 11));
+		var lyrics = TestBuilders.Lyrics3.CreateV1 (new string ('L', (64 * 1024) + 11));
 		var data = AudioWithApeLyricsAndId3 (extension, lyrics);
 		var name = "/song." + extension;
 
@@ -201,9 +201,7 @@ public class ApeTagTailId3Tests
 	{
 		var audio = Audio (extension);
 		var ape = new ApeTag { Artist = "Legacy Artist" }.RenderWithOptions (includeHeader: true).ToArray ();
-		var id3 = new byte[128];
-		"TAG"u8.CopyTo (id3);
-		"KeepMe"u8.CopyTo (id3.AsSpan (3));
+		var id3 = ApeTagTestData.Id3v1Suffix ();
 
 		var data = new byte[audio.Length + ape.Length + lyrics.Length + id3.Length];
 		audio.CopyTo (data, 0);
@@ -211,34 +209,6 @@ public class ApeTagTailId3Tests
 		lyrics.CopyTo (data, audio.Length + ape.Length);
 		id3.CopyTo (data, audio.Length + ape.Length + lyrics.Length);
 		return data;
-	}
-
-	/// <summary>Lyrics3 v2: LYRICSBEGIN, a 6-digit body size, and LYRICS200.</summary>
-	static byte[] Lyrics3V2 ()
-	{
-		ReadOnlySpan<byte> begin = "LYRICSBEGIN"u8;
-		ReadOnlySpan<byte> end = "LYRICS200"u8;
-		var block = new byte[begin.Length + 6 + end.Length];
-		begin.CopyTo (block);
-		var size = begin.Length;
-		for (var i = 5; i >= 0; i--) {
-			block[begin.Length + i] = (byte)('0' + (size % 10));
-			size /= 10;
-		}
-
-		end.CopyTo (block.AsSpan (begin.Length + 6));
-		return block;
-	}
-
-	/// <summary>Lyrics3 v1: LYRICSBEGIN, the text, and LYRICSEND. There is no size field.</summary>
-	static byte[] Lyrics3V1 (string text)
-	{
-		var body = System.Text.Encoding.ASCII.GetBytes (text);
-		var block = new byte[11 + body.Length + 9];
-		"LYRICSBEGIN"u8.CopyTo (block);
-		body.CopyTo (block.AsSpan (11));
-		"LYRICSEND"u8.CopyTo (block.AsSpan (11 + body.Length));
-		return block;
 	}
 
 	static int AudioLength (string extension) => Audio (extension).Length;

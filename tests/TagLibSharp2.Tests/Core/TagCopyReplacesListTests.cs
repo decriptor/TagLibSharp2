@@ -84,9 +84,9 @@ public class TagCopyReplacesListTests
 					var file = AsfTestBuilder.CreateHeaderObject (
 						AsfTestBuilder.CreateFilePropertiesObject (1000, 128000),
 						AsfTestBuilder.CreateAudioStreamPropertiesObject (),
-						AsfMetadataLibraryTests.Object (AsfGuids.ContentDescriptionObject, probe.RenderContentDescription ().ToArray ()),
-						AsfMetadataLibraryTests.HeaderExtension (AsfMetadataLibraryTests.Library (AsfMetadataLibraryTests.Record (name, Stale))),
-						AsfMetadataLibraryTests.Object (AsfGuids.ExtendedContentDescriptionObject, probe.Render ().ToArray ()));
+						AsfTestBuilder.CreateObject (AsfGuids.ContentDescriptionObject, probe.RenderContentDescription ().ToArray ()),
+						AsfTestBuilder.CreateHeaderExtensionObject (AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateMetadataRecord (name, Stale))),
+						AsfTestBuilder.CreateObject (AsfGuids.ExtendedContentDescriptionObject, probe.Render ().ToArray ()));
 					var tag = AsfFile.Read ([.. file, .. AsfTestBuilder.CreateDataObject (0)]).File!.Tag;
 					return tag.GetCustomField (name).Contains (Stale) ? tag : null;
 				}
@@ -457,8 +457,10 @@ public class TagCopyReplacesListTests
 	{
 		// UTF-16 frames the setters would not write. With Extended, the names travel in the lists,
 		// so a target that already holds them keeps its frames, encoding and order included.
-		static byte[] Utf16List (string a, string b) =>
-			[0x01, 0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes (a), 0, 0, 0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes (b)];
+		static byte[] Utf16List (string a, string b) => [
+			.. TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Utf16WithBom, a),
+			.. TestBuilders.Id3v2.CreateTerminator (TextEncodingType.Utf16WithBom),
+			.. TestBuilders.Id3v2.CreateUtf16String (b)];
 		byte[] body = [
 			.. TestBuilders.Id3v2.CreateFrame ("TPE1", Utf16List ("P1", "P2"), version),
 			.. TestBuilders.Id3v2.CreateFrame ("TCON", Utf16List ("Rock", "Pop"), version),
@@ -482,7 +484,7 @@ public class TagCopyReplacesListTests
 	{
 		// Numbers and dates in a layout their setters would rewrite ("05/12" becomes "5/12"); a view
 		// copy skips every value the target already shows, so none of them is rewritten.
-		static byte[] Utf16 (string text) => [0x01, 0xFF, 0xFE, .. System.Text.Encoding.Unicode.GetBytes (text)];
+		static byte[] Utf16 (string text) => TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Utf16WithBom, text);
 		byte[] body = [
 			.. TestBuilders.Id3v2.CreateFrame ("TRCK", Utf16 ("05/12"), version),
 			.. TestBuilders.Id3v2.CreateFrame ("TPOS", Utf16 ("1/2"), version),
@@ -633,10 +635,7 @@ static class GuardDummies
 
 	sealed class Dictionary : DummyBase { readonly Dictionary<string, Tag> _inner = []; }
 
-	sealed class CombinedSubclass (params Tag?[] tags) : CombinedTag (tags)
-	{
-		readonly Id3v2Tag _extra = new (Id3v2Version.V24);
-	}
+	sealed class CombinedSubclass (params Tag?[] tags) : CombinedTag (tags);
 
 	abstract class SelfOnlyLeaves : DummyBase
 	{

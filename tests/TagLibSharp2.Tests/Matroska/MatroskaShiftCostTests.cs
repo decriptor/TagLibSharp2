@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -56,16 +58,16 @@ public partial class MatroskaFileTests
 	{
 		// The optional Position (RFC 9559 §5.1.3.2) holds 0xFFFE in two octets. Three more octets
 		// before the Cluster need three; the Cluster cannot grow, so Position becomes a Void.
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var tracks = Master (0x1654AE6B, Master (0xAE, Concat (Element (0xD7, new byte[] { 1 }), Element (0x83, new byte[] { 2 }))));
+		var info = SegmentInfo ("Info");
+		var tracks = TracksElement (Master (0xAE, Nesting.Concat (Element (0xD7, new byte[] { 1 }), Element (0x83, new byte[] { 2 }))));
 		var lead = info.Length + tracks.Length;
-		var filler = WideVoid (0xFFFE - lead);
+		var filler = VoidWithFourOctetSize (0xFFFE - lead);
 		var marker = new byte[] { 0xF1, 0xF2, 0xF3, 0xF4 };
-		var cluster = WithCrc (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA7, Two (0xFFFE)), Element (0xA3, marker)));
-		var cues = Master (MatroskaIds.Cues, CuePoint (0, new byte[] { 0, 0xFF, 0xFE }));
+		var cluster = WithCrc (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA7, FixedWidth ((ulong)(0xFFFE), 2)), Element (0xA3, marker)));
+		var cues = Cues (CuePoint (0, new byte[] { 0, 0xFF, 0xFE }));
 		var original = WideFile (info, tracks, filler, cluster, cues);
 		Assert.IsTrue (IsElementAt (original, 0xFFFE, MatroskaIds.Cluster));
-		var grown = Master (0x1654AE6B, Master (0xAE, Concat (Element (0xD7, new byte[] { 1 }), Element (0x83, new byte[] { 2 }), Element (0xB9, new byte[] { 0 }))));
+		var grown = TracksElement (Master (0xAE, Nesting.Concat (Element (0xD7, new byte[] { 1 }), Element (0x83, new byte[] { 2 }), Element (0xB9, new byte[] { 0 }))));
 
 		Assert.IsTrue (MatroskaRewrite.TryGrow (original, grown, out var bytes, out var error), error);
 
@@ -82,14 +84,11 @@ public partial class MatroskaFileTests
 	{
 		// A Chapters Seek holds 2^64 - 1, which no element can be at. Moving it would wrap to a small
 		// offset inside the SeekHead; the rendered SeekHead refuses it as its in-place twin does.
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		static byte[] Seek8 (ulong id, ulong position) => Master (0x4DBB, Concat (Element (0x53AB, Id (id)), Element (0x53AC, new[] {
-			(byte)(position >> 56), (byte)(position >> 48), (byte)(position >> 40), (byte)(position >> 32),
-			(byte)(position >> 24), (byte)(position >> 16), (byte)(position >> 8), (byte)position })));
-		var headLength = Master (MatroskaIds.SeekHead, Concat (Seek2 (MatroskaIds.Info, 0), Seek8 (MatroskaIds.Chapters, ulong.MaxValue))).Length;
-		var head = Master (MatroskaIds.SeekHead, Concat (Seek2 (MatroskaIds.Info, (ulong)headLength), Seek8 (MatroskaIds.Chapters, ulong.MaxValue)));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x44 })));
-		var original = FileWith (head, info, cluster);
+		var info = SegmentInfo ("Info");
+		var headLength = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0, 2), SeekEntry (MatroskaIds.Chapters, ulong.MaxValue, 8))).Length;
+		var head = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, (ulong)headLength, 2), SeekEntry (MatroskaIds.Chapters, ulong.MaxValue, 8)));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x44 })));
+		var original = DocumentWithSegment (head, info, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Wrap";
 		var fs = new MockFileSystem ();
@@ -114,20 +113,20 @@ public partial class MatroskaFileTests
 		const int heads = 12;
 		const int targetLength = 5;
 		var target = new byte[] { 0x10, 0x43, 0xA7, 0x70, 0x80 };
-		var tracks = Master (0x1654AE6B, new byte[] { 0xEC, 0x80 });
-		var grown = Master (0x1654AE6B, new byte[] { 0xEC, 0x81, 0x00 });
+		var tracks = TracksElement (new byte[] { 0xEC, 0x80 });
+		var grown = TracksElement (new byte[] { 0xEC, 0x81, 0x00 });
 		var children = new List<byte[]> { tracks };
 		for (var k = 0; k < heads; k++) {
 			var at = (ulong)(0xFFFF - (targetLength * k));
-			children.Add (Master (MatroskaIds.SeekHead, Concat (Enumerable.Repeat (Seek2 (MatroskaIds.Chapters, at), 5).ToArray ())));
+			children.Add (Master (MatroskaIds.SeekHead, Nesting.Concat (Enumerable.Repeat (SeekEntry (MatroskaIds.Chapters, at, 2), 5).ToArray ())));
 		}
 
 		var lead = children.Sum (child => child.Length);
 		var firstTarget = 0xFFFF - (targetLength * (heads - 1));
-		children.Add (WideVoid (firstTarget - lead));
+		children.Add (VoidWithFourOctetSize (firstTarget - lead));
 		for (var k = 0; k < heads; k++)
 			children.Add (target);
-		children.Add (Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }))));
+		children.Add (Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }))));
 		var original = WideFile (children.ToArray ());
 		Assert.IsTrue (ReadSeeks (original).TrueForAll (seek => IsElementAt (original, seek.Position, MatroskaIds.Chapters)));
 
@@ -164,12 +163,12 @@ public partial class MatroskaFileTests
 	/// </summary>
 	static byte[] CascadeLayout (int count, out byte[] grownTracks)
 	{
-		var tracks = Master (0x1654AE6B, new byte[] { 0xEC, 0x80 });
-		grownTracks = Master (0x1654AE6B, new byte[] { 0xEC, 0x81, 0x00 });
+		var tracks = TracksElement (new byte[] { 0xEC, 0x80 });
+		grownTracks = TracksElement (new byte[] { 0xEC, 0x81, 0x00 });
 		var children = new List<byte[]> { tracks };
 		for (var k = 0; k < count; k++)
-			children.Add (Master (MatroskaIds.Cues, CuePoint ((byte)k, Two (0xFFFF - k))));
-		children.Add (Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }))));
+			children.Add (Cues (CuePoint ((byte)k, FixedWidth ((ulong)(0xFFFF - k), 2))));
+		children.Add (Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }))));
 		return WideFile (children.ToArray ());
 	}
 
@@ -189,19 +188,6 @@ public partial class MatroskaFileTests
 	{
 		Assert.IsTrue (TrySegmentBody (file, out var body, out _));
 		return body;
-	}
-
-	/// <summary>A Void of exactly <paramref name="total"/> octets, with a four-octet size.</summary>
-	static byte[] WideVoid (int total)
-	{
-		var bytes = new byte[total];
-		var payload = total - 5;
-		bytes[0] = 0xEC;
-		bytes[1] = 0x10;
-		bytes[2] = (byte)(payload >> 16);
-		bytes[3] = (byte)(payload >> 8);
-		bytes[4] = (byte)payload;
-		return bytes;
 	}
 
 	/// <summary>The width in octets of every SeekPosition in the Segment's SeekHeads, in file order.</summary>

@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -15,23 +17,21 @@ public partial class MatroskaFileTests
 		// The Tags Seek has a one-byte position and the SeekHead has no Void. Appending the grown
 		// Tags past offset 255 would void that Seek, and readers would lose the tags.
 		var marker = new byte[] { 0xB1, 0xB2, 0xB3, 0xB4, 0xB5 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
-		var seekLength = WithCrc (MatroskaIds.SeekHead, Concat (Seek2 (MatroskaIds.Info, 0), SeekEntry (MatroskaIds.Tags, 1), Seek2 (MatroskaIds.Cluster, 0), Seek2 (MatroskaIds.Cues, 0))).Length;
+		var info = SegmentInfo ("Info");
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
+		var seekLength = WithCrc (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0, 2), SeekEntry (MatroskaIds.Tags, 1), SeekEntry (MatroskaIds.Cluster, 0, 2), SeekEntry (MatroskaIds.Cues, 0, 2))).Length;
 		var tagsAt = seekLength + info.Length;
 		Assert.IsTrue (tagsAt < 0x80);
 		var clusterAt = tagsAt + tags.Length;
-		var cluster = ClusterWithPosition (clusterAt, Concat (marker, new byte[300]));
+		var cluster = ClusterWithPosition (clusterAt, Nesting.Concat (marker, new byte[300]));
 		var cuesAt = clusterAt + cluster.Length;
-		var seek = WithCrc (MatroskaIds.SeekHead, Concat (
-			Seek2 (MatroskaIds.Info, (ulong)seekLength),
+		var seek = WithCrc (MatroskaIds.SeekHead, Nesting.Concat (
+			SeekEntry (MatroskaIds.Info, (ulong)seekLength, 2),
 			SeekEntry (MatroskaIds.Tags, (ulong)tagsAt),
-			Seek2 (MatroskaIds.Cluster, (ulong)clusterAt),
-			Seek2 (MatroskaIds.Cues, (ulong)cuesAt)));
-		var cues = WithCrc (MatroskaIds.Cues, Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, new[] { (byte)(clusterAt >> 8), (byte)clusterAt }))))));
-		var original = FileWith (seek, info, tags, cluster, cues);
+			SeekEntry (MatroskaIds.Cluster, (ulong)clusterAt, 2),
+			SeekEntry (MatroskaIds.Cues, (ulong)cuesAt, 2)));
+		var cues = CuesWithCrc (CuePoint (0, new[] { (byte)(clusterAt >> 8), (byte)clusterAt }));
+		var original = DocumentWithSegment (seek, info, tags, cluster, cues);
 		Assert.AreEqual (seekLength, seek.Length);
 		Assert.IsTrue (EveryCrcMatches (original));
 		var parsed = MatroskaFile.Read (original).File!;
@@ -56,24 +56,22 @@ public partial class MatroskaFileTests
 	{
 		// The move pushes the Cues past offset 255. The first SeekHead is written again, so its
 		// one-byte Seek for the Cues widens instead of being voided.
-		var info = Master (0x1549A966, Element (0x7BA9, "I"u8));
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
-		var probe = Master (0x114D9B74, Concat (SeekEntry (MatroskaIds.Info, 1), SeekEntry (MatroskaIds.Tags, 1), SeekEntry (MatroskaIds.Cues, 1)));
+		var info = SegmentInfo ("I");
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
+		var probe = Master (0x114D9B74, Nesting.Concat (SeekEntry (MatroskaIds.Info, 1), SeekEntry (MatroskaIds.Tags, 1), SeekEntry (MatroskaIds.Cues, 1)));
 		var marker = new byte[] { 0x5A, 0x5B };
 		var tagsAt = probe.Length + info.Length;
 		var clusterAt = tagsAt + tags.Length;
 		// The Cues end past offset 255, so the old path's appended Tags lose their one-byte Seek too.
-		var cluster = Master (0x1F43B675, Concat (Element (0xA3, marker), new byte[245 - clusterAt - 10]));
+		var cluster = Master (0x1F43B675, Nesting.Concat (Element (0xA3, marker), new byte[245 - clusterAt - 10]));
 		var cuesAt = clusterAt + cluster.Length;
 		Assert.AreEqual (245, cuesAt);
-		var seek = Master (0x114D9B74, Concat (
+		var seek = Master (0x114D9B74, Nesting.Concat (
 			SeekEntry (MatroskaIds.Info, (ulong)probe.Length),
 			SeekEntry (MatroskaIds.Tags, (ulong)tagsAt),
 			SeekEntry (MatroskaIds.Cues, (ulong)cuesAt)));
-		var cues = Master (0x1C53BB6B, Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, new[] { (byte)clusterAt }))))));
-		var original = FileWith (seek, info, tags, cluster, cues);
+		var cues = Cues (CuePoint (0, new[] { (byte)clusterAt }));
+		var original = DocumentWithSegment (seek, info, tags, cluster, cues);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('L', 60);
 
@@ -96,9 +94,9 @@ public partial class MatroskaFileTests
 	{
 		// The second SeekHead's one-byte Cluster Seek cannot hold the moved offset. That SeekHead is
 		// written again with a wider Seek, so the move goes ahead and no entry is lost.
-		var info = Master (0x1549A966, Element (0x7BA9, "I"u8));
-		var tags = Tags (Tag (30, Simple ("TITLE", "Old")));
-		var firstProbe = Master (0x114D9B74, Concat (SeekEntry (MatroskaIds.Info, 1), SeekEntry (MatroskaIds.Tags, 1), SeekEntry (MatroskaIds.SeekHead, 1)));
+		var info = SegmentInfo ("I");
+		var tags = TagsElement (TagElement (30, SimpleTag ("TITLE", "Old")));
+		var firstProbe = Master (0x114D9B74, Nesting.Concat (SeekEntry (MatroskaIds.Info, 1), SeekEntry (MatroskaIds.Tags, 1), SeekEntry (MatroskaIds.SeekHead, 1)));
 		var second = Master (0x114D9B74, SeekEntry (MatroskaIds.Cluster, 1));
 		var infoAt = firstProbe.Length;
 		var tagsAt = infoAt + info.Length;
@@ -108,10 +106,10 @@ public partial class MatroskaFileTests
 		var clusterAt = secondAt + second.Length + padding.Length;
 		Assert.AreEqual (240, clusterAt);
 		second = Master (0x114D9B74, SeekEntry (MatroskaIds.Cluster, (ulong)clusterAt));
-		var first = Master (0x114D9B74, Concat (SeekEntry (MatroskaIds.Info, (ulong)infoAt), SeekEntry (MatroskaIds.Tags, (ulong)tagsAt), SeekEntry (MatroskaIds.SeekHead, (ulong)secondAt)));
+		var first = Master (0x114D9B74, Nesting.Concat (SeekEntry (MatroskaIds.Info, (ulong)infoAt), SeekEntry (MatroskaIds.Tags, (ulong)tagsAt), SeekEntry (MatroskaIds.SeekHead, (ulong)secondAt)));
 		var marker = new byte[] { 0x6A, 0x6B };
-		var cluster = Master (0x1F43B675, Concat (Element (0xA3, marker), new byte[30]));
-		var original = FileWith (first, info, tags, second, padding, cluster);
+		var cluster = Master (0x1F43B675, Nesting.Concat (Element (0xA3, marker), new byte[30]));
+		var original = DocumentWithSegment (first, info, tags, second, padding, cluster);
 		Assert.IsTrue (IsElementAt (original, (ulong)clusterAt, MatroskaIds.Cluster));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = new string ('S', 120);
@@ -132,29 +130,27 @@ public partial class MatroskaFileTests
 	public void TryGrow_LongerTracks_MovesEverythingAfterOnce ()
 	{
 		var marker = new byte[] { 0x71, 0x72, 0x73 };
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var tracks = Master (0x1654AE6B, Master (0xAE, Concat (Element (0x83, new byte[] { 2 }), Element (0x86, "A_OPUS"u8))));
-		var seekLength = WithCrc (MatroskaIds.SeekHead, Concat (Seek2 (MatroskaIds.Info, 0), Seek2 (MatroskaIds.Tracks, 0), Seek2 (MatroskaIds.Cluster, 0), Seek2 (MatroskaIds.Cues, 0))).Length;
+		var info = SegmentInfo ("Info");
+		var tracks = TracksElement (Master (0xAE, Nesting.Concat (Element (0x83, new byte[] { 2 }), Element (0x86, "A_OPUS"u8))));
+		var seekLength = WithCrc (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0, 2), SeekEntry (MatroskaIds.Tracks, 0, 2), SeekEntry (MatroskaIds.Cluster, 0, 2), SeekEntry (MatroskaIds.Cues, 0, 2))).Length;
 		var tracksAt = seekLength + info.Length;
 		var clusterAt = tracksAt + tracks.Length;
 		var cluster = ClusterWithPosition (clusterAt, marker);
 		var cuesAt = clusterAt + cluster.Length;
-		var seek = WithCrc (MatroskaIds.SeekHead, Concat (
-			Seek2 (MatroskaIds.Info, (ulong)seekLength),
-			Seek2 (MatroskaIds.Tracks, (ulong)tracksAt),
-			Seek2 (MatroskaIds.Cluster, (ulong)clusterAt),
-			Seek2 (MatroskaIds.Cues, (ulong)cuesAt)));
-		var cues = WithCrc (MatroskaIds.Cues, Master (0xBB, Concat (
-			Element (0xB3, new byte[] { 0 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, new[] { (byte)(clusterAt >> 8), (byte)clusterAt }))))));
-		var original = FileWith (seek, info, tracks, cluster, cues);
-		var entry = Master (0xAE, Concat (
+		var seek = WithCrc (MatroskaIds.SeekHead, Nesting.Concat (
+			SeekEntry (MatroskaIds.Info, (ulong)seekLength, 2),
+			SeekEntry (MatroskaIds.Tracks, (ulong)tracksAt, 2),
+			SeekEntry (MatroskaIds.Cluster, (ulong)clusterAt, 2),
+			SeekEntry (MatroskaIds.Cues, (ulong)cuesAt, 2)));
+		var cues = CuesWithCrc (CuePoint (0, new[] { (byte)(clusterAt >> 8), (byte)clusterAt }));
+		var original = DocumentWithSegment (seek, info, tracks, cluster, cues);
+		var entry = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x86, "A_OPUS"u8),
 			Element (0xB9, new byte[] { 0 }),
 			Element (0x536E, "A much longer track name"u8)));
 		// The caller's CRC-32 is left at zero. The grow recomputes it.
-		var grown = Master (0x1654AE6B, Concat (Element (0xBF, new byte[4]), entry));
+		var grown = TracksElement (Nesting.Concat (Element (0xBF, new byte[4]), entry));
 
 		Assert.IsTrue (MatroskaRewrite.TryGrow (original, grown, out var bytes, out var error), error);
 
@@ -169,7 +165,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (grown.Length - tracks.Length, bytes.Length - original.Length);
 
 		// A shorter element stays in place, padded with a Void.
-		var shorter = Master (0x1654AE6B, Concat (Element (0xBF, new byte[4]), Master (0xAE, Element (0x83, new byte[] { 2 }))));
+		var shorter = TracksElement (Nesting.Concat (Element (0xBF, new byte[4]), Master (0xAE, Element (0x83, new byte[] { 2 }))));
 		Assert.IsTrue (MatroskaRewrite.TryGrow (original, shorter, out var padded, out error), error);
 		Assert.AreEqual (original.Length, padded.Length);
 		Assert.AreEqual (IndexOf (original, cluster), IndexOf (padded, cluster));
@@ -179,9 +175,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void TryGrow_MissingElement_Fails ()
 	{
-		var original = FileWith (Master (0x1549A966, Element (0x7BA9, "I"u8)), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (SegmentInfo ("I"), Master (0x1F43B675, new byte[] { 1 }));
 
-		Assert.IsFalse (MatroskaRewrite.TryGrow (original, Master (0x1654AE6B, new byte[] { 0xAE, 0x80 }), out _, out var error));
+		Assert.IsFalse (MatroskaRewrite.TryGrow (original, TracksElement (new byte[] { 0xAE, 0x80 }), out _, out var error));
 		StringAssert.Contains (error, "not found");
 		Assert.IsFalse (MatroskaRewrite.TryGrow (original, new byte[] { 0x16, 0x54 }, out _, out error));
 	}
@@ -196,13 +192,9 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (EveryCrcMatches (file));
 	}
 
-	/// <summary>A Seek with a two-byte position, so its length does not depend on the offset.</summary>
-	static byte[] Seek2 (ulong id, ulong position) =>
-		Master (0x4DBB, Concat (Element (0x53AB, Id (id)), Element (0x53AC, new[] { (byte)(position >> 8), (byte)position })));
-
 	/// <summary>A cluster with a CRC-32 and a two-byte Position set to <paramref name="at"/>.</summary>
 	static byte[] ClusterWithPosition (int at, byte[] marker) =>
-		WithCrc (MatroskaIds.Cluster, Concat (
+		WithCrc (MatroskaIds.Cluster, Nesting.Concat (
 			Element (0xE7, new byte[] { 0 }),
 			Element (0xA7, new[] { (byte)(at >> 8), (byte)at }),
 			Element (0xA3, marker)));

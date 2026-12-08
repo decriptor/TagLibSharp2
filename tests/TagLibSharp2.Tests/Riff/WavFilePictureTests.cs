@@ -13,33 +13,10 @@ namespace TagLibSharp2.Tests.Riff;
 [TestCategory ("Riff")]
 public class WavFilePictureTests
 {
-	static BinaryData CreateMinimalWav ()
-	{
-		using var builder = new BinaryDataBuilder (512);
-
-		builder.AddStringLatin1 ("RIFF");
-		builder.AddUInt32LE (36);
-		builder.AddStringLatin1 ("WAVE");
-
-		builder.AddStringLatin1 ("fmt ");
-		builder.AddUInt32LE (16);
-		builder.AddUInt16LE (1);
-		builder.AddUInt16LE (2);
-		builder.AddUInt32LE (44100);
-		builder.AddUInt32LE (176400);
-		builder.AddUInt16LE (4);
-		builder.AddUInt16LE (16);
-
-		builder.AddStringLatin1 ("data");
-		builder.AddUInt32LE (0);
-
-		return builder.ToBinaryData ();
-	}
-
 	[TestMethod]
 	public void Pictures_ReturnsEmptyWhenNoId3Tag ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		var pictures = wav.Pictures;
@@ -51,7 +28,7 @@ public class WavFilePictureTests
 	[TestMethod]
 	public void Pictures_ReturnsId3Pictures ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.Id3v2Tag = new Id3v2Tag ();
@@ -69,7 +46,7 @@ public class WavFilePictureTests
 	[TestMethod]
 	public void Pictures_ReturnsMultipleId3Pictures ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.Id3v2Tag = new Id3v2Tag ();
@@ -87,7 +64,7 @@ public class WavFilePictureTests
 	[TestMethod]
 	public void HasPictures_ReturnsTrueWhenPicturesExist ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.Id3v2Tag = new Id3v2Tag ();
@@ -99,7 +76,7 @@ public class WavFilePictureTests
 	[TestMethod]
 	public void HasPictures_ReturnsFalseWhenNoPictures ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		Assert.IsFalse (wav.HasPictures);
@@ -108,7 +85,7 @@ public class WavFilePictureTests
 	[TestMethod]
 	public void CoverArt_ReturnsFirstFrontCover ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.Id3v2Tag = new Id3v2Tag ();
@@ -125,7 +102,7 @@ public class WavFilePictureTests
 	[TestMethod]
 	public void CoverArt_ReturnsNullWhenNoFrontCover ()
 	{
-		var wav = WavFile.Read (CreateMinimalWav ()).File;
+		var wav = WavFile.Read (TestBuilders.Wav.CreateMinimal ()).File;
 		Assert.IsNotNull (wav);
 
 		wav.Id3v2Tag = new Id3v2Tag ();

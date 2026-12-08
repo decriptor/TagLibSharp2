@@ -112,12 +112,13 @@ public sealed class DsdRenderTests
 			(long)(perByte * bytes.Length), allocated, $"allocated {allocated} bytes to render a {bytes.Length} byte file");
 	}
 
-	// The render's stream is sized for its largest result: a DFF file of odd length with no ID3 chunk takes a pad
-	// byte before the new chunk and, for a tag of odd length, one after it. A stream one byte short grows by doubling.
+	// The render's stream is sized for its largest result: a DFF file of odd length (a writer that left out the sound
+	// chunk's pad byte) with no ID3 chunk takes a pad byte before the new chunk and, for a tag of odd length, one after
+	// it. A stream one byte short grows by doubling.
 	[TestMethod]
 	public void Render_OfAnOddDffWithAnOddTag_DoesNotGrowItsStream ()
 	{
-		var bytes = TestBuilders.Dff.CreateMinimal (audioBytes: (1 << 20) + 1);
+		var bytes = TestBuilders.Dff.CreateWithUnpaddedSound ((1 << 20) + 1);
 		Assert.AreEqual (1, bytes.Length & 1);
 		var files = new MockFileSystem ();
 		files.AddFile ("/odd.dff", bytes);

@@ -775,32 +775,8 @@ public class OggPageHelperTests
 		if (!finished && payload.Length != 255)
 			throw new ArgumentException ("An unfinished segment must be 255 bytes.", nameof (payload));
 
-		var page = new byte[27 + 1 + payload.Length];
-		page[0] = (byte)'O';
-		page[1] = (byte)'g';
-		page[2] = (byte)'g';
-		page[3] = (byte)'S';
-		byte flags = 0;
-		if (sequence == 0)
-			flags |= (byte)OggPageFlags.BeginOfStream;
-		else
-			flags |= (byte)OggPageFlags.Continuation;
-		page[5] = flags;
-		page[14] = 1; // serial 1, little-endian
-		page[18] = (byte)sequence;
-		page[19] = (byte)(sequence >> 8);
-		page[20] = (byte)(sequence >> 16);
-		page[21] = (byte)(sequence >> 24);
-		page[26] = 1;
-		page[27] = lacing;
-		payload.CopyTo (page.AsSpan (28));
-
-		var crc = OggCrc.Calculate (page);
-		page[22] = (byte)crc;
-		page[23] = (byte)(crc >> 8);
-		page[24] = (byte)(crc >> 16);
-		page[25] = (byte)(crc >> 24);
-		return page;
+		var flags = sequence == 0 ? OggPageFlags.BeginOfStream : OggPageFlags.Continuation;
+		return TestBuilders.Ogg.CreatePage (payload.ToArray (), sequence, flags, segmentTable: [lacing]);
 	}
 
 	static byte[] CreatePageForLargePacket (uint sequence, int dataSize, bool isBos, bool isComplete, uint serial)
@@ -810,36 +786,16 @@ public class OggPageHelperTests
 		var segmentCount = Math.Min (255, (dataSize / 255) + (isComplete ? 1 : 0));
 		var actualDataSize = isComplete ? dataSize : segmentCount * 255;
 
-		var builder = new BinaryDataBuilder ();
-		builder.Add (TestConstants.Magic.Ogg);
-		builder.Add ((byte)0); // Version
-		builder.Add ((byte)(isBos ? OggPageFlags.BeginOfStream :
-			(sequence > 0 ? OggPageFlags.Continuation : OggPageFlags.None)));
-		builder.AddUInt64LE (0); // Granule
-		builder.AddUInt32LE (serial);
-		builder.AddUInt32LE (sequence);
-		builder.AddUInt32LE (0); // CRC placeholder
-		builder.Add ((byte)segmentCount);
-
 		// Segment table - all 255s except possibly last
+		var segmentTable = new byte[segmentCount];
 		for (var i = 0; i < segmentCount - 1; i++)
-			builder.Add ((byte)255);
-		if (segmentCount > 0) {
-			var lastSegment = isComplete ? (byte)(dataSize % 255) : (byte)255;
-			builder.Add (lastSegment);
-		}
+			segmentTable[i] = 255;
+		if (segmentCount > 0)
+			segmentTable[segmentCount - 1] = isComplete ? (byte)(dataSize % 255) : (byte)255;
 
-		// Data
-		builder.Add (new byte[actualDataSize]);
-
-		var page = builder.ToArray ();
-		var crc = OggCrc.Calculate (page);
-		page[22] = (byte)(crc & 0xFF);
-		page[23] = (byte)((crc >> 8) & 0xFF);
-		page[24] = (byte)((crc >> 16) & 0xFF);
-		page[25] = (byte)((crc >> 24) & 0xFF);
-
-		return page;
+		var flags = isBos ? OggPageFlags.BeginOfStream :
+			(sequence > 0 ? OggPageFlags.Continuation : OggPageFlags.None);
+		return TestBuilders.Ogg.CreatePage (new byte[actualDataSize], sequence, flags, serial, segmentTable: segmentTable);
 	}
 
 	static byte[] CreateMultiPagePacketPages (int totalPacketSize)
@@ -1040,31 +996,8 @@ public class OggPageHelperTests
 	// Helper Methods
 	// ==========================================================================
 
-	static byte[] CreatePageWithGranule (ulong granulePosition, OggPageFlags flags, uint sequence = 0)
-	{
-		var builder = new BinaryDataBuilder ();
-		builder.Add (TestConstants.Magic.Ogg);
-		builder.Add ((byte)0); // Version
-		builder.Add ((byte)flags);
-		builder.AddUInt64LE (granulePosition);
-		builder.AddUInt32LE (1); // Serial
-		builder.AddUInt32LE (sequence);
-		builder.AddUInt32LE (0); // CRC placeholder
-		builder.Add ((byte)1); // 1 segment
-		builder.Add ((byte)1); // 1 byte of data
-		builder.Add ((byte)0x00); // Data
-
-		var page = builder.ToArray ();
-
-		// Calculate CRC
-		var crc = OggCrc.Calculate (page);
-		page[22] = (byte)(crc & 0xFF);
-		page[23] = (byte)((crc >> 8) & 0xFF);
-		page[24] = (byte)((crc >> 16) & 0xFF);
-		page[25] = (byte)((crc >> 24) & 0xFF);
-
-		return page;
-	}
+	static byte[] CreatePageWithGranule (ulong granulePosition, OggPageFlags flags, uint sequence = 0) =>
+		TestBuilders.Ogg.CreatePage ([0x00], sequence, flags, granulePosition: granulePosition);
 
 	static List<int> FindPageOffsets (byte[] data)
 	{

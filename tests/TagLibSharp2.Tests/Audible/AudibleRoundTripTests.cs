@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using TagLibSharp2.Audible;
 using TagLibSharp2.Core;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Audible;
 
@@ -48,7 +49,7 @@ public class AudibleRoundTripTests
 		var dictionary = AudibleTestBuilder.Dictionary ([("title", "T"), ("codec", "acelp85")]);
 		// Append an entry with a 0xE9 key byte and a lone 0xFF value byte, then fix the count.
 		var odd = new byte[] { 1, 0, 0, 0, 2, 0, 0, 0, 1, (byte)'k', 0xE9, 0xFF };
-		dictionary = AudibleTestBuilder.Concat (dictionary, odd);
+		dictionary = Nesting.Concat (dictionary, odd);
 		BinaryPrimitives.WriteUInt32BigEndian (dictionary, 3);
 		var data = AudibleTestBuilder.CreateRaw (dictionary, AudibleTestBuilder.Audio (100), null);
 		var file = AudibleFile.Read (data).File!;
@@ -59,7 +60,7 @@ public class AudibleRoundTripTests
 	[TestMethod]
 	public void Render_BytesAfterTheLastEntry_AreKept ()
 	{
-		var dictionary = AudibleTestBuilder.Concat (
+		var dictionary = Nesting.Concat (
 			AudibleTestBuilder.Dictionary ([("title", "T"), ("codec", "acelp85")]), [0xAB, 0xCD, 0xEF]);
 		var data = AudibleTestBuilder.CreateRaw (dictionary, AudibleTestBuilder.Audio (100), null);
 		var file = AudibleFile.Read (data).File!;

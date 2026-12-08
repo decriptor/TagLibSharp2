@@ -276,19 +276,10 @@ public class OggVorbisFileTests
 	{
 		// The length covers the 0x01 framing byte. Zero padding follows, so dropping
 		// the final byte still leaves that 0x01 inside the artist.
-		var artist = "ARTIST=Yellow"u8;
-		using var comment = new BinaryDataBuilder ();
-		comment.Add (TestConstants.Ogg.PacketTypeComment);
-		comment.Add (TestConstants.Magic.Vorbis);
-		comment.AddUInt32LE (1);
-		comment.Add ((byte)'X');
-		comment.AddUInt32LE (1);
-		comment.AddUInt32LE ((uint)(artist.Length + 1));
-		comment.Add (artist);
-		comment.Add ((byte)1);
-		comment.Add (0, 0, 0);
+		var artist = "ARTIST=Yellow"u8.ToArray ();
+		var comment = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [((uint)(artist.Length + 1), artist)], 1, 0, 0, 0);
 
-		var result = OggVorbisFile.Read (CreateFileWithCommentPacket (comment.ToArray ()));
+		var result = OggVorbisFile.Read (CreateFileWithCommentPacket (comment));
 
 		Assert.IsFalse (result.IsSuccess);
 		Assert.Contains ("framing", result.Error!, StringComparison.OrdinalIgnoreCase);
@@ -312,17 +303,9 @@ public class OggVorbisFileTests
 	public void Read_CommentLengthPastFramingByte_ReturnsFailure ()
 	{
 		// Field length claims the only remaining byte, so the packet has no framing byte.
-		using var comment = new BinaryDataBuilder ();
-		comment.Add (TestConstants.Ogg.PacketTypeComment);
-		comment.Add (TestConstants.Magic.Vorbis);
-		comment.AddUInt32LE (1);
-		comment.Add ((byte)'X');
-		comment.AddUInt32LE (1);
-		comment.AddUInt32LE (8);
-		comment.Add ("TITLE=Z"u8);
-		comment.Add ((byte)0);
+		var comment = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [(8, "TITLE=Z"u8.ToArray ())], 0);
 
-		var result = OggVorbisFile.Read (CreateFileWithCommentPacket (comment.ToArray ()));
+		var result = OggVorbisFile.Read (CreateFileWithCommentPacket (comment));
 
 		Assert.IsFalse (result.IsSuccess);
 		Assert.Contains ("No framing byte", result.Error!, StringComparison.Ordinal);
@@ -350,7 +333,7 @@ public class OggVorbisFileTests
 	{
 		var title = "TITLE=Loom"u8;
 		var artist = "ARTIST=Yellow"u8;
-		var packet = BuildCommentPacket (2, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (2, [
 			((uint)title.Length, title.ToArray ()),
 			((uint)artist.Length, artist.ToArray ())
 		], (byte)framing);
@@ -368,7 +351,7 @@ public class OggVorbisFileTests
 	{
 		var title = "TITLE=Loom"u8;
 		var artist = "ARTIST=Yellow"u8;
-		var packet = BuildCommentPacket (2, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (2, [
 			((uint)title.Length, title.ToArray ()),
 			((uint)artist.Length, artist.ToArray ())
 		], 0xFF);
@@ -400,7 +383,7 @@ public class OggVorbisFileTests
 		// Declared length is one short, so the last value byte stays in front of the framing byte.
 		var title = "TITLE=Loom"u8;
 		var artist = "ARTIST=Yellow"u8;
-		var packet = BuildCommentPacket (2, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (2, [
 			((uint)title.Length, title.ToArray ()),
 			((uint)(artist.Length - 1), artist.ToArray ())
 		], 0x01);
@@ -419,7 +402,7 @@ public class OggVorbisFileTests
 	{
 		var title = "TITLE=Loom"u8;
 		var extra = System.Text.Encoding.UTF8.GetBytes (extraField);
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)title.Length, title.ToArray ()),
 			((uint)extra.Length, extra)
 		], 0x01);
@@ -439,7 +422,7 @@ public class OggVorbisFileTests
 	public void Read_FramingByteLowBitClear_ReturnsFailure (int framing)
 	{
 		var title = "TITLE=Loom"u8;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)title.Length, title.ToArray ())
 		], (byte)framing);
 
@@ -453,7 +436,7 @@ public class OggVorbisFileTests
 	public void Read_FramingOneThenSingleZero_LengthIncludesFraming_ReturnsFailure ()
 	{
 		var artist = "ARTIST=Yellow"u8;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)(artist.Length + 1), artist.ToArray ())
 		], 0x01, 0x00);
 
@@ -467,7 +450,7 @@ public class OggVorbisFileTests
 	public void Read_FramingZeroThenZeros_LengthIncludesFraming_ReturnsFailure ()
 	{
 		var artist = "ARTIST=Yellow"u8;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)(artist.Length + 1), artist.ToArray ())
 		], 0x00, 0x00, 0x00);
 
@@ -481,7 +464,7 @@ public class OggVorbisFileTests
 	public void Read_MissingFramingByte_NamesMissingFramingByte ()
 	{
 		var title = "TITLE=Loom"u8;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)title.Length, title.ToArray ())
 		]);
 
@@ -499,7 +482,7 @@ public class OggVorbisFileTests
 	{
 		var title = "TITLE=Loom"u8;
 		var artist = "ARTIST=Yellow"u8;
-		var packet = BuildCommentPacket (2, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (2, [
 			((uint)title.Length, title.ToArray ()),
 			((uint)artist.Length, artist.ToArray ())
 		], new byte[1 + padding]);
@@ -513,7 +496,7 @@ public class OggVorbisFileTests
 	[TestMethod]
 	public void Read_ZeroCommentsFramingZero_NamesUnsetFramingBit ()
 	{
-		var packet = BuildCommentPacket (0, [], 0x00);
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (0, [], 0x00);
 
 		var result = OggVorbisFile.Read (CreateFileWithCommentPacket (packet));
 
@@ -530,7 +513,7 @@ public class OggVorbisFileTests
 		// The uncounted field's length byte sits where the framing byte belongs. An even length clears the bit.
 		var title = "TITLE=Loom"u8;
 		var extra = System.Text.Encoding.UTF8.GetBytes (extraField);
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)title.Length, title.ToArray ()),
 			((uint)extra.Length, extra)
 		], 0x01);
@@ -559,7 +542,7 @@ public class OggVorbisFileTests
 		var artist = "ARTIST=YMO"u8;
 		var tail = new byte[1 + padding];
 		tail[0] = (byte)framing;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)(artist.Length + 1), artist.ToArray ())
 		], tail);
 
@@ -578,7 +561,7 @@ public class OggVorbisFileTests
 		var title = "TITLE=Loom"u8;
 		var tail = new byte[65];
 		tail[0] = (byte)framing;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)title.Length, title.ToArray ())
 		], tail);
 
@@ -592,7 +575,7 @@ public class OggVorbisFileTests
 	public void Read_FramingLowBitClearThenFieldWithoutEqualsThenOne_ReturnsFailure ()
 	{
 		var title = "TITLE=Loom"u8;
-		var packet = BuildCommentPacket (1, [
+		var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields (1, [
 			((uint)title.Length, title.ToArray ())
 		], 0x02, 0x00, 0x00, 0x00, (byte)'A', (byte)'B', 0x01);
 
@@ -623,7 +606,7 @@ public class OggVorbisFileTests
 						if (framing is not null)
 							trailer.Add ((byte)framing.Value);
 						trailer.AddRange (tail);
-						var packet = BuildCommentPacket ((uint)(2 + countDelta), [
+						var packet = TestBuilders.Ogg.CreateCommentPacketWithDeclaredFields ((uint)(2 + countDelta), [
 							((uint)title.Length, title),
 							((uint)(artist.Length + lengthDelta), artist)
 						], [.. trailer]);
@@ -1112,24 +1095,6 @@ public class OggVorbisFileTests
 		page[23] = (byte)(crc >> 8);
 		page[24] = (byte)(crc >> 16);
 		page[25] = (byte)(crc >> 24);
-	}
-
-	static byte[] BuildCommentPacket (uint declaredCount, (uint Length, byte[] Bytes)[] fields, params byte[] tail)
-	{
-		using var comment = new BinaryDataBuilder ();
-		comment.Add (TestConstants.Ogg.PacketTypeComment);
-		comment.Add (TestConstants.Magic.Vorbis);
-		comment.AddUInt32LE (1);
-		comment.Add ((byte)'X');
-		comment.AddUInt32LE (declaredCount);
-		foreach (var (length, bytes) in fields) {
-			comment.AddUInt32LE (length);
-			comment.Add (bytes);
-		}
-
-		if (tail.Length > 0)
-			comment.Add (tail);
-		return comment.ToArray ();
 	}
 
 	static byte[] CreateFileWithCommentPacket (byte[] commentPacket)

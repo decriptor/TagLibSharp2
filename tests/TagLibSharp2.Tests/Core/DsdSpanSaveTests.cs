@@ -116,7 +116,7 @@ public sealed class DsdSpanSaveTests
 		if (read == "format-stream")
 			return FormatStreamRead (extension, new MemoryStream (bytes, writable: false), name, files);
 		if (read == "format-noseek")
-			return FormatStreamRead (extension, new NoSeek (bytes), name, files);
+			return FormatStreamRead (extension, new Kit.NonSeekableStream (bytes), name, files);
 		var result = read switch {
 			"stream" => MediaFile.Read (new MemoryStream (bytes, writable: false), name),
 			"path" => MediaFile.Read (name, files),
@@ -157,32 +157,4 @@ public sealed class DsdSpanSaveTests
 
 	static Task<FileWriteResult> Save (object file, string path, byte[] span, string overload, MockFileSystem files) =>
 		SpanSaveKit.SaveSpan (file, path, span, overload == "sync", files);
-
-	// A read-only stream that cannot seek.
-	sealed class NoSeek (byte[] bytes) : Stream
-	{
-		readonly MemoryStream _inner = new (bytes, writable: false);
-
-		public override bool CanRead => true;
-
-		public override bool CanSeek => false;
-
-		public override bool CanWrite => false;
-
-		public override long Length => throw new NotSupportedException ();
-
-		public override long Position { get => throw new NotSupportedException (); set => throw new NotSupportedException (); }
-
-		public override void Flush ()
-		{
-		}
-
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-
-		public override void SetLength (long value) => throw new NotSupportedException ();
-
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
-	}
 }

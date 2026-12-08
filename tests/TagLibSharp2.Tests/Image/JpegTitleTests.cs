@@ -20,7 +20,7 @@ namespace TagLibSharp2.Tests.Image;
 public class JpegTitleTests
 {
 	static byte[] SpacedXmp (string packet) =>
-		JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), System.Text.Encoding.UTF8.GetBytes (packet)));
+		JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/ \0"u8.ToArray (), System.Text.Encoding.UTF8.GetBytes (packet)));
 
 	static string Titles (string items) => XmpPacket ($"   <dc:title><rdf:Alt>{items}</rdf:Alt></dc:title>\n");
 
@@ -38,7 +38,7 @@ public class JpegTitleTests
 		yield return ("attribute form", Jpeg (JpegXmp (XmpPacket ("", " dc:title='Attr &amp; &#39;x&#39;'"))), "Attr & 'x'");
 		yield return ("a title in a nested description is not the title", Jpeg (JpegXmp (XmpPacket ("   <xmp:Thing><rdf:Description><dc:title>nested</dc:title></rdf:Description></xmp:Thing>\n"))), null);
 		// ImageIO ends the JPEG packet with a NUL after the trailer (XMP Part 1 §7.3: the trailer ends the packet).
-		yield return ("NUL after the trailer (ImageIO)", Jpeg (JpegSegment (0xE1, Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), System.Text.Encoding.UTF8.GetBytes (Titles ("<rdf:li xml:lang='x-default'>Nul</rdf:li>")), [0x0A, 0]))), "Nul");
+		yield return ("NUL after the trailer (ImageIO)", Jpeg (JpegSegment (0xE1, Nesting.Concat ("http://ns.adobe.com/xap/1.0/\0"u8.ToArray (), System.Text.Encoding.UTF8.GetBytes (Titles ("<rdf:li xml:lang='x-default'>Nul</rdf:li>")), [0x0A, 0]))), "Nul");
 		yield return ("byte order mark before the packet", Jpeg (JpegXmp ("\uFEFF" + Titles ("<rdf:li xml:lang='x-default'>Bom</rdf:li>"))), "Bom");
 		// Some writers put a space before the NUL of the XMP signature. exiftool reads that packet (warning
 		// "Non-standard header"), and ignores it once a standard one is in the file; ImageIO and exiv2 never read it.

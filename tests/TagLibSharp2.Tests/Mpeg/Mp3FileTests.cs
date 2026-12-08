@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
@@ -381,16 +380,14 @@ public sealed class Mp3FileTests
 
 		// Create MP3 frame header (MPEG1 Layer3, 128kbps, 44100Hz, stereo)
 		var frameData = new TagLibSharp2.Core.BinaryDataBuilder ();
-		frameData.Add (0xFF, 0xFB, 0x90, 0x00); // MPEG1 L3 128kbps 44100Hz stereo
+		frameData.Add (TestBuilders.Mpeg.CreateFrameHeader ()); // MPEG1 L3 128kbps 44100Hz stereo
 
 		// Side info (32 bytes for stereo)
 		frameData.Add (new byte[32]);
 
 		// Xing header with frame count
-		frameData.Add (0x58, 0x69, 0x6E, 0x67); // "Xing"
-		frameData.AddUInt32BE (0x03);            // Flags: frames + bytes
-		frameData.AddUInt32BE (4717);            // Frame count for ~107 seconds
-		frameData.AddUInt32BE (400);             // Byte count that fits this frame
+		// Frame count for ~107 seconds, and a byte count that fits this frame
+		frameData.Add (TestBuilders.Mpeg.CreateXingHeader (4717, 400));
 
 		// Pad to full frame size
 		while (frameData.Length < 417)
@@ -414,7 +411,7 @@ public sealed class Mp3FileTests
 	{
 		// Create CBR MP3 (no Xing header)
 		var frameData = new TagLibSharp2.Core.BinaryDataBuilder ();
-		frameData.Add (0xFF, 0xFB, 0x90, 0x00); // MPEG1 L3 128kbps 44100Hz stereo
+		frameData.Add (TestBuilders.Mpeg.CreateFrameHeader ()); // MPEG1 L3 128kbps 44100Hz stereo
 
 		// Side info
 		frameData.Add (new byte[32]);
@@ -445,7 +442,7 @@ public sealed class Mp3FileTests
 	{
 		// Create minimal MP3 with frame
 		var frameData = new TagLibSharp2.Core.BinaryDataBuilder ();
-		frameData.Add (0xFF, 0xFB, 0x90, 0x00);
+		frameData.Add (TestBuilders.Mpeg.CreateFrameHeader ()); // MPEG1 L3 128kbps 44100Hz stereo
 		frameData.Add (new byte[32]);
 		while (frameData.Length < 50000)
 			frameData.Add (0);

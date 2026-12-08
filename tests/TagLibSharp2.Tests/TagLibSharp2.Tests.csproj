@@ -15,6 +15,8 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<!-- Compiles the C# samples in README.md and docs/*.md (Docs/DocSampleTests). -->
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
 		<PackageReference Include="MSTest" />
 		<PackageReference Include="PublicApiGenerator" />
 		<PackageReference Include="Verify.MSTest" />
@@ -27,6 +29,10 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\..\src\TagLibSharp2\TagLibSharp2.csproj" />
+		<!-- The corpus names, media extensions and cross-check logic, linked so tests run them natively without drifting. -->
+		<Compile Include="..\..\tools\Shared\CorpusNames.cs" Link="Kit\CorpusNames.cs" />
+		<Compile Include="..\..\tools\Shared\MediaExtensions.cs" Link="Kit\MediaExtensions.cs" />
+		<Compile Include="..\..\tools\crosscheck\CrossCheck.cs" Link="Kit\CrossCheck.cs" />
 	</ItemGroup>
 
 </Project>

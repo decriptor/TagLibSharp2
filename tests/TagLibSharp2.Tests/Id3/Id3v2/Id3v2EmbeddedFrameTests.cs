@@ -1,8 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.IO.Compression;
-
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Id3.Id3v2.Frames;
 using TagLibSharp2.Mpeg;
@@ -68,7 +66,7 @@ public class Id3v2EmbeddedFrameTests
 		byte[] written;
 		Id3v2Tag reread;
 		if (viaFile) {
-			byte[] mp3 = [.. TestBuilders.Id3v2.CreateHeader ((byte)version, 16), .. new byte[16], .. new byte[256]];
+			byte[] mp3 = [.. TestBuilders.Id3v2.CreateTagWithPadding ((byte)version, 16), .. new byte[256]];
 			var file = Mp3File.Read (mp3).File!;
 			Add (file.Id3v2Tag!, holder, title);
 			written = file.Render (mp3).ToArray ();
@@ -81,7 +79,7 @@ public class Id3v2EmbeddedFrameTests
 		var at = written.AsSpan ().IndexOf ("TIT2"u8);
 		var size = written.AsSpan (at + 4, 4).ToArray ();
 		byte[] expected = version == Id3v2Version.V24
-			? [(byte)((bodySize >> 21) & 0x7F), (byte)((bodySize >> 14) & 0x7F), (byte)((bodySize >> 7) & 0x7F), (byte)(bodySize & 0x7F)]
+			? Syncsafe.Encode (bodySize)
 			: [(byte)(bodySize >> 24), (byte)(bodySize >> 16), (byte)(bodySize >> 8), (byte)bodySize];
 		CollectionAssert.AreEqual (expected, size, "embedded TIT2 size");
 		Assert.AreEqual (title, Title (reread, holder));
@@ -90,29 +88,13 @@ public class Id3v2EmbeddedFrameTests
 	/// <summary>A tag holding one CHAP or CTOC whose sub-frames are <paramref name="subFrames"/>.</summary>
 	static byte[] TagWith (Holder holder, byte version, byte[] subFrames)
 	{
-		byte[] fixedPart = holder == Holder.Chapter
-			? [.. "ch1"u8, 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
-			: [.. "toc"u8, 0, 0x03, 1, .. "ch1"u8, 0];
-		var frame = TestBuilders.Id3v2.CreateFrame (holder == Holder.Chapter ? "CHAP" : "CTOC", [.. fixedPart, .. subFrames], version);
-		return [.. TestBuilders.Id3v2.CreateHeader (version, (uint)frame.Length), .. frame];
+		var body = holder == Holder.Chapter
+			? TestBuilders.Id3v2.CreateChapterBody ("ch1", 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, subFrames)
+			: TestBuilders.Id3v2.CreateTableOfContentsBody ("toc", true, true, ["ch1"], subFrames);
+		return TestBuilders.Id3v2.CreateTag (version, TestBuilders.Id3v2.CreateFrame (holder == Holder.Chapter ? "CHAP" : "CTOC", body, version));
 	}
-
-	static byte[] SubFrameHeader (string id, int size, byte version, byte format) =>
-		[.. System.Text.Encoding.ASCII.GetBytes (id),
-		.. version == 4
-			? new[] { (byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F) }
-			: new[] { (byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size },
-		0, format];
 
 	static readonly byte[] TitleBody = [0, .. "Intro"u8];
-
-	static byte[] Deflate (byte[] data)
-	{
-		using var output = new MemoryStream ();
-		using (var zlib = new ZLibStream (output, CompressionLevel.Optimal))
-			zlib.Write (data);
-		return output.ToArray ();
-	}
 
 	/// <summary>
 	/// An embedded TIT2 with each version's format flags: v2.3 grouping (0x20) and compression (0x80, a 4-byte
@@ -121,7 +103,7 @@ public class Id3v2EmbeddedFrameTests
 	/// </summary>
 	public static IEnumerable<object[]> FlagRows ()
 	{
-		var deflated = Deflate (TitleBody);
+		var deflated = TestBuilders.Id3v2.CompressZlib (TitleBody);
 		var rows = new (string Name, byte Version, byte Format, byte[] Body)[] {
 			("v2.3 grouping", 3, 0x20, [0x07, .. TitleBody]),
 			("v2.3 compression", 3, 0x80, [0, 0, 0, (byte)TitleBody.Length, .. deflated]),
@@ -140,7 +122,7 @@ public class Id3v2EmbeddedFrameTests
 	[DynamicData (nameof (FlagRows))]
 	public void Read_EmbeddedTitleWithFrameFlags_ReadsTheTitle (Holder holder, string name, byte version, byte format, byte[] body)
 	{
-		var data = TagWith (holder, version, [.. SubFrameHeader ("TIT2", body.Length, version, format), .. body]);
+		var data = TagWith (holder, version, [.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", body.Length, version, formatFlags: format), .. body]);
 
 		var tag = Id3v2Tag.Read (data).Tag!;
 
@@ -156,7 +138,7 @@ public class Id3v2EmbeddedFrameTests
 	{
 		var title = new string ('t', 199);
 		byte[] body = [0, .. System.Text.Encoding.ASCII.GetBytes (title)];
-		var data = TagWith (holder, 3, [.. SubFrameHeader ("TIT2", body.Length, 4, 0), .. body]);
+		var data = TagWith (holder, 3, [.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", body.Length, 4, formatFlags: 0), .. body]);
 
 		Assert.AreEqual (title, Title (Id3v2Tag.Read (data).Tag!, holder));
 	}
@@ -171,8 +153,8 @@ public class Id3v2EmbeddedFrameTests
 	{
 		var other = new byte[300];
 		var data = TagWith (holder, version, [
-			.. SubFrameHeader ("TIT3", other.Length, version, 0), .. other,
-			.. SubFrameHeader ("TIT2", TitleBody.Length, version, 0), .. TitleBody]);
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT3", other.Length, version, formatFlags: 0), .. other,
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", TitleBody.Length, version, formatFlags: 0), .. TitleBody]);
 
 		Assert.AreEqual ("Intro", Title (Id3v2Tag.Read (data).Tag!, holder));
 	}
@@ -187,8 +169,8 @@ public class Id3v2EmbeddedFrameTests
 	{
 		byte[] subtitle = [0, .. "Sub"u8];
 		var data = TagWith (holder, version, [
-			.. SubFrameHeader ("TIT2", TitleBody.Length, version, 0), .. TitleBody,
-			.. SubFrameHeader ("TIT3", subtitle.Length, version, 0), .. subtitle]);
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", TitleBody.Length, version, formatFlags: 0), .. TitleBody,
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT3", subtitle.Length, version, formatFlags: 0), .. subtitle]);
 
 		Assert.AreEqual ("Intro", Title (Id3v2Tag.Read (data).Tag!, holder));
 	}
@@ -201,24 +183,16 @@ public class Id3v2EmbeddedFrameTests
 	{
 		byte[] second = [0, .. "Outro"u8];
 		var data = TagWith (holder, version, [
-			.. SubFrameHeader ("TIT2", TitleBody.Length, version, 0), .. TitleBody,
-			.. SubFrameHeader ("TIT2", second.Length, version, 0), .. second]);
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", TitleBody.Length, version, formatFlags: 0), .. TitleBody,
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", second.Length, version, formatFlags: 0), .. second]);
 
 		Assert.AreEqual ("Outro", Title (Id3v2Tag.Read (data).Tag!, holder));
-	}
-
-	/// <summary>A sub-frame with its header in <paramref name="version"/>, its status byte and its format byte.</summary>
-	static byte[] SubFrame (string id, byte version, byte[] body, byte status = 0, byte format = 0)
-	{
-		var header = SubFrameHeader (id, body.Length, version, format);
-		header[8] = status;
-		return [.. header, .. body];
 	}
 
 	/// <summary>One embedded frame as stored: its ID, status and format flags, and body.</summary>
 	public sealed record Stored (string Id, byte[] Body, byte Status = 0, byte Format = 0)
 	{
-		public byte[] Bytes (byte version) => SubFrame (Id, version, Body, Status, Format);
+		public byte[] Bytes (byte version) => TestBuilders.Id3v2.CreateFrame (Id, Body, version, Status, Format);
 	}
 
 	/// <summary>The sub-frames each kind of CHAP or CTOC under test holds, in a tag of <paramref name="version"/>.</summary>
@@ -307,8 +281,8 @@ public class Id3v2EmbeddedFrameTests
 			: [2, .. System.Text.Encoding.BigEndianUnicode.GetBytes (text)];
 		var kept = new Stored ("TIT1", [1, 0xFF, 0xFE, (byte)'k', 0]);
 		byte[] subFrames = [
-			.. SubFrame ("TIT2", 3, Text ("Caf\u00E9")),
-			.. SubFrame ("TIT3", 3, Text ("\u65E5\u672C")),
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", Text ("Caf\u00E9"), 3),
+			.. TestBuilders.Id3v2.CreateFrame ("TIT3", Text ("\u65E5\u672C"), 3),
 			.. kept.Bytes (3)];
 		var tag = Id3v2Tag.Read (TagWith (holder, 3, subFrames)).Tag!;
 		tag.Album = "edited";
@@ -364,7 +338,7 @@ public class Id3v2EmbeddedFrameTests
 	public void Render_V23EmbeddedFrameOfEachEncodedIdInUtf8_IsRewrittenInV23 (string id, byte[] body)
 	{
 		Assert.AreEqual (3, body[0], id);
-		var tag = Id3v2Tag.Read (TagWith (Holder.Chapter, 3, SubFrame (id, 3, body))).Tag!;
+		var tag = Id3v2Tag.Read (TagWith (Holder.Chapter, 3, TestBuilders.Id3v2.CreateFrame (id, body, 3))).Tag!;
 		tag.Album = "edited";
 
 		var written = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ());
@@ -381,8 +355,8 @@ public class Id3v2EmbeddedFrameTests
 	public void Render_V23GroupedEmbeddedFrameReEncoded_KeepsStatusAndGroupByte (bool compressed)
 	{
 		byte[] text = [3, .. "Sub"u8];
-		byte[] body = compressed ? [0, 0, 0, (byte)text.Length, 0x07, .. Deflate (text)] : [0x07, .. text];
-		var tag = Id3v2Tag.Read (TagWith (Holder.Chapter, 3, SubFrame ("TIT3", 3, body, status: 0x20, format: compressed ? (byte)0xA0 : (byte)0x20))).Tag!;
+		byte[] body = compressed ? [0, 0, 0, (byte)text.Length, 0x07, .. TestBuilders.Id3v2.CompressZlib (text)] : [0x07, .. text];
+		var tag = Id3v2Tag.Read (TagWith (Holder.Chapter, 3, TestBuilders.Id3v2.CreateFrame ("TIT3", body, 3, statusFlags: 0x20, formatFlags: compressed ? (byte)0xA0 : (byte)0x20))).Tag!;
 		tag.Album = "edited";
 
 		var rendered = tag.Render ().ToArray ();
@@ -400,8 +374,8 @@ public class Id3v2EmbeddedFrameTests
 		static Id3v2Tag TagInflatingTo (int size)
 		{
 			byte[] text = [0, .. Enumerable.Repeat ((byte)'a', size)];
-			byte[] body = [(byte)(text.Length >> 24), (byte)(text.Length >> 16), (byte)(text.Length >> 8), (byte)text.Length, .. Deflate (text)];
-			return Id3v2Tag.Read (TagWith (Holder.Chapter, 3, SubFrame ("TIT3", 3, body, format: 0x80))).Tag!;
+			byte[] body = [(byte)(text.Length >> 24), (byte)(text.Length >> 16), (byte)(text.Length >> 8), (byte)text.Length, .. TestBuilders.Id3v2.CompressZlib (text)];
+			return Id3v2Tag.Read (TagWith (Holder.Chapter, 3, TestBuilders.Id3v2.CreateFrame ("TIT3", body, 3, formatFlags: 0x80))).Tag!;
 		}
 
 		var small = TagInflatingTo (1 << 20);
@@ -425,8 +399,8 @@ public class Id3v2EmbeddedFrameTests
 	public void Render_V23CompressedTextLongerThanDeclared_IsKeptAsStored (string id, bool editTitle)
 	{
 		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 5000)];
-		var refused = SubFrame (id, 3, [0, 0, 0, 100, .. Deflate (text)], format: 0x80);
-		byte[] subFrames = [.. SubFrame ("XAAA", 3, [1, 2]), .. refused, .. SubFrame ("XZZZ", 3, [3, 4])];
+		var refused = TestBuilders.Id3v2.CreateFrame (id, [0, 0, 0, 100, .. TestBuilders.Id3v2.CompressZlib (text)], 3, formatFlags: 0x80);
+		byte[] subFrames = [.. TestBuilders.Id3v2.CreateFrame ("XAAA", [1, 2], 3), .. refused, .. TestBuilders.Id3v2.CreateFrame ("XZZZ", [3, 4], 3)];
 		var tag = TagWith (Holder.Chapter, 3, subFrames);
 		var originalBody = Id3v2WrittenEncodingTests.WrittenFrames (tag).First (f => f.Id == "CHAP").Body;
 		var read = Id3v2Tag.Read (tag).Tag!;
@@ -442,10 +416,10 @@ public class Id3v2EmbeddedFrameTests
 		}
 		// The refused TIT2 is the title being replaced, in its place; a refused TIT3 stays as stored, and the new title,
 		// with no TIT2 to take the place of, comes first.
-		var title = SubFrame ("TIT2", 3, [0, .. "Changed"u8]);
+		var title = TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "Changed"u8], 3);
 		byte[] expected = id == "TIT2"
-			? [.. SubFrame ("XAAA", 3, [1, 2]), .. title, .. SubFrame ("XZZZ", 3, [3, 4])]
-			: [.. title, .. SubFrame ("XAAA", 3, [1, 2]), .. refused, .. SubFrame ("XZZZ", 3, [3, 4])];
+			? [.. TestBuilders.Id3v2.CreateFrame ("XAAA", [1, 2], 3), .. title, .. TestBuilders.Id3v2.CreateFrame ("XZZZ", [3, 4], 3)]
+			: [.. title, .. TestBuilders.Id3v2.CreateFrame ("XAAA", [1, 2], 3), .. refused, .. TestBuilders.Id3v2.CreateFrame ("XZZZ", [3, 4], 3)];
 		CollectionAssert.AreEqual (expected, body[fixedLength..]);
 	}
 
@@ -454,7 +428,7 @@ public class Id3v2EmbeddedFrameTests
 	[TestMethod]
 	public void Render_V23UnreadableEmbeddedFrameInUtf8_IsKeptAsStored ()
 	{
-		byte[] subFrames = [.. SubFrame ("TIT2", 3, [0, .. "Intro"u8]), .. SubFrame ("COMM", 3, [3, (byte)'e'], status: 0x20)];
+		byte[] subFrames = [.. TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "Intro"u8], 3), .. TestBuilders.Id3v2.CreateFrame ("COMM", [3, (byte)'e'], 3, statusFlags: 0x20)];
 		var tag = TagWith (Holder.Chapter, 3, subFrames);
 		var read = Id3v2Tag.Read (tag).Tag!;
 		read.Album = "edited";
@@ -471,8 +445,8 @@ public class Id3v2EmbeddedFrameTests
 	public void Render_V24EmbeddedTextInUtf8OrUtf16BE_KeepsItsBytes (Holder holder)
 	{
 		byte[] subFrames = [
-			.. SubFrame ("TIT2", 4, [3, .. "Caf\u00E9"u8]),
-			.. SubFrame ("TIT3", 4, [2, 0, (byte)'s'])];
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", [3, .. "Caf\u00E9"u8], 4),
+			.. TestBuilders.Id3v2.CreateFrame ("TIT3", [2, 0, (byte)'s'], 4)];
 		var tag = TagWith (holder, 4, subFrames);
 		var id = holder == Holder.Chapter ? "CHAP" : "CTOC";
 		var read = Id3v2Tag.Read (tag).Tag!;
@@ -494,10 +468,10 @@ public class Id3v2EmbeddedFrameTests
 	{
 		byte grouped = from == 4 ? (byte)0x40 : (byte)0x20;
 		byte[] subFrames = [
-			.. SubFrame ("TIT2", from, [0, .. "Intro"u8]),
-			.. SubFrame ("ZZZ1", from, [0x07, 1, 2, 3], format: grouped),
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", [0, .. "Intro"u8], from),
+			.. TestBuilders.Id3v2.CreateFrame ("ZZZ1", [0x07, 1, 2, 3], from, formatFlags: grouped),
 			// An encrypted frame (v2.3 0x40, v2.4 0x04) has no content to carry, and is left out.
-			.. SubFrame ("ZZZ3", from, [0x80, 9, 9], format: from == 4 ? (byte)0x04 : (byte)0x40)];
+			.. TestBuilders.Id3v2.CreateFrame ("ZZZ3", [0x80, 9, 9], from, formatFlags: from == 4 ? (byte)0x04 : (byte)0x40)];
 		var source = Id3v2Tag.Read (TagWith (holder, from, subFrames)).Tag!;
 		var target = new Id3v2Tag (from == 4 ? Id3v2Version.V23 : Id3v2Version.V24);
 		if (holder == Holder.Chapter)
@@ -523,9 +497,9 @@ public class Id3v2EmbeddedFrameTests
 	public void Render_EmbeddedSubFramesFromV24InV23Tag_AreWrittenInV23 (Holder holder)
 	{
 		byte[] subFrames = [
-			.. SubFrame ("TIT2", 4, [3, .. "Intro"u8]),
-			.. SubFrame ("TIT3", 4, [3, .. "Sub \u00E9"u8]),
-			.. SubFrame ("ZZZ1", 4, [9, 8, 7])];
+			.. TestBuilders.Id3v2.CreateFrame ("TIT2", [3, .. "Intro"u8], 4),
+			.. TestBuilders.Id3v2.CreateFrame ("TIT3", [3, .. "Sub \u00E9"u8], 4),
+			.. TestBuilders.Id3v2.CreateFrame ("ZZZ1", [9, 8, 7], 4)];
 		var source = Id3v2Tag.Read (TagWith (holder, 4, subFrames)).Tag!;
 		var target = new Id3v2Tag (Id3v2Version.V23);
 		if (holder == Holder.Chapter)
@@ -556,8 +530,8 @@ public class Id3v2EmbeddedFrameTests
 	public void ReadAndRender_DamagedEmbeddedFrames_DoNotThrow (Holder holder, byte version)
 	{
 		var data = TagWith (holder, version, [
-			.. SubFrameHeader ("TIT3", 3, version, 0), 0, (byte)'a', (byte)'b',
-			.. SubFrameHeader ("TIT2", 5, version, version == 4 ? (byte)0x01 : (byte)0x20), 0, 0, 0, 1, 0]);
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT3", 3, version, formatFlags: 0), 0, (byte)'a', (byte)'b',
+			.. TestBuilders.Id3v2.CreateFrameHeader ("TIT2", 5, version, formatFlags: version == 4 ? (byte)0x01 : (byte)0x20), 0, 0, 0, 1, 0]);
 
 		static void ReadAndRender (byte[] bytes)
 		{

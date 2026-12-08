@@ -16,6 +16,8 @@ static class TagMemberSamples
 	// Values that ID3 stores verbatim. Anything else gets a generic sample by type.
 	static readonly Dictionary<string, object> Special = new () {
 		["Year"] = "2021",
+		// A genre ID3v1 can hold: its genre is an index into a fixed list (ID3v1 genre table).
+		["Genre"] = "Rock",
 		["DateTagged"] = "2021-03-04",
 		["OriginalReleaseDate"] = "2019-05-06",
 		["Isrc"] = "USRC17607839",
@@ -52,6 +54,32 @@ static class TagMemberSamples
 			.Where (p => p.GetSetMethod () is not null)
 			.OrderBy (p => p.Name, StringComparer.Ordinal)];
 
+	/// <summary>
+	/// The sample sets: ASCII values every tag can hold, and non-ASCII values (<c>latin1</c> keeps to the characters a
+	/// Latin-1 tag such as ID3v1 holds; <c>unicode</c> goes beyond them).
+	/// </summary>
+	public static readonly string[] SampleSets = ["ascii", "unicode"];
+
+	/// <summary>
+	/// <paramref name="p"/>'s sample in <paramref name="set"/>: <c>ascii</c> is <see cref="Sample(PropertyInfo)"/>;
+	/// <c>unicode</c> gives every free text member, list and picture description non-ASCII text (Latin-1 and beyond), a
+	/// back cover and other picture bytes, and keeps the members whose form a format defines (dates, codes, numbers).
+	/// </summary>
+	public static object Sample (PropertyInfo p, string set)
+	{
+		if (set == "ascii" || Special.ContainsKey (p.Name))
+			return Sample (p);
+		var wide = set == "unicode" ? "日本-" : "";
+		var type = Nullable.GetUnderlyingType (p.PropertyType) ?? p.PropertyType;
+		if (type == typeof (string))
+			return "Ünï-" + wide + p.Name;
+		if (type == typeof (string[]))
+			return new[] { "Äö-" + p.Name + "1", "Ñ-" + wide + p.Name + "2" };
+		if (type == typeof (IPicture[]))
+			return new IPicture[] { new PictureFrame ("image/jpeg", PictureType.BackCover, "Bïld" + (set == "unicode" ? "-説明" : ""), new BinaryData ([0xFF, 0xD8, 0xFF, 0xE0, 9, 8, 7, 0xFF, 0xD9])) };
+		return Sample (p);
+	}
+
 	public static object Sample (PropertyInfo p)
 	{
 		if (Special.TryGetValue (p.Name, out var value))
@@ -68,7 +96,7 @@ static class TagMemberSamples
 		if (type == typeof (string[]))
 			return new[] { p.Name + "1", p.Name + "2" };
 		if (type == typeof (IPicture[]))
-			return new IPicture[] { new PictureFrame ("image/png", PictureType.FrontCover, "", new BinaryData ([0x89, 0x50, 0x4E, 0x47, 1, 2])) };
+			return new IPicture[] { new PictureFrame ("image/png", PictureType.FrontCover, "front", new BinaryData ([0x89, 0x50, 0x4E, 0x47, 1, 2])) };
 		throw new AssertFailedException ($"No sample for {p.Name} ({p.PropertyType.Name}); add one.");
 	}
 
@@ -83,14 +111,28 @@ static class TagMemberSamples
 		return null;
 	}
 
+	// A picture by what a reader sees: its type, description and MIME type, and a hash of its data.
+	static string Describe (IPicture picture) => Describe (picture, picture.Description);
+
+	static string Describe (IPicture picture, string description) =>
+		$"{picture.PictureType}/{description}/{picture.MimeType}/{Convert.ToHexString (System.Security.Cryptography.SHA256.HashData (picture.PictureData.Span))[..12]}";
+
+	/// <summary>A member of <paramref name="tag"/> as <see cref="Describe(PropertyInfo, Tag?)"/> gives it, its pictures without their descriptions.</summary>
+	public static string DescribeWithoutPictureDescriptions (PropertyInfo p, Tag? tag) =>
+		tag is not null && p.GetValue (tag) is IPicture[] pictures ? "pictures:" + string.Join (",", pictures.Select (picture => Describe (picture, ""))) : Describe (p, tag);
+
+	/// <summary>Whether <paramref name="description"/>, from <see cref="Describe(object?)"/>, is a member that holds nothing.</summary>
+	public static bool IsNothing (string description) => description is "<null>" or "[]" or "False" or "pictures:";
+
 	/// <summary>A comparable text form of a member's value; null tag reads as unset.</summary>
 	public static string Describe (PropertyInfo p, Tag? tag) => Describe (tag is null ? null : p.GetValue (tag));
 
-	static string Describe (object? value) => value switch {
+	/// <summary>A comparable text form of a value.</summary>
+	public static string Describe (object? value) => value switch {
 		null => "<null>",
 		string s => "\"" + s + "\"",
 		string[] a => "[" + string.Join (",", a) + "]",
-		IPicture[] pictures => "pictures:" + string.Join (",", pictures.Select (x => x.MimeType + "/" + x.PictureData.Length)),
+		IPicture[] pictures => "pictures:" + string.Join (",", pictures.Select (Describe)),
 		_ => value.ToString () ?? "?"
 	};
 }

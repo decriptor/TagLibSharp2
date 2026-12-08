@@ -3,8 +3,8 @@
 
 using TagLibSharp2.Aac;
 using TagLibSharp2.Core;
-
 using static TagLibSharp2.Tests.Aac.AacTestBuilder;
+using Nesting = TagLibSharp2.Tests.Kit.Nesting;
 
 namespace TagLibSharp2.Tests.Aac;
 
@@ -88,7 +88,7 @@ public sealed class AacSaveStreamsAudioTests
 	static byte[] Build ()
 	{
 		var frames = Adts (FrameCount, length: FrameLength);
-		return Concat (Id3v2Bytes ("Front"), frames, ApeBytes ("Ape"), Lyrics3V2 (), Id3v1Bytes ("Back"));
+		return Nesting.Concat (Id3v2Bytes ("Front"), frames, ApeBytes ("Ape"), TestBuilders.Lyrics3.CreateV2WithLyrics ("la la la"), TestBuilders.Id3v1.CreateTag ("Back"));
 	}
 
 	// Lyrics3 v2 (https://id3.org/Lyrics3v2): body, a 6-digit size of that body, then LYRICS200.

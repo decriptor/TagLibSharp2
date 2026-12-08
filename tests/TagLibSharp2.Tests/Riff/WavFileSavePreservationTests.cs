@@ -404,8 +404,8 @@ public class WavFileSavePreservationTests
 	[TestMethod]
 	public void SaveToFile_SecondInfoList_IsNotCopiedWhenOwnedInfoIsRewritten ()
 	{
-		var first = CreateInfoPayload ("First");
-		var second = CreateInfoPayload ("SecondKeep");
+		var first = TestBuilders.Riff.InfoData (("INAM", "First"));
+		var second = TestBuilders.Riff.InfoData (("INAM", "SecondKeep"));
 		var adtl = CreateAdtlPayload ();
 		var saved = SaveWithTitle (CreateWaveWithChunks (
 			("LIST", first),
@@ -423,8 +423,8 @@ public class WavFileSavePreservationTests
 	[TestMethod]
 	public void SaveToFile_EditTitle_WithSecondInfoList_KeepsNewTitle ()
 	{
-		var first = CreateInfoFields (("INAM", "OldTitle"), ("IART", "KeptArtist"));
-		var second = CreateInfoFields (("INAM", "StaleTitle"), ("ICMT", "FilledComment"));
+		var first = TestBuilders.Riff.InfoData (("INAM", "OldTitle"), ("IART", "KeptArtist"));
+		var second = TestBuilders.Riff.InfoData (("INAM", "StaleTitle"), ("ICMT", "FilledComment"));
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/clip.wav", CreateWaveWithChunks (("LIST", first), ("LIST", second)));
 
@@ -447,8 +447,8 @@ public class WavFileSavePreservationTests
 	[TestMethod]
 	public void SaveToFile_ClearingInfoTag_DropsEveryInfoList ()
 	{
-		var first = CreateInfoPayload ("FirstTitle");
-		var second = CreateInfoPayload ("StaleTitle");
+		var first = TestBuilders.Riff.InfoData (("INAM", "FirstTitle"));
+		var second = TestBuilders.Riff.InfoData (("INAM", "StaleTitle"));
 		var adtl = CreateAdtlPayload ();
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/clip.wav", CreateWaveWithChunks (
@@ -565,137 +565,6 @@ public class WavFileSavePreservationTests
 		return fs.ReadAllBytes ("/clip.wav");
 	}
 
-	static byte[] CreateBextWithLoudness ()
-	{
-		var bext = new byte[BextTag.MinimumSize];
-		var description = "Broadcast"u8;
-		description.CopyTo (bext);
-		bext[346] = 2;
-		for (var i = 0; i < LoudnessSize; i++)
-			bext[LoudnessOffset + i] = (byte)(0xA1 + i);
-		bext[422] = 0x5A;
-		return bext;
-	}
-
-	static byte[] CreateWaveWithDataChunkSize (uint dataSize)
-	{
-		using var body = new BinaryDataBuilder (64);
-		body.AddStringLatin1 ("WAVE");
-		AddFmt (body);
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (dataSize);
-		body.Add (0x11, 0x22, 0x33, 0x44);
-		return WrapRiff (body.ToBinaryData (), (uint)body.Length);
-	}
-
-	static byte[] CreateWaveWhoseContainerEndsBeforeData ()
-	{
-		using var declared = new BinaryDataBuilder (48);
-		declared.AddStringLatin1 ("WAVE");
-		AddFmt (declared);
-
-		using var file = new BinaryDataBuilder (64);
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE ((uint)declared.Length);
-		file.Add (declared.ToBinaryData ());
-		file.AddStringLatin1 ("data");
-		file.AddUInt32LE (4);
-		file.Add (0x11, 0x22, 0x33, 0x44);
-		return file.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] CreateWaveWithChunks (params (string FourCc, byte[] Data)[] chunks)
-	{
-		using var body = new BinaryDataBuilder (1024);
-		body.AddStringLatin1 ("WAVE");
-		AddFmt (body);
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (4);
-		body.Add (0x11, 0x22, 0x33, 0x44);
-
-		foreach (var (fourCc, data) in chunks) {
-			body.AddStringLatin1 (fourCc);
-			body.AddUInt32LE ((uint)data.Length);
-			body.Add (data);
-			if ((data.Length & 1) != 0)
-				body.Add (0);
-		}
-
-		var bodyData = body.ToBinaryData ();
-		return WrapRiff (bodyData, (uint)bodyData.Length);
-	}
-
-	static void AddFmt (BinaryDataBuilder body)
-	{
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (8000);
-		body.AddUInt32LE (8000);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (8);
-	}
-
-	static byte[] WrapRiff (BinaryData body, uint declaredSize)
-	{
-		using var file = new BinaryDataBuilder (8 + body.Length);
-		file.AddStringLatin1 ("RIFF");
-		file.AddUInt32LE (declaredSize);
-		file.Add (body);
-		return file.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] CreateBextWithDescription (string description)
-	{
-		var bext = new byte[BextTag.MinimumSize];
-		var bytes = System.Text.Encoding.ASCII.GetBytes (description);
-		bytes.AsSpan (0, Math.Min (bytes.Length, 256)).CopyTo (bext);
-		bext[346] = 1;
-		return bext;
-	}
-
-	static byte[] CreateBextWithLatin1DescriptionAndBareHistory ()
-	{
-		var history = "A=PCM,F=48000"u8;
-		var bext = new byte[BextTag.MinimumSize + history.Length];
-		bext[0] = (byte)'C';
-		bext[1] = (byte)'a';
-		bext[2] = (byte)'f';
-		bext[3] = 0xE9;
-		history.CopyTo (bext.AsSpan (BextTag.MinimumSize));
-		return bext;
-	}
-
-	static byte[] CreateBextWithUmidBytes (byte version)
-	{
-		var bext = new byte[BextTag.MinimumSize];
-		"Broadcast"u8.CopyTo (bext);
-		bext[346] = version;
-		for (var i = 0; i < 64; i++)
-			bext[348 + i] = (byte)(0xA0 + (i % 16));
-		return bext;
-	}
-
-	static byte[] CreateInfoPayload (string title) =>
-		CreateInfoFields (("INAM", title));
-
-	static byte[] CreateInfoFields (params (string Id, string Value)[] fields)
-	{
-		using var builder = new BinaryDataBuilder (64);
-		builder.AddStringLatin1 ("INFO");
-		foreach (var (id, value) in fields) {
-			var bytes = System.Text.Encoding.ASCII.GetBytes (value + "\0");
-			builder.AddStringLatin1 (id);
-			builder.AddUInt32LE ((uint)bytes.Length);
-			builder.Add (bytes);
-			if ((bytes.Length & 1) != 0)
-				builder.Add (0);
-		}
-
-		return builder.ToBinaryData ().ToArray ();
-	}
-
 	static int CountInfoLists (byte[] wav)
 	{
 		Assert.IsTrue (RiffFile.TryParse (new BinaryData (wav), out var riff));
@@ -714,19 +583,49 @@ public class WavFileSavePreservationTests
 		return payload.ToArray ();
 	}
 
+	static byte[] Fmt () =>
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (1, 1, 8000, 8));
+
+	static byte[] Samples (uint? declaredSize = null) =>
+		TestBuilders.Riff.Chunk ("data", [0x11, 0x22, 0x33, 0x44], declaredSize);
+
+	static byte[] CreateBextWithLoudness ()
+	{
+		var loudness = new byte[LoudnessSize];
+		for (var i = 0; i < LoudnessSize; i++)
+			loudness[i] = (byte)(0xA1 + i);
+		return TestBuilders.Wav.BextPayload ("Broadcast"u8, version: 2, loudness: loudness, firstReservedByte: 0x5A);
+	}
+
+	static byte[] CreateWaveWithDataChunkSize (uint dataSize) =>
+		TestBuilders.Riff.Form ("WAVE", Fmt (), Samples (dataSize));
+
+	static byte[] CreateWaveWhoseContainerEndsBeforeData () =>
+		[.. TestBuilders.Riff.Form ("WAVE", Fmt ()), .. Samples ()];
+
+	static byte[] CreateWaveWithChunks (params (string FourCc, byte[] Data)[] chunks) =>
+		TestBuilders.Riff.Form ("WAVE", [Fmt (), Samples (), .. chunks.Select (c => TestBuilders.Riff.Chunk (c.FourCc, c.Data))]);
+
+	static byte[] CreateBextWithDescription (string description) =>
+		TestBuilders.Wav.BextPayload (System.Text.Encoding.ASCII.GetBytes (description), version: 1);
+
+	static byte[] CreateBextWithLatin1DescriptionAndBareHistory () =>
+		TestBuilders.Wav.BextPayload ([(byte)'C', (byte)'a', (byte)'f', 0xE9], codingHistory: "A=PCM,F=48000"u8);
+
+	static byte[] CreateBextWithUmidBytes (byte version)
+	{
+		var umid = new byte[64];
+		for (var i = 0; i < umid.Length; i++)
+			umid[i] = (byte)(0xA0 + (i % 16));
+		return TestBuilders.Wav.BextPayload ("Broadcast"u8, version: version, umid: umid);
+	}
+
+	// A JUNK chunk header that claims 0x7FFFFFF0 bytes and holds none; the form's size is the true one or the sentinel.
 	static byte[] CreateWaveWithNearMaxChunk (bool sentinelContainer)
 	{
-		using var body = new BinaryDataBuilder (64);
-		body.AddStringLatin1 ("WAVE");
-		AddFmt (body);
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (4);
-		body.Add (0x11, 0x22, 0x33, 0x44);
-		body.AddStringLatin1 ("JUNK");
-		body.AddUInt32LE (0x7FFFFFF0);
-
-		var bodyData = body.ToBinaryData ();
-		var declared = sentinelContainer ? 0xFFFFFFFFu : (uint)bodyData.Length;
-		return WrapRiff (bodyData, declared);
+		byte[][] chunks = [Fmt (), Samples (), TestBuilders.Riff.Chunk ("JUNK", [], declaredSize: 0x7FFFFFF0)];
+		return sentinelContainer
+			? TestBuilders.Riff.FormDeclaring ("WAVE", 0xFFFFFFFF, chunks)
+			: TestBuilders.Riff.Form ("WAVE", chunks);
 	}
 }

@@ -3,7 +3,9 @@
 
 using System.Text;
 using TagLibSharp2.Matroska;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -13,38 +15,38 @@ namespace TagLibSharp2.Tests.Matroska;
 public partial class MatroskaFileTests
 {
 	static readonly (string Name, Func<byte[]> Build)[] SortShapes = [
-		("single-level nested", () => FileWith (Tags (
-			Tag (50, Simple ("TITLE", "The Album"), SimpleSorted ("ARTIST", "The Band", "shared"))))),
-		("single-level nested, two artists", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "A", "shared"), Simple ("ARTIST", "B"))))),
-		("collection-level nested", () => FileWith (Tags (
-			Tag (70, SimpleSorted ("ARTIST", "The Band", "shared")),
-			Tag (50, Simple ("TITLE", "The Album"))))),
-		("single-level nested and flat", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", "shared"), Simple ("ARTIST_SORT", "flat artist"),
-				Simple ("ALBUM_ARTIST_SORT", "flat album artist"))))),
-		("single-level empty nested", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", ""), Simple ("ARTIST_SORT", "flat artist"))))),
-		("single-level non-default nested", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", "shared"), Simple ("ARTIST", "Die Band", isDefault: false))))),
-		("album nested, track without artist", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", "shared")),
-			Tag (30, Simple ("TITLE", "The Song"))))),
-		("album nested and flat, subtrack without artist", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", "shared"), Simple ("ALBUM_ARTIST_SORT", "flat")),
-			Tag (20, Simple ("TITLE", "The Part"))))),
-		("collection nested, track without artist", () => FileWith (Tags (
-			Tag (70, SimpleSorted ("ARTIST", "The Band", "collection")),
-			Tag (30, Simple ("TITLE", "The Song"))))),
-		("album and track nested", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", "album")),
-			Tag (30, SimpleSorted ("ARTIST", "Ada", "track"))))),
-		("ffmpeg flat album artist", () => FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort"),
-				Simple ("ALBUM_ARTIST", "The Band"), Simple ("ALBUM_ARTIST_SORT", "Band, The"))))),
-		("nested album artist name", () => FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "Ada", "ada"), SimpleSorted ("ALBUM_ARTIST", "The Band", "band"))))),
-		("no artist", () => FileWith (Tags (Tag (50, Simple ("TITLE", "The Album"))))),
+		("single-level nested", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "The Album"), SimpleTagWithSort ("ARTIST", "The Band", "shared"))))),
+		("single-level nested, two artists", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "A", "shared"), SimpleTag ("ARTIST", "B"))))),
+		("collection-level nested", () => DocumentWithSegment (TagsElement (
+			TagElement (70, SimpleTagWithSort ("ARTIST", "The Band", "shared")),
+			TagElement (50, SimpleTag ("TITLE", "The Album"))))),
+		("single-level nested and flat", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", "shared"), SimpleTag ("ARTIST_SORT", "flat artist"),
+				SimpleTag ("ALBUM_ARTIST_SORT", "flat album artist"))))),
+		("single-level empty nested", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", ""), SimpleTag ("ARTIST_SORT", "flat artist"))))),
+		("single-level non-default nested", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", "shared"), SimpleTag ("ARTIST", "Die Band", isDefault: false))))),
+		("album nested, track without artist", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", "shared")),
+			TagElement (30, SimpleTag ("TITLE", "The Song"))))),
+		("album nested and flat, subtrack without artist", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", "shared"), SimpleTag ("ALBUM_ARTIST_SORT", "flat")),
+			TagElement (20, SimpleTag ("TITLE", "The Part"))))),
+		("collection nested, track without artist", () => DocumentWithSegment (TagsElement (
+			TagElement (70, SimpleTagWithSort ("ARTIST", "The Band", "collection")),
+			TagElement (30, SimpleTag ("TITLE", "The Song"))))),
+		("album and track nested", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", "album")),
+			TagElement (30, SimpleTagWithSort ("ARTIST", "Ada", "track"))))),
+		("ffmpeg flat album artist", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort"),
+				SimpleTag ("ALBUM_ARTIST", "The Band"), SimpleTag ("ALBUM_ARTIST_SORT", "Band, The"))))),
+		("nested album artist name", () => DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "Ada", "ada"), SimpleTagWithSort ("ALBUM_ARTIST", "The Band", "band"))))),
+		("no artist", () => DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "The Album"))))),
 	];
 
 	static byte[] SortShape (string name) => Array.Find (SortShapes, shape => shape.Name == name).Build ();
@@ -71,7 +73,7 @@ public partial class MatroskaFileTests
 
 				Assert.AreEqual (expected, read (tag), label);
 				var after = SortState.Of (tag);
-				var reread = SortState.Of (MatroskaFile.Read (FileWith (tag.Render ().ToArray ())).File!.Tag);
+				var reread = SortState.Of (MatroskaFile.Read (DocumentWithSegment (tag.Render ().ToArray ())).File!.Tag);
 				Assert.AreEqual (after, reread, $"{label}: render");
 				var expectedState = name.StartsWith ("AlbumArtistSort", StringComparison.Ordinal)
 					? before with { AlbumArtistSort = expected }
@@ -91,13 +93,13 @@ public partial class MatroskaFileTests
 			("AlbumArtistSort", (t, v) => t.AlbumArtistSort = v, t => t.AlbumArtistSort),
 			("ComposerSort", (t, v) => t.ComposerSort = v, t => t.ComposerSort),
 		};
-		static byte[] Build () => FileWith (Tags (
-			Tag (70, Simple ("ARTIST_SORT", "f70"), Simple ("ALBUM_ARTIST_SORT", "f70"), Simple ("COMPOSER_SORT", "f70")),
-			Tag (50,
-				SimpleSorted ("TITLE", "The Album", "album"), SimpleSorted ("ARTIST", "The Band", "band"),
-				Simple ("ARTIST_SORT", "f50"), Simple ("ALBUM_ARTIST_SORT", "f50"), Simple ("ALBUM_SORT", "f50"),
-				SimpleSorted ("COMPOSER", "Bach", "bach"), Simple ("COMPOSER_SORT", "f50")),
-			Tag (30, SimpleSorted ("TITLE", "The Song", "song"), Simple ("TITLE_SORT", "f30"))));
+		static byte[] Build () => DocumentWithSegment (TagsElement (
+			TagElement (70, SimpleTag ("ARTIST_SORT", "f70"), SimpleTag ("ALBUM_ARTIST_SORT", "f70"), SimpleTag ("COMPOSER_SORT", "f70")),
+			TagElement (50,
+				SimpleTagWithSort ("TITLE", "The Album", "album"), SimpleTagWithSort ("ARTIST", "The Band", "band"),
+				SimpleTag ("ARTIST_SORT", "f50"), SimpleTag ("ALBUM_ARTIST_SORT", "f50"), SimpleTag ("ALBUM_SORT", "f50"),
+				SimpleTagWithSort ("COMPOSER", "Bach", "bach"), SimpleTag ("COMPOSER_SORT", "f50")),
+			TagElement (30, SimpleTagWithSort ("TITLE", "The Song", "song"), SimpleTag ("TITLE_SORT", "f30"))));
 
 		foreach (var (name, set, get) in setters) {
 			var tag = MatroskaFile.Read (Build ()).File!.Tag;
@@ -106,7 +108,7 @@ public partial class MatroskaFileTests
 			set (tag, "");
 
 			Assert.IsNull (get (tag), name);
-			Assert.IsNull (get (MatroskaFile.Read (FileWith (tag.Render ().ToArray ())).File!.Tag), $"{name}: render");
+			Assert.IsNull (get (MatroskaFile.Read (DocumentWithSegment (tag.Render ().ToArray ())).File!.Tag), $"{name}: render");
 		}
 	}
 
@@ -159,11 +161,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_SingleLevel_NestedSortWinsOverTheFlatName ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "The Band", "nested"), Simple ("ALBUM_ARTIST_SORT", "flat"))))).File!.Tag;
-		var collection = MatroskaFile.Read (FileWith (Tags (
-			Tag (70, SimpleSorted ("ARTIST", "The Band", "nested"), Simple ("ALBUM_ARTIST_SORT", "flat")),
-			Tag (50, Simple ("TITLE", "The Album"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "The Band", "nested"), SimpleTag ("ALBUM_ARTIST_SORT", "flat"))))).File!.Tag;
+		var collection = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (70, SimpleTagWithSort ("ARTIST", "The Band", "nested"), SimpleTag ("ALBUM_ARTIST_SORT", "flat")),
+			TagElement (50, SimpleTag ("TITLE", "The Album"))))).File!.Tag;
 
 		Assert.AreEqual ("nested", tag.AlbumArtistSort);
 		Assert.AreEqual ("nested", collection.AlbumArtistSort);
@@ -172,9 +174,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_FlatAlbumArtist_NestedSortWinsOverTheFlatName ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Ada"), SimpleSorted ("ALBUM_ARTIST", "The Band", "nested"),
-				Simple ("ALBUM_ARTIST_SORT", "flat"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTagWithSort ("ALBUM_ARTIST", "The Band", "nested"),
+				SimpleTag ("ALBUM_ARTIST_SORT", "flat"))))).File!.Tag;
 
 		Assert.AreEqual ("nested", tag.AlbumArtistSort);
 	}
@@ -193,10 +195,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_FlatAlbumArtistAboveTheTrack_IsTheAlbumArtist ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Album Artist By Spec"), Simple ("ALBUM_ARTIST", "The Band"),
-				Simple ("ALBUM_ARTIST_SORT", "Band, The")),
-			Tag (30, SimpleSorted ("ARTIST", "Ada", "ada"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Album Artist By Spec"), SimpleTag ("ALBUM_ARTIST", "The Band"),
+				SimpleTag ("ALBUM_ARTIST_SORT", "Band, The")),
+			TagElement (30, SimpleTagWithSort ("ARTIST", "Ada", "ada"))))).File!.Tag;
 
 		CollectionAssert.AreEqual (SortTheBand, tag.AlbumArtists);
 		Assert.AreEqual ("Band, The", tag.AlbumArtistSort);
@@ -215,7 +217,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Ada", tag.Artist);
 		Assert.AreEqual ("Ada sort", tag.ArtistSort);
 
-		var again = MatroskaFile.Read (FileWith (tag.Render ().ToArray ())).File!.Tag;
+		var again = MatroskaFile.Read (DocumentWithSegment (tag.Render ().ToArray ())).File!.Tag;
 		Assert.AreEqual ("New Band", string.Join ("|", again.AlbumArtists));
 		Assert.AreEqual ("Ada", again.Artist);
 	}
@@ -223,10 +225,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void AlbumArtistsClear_FlatAlbumArtist_RemovesItAndItsSort ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (70, Simple ("ALBUM_ARTIST", "Collection Band")),
-			Tag (50, Simple ("ARTIST", "Ada"), Simple ("ARTIST_SORT", "Ada sort"),
-				Simple ("ALBUM_ARTIST", "The Band"), Simple ("ALBUM_ARTIST_SORT", "Band, The"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (70, SimpleTag ("ALBUM_ARTIST", "Collection Band")),
+			TagElement (50, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST_SORT", "Ada sort"),
+				SimpleTag ("ALBUM_ARTIST", "The Band"), SimpleTag ("ALBUM_ARTIST_SORT", "Band, The"))))).File!.Tag;
 
 		tag.AlbumArtists = [];
 
@@ -240,8 +242,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SortSet_FlatAlbumArtist_WritesAlbumArtistSortNotTheArtistSort ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, SimpleSorted ("ARTIST", "Ada", "ada"), Simple ("ALBUM_ARTIST", "The Band"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("ARTIST", "Ada", "ada"), SimpleTag ("ALBUM_ARTIST", "The Band"))))).File!.Tag;
 		Assert.IsNull (tag.AlbumArtistSort);
 
 		tag.AlbumArtistSort = "Band, The";
@@ -261,9 +263,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void RoundTrip_SingleLevelSharedArtist_OnDisk ()
 	{
-		var path = WriteTempMatroska (FileWith (
-			Tags (Tag (50, Simple ("TITLE", "The Album"), SimpleSorted ("ARTIST", "The Band", "shared"),
-				SimpleSorted ("COMPOSER", "Bach", "bach"), Simple ("GENRE", "Rock"))),
+		var path = WriteTempMatroska (DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "The Album"), SimpleTagWithSort ("ARTIST", "The Band", "shared"),
+				SimpleTagWithSort ("COMPOSER", "Bach", "bach"), SimpleTag ("GENRE", "Rock"))),
 			Master (0x1F43B675, SortClusterMarker)));
 		try {
 			MatroskaSortRoundTrip.VerifyOnCopy (path, saved => {
@@ -320,7 +322,7 @@ public partial class MatroskaFileTests
 						Assert.AreEqual (value, get (tag), label);
 						Assert.AreEqual (expected, read (tag), $"{label}: sort");
 						var rendered = tag.Render ().ToArray ();
-						var again = MatroskaFile.Read (FileWith (rendered)).File!.Tag;
+						var again = MatroskaFile.Read (DocumentWithSegment (rendered)).File!.Tag;
 						Assert.AreEqual (value, get (again), $"{label}: render");
 						Assert.AreEqual (expected, read (again), $"{label}: render sort");
 						Assert.AreEqual (value is null ? 0 : 1, CountOf (rendered, TagNameElement (tagName)), $"{label}: {tagName} count");
@@ -341,34 +343,34 @@ public partial class MatroskaFileTests
 			var albumArtist = i / 18 % 3;
 			var filler = i / 54;
 			var at70 = new List<byte[]> ();
-			var at50 = new List<byte[]> { Simple ("GENRE", "Rock"), Simple ("COMMENT", "c50"), Simple ("DATE_RELEASED", "2001") };
+			var at50 = new List<byte[]> { SimpleTag ("GENRE", "Rock"), SimpleTag ("COMMENT", "c50"), SimpleTag ("DATE_RELEASED", "2001") };
 			var at30 = new List<byte[]> ();
 			if (ArtistAt (a30, 30) is { } x30)
 				at30.Add (x30);
 			if (ArtistAt (a50, 50) is { } x50)
 				at50.Add (x50);
 			if (a70 == 1)
-				at70.Add (SimpleSorted ("ARTIST", "A70", "n70"));
+				at70.Add (SimpleTagWithSort ("ARTIST", "A70", "n70"));
 			if (albumArtist == 1)
-				at50.Add (Simple ("ALBUM_ARTIST", "AA50"));
+				at50.Add (SimpleTag ("ALBUM_ARTIST", "AA50"));
 			if (albumArtist == 2)
-				at70.Add (SimpleSorted ("ALBUM_ARTIST", "AA70", "aa70"));
+				at70.Add (SimpleTagWithSort ("ALBUM_ARTIST", "AA70", "aa70"));
 			if (filler == 1)
-				at30.Add (Simple ("TITLE", "Song"));
+				at30.Add (SimpleTag ("TITLE", "Song"));
 			var blocks = new List<byte[]> ();
 			if (at70.Count > 0)
-				blocks.Add (Tag (70, [.. at70]));
-			blocks.Add (Tag (50, [.. at50]));
+				blocks.Add (TagElement (70, [.. at70]));
+			blocks.Add (TagElement (50, [.. at50]));
 			if (at30.Count > 0)
-				blocks.Add (Tag (30, [.. at30]));
+				blocks.Add (TagElement (30, [.. at30]));
 			yield return ($"a30={kinds[a30]} a50={kinds[a50]} a70={a70} albumArtist={albumArtist} filler={filler}",
-				FileWith (Tags ([.. blocks])));
+				DocumentWithSegment (TagsElement ([.. blocks])));
 		}
 	}
 
 	static byte[]? ArtistAt (int kind, ulong level) => kind switch {
-		1 => Simple ("ARTIST", $"A{level}"),
-		2 => SimpleSorted ("ARTIST", $"A{level}", $"n{level}"),
+		1 => SimpleTag ("ARTIST", $"A{level}"),
+		2 => SimpleTagWithSort ("ARTIST", $"A{level}", $"n{level}"),
 		_ => null,
 	};
 
@@ -379,8 +381,8 @@ public partial class MatroskaFileTests
 	{
 		// TagLib# writes every tag at 50 and reads new fields only there. The ARTIST copy at 30 that keeps
 		// ArtistSort apart must not pull later new fields down to 30.
-		var original = FileWith (
-			Tags (Tag (50, Simple ("TITLE", "The Album"), SimpleSorted ("ARTIST", "The Band", "shared"), Simple ("GENRE", "Rock"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "The Album"), SimpleTagWithSort ("ARTIST", "The Band", "shared"), SimpleTag ("GENRE", "Rock"))),
 			Master (0x1F43B675, SortClusterMarker));
 		var parsed = MatroskaFile.Read (original).File!;
 
@@ -404,8 +406,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SortSplit_FromACollectionArtist_OrdersTheNewTagsBroadestFirst ()
 	{
-		var original = FileWith (
-			Tags (Tag (70, SimpleSorted ("ARTIST", "The Band", "shared")), Tag (60, Simple ("TOTAL_PARTS", "2"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (70, SimpleTagWithSort ("ARTIST", "The Band", "shared")), TagElement (60, SimpleTag ("TOTAL_PARTS", "2"))),
 			Master (0x1F43B675, SortClusterMarker));
 		var parsed = MatroskaFile.Read (original).File!;
 
@@ -422,11 +424,11 @@ public partial class MatroskaFileTests
 	{
 		// RFC 9559 section 5.1.8.1.2: a Tag holds at least one SimpleTag. Clearing the sorts empties the 30 Tag;
 		// the file is then album-level, so the 60 ALBUM_ARTIST_SORT is visible and goes too.
-		var original = FileWith (
-			Tags (
-				Tag (60, Simple ("ALBUM_ARTIST_SORT", "aa")),
-				Tag (50, Simple ("TITLE", "The Album"), Simple ("ARTIST", "The Band"), Simple ("COMPOSER", "Bach")),
-				Tag (30, Simple ("ARTIST_SORT", "a"), Simple ("COMPOSER_SORT", "c"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (60, SimpleTag ("ALBUM_ARTIST_SORT", "aa")),
+				TagElement (50, SimpleTag ("TITLE", "The Album"), SimpleTag ("ARTIST", "The Band"), SimpleTag ("COMPOSER", "Bach")),
+				TagElement (30, SimpleTag ("ARTIST_SORT", "a"), SimpleTag ("COMPOSER_SORT", "c"))),
 			Master (0x1F43B675, SortClusterMarker));
 		var parsed = MatroskaFile.Read (original).File!;
 
@@ -439,7 +441,7 @@ public partial class MatroskaFileTests
 		Assert.IsNull (again.ComposerSort);
 		Assert.IsNull (again.AlbumArtistSort);
 		CollectionAssert.AreEqual (new ulong[] { 50 }, TargetLevelsInOrder (bytes));
-		Assert.AreEqual (1, CountOf (bytes, Id (0x7373)));
+		Assert.AreEqual (1, CountOf (bytes, Nesting.EbmlId (0x7373)));
 	}
 
 	[TestMethod]
@@ -447,7 +449,7 @@ public partial class MatroskaFileTests
 	{
 		// A split is only for a shared SORT_WITH: not for a bare ARTIST, and not when ALBUM_ARTIST names the album artist.
 		var shapes = new[] {
-			("bare single-level artist", FileWith (Tags (Tag (50, Simple ("ARTIST", "The Band"), Simple ("GENRE", "Rock"))))),
+			("bare single-level artist", DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("ARTIST", "The Band"), SimpleTag ("GENRE", "Rock"))))),
 			("nested artist beside ALBUM_ARTIST", SortShape ("nested album artist name")),
 			("ffmpeg flat album artist", SortShape ("ffmpeg flat album artist")),
 		};
@@ -460,7 +462,7 @@ public partial class MatroskaFileTests
 
 				var rendered = tag.Render ().ToArray ();
 				Assert.AreEqual (artistsBefore, CountOf (rendered, TagNameElement ("ARTIST")), name);
-				Assert.IsFalse (FileTargetHas (FileWith (rendered), 30, "ARTIST"), name);
+				Assert.IsFalse (FileTargetHas (DocumentWithSegment (rendered), 30, "ARTIST"), name);
 			}
 		}
 	}
@@ -470,11 +472,11 @@ public partial class MatroskaFileTests
 	{
 		// An emptied Tag is not rendered (RFC 9559 section 5.1.8.1.2), so the file is then album-level and the
 		// collection ARTIST reaches the album. Memory must say what a re-read of the saved file says.
-		var original = FileWith (
-			Tags (
-				Tag (70, SimpleSorted ("ARTIST", "Collection", "collection")),
-				Tag (50, Simple ("TITLE", "The Album")),
-				Tag (30, Simple ("GENRE", "Jazz"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (70, SimpleTagWithSort ("ARTIST", "Collection", "collection")),
+				TagElement (50, SimpleTag ("TITLE", "The Album")),
+				TagElement (30, SimpleTag ("GENRE", "Jazz"))),
 			Master (0x1F43B675, SortClusterMarker));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.IsEmpty (parsed.Tag.AlbumArtists);
@@ -490,8 +492,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void AlbumArtistsSet_CollectionAlbumArtist_StaysAtItsLevel ()
 	{
-		var original = FileWith (
-			Tags (Tag (70, SimpleSorted ("ALBUM_ARTIST", "Old Band", "Band, Old")), Tag (30, Simple ("TITLE", "The Song"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (70, SimpleTagWithSort ("ALBUM_ARTIST", "Old Band", "Band, Old")), TagElement (30, SimpleTag ("TITLE", "The Song"))),
 			Master (0x1F43B675, SortClusterMarker));
 		var parsed = MatroskaFile.Read (original).File!;
 

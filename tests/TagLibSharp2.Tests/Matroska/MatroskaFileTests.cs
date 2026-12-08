@@ -7,6 +7,8 @@ using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -18,16 +20,16 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_AlbumAndTrackTargets_KeepsEachLevel ()
 	{
-		var file = FileWith (Tags (
-			Tag (50,
-				Simple ("ARTIST", "Album Artist"),
-				Simple ("TITLE", "Album Name"),
-				Simple ("TOTAL_PARTS", "10")),
-			Tag (30,
-				Simple ("TITLE", "Track Name"),
-				Simple ("PART_NUMBER", "3"),
-				Simple ("TOTAL_PARTS", "7"),
-				Simple ("ARTIST", ""))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50,
+				SimpleTag ("ARTIST", "Album Artist"),
+				SimpleTag ("TITLE", "Album Name"),
+				SimpleTag ("TOTAL_PARTS", "10")),
+			TagElement (30,
+				SimpleTag ("TITLE", "Track Name"),
+				SimpleTag ("PART_NUMBER", "3"),
+				SimpleTag ("TOTAL_PARTS", "7"),
+				SimpleTag ("ARTIST", ""))));
 
 		var result = MatroskaFile.Read (file);
 
@@ -48,10 +50,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_ExplicitAlbumPartNumber_IsTheDisc_AndVolumeIsNot ()
 	{
-		var file = FileWith (Tags (
-			Tag (60, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "4"), Simple ("PART_OFFSET", "9")),
-			Tag (50, Simple ("TOTAL_PARTS", "10"), Simple ("PART_NUMBER", "8")),
-			Tag (30, Simple ("PART_NUMBER", "3"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (60, SimpleTag ("PART_NUMBER", "2"), SimpleTag ("TOTAL_PARTS", "4"), SimpleTag ("PART_OFFSET", "9")),
+			TagElement (50, SimpleTag ("TOTAL_PARTS", "10"), SimpleTag ("PART_NUMBER", "8")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "3"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -64,7 +66,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_PartOffsetAlone_IsNotADiscNumber ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (60, Simple ("PART_OFFSET", "2"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (60, SimpleTag ("PART_OFFSET", "2"))))).File!.Tag;
 
 		Assert.IsNull (tag.DiscNumber);
 		Assert.IsNull (tag.TotalDiscs);
@@ -74,9 +76,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void DiscNumber_Set_DoesNotChangeTheTrackNumber ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (60, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "2")),
-			Tag (30, Simple ("PART_NUMBER", "3"), Simple ("TOTAL_PARTS", "10"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (60, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "2")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "3"), SimpleTag ("TOTAL_PARTS", "10"))))).File!.Tag;
 
 		// No level 50 count, so the level 30 TOTAL_PARTS that TagLib writes is the fallback track total.
 		Assert.IsNull (tag.DiscNumber);
@@ -115,10 +117,10 @@ public partial class MatroskaFileTests
 	public void AlbumTotalParts_IsTheTrackTotal_AndVolumeTotalPartsIsTheDiscTotal ()
 	{
 		// The spec's "Collection of CD sets": 60 TOTAL_PARTS is the CDs in the set, 50 TOTAL_PARTS the tracks on the CD.
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (60, Simple ("TOTAL_PARTS", "4")),
-			Tag (50, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "12")),
-			Tag (30, Simple ("PART_NUMBER", "3"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (60, SimpleTag ("TOTAL_PARTS", "4")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "2"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "3"))))).File!.Tag;
 
 		Assert.AreEqual (2u, tag.DiscNumber);
 		Assert.AreEqual (3u, tag.Track);
@@ -150,7 +152,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_PartNumberWithoutTargetType_IsTheTrackNotTheDisc ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (BareTag (Simple ("PART_NUMBER", "5"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagWithoutTargets (SimpleTag ("PART_NUMBER", "5"))))).File!.Tag;
 
 		Assert.AreEqual (5u, tag.Track);
 		Assert.IsNull (tag.DiscNumber);
@@ -160,8 +162,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_ExplicitVolumePartNumber_IsNotTheDisc ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (60, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "4"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (60, SimpleTag ("PART_NUMBER", "2"), SimpleTag ("TOTAL_PARTS", "4"))))).File!.Tag;
 
 		// 60 PART_NUMBER is the set in a collection, not the disc. 60 TOTAL_PARTS is the discs in the set.
 		Assert.IsNull (tag.DiscNumber);
@@ -172,10 +174,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_DiscNames_UseTheMostSpecificWhenAlbumPartNumberIsAbsent ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (60, Simple ("PART_NUMBER", "9"), Simple ("DISC", "1")),
-			Tag (50, Simple ("DISCNUMBER", "2")),
-			Tag (30, Simple ("DISC", "4"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (60, SimpleTag ("PART_NUMBER", "9"), SimpleTag ("DISC", "1")),
+			TagElement (50, SimpleTag ("DISCNUMBER", "2")),
+			TagElement (30, SimpleTag ("DISC", "4"))))).File!.Tag;
 
 		Assert.AreEqual (4u, tag.DiscNumber);
 		Assert.IsNull (tag.Track);
@@ -184,9 +186,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_ExplicitAlbumPartNumber_BeatsADiscName ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("PART_NUMBER", "2")),
-			Tag (30, Simple ("DISCNUMBER", "9"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("PART_NUMBER", "2")),
+			TagElement (30, SimpleTag ("DISCNUMBER", "9"))))).File!.Tag;
 
 		Assert.AreEqual (2u, tag.DiscNumber);
 		Assert.IsNull (tag.Track);
@@ -195,8 +197,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_DiscNumberAndTotalDiscs_RoundTripAsTheDisc ()
 	{
-		var original = FileWith (
-			Tags (Tag (30, Simple ("TITLE", "Song"), Simple ("PART_NUMBER", "4"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("PART_NUMBER", "4"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.IsNull (parsed.Tag.DiscNumber);
@@ -232,10 +234,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void DiscNumber_Set_DoesNotMoveGenreOrYearToVolumeLevel ()
 	{
-		var original = FileWith (
-			Tags (
-				Tag (50, Simple ("GENRE", "Jazz"), Simple ("DATE_RELEASED", "1991")),
-				Tag (30, Simple ("PART_NUMBER", "3"), Simple ("TITLE", "Song"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (50, SimpleTag ("GENRE", "Jazz"), SimpleTag ("DATE_RELEASED", "1991")),
+				TagElement (30, SimpleTag ("PART_NUMBER", "3"), SimpleTag ("TITLE", "Song"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.DiscNumber = 2;
@@ -266,8 +268,8 @@ public partial class MatroskaFileTests
 	public void Save_OnlyBroadTarget_StoresGenreAndYearAtExplicitAlbumLevel ()
 	{
 		foreach (var broad in new ulong[] { 70, 60 }) {
-			var original = FileWith (
-				Tags (Tag (broad, Simple ("TITLE", "Broad"))),
+			var original = DocumentWithSegment (
+				TagsElement (TagElement (broad, SimpleTag ("TITLE", "Broad"))),
 				Master (0x1F43B675, new byte[] { 1 }));
 			var parsed = MatroskaFile.Read (original).File!;
 			Assert.IsNull (parsed.Tag.Track);
@@ -299,10 +301,10 @@ public partial class MatroskaFileTests
 	public void Save_BroadTarget_LeavesTheTrackPartNumber ()
 	{
 		foreach (var broad in new ulong[] { 70, 60 }) {
-			var original = FileWith (
-				Tags (
-					Tag (broad, Simple ("TITLE", "Broad")),
-					Tag (30, Simple ("PART_NUMBER", "4"))),
+			var original = DocumentWithSegment (
+				TagsElement (
+					TagElement (broad, SimpleTag ("TITLE", "Broad")),
+					TagElement (30, SimpleTag ("PART_NUMBER", "4"))),
 				Master (0x1F43B675, new byte[] { 1 }));
 			var parsed = MatroskaFile.Read (original).File!;
 			parsed.Tag.Genre = "Jazz";
@@ -330,8 +332,8 @@ public partial class MatroskaFileTests
 	public void Save_BarePartNumber_StaysWithoutTargetType50AfterTitleEdit ()
 	{
 		var marker = new byte[] { 0xB1, 0xB2 };
-		var original = FileWith (
-			Tags (BareTag (Simple ("PART_NUMBER", "5"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagWithoutTargets (SimpleTag ("PART_NUMBER", "5"))),
 			Master (0x1F43B675, marker));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (5u, parsed.Tag.Track);
@@ -349,7 +351,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (5u, again.Track);
 		Assert.IsNull (again.DiscNumber);
 		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Id (MatroskaIds.Targets)) >= 0);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf (Nesting.EbmlId (MatroskaIds.Targets)) >= 0);
 		Assert.IsTrue (AllTagsHaveTargets (bytes));
 		Assert.AreEqual (1, CountOf (bytes, marker));
 	}
@@ -357,8 +359,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_ExplicitAlbumTarget_KeepsTargetType50 ()
 	{
-		var original = FileWith (
-			Tags (Tag (50, Simple ("TITLE", "Album"), Simple ("PART_NUMBER", "2"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "Album"), SimpleTag ("PART_NUMBER", "2"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (2u, parsed.Tag.DiscNumber);
@@ -381,9 +383,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UntargetedTotalParts_IsTheTrackTotal ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (BareTag (
-			Simple ("PART_NUMBER", "4"),
-			Simple ("TOTAL_PARTS", "12"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagWithoutTargets (
+			SimpleTag ("PART_NUMBER", "4"),
+			SimpleTag ("TOTAL_PARTS", "12"))))).File!.Tag;
 
 		Assert.AreEqual (4u, tag.Track);
 		Assert.AreEqual (12u, tag.TotalTracks);
@@ -395,23 +397,23 @@ public partial class MatroskaFileTests
 	public void Read_SlashForm_ParsesTheLeadingNumberAndOptionalTotal ()
 	{
 		// The number after the slash is the total, not a second disc or track number.
-		var targeted = MatroskaFile.Read (FileWith (Tags (
-			Tag (30, Simple ("PART_NUMBER", "4/12"), Simple ("DISC", "2/3"))))).File!.Tag;
+		var targeted = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (30, SimpleTag ("PART_NUMBER", "4/12"), SimpleTag ("DISC", "2/3"))))).File!.Tag;
 
 		Assert.AreEqual (4u, targeted.Track);
 		Assert.AreEqual (12u, targeted.TotalTracks);
 		Assert.AreEqual (2u, targeted.DiscNumber);
 		Assert.AreEqual (3u, targeted.TotalDiscs);
 
-		var bare = MatroskaFile.Read (FileWith (Tags (
-			BareTag (Simple ("PART_NUMBER", "4/12"), Simple ("DISC", "2/3"))))).File!.Tag;
+		var bare = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagWithoutTargets (SimpleTag ("PART_NUMBER", "4/12"), SimpleTag ("DISC", "2/3"))))).File!.Tag;
 
 		Assert.AreEqual (4u, bare.Track);
 		Assert.AreEqual (12u, bare.TotalTracks);
 		Assert.AreEqual (2u, bare.DiscNumber);
 		Assert.AreEqual (3u, bare.TotalDiscs);
 
-		var album = MatroskaFile.Read (FileWith (Tags (Tag (50, Simple ("PART_NUMBER", "2/3"))))).File!.Tag;
+		var album = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("PART_NUMBER", "2/3"))))).File!.Tag;
 
 		Assert.AreEqual (2u, album.DiscNumber);
 		Assert.AreEqual (3u, album.TotalDiscs);
@@ -422,14 +424,14 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void CopyTo_Disc1Of2AndTrack3Of12_KeepsBothTotals ()
 	{
-		var source = MatroskaFile.Read (FileWith (Tags (
-			BareTag (Simple ("DISC", "1/2"), Simple ("PART_NUMBER", "3/12"))))).File!.Tag;
+		var source = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagWithoutTargets (SimpleTag ("DISC", "1/2"), SimpleTag ("PART_NUMBER", "3/12"))))).File!.Tag;
 		Assert.AreEqual (1u, source.DiscNumber);
 		Assert.AreEqual (2u, source.TotalDiscs);
 		Assert.AreEqual (3u, source.Track);
 		Assert.AreEqual (12u, source.TotalTracks);
 
-		var target = MatroskaFile.Read (FileWith (Master (0x1F43B675, new byte[] { 1 }))).File!.Tag;
+		var target = MatroskaFile.Read (DocumentWithSegment (Master (0x1F43B675, new byte[] { 1 }))).File!.Tag;
 		source.CopyTo (target);
 
 		Assert.AreEqual (1u, target.DiscNumber);
@@ -441,8 +443,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Total_SetOne_DoesNotInventOrClearTheOther ()
 	{
-		var original = FileWith (
-			Tags (Tag (30, Simple ("TITLE", "Song"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (30, SimpleTag ("TITLE", "Song"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var discs = MatroskaFile.Read (original).File!;
 		discs.Tag.TotalDiscs = 2;
@@ -478,11 +480,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Total_ClearOne_LeavesTheOtherAfterSave ()
 	{
-		var original = FileWith (
-			Tags (
-				Tag (60, Simple ("TOTAL_PARTS", "2")),
-				Tag (50, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "12")),
-				Tag (30, Simple ("PART_NUMBER", "3"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (60, SimpleTag ("TOTAL_PARTS", "2")),
+				TagElement (50, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "12")),
+				TagElement (30, SimpleTag ("PART_NUMBER", "3"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var fs = new MockFileSystem ();
 
@@ -510,8 +512,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Total_Clear_StripsTheSlashWithoutClearingTheNumber ()
 	{
-		var original = FileWith (
-			Tags (Tag (30, Simple ("PART_NUMBER", "4/12"), Simple ("DISC", "2/3"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4/12"), SimpleTag ("DISC", "2/3"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (4u, parsed.Tag.Track);
@@ -542,8 +544,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Track_Clear_RemovesUntargetedPartNumber ()
 	{
-		var original = FileWith (
-			Tags (BareTag (Simple ("PART_NUMBER", "4"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagWithoutTargets (SimpleTag ("PART_NUMBER", "4"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (4u, parsed.Tag.Track);
@@ -559,10 +561,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Track_Clear_RemovesLevel30AndUntargetedPartNumbers ()
 	{
-		var original = FileWith (
-			Tags (
-				BareTag (Simple ("PART_NUMBER", "4")),
-				Tag (30, Simple ("PART_NUMBER", "9"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagWithoutTargets (SimpleTag ("PART_NUMBER", "4")),
+				TagElement (30, SimpleTag ("PART_NUMBER", "9"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (9u, parsed.Tag.Track);
@@ -578,11 +580,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void DiscNumber_Clear_RemovesExplicitPartAndDiscNames ()
 	{
-		var original = FileWith (
-			Tags (
-				Tag (50, Simple ("PART_NUMBER", "3")),
-				Tag (30, Simple ("DISC", "2"), Simple ("PART_NUMBER", "4")),
-				Tag (60, Simple ("DISCNUMBER", "8"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (50, SimpleTag ("PART_NUMBER", "3")),
+				TagElement (30, SimpleTag ("DISC", "2"), SimpleTag ("PART_NUMBER", "4")),
+				TagElement (60, SimpleTag ("DISCNUMBER", "8"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (3u, parsed.Tag.DiscNumber);
@@ -602,58 +604,58 @@ public partial class MatroskaFileTests
 	static IEnumerable<(string Name, byte[] Tags, string TrackText, string DiscText, uint Track, uint TotalTracks, uint Disc, uint TotalDiscs)> NumberAndTotalShapes ()
 	{
 		var emptyTargets = Master (0x63C0, Array.Empty<byte> ());
-		yield return ("ffmpeg mp3 (empty Targets, slash forms)", Tags (Master (0x7373, Concat (emptyTargets,
-			Simple ("PART_NUMBER", "4/12"), Simple ("DISC", "2/3")))), "4/12", "2/3", 4, 12, 2, 3);
-		yield return ("ffmpeg flac (empty Targets, total names)", Tags (Master (0x7373, Concat (emptyTargets,
-			Simple ("PART_NUMBER", "4"), Simple ("TRACKTOTAL", "12"), Simple ("DISC", "2"), Simple ("DISCTOTAL", "3")))),
+		yield return ("ffmpeg mp3 (empty Targets, slash forms)", TagsElement (Master (0x7373, Nesting.Concat (emptyTargets,
+			SimpleTag ("PART_NUMBER", "4/12"), SimpleTag ("DISC", "2/3")))), "4/12", "2/3", 4, 12, 2, 3);
+		yield return ("ffmpeg flac (empty Targets, total names)", TagsElement (Master (0x7373, Nesting.Concat (emptyTargets,
+			SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TRACKTOTAL", "12"), SimpleTag ("DISC", "2"), SimpleTag ("DISCTOTAL", "3")))),
 			"4", "2", 4, 12, 2, 3);
-		yield return ("no Targets, slash forms", Tags (BareTag (Simple ("PART_NUMBER", "4/12"), Simple ("DISC", "2/3"))),
+		yield return ("no Targets, slash forms", TagsElement (TagWithoutTargets (SimpleTag ("PART_NUMBER", "4/12"), SimpleTag ("DISC", "2/3"))),
 			"4/12", "2/3", 4, 12, 2, 3);
-		yield return ("T30 slash + T50 slash", Tags (Tag (30, Simple ("PART_NUMBER", "4/12")), Tag (50, Simple ("PART_NUMBER", "2/3"))),
+		yield return ("T30 slash + T50 slash", TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4/12")), TagElement (50, SimpleTag ("PART_NUMBER", "2/3"))),
 			"4/12", "2/3", 4, 12, 2, 3);
-		yield return ("T30 slash + T60 DISCNUMBER slash", Tags (Tag (30, Simple ("PART_NUMBER", "4/12")), Tag (60, Simple ("DISCNUMBER", "8/9"))),
+		yield return ("T30 slash + T60 DISCNUMBER slash", TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4/12")), TagElement (60, SimpleTag ("DISCNUMBER", "8/9"))),
 			"4/12", "8/9", 4, 12, 8, 9);
-		yield return ("spec CD set (TOTAL_PARTS at 60 and 50)", Tags (
-			Tag (60, Simple ("PART_NUMBER", "9"), Simple ("TOTAL_PARTS", "2")),
-			Tag (50, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "12")),
-			Tag (30, Simple ("PART_NUMBER", "3"))),
+		yield return ("spec CD set (TOTAL_PARTS at 60 and 50)", TagsElement (
+			TagElement (60, SimpleTag ("PART_NUMBER", "9"), SimpleTag ("TOTAL_PARTS", "2")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "3"))),
 			"3", "1", 3, 12, 1, 2);
-		yield return ("spec track parts (TOTAL_PARTS at 30 counts the track's parts)", Tags (
-			Tag (60, Simple ("TOTAL_PARTS", "2")),
-			Tag (50, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "12")),
-			Tag (30, Simple ("PART_NUMBER", "3"), Simple ("TOTAL_PARTS", "4"))),
+		yield return ("spec track parts (TOTAL_PARTS at 30 counts the track's parts)", TagsElement (
+			TagElement (60, SimpleTag ("TOTAL_PARTS", "2")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "3"), SimpleTag ("TOTAL_PARTS", "4"))),
 			"3", "1", 3, 12, 1, 2);
-		yield return ("untargeted TOTAL_PARTS + T50 slash", Tags (
-			BareTag (Simple ("PART_NUMBER", "4"), Simple ("TOTAL_PARTS", "12")),
-			Tag (50, Simple ("PART_NUMBER", "2/3"))),
+		yield return ("untargeted TOTAL_PARTS + T50 slash", TagsElement (
+			TagWithoutTargets (SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "2/3"))),
 			"4", "2/3", 4, 12, 2, 3);
 	}
 
 	// The layouts from https://www.matroska.org/technical/tagging-audio-example.html and tagging.html.
 	static IEnumerable<(string Name, byte[] Tags, uint? Track, uint? TotalTracks, uint? Disc, uint? TotalDiscs)> SpecLayouts ()
 	{
-		yield return ("one file per track: 50 TOTAL_PARTS is the album's tracks", Tags (
-			Tag (50, Simple ("TITLE", "Album"), Simple ("TOTAL_PARTS", "12")),
-			Tag (30, Simple ("TITLE", "Song"), Simple ("PART_NUMBER", "4"))), 4, 12, null, null);
-		yield return ("collection of CD sets: 60 TOTAL_PARTS is the CDs in the set", Tags (
-			Tag (70, Simple ("TITLE", "Collection")),
-			Tag (60, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "3")),
-			Tag (50, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "12")),
-			Tag (30, Simple ("PART_NUMBER", "4"))), 4, 12, 2, 3);
-		yield return ("disc in a set", Tags (
-			Tag (60, Simple ("TOTAL_PARTS", "3")),
-			Tag (50, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "12")),
-			Tag (30, Simple ("PART_NUMBER", "4"))), 4, 12, 2, 3);
-		yield return ("track parts: 30 TOTAL_PARTS counts the track's own parts", Tags (
-			Tag (50, Simple ("TOTAL_PARTS", "6")),
-			Tag (30, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "4"))), 1, 6, null, null);
+		yield return ("one file per track: 50 TOTAL_PARTS is the album's tracks", TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "Album"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("PART_NUMBER", "4"))), 4, 12, null, null);
+		yield return ("collection of CD sets: 60 TOTAL_PARTS is the CDs in the set", TagsElement (
+			TagElement (70, SimpleTag ("TITLE", "Collection")),
+			TagElement (60, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "3")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "2"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "4"))), 4, 12, 2, 3);
+		yield return ("disc in a set", TagsElement (
+			TagElement (60, SimpleTag ("TOTAL_PARTS", "3")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "2"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "4"))), 4, 12, 2, 3);
+		yield return ("track parts: 30 TOTAL_PARTS counts the track's own parts", TagsElement (
+			TagElement (50, SimpleTag ("TOTAL_PARTS", "6")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "4"))), 1, 6, null, null);
 	}
 
 	[TestMethod]
 	public void Read_SpecLayouts_FollowTheTaggingSpec ()
 	{
 		foreach (var layout in SpecLayouts ()) {
-			var tag = MatroskaFile.Read (FileWith (layout.Tags)).File!.Tag;
+			var tag = MatroskaFile.Read (DocumentWithSegment (layout.Tags)).File!.Tag;
 			AssertNumbers (tag, layout.Track, layout.TotalTracks, layout.Disc, layout.TotalDiscs, layout.Name);
 		}
 	}
@@ -662,7 +664,7 @@ public partial class MatroskaFileTests
 	public void Total_SetOnSpecLayouts_WritesTotalPartsAt50And60 ()
 	{
 		foreach (var layout in SpecLayouts ()) {
-			var original = FileWith (layout.Tags, Master (0x1F43B675, new byte[] { 1 }));
+			var original = DocumentWithSegment (layout.Tags, Master (0x1F43B675, new byte[] { 1 }));
 
 			var discs = MatroskaFile.Read (original).File!;
 			discs.Tag.TotalDiscs = 7;
@@ -688,9 +690,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Total_Set_KeepsTheTracksOwnPartCount ()
 	{
-		var original = FileWith (Tags (
-			Tag (50, Simple ("TOTAL_PARTS", "6")),
-			Tag (30, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "4"))), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TOTAL_PARTS", "6")),
+			TagElement (30, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "4"))), Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.TotalTracks = 7;
 		parsed.Tag.TotalDiscs = 2;
@@ -705,8 +707,8 @@ public partial class MatroskaFileTests
 	public void TotalTracks_Set_OnAnUntargetedTag_StaysInThatTag ()
 	{
 		// An omitted TargetTypeValue is 50 already, so ffmpeg's single tag is the album total's home.
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("PART_NUMBER", "4"), Simple ("TITLE", "Song")))),
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TITLE", "Song")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.TotalTracks = 12;
@@ -714,7 +716,7 @@ public partial class MatroskaFileTests
 		var again = SaveAndReread (parsed, original, out var bytes);
 		AssertNumbers (again, 4, 12, null, null, "set");
 		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < 0, "no new album target");
-		Assert.AreEqual (1, CountOf (bytes, Id (0x7373)));
+		Assert.AreEqual (1, CountOf (bytes, Nesting.EbmlId (0x7373)));
 	}
 
 	[TestMethod]
@@ -722,7 +724,7 @@ public partial class MatroskaFileTests
 	{
 		// MediaInfo keeps the last PART_NUMBER and TOTAL_PARTS it meets, so a new 50 or 60 tag after the
 		// track's tag would show the disc as the track. The spec's examples list 60, 50, then 30.
-		var original = FileWith (Tags (Tag (30, Simple ("PART_NUMBER", "4"))), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4"))), Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.DiscNumber = 2;
 		parsed.Tag.TotalTracks = 12;
@@ -734,8 +736,8 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (FileTargetHas (bytes, 50, "DISC"));
 
 		// ffmpeg's single untargeted tag holds the track; the disc goes there as DISC (#205), so no tag is added.
-		var ffmpeg = FileWith (
-			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("PART_NUMBER", "4/12")))),
+		var ffmpeg = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("PART_NUMBER", "4/12")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var fromFfmpeg = MatroskaFile.Read (ffmpeg).File!;
 		fromFfmpeg.Tag.DiscNumber = 2;
@@ -753,8 +755,8 @@ public partial class MatroskaFileTests
 		// ffprobe reports that name as ALBUM. A TITLE added to the same tag is what
 		// ffprobe then reports as the file title (https://www.matroska.org/technical/tagging.html
 		// stores the album as TITLE at target 50; this name is the ffmpeg form).
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("ALBUM", "OldAlbum")))),
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("ALBUM", "OldAlbum")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("OldAlbum", parsed.Tag.Album);
@@ -772,10 +774,10 @@ public partial class MatroskaFileTests
 	{
 		// A file can carry the spec TITLE at target 50 and ffmpeg's ALBUM together.
 		// Changing the album has to change both, and the track title stays.
-		var original = FileWith (
-			Tags (
-				Tag (50, Simple ("TITLE", "SpecAlbum")),
-				Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("ALBUM", "FlatAlbum"), Simple ("TITLE", "KeepTitle")))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (50, SimpleTag ("TITLE", "SpecAlbum")),
+				Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("ALBUM", "FlatAlbum"), SimpleTag ("TITLE", "KeepTitle")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 
@@ -793,8 +795,8 @@ public partial class MatroskaFileTests
 	public void Album_OnAFileWhoseTitleIsTheOnlyTitle_KeepsThatTitle ()
 	{
 		// Writing the album as TITLE at target 50 must not become the only TITLE ffprobe will show.
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("TITLE", "KeepTitle")))),
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("TITLE", "KeepTitle")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("KeepTitle", parsed.Tag.Title);
@@ -811,10 +813,10 @@ public partial class MatroskaFileTests
 	public void NewFields_AfterDiscNumber_GoToFfmpegsUntargetedTag ()
 	{
 		// The disc tag goes before ffmpeg's tag. Both are level 50, but TagLib drops a COMPOSER in the disc-only tag.
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (
 				Master (0x63C0, Array.Empty<byte> ()),
-				Simple ("ARTIST", "Art"), Simple ("ALBUM", "Alb"), Simple ("GENRE", "Rock"), Simple ("PART_NUMBER", "4/12")))),
+				SimpleTag ("ARTIST", "Art"), SimpleTag ("ALBUM", "Alb"), SimpleTag ("GENRE", "Rock"), SimpleTag ("PART_NUMBER", "4/12")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.DiscNumber = 2;
@@ -835,8 +837,8 @@ public partial class MatroskaFileTests
 	public void TotalDiscs_Set_OnATrackOnlyFile_KeepsTheDiscWithItsTotal ()
 	{
 		// 60 TOTAL_PARTS counts the first lower level in the file. With only a 30 tag that would be tracks.
-		var original = FileWith (
-			Tags (Tag (30, Simple ("PART_NUMBER", "4"), Simple ("DISC", "2"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4"), SimpleTag ("DISC", "2"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.TotalDiscs = 3;
@@ -852,8 +854,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void TotalTracks_Clear_RemovesAnUntargetedTotal ()
 	{
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (Master (0x63C0, Array.Empty<byte> ()), Simple ("PART_NUMBER", "7"), Simple ("TOTAL_PARTS", "12")))),
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("PART_NUMBER", "7"), SimpleTag ("TOTAL_PARTS", "12")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (12u, parsed.Tag.TotalTracks);
@@ -869,11 +871,11 @@ public partial class MatroskaFileTests
 	public void Clear_ThatEmptiesATag_DropsTheTag ()
 	{
 		// RFC 9559 section 5.1.8.1.2: a Tag contains at least one SimpleTag.
-		var original = FileWith (
-			Tags (
-				Tag (60, Simple ("TOTAL_PARTS", "3")),
-				Tag (50, Simple ("PART_NUMBER", "2")),
-				Tag (30, Simple ("TITLE", "Song"), Simple ("PART_NUMBER", "4"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (60, SimpleTag ("TOTAL_PARTS", "3")),
+				TagElement (50, SimpleTag ("PART_NUMBER", "2")),
+				TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("PART_NUMBER", "4"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.DiscNumber = null;
@@ -886,7 +888,7 @@ public partial class MatroskaFileTests
 		CollectionAssert.AreEqual (new ulong[] { 30 }, TargetLevelsInOrder (bytes));
 
 		// With every Tag emptied, no Tag is left at all.
-		var discOnly = FileWith (Tags (Tag (50, Simple ("PART_NUMBER", "2"))), Master (0x1F43B675, new byte[] { 1 }));
+		var discOnly = DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("PART_NUMBER", "2"))), Master (0x1F43B675, new byte[] { 1 }));
 		var cleared = MatroskaFile.Read (discOnly).File!;
 		cleared.Tag.DiscNumber = null;
 		var none = SaveAndReread (cleared, discOnly, out var noneBytes);
@@ -899,9 +901,9 @@ public partial class MatroskaFileTests
 	public void Save_ATagThatWasEmptyWhenRead_IsKept ()
 	{
 		// Only a Tag this library empties is dropped, so a save does not rewrite what it did not change.
-		var empty = Tag (50);
-		var original = FileWith (
-			Tags (empty, Tag (30, Simple ("TITLE", "Song"))),
+		var empty = TagElement (50);
+		var original = DocumentWithSegment (
+			TagsElement (empty, TagElement (30, SimpleTag ("TITLE", "Song"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.IsTrue (parsed.Tag.Render ().Span.IndexOf (empty) >= 0);
@@ -916,13 +918,13 @@ public partial class MatroskaFileTests
 	public void Read_TagLibWrittenTotals_FollowTheSpecLevels ()
 	{
 		// TagLib writes the track total at 30 and the disc total at 50. The spec makes 50 the track total.
-		var both = MatroskaFile.Read (FileWith (Tags (
-			Tag (30, Simple ("PART_NUMBER", "4"), Simple ("TOTAL_PARTS", "12")),
-			Tag (50, Simple ("PART_NUMBER", "2"), Simple ("TOTAL_PARTS", "3"))))).File!.Tag;
+		var both = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (30, SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TOTAL_PARTS", "12")),
+			TagElement (50, SimpleTag ("PART_NUMBER", "2"), SimpleTag ("TOTAL_PARTS", "3"))))).File!.Tag;
 		AssertNumbers (both, 4, 3, 2, null, "TagLib 4/12 and 2/3");
 
 		// With no level 50 count, the level 30 TOTAL_PARTS is read as the track total.
-		var original = FileWith (Tags (Tag (30, Simple ("PART_NUMBER", "4"), Simple ("TOTAL_PARTS", "12"))),
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TOTAL_PARTS", "12"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var trackOnly = MatroskaFile.Read (original).File!;
 		AssertNumbers (trackOnly.Tag, 4, 12, null, null, "TagLib 4/12");
@@ -951,7 +953,7 @@ public partial class MatroskaFileTests
 			("Track = 7, DiscNumber = 5", tag => { tag.Track = 7; tag.DiscNumber = 5; }, 7, 5),
 		};
 		foreach (var shape in NumberAndTotalShapes ()) {
-			var original = FileWith (shape.Tags, Master (0x1F43B675, new byte[] { 1 }));
+			var original = DocumentWithSegment (shape.Tags, Master (0x1F43B675, new byte[] { 1 }));
 			var source = MatroskaFile.Read (original).File!.Tag;
 			Assert.AreEqual (shape.Track, source.Track, shape.Name);
 			Assert.AreEqual (shape.TotalTracks, source.TotalTracks, shape.Name);
@@ -981,11 +983,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void CopyTo_NumbersOnly_KeepsTheTargetsTotals ()
 	{
-		var source = MatroskaFile.Read (FileWith (Tags (Tag (30, Simple ("PART_NUMBER", "3")), Tag (50, Simple ("PART_NUMBER", "1"))))).File!.Tag;
+		var source = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "3")), TagElement (50, SimpleTag ("PART_NUMBER", "1"))))).File!.Tag;
 		Assert.IsNull (source.TotalTracks);
 		Assert.IsNull (source.TotalDiscs);
 		foreach (var shape in NumberAndTotalShapes ()) {
-			var original = FileWith (shape.Tags, Master (0x1F43B675, new byte[] { 1 }));
+			var original = DocumentWithSegment (shape.Tags, Master (0x1F43B675, new byte[] { 1 }));
 			var parsed = MatroskaFile.Read (original).File!;
 			source.CopyTo (parsed.Tag);
 
@@ -998,7 +1000,7 @@ public partial class MatroskaFileTests
 	public void Track_Set_KeepsTheSlashFormOfItsOwnElement ()
 	{
 		// ffmpeg reads "7/12" back as track 7 of 12. It does not read TOTAL_PARTS as the track total.
-		var original = FileWith (Tags (BareTag (Simple ("PART_NUMBER", "4/12"))), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (TagsElement (TagWithoutTargets (SimpleTag ("PART_NUMBER", "4/12"))), Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Track = 7;
 
@@ -1013,8 +1015,8 @@ public partial class MatroskaFileTests
 	public void Track_Set_RemovesTheUntargetedNumberBesideLevel30 ()
 	{
 		// The level 30 number wins on read, but another reader would still see the untargeted 4 as a second track.
-		var original = FileWith (
-			Tags (BareTag (Simple ("PART_NUMBER", "4")), Tag (30, Simple ("PART_NUMBER", "9"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagWithoutTargets (SimpleTag ("PART_NUMBER", "4")), TagElement (30, SimpleTag ("PART_NUMBER", "9"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (9u, parsed.Tag.Track);
@@ -1030,23 +1032,23 @@ public partial class MatroskaFileTests
 	public void Read_TrackTotalAndDiscTotalNames_AreTheTotals ()
 	{
 		// ffmpeg copies Vorbis TRACKTOTAL and DISCTOTAL from FLAC into an untargeted Matroska tag.
-		var ffmpeg = MatroskaFile.Read (FileWith (Tags (BareTag (
-			Simple ("PART_NUMBER", "4"), Simple ("TRACKTOTAL", "12"),
-			Simple ("DISC", "2"), Simple ("DISCTOTAL", "3"))))).File!.Tag;
+		var ffmpeg = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagWithoutTargets (
+			SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TRACKTOTAL", "12"),
+			SimpleTag ("DISC", "2"), SimpleTag ("DISCTOTAL", "3"))))).File!.Tag;
 		Assert.AreEqual (4u, ffmpeg.Track);
 		Assert.AreEqual (12u, ffmpeg.TotalTracks);
 		Assert.AreEqual (2u, ffmpeg.DiscNumber);
 		Assert.AreEqual (3u, ffmpeg.TotalDiscs);
 
-		var aliases = MatroskaFile.Read (FileWith (Tags (Tag (30,
-			Simple ("TOTALTRACKS", "13"), Simple ("TOTALDISCS", "4"))))).File!.Tag;
+		var aliases = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30,
+			SimpleTag ("TOTALTRACKS", "13"), SimpleTag ("TOTALDISCS", "4"))))).File!.Tag;
 		Assert.AreEqual (13u, aliases.TotalTracks);
 		Assert.AreEqual (4u, aliases.TotalDiscs);
 
 		// The spec's TOTAL_PARTS wins over the Vorbis names.
-		var both = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("TOTAL_PARTS", "10"), Simple ("TRACKTOTAL", "99")),
-			Tag (60, Simple ("TOTAL_PARTS", "2"), Simple ("DISCTOTAL", "98"))))).File!.Tag;
+		var both = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TOTAL_PARTS", "10"), SimpleTag ("TRACKTOTAL", "99")),
+			TagElement (60, SimpleTag ("TOTAL_PARTS", "2"), SimpleTag ("DISCTOTAL", "98"))))).File!.Tag;
 		Assert.AreEqual (10u, both.TotalTracks);
 		Assert.AreEqual (2u, both.TotalDiscs);
 	}
@@ -1054,9 +1056,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Total_SetOrClear_ReplacesTheTotalNames ()
 	{
-		var original = FileWith (Tags (BareTag (
-			Simple ("PART_NUMBER", "4"), Simple ("TRACKTOTAL", "12"), Simple ("TOTALTRACKS", "12"),
-			Simple ("DISC", "2"), Simple ("DISCTOTAL", "3"), Simple ("TOTALDISCS", "3"))),
+		var original = DocumentWithSegment (TagsElement (TagWithoutTargets (
+			SimpleTag ("PART_NUMBER", "4"), SimpleTag ("TRACKTOTAL", "12"), SimpleTag ("TOTALTRACKS", "12"),
+			SimpleTag ("DISC", "2"), SimpleTag ("DISCTOTAL", "3"), SimpleTag ("TOTALDISCS", "3"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 
 		var set = MatroskaFile.Read (original).File!;
@@ -1080,10 +1082,10 @@ public partial class MatroskaFileTests
 	public void Read_TwoAlbumTargets_TotalTracksComesFromTheDiscBlock ()
 	{
 		// The setter writes beside the disc PART_NUMBER, so the getter reads from there too.
-		var original = FileWith (
-			Tags (
-				Tag (50, Simple ("TOTAL_PARTS", "12")),
-				Tag (50, Simple ("PART_NUMBER", "1"), Simple ("TOTAL_PARTS", "10"))),
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagElement (50, SimpleTag ("TOTAL_PARTS", "12")),
+				TagElement (50, SimpleTag ("PART_NUMBER", "1"), SimpleTag ("TOTAL_PARTS", "10"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (1u, parsed.Tag.DiscNumber);
@@ -1100,8 +1102,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void DiscNumber_Clear_RemovesEveryExplicitAlbumPart ()
 	{
-		var original = FileWith (
-			Tags (Tag (50, Simple ("PART_NUMBER", "7")), Tag (50, Simple ("PART_NUMBER", "3"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("PART_NUMBER", "7")), TagElement (50, SimpleTag ("PART_NUMBER", "3"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (7u, parsed.Tag.DiscNumber);
@@ -1116,8 +1118,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void DiscNumber_Set_LeavesOneExplicitAlbumPart ()
 	{
-		var original = FileWith (
-			Tags (Tag (50, Simple ("PART_NUMBER", "7")), Tag (50, Simple ("PART_NUMBER", "3"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("PART_NUMBER", "7")), TagElement (50, SimpleTag ("PART_NUMBER", "3"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.DiscNumber = 5;
@@ -1131,8 +1133,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void TotalDiscs_Set_LeavesOneVolumeTotal ()
 	{
-		var original = FileWith (
-			Tags (Tag (60, Simple ("TOTAL_PARTS", "9")), Tag (60, Simple ("TOTAL_PARTS", "8"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (60, SimpleTag ("TOTAL_PARTS", "9")), TagElement (60, SimpleTag ("TOTAL_PARTS", "8"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.TotalDiscs = 5;
@@ -1146,8 +1148,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void TotalTracks_Set_LeavesOneTrackTotal ()
 	{
-		var original = FileWith (
-			Tags (Tag (50, Simple ("TOTAL_PARTS", "9")), BareTag (Simple ("TOTAL_PARTS", "8"))),
+		var original = DocumentWithSegment (
+			TagsElement (TagElement (50, SimpleTag ("TOTAL_PARTS", "9")), TagWithoutTargets (SimpleTag ("TOTAL_PARTS", "8"))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (9u, parsed.Tag.TotalTracks);
@@ -1164,7 +1166,7 @@ public partial class MatroskaFileTests
 	{
 		// A file that keeps its total after the track number, as ffmpeg writes it, keeps that form (#205): the old
 		// "/12" goes, and no TOTAL_PARTS is added beside the new one.
-		var original = FileWith (Tags (Tag (30, Simple ("PART_NUMBER", "4/12"))), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("PART_NUMBER", "4/12"))), Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.TotalTracks = 20;
 
@@ -1199,7 +1201,7 @@ public partial class MatroskaFileTests
 	static List<ulong> TargetLevelsInOrder (byte[] file)
 	{
 		var levels = new List<ulong> ();
-		var pattern = Id (0x68CA);
+		var pattern = Nesting.EbmlId (0x68CA);
 		for (var i = file.AsSpan ().IndexOf (pattern); i >= 0;) {
 			var at = i + pattern.Length;
 			if (at + 1 < file.Length && file[at] == 0x81)
@@ -1221,11 +1223,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_EmptyTargets_StaysEmptyAndOmitsTargetType50 ()
 	{
-		var original = FileWith (
-			Tags (Master (0x7373, Concat (
+		var original = DocumentWithSegment (
+			TagsElement (Master (0x7373, Nesting.Concat (
 				Master (0x63C0, Array.Empty<byte> ()),
-				Simple ("TITLE", "Old"),
-				Simple ("PART_NUMBER", "4")))),
+				SimpleTag ("TITLE", "Old"),
+				SimpleTag ("PART_NUMBER", "4")))),
 			Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (4u, parsed.Tag.Track);
@@ -1241,7 +1243,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Renamed", again.Title);
 		Assert.AreEqual (4u, again.Track);
 		Assert.IsNull (again.DiscNumber);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Id (MatroskaIds.Targets)) >= 0);
+		Assert.IsTrue (bytes.AsSpan ().IndexOf (Nesting.EbmlId (MatroskaIds.Targets)) >= 0);
 		Assert.IsTrue (AllTagsHaveTargets (bytes));
 		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x68CA, new byte[] { 50 })) < 0);
 	}
@@ -1249,17 +1251,17 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_EmptyTargetTypeValue_MatchesStoredAlbumLevel ()
 	{
-		var empty = Master (0x7373, Concat (
+		var empty = Master (0x7373, Nesting.Concat (
 			Master (0x63C0, Element (0x68CA, Array.Empty<byte> ())),
-			Simple ("PART_NUMBER", "3"),
-			Simple ("TOTAL_PARTS", "4"),
-			Simple ("TITLE", "Album")));
-		var stored = Tags (Tag (50,
-			Simple ("PART_NUMBER", "3"),
-			Simple ("TOTAL_PARTS", "4"),
-			Simple ("TITLE", "Album")));
-		var fromEmpty = MatroskaFile.Read (FileWith (Tags (empty))).File!.Tag;
-		var fromStored = MatroskaFile.Read (FileWith (stored)).File!.Tag;
+			SimpleTag ("PART_NUMBER", "3"),
+			SimpleTag ("TOTAL_PARTS", "4"),
+			SimpleTag ("TITLE", "Album")));
+		var stored = TagsElement (TagElement (50,
+			SimpleTag ("PART_NUMBER", "3"),
+			SimpleTag ("TOTAL_PARTS", "4"),
+			SimpleTag ("TITLE", "Album")));
+		var fromEmpty = MatroskaFile.Read (DocumentWithSegment (TagsElement (empty))).File!.Tag;
+		var fromStored = MatroskaFile.Read (DocumentWithSegment (stored)).File!.Tag;
 
 		Assert.AreEqual (fromStored.DiscNumber, fromEmpty.DiscNumber);
 		Assert.AreEqual (fromStored.TotalDiscs, fromEmpty.TotalDiscs);
@@ -1270,7 +1272,7 @@ public partial class MatroskaFileTests
 		Assert.IsNull (fromEmpty.Track);
 		Assert.IsNull (fromEmpty.TotalDiscs);
 
-		var original = FileWith (Tags (empty), Master (0x1F43B675, new byte[] { 1 }));
+		var original = DocumentWithSegment (TagsElement (empty), Master (0x1F43B675, new byte[] { 1 }));
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Album = "Saved";
 		var fs = new MockFileSystem ();
@@ -1292,9 +1294,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_ArtistOnlyOnAlbum_AppliesToTheTrack ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Album Artist"), Simple ("TITLE", "Album Name")),
-			Tag (30, Simple ("TITLE", "Track Name"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Album Artist"), SimpleTag ("TITLE", "Album Name")),
+			TagElement (30, SimpleTag ("TITLE", "Track Name"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1308,7 +1310,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_SeveralArtistsAtTheTrack_StaySeparate ()
 	{
-		var file = FileWith (Tags (Tag (30, Simple ("ARTIST", "Ada"), Simple ("ARTIST", "Bea"))));
+		var file = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST", "Bea"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1321,9 +1323,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Performers_ReplacingTwoArtists_DropsTheExtraName ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, Simple ("TITLE", "Album")),
-			Tag (30, Simple ("ARTIST", "Ada"), Simple ("ARTIST", "Bea"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "Album")),
+			TagElement (30, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST", "Bea"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		tag.Performers = new[] { "Cara" };
@@ -1337,7 +1339,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Performers_TwoNewNames_KeepBothWhenOneArtistWasStored ()
 	{
-		var file = FileWith (Tags (Tag (30, Simple ("ARTIST", "Ada"))));
+		var file = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("ARTIST", "Ada"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		tag.Performers = new[] { "Cara", "Dee" };
@@ -1350,7 +1352,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Performers_Blank_RemovesTheStoredArtists ()
 	{
-		var file = FileWith (Tags (Tag (30, Simple ("ARTIST", "Ada"), Simple ("ARTIST", "Bea"))));
+		var file = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("ARTIST", "Ada"), SimpleTag ("ARTIST", "Bea"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		tag.Performers = new[] { "", null! };
@@ -1362,9 +1364,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void AlbumArtists_Empty_RemovesTheAlbumArtist ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Album Artist"), Simple ("TITLE", "Album")),
-			Tag (30, Simple ("TITLE", "Track"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Album Artist"), SimpleTag ("TITLE", "Album")),
+			TagElement (30, SimpleTag ("TITLE", "Track"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		tag.AlbumArtists = Array.Empty<string> ();
@@ -1377,9 +1379,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_ChapterTitle_IsNotTheFileTitle ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, Simple ("TITLE", "Movie")),
-			ChapterTag (30, Chapter (1), Simple ("TITLE", "Chapter"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "Movie")),
+			ChapterTagElement (30, TagChapterUid (1), SimpleTag ("TITLE", "Chapter"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1391,12 +1393,12 @@ public partial class MatroskaFileTests
 	public void Read_TrackTitle_IsNotTheFileTitle ()
 	{
 		// Turning Lime stores TITLE on track UID 2. The file title is the segment title.
-		var info = Master (0x1549A966, Element (0x7BA9, "Turning Lime"u8));
-		var file = FileWith (info, Tags (
-			Tag (50, Simple ("GENRE", "Test")),
-			ChapterTag (50, Track (2),
-				Simple ("TITLE", "The Noise"),
-				Simple ("DESCRIPTION", "Useless background noise"))));
+		var info = SegmentInfo ("Turning Lime");
+		var file = DocumentWithSegment (info, TagsElement (
+			TagElement (50, SimpleTag ("GENRE", "Test")),
+			ChapterTagElement (50, TagTrackUid (2),
+				SimpleTag ("TITLE", "The Noise"),
+				SimpleTag ("DESCRIPTION", "Useless background noise"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1408,8 +1410,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_EditionTitle_IsNotTheFileTitle ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "Segment Title"u8));
-		var file = FileWith (info, Tags (ChapterTag (50, Edition (1), Simple ("TITLE", "Edition"))));
+		var info = SegmentInfo ("Segment Title");
+		var file = DocumentWithSegment (info, TagsElement (ChapterTagElement (50, TagEditionUid (1), SimpleTag ("TITLE", "Edition"))));
 
 		Assert.AreEqual ("Segment Title", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -1417,9 +1419,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_NonDefaultLanguage_LosesToTheDefault ()
 	{
-		var file = FileWith (Tags (Tag (30,
-			Simple ("TITLE", "Bonjour", isDefault: false),
-			Simple ("TITLE", "Hello"))));
+		var file = DocumentWithSegment (TagsElement (TagElement (30,
+			SimpleTag ("TITLE", "Bonjour", isDefault: false),
+			SimpleTag ("TITLE", "Hello"))));
 
 		Assert.AreEqual ("Hello", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -1427,9 +1429,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_SegmentTitle_FillsInWhenTagsHaveNoTitle ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "Segment Title"u8));
-		var tagged = FileWith (info, Tags (Tag (30, Simple ("TITLE", "Real Title"))));
-		var bare = Matroska (Master (0x18538067, info));
+		var info = SegmentInfo ("Segment Title");
+		var tagged = DocumentWithSegment (info, TagsElement (TagElement (30, SimpleTag ("TITLE", "Real Title"))));
+		var bare = Document (Master (0x18538067, info));
 
 		Assert.AreEqual ("Real Title", MatroskaFile.Read (tagged).File!.Tag.Title);
 		Assert.AreEqual ("Segment Title", MatroskaFile.Read (bare).File!.Tag.Title);
@@ -1438,8 +1440,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_GenreOnly_KeepsSegmentTitle ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "Segment Title"u8));
-		var file = FileWith (info, Tags (Tag (30, Simple ("GENRE", "Drama"))));
+		var info = SegmentInfo ("Segment Title");
+		var file = DocumentWithSegment (info, TagsElement (TagElement (30, SimpleTag ("GENRE", "Drama"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1450,8 +1452,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_EmptyTitle_BlocksSegmentTitle ()
 	{
-		var info = Master (0x1549A966, Element (0x7BA9, "Segment Title"u8));
-		var file = FileWith (info, Tags (Tag (30, Simple ("TITLE", ""))));
+		var info = SegmentInfo ("Segment Title");
+		var file = DocumentWithSegment (info, TagsElement (TagElement (30, SimpleTag ("TITLE", ""))));
 
 		Assert.IsNull (MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -1460,8 +1462,8 @@ public partial class MatroskaFileTests
 	public void Read_HugeDuration_DoesNotThrow ()
 	{
 		// 1e20 ticks at the default 1 ms scale is 1e17 seconds, past TimeSpan.
-		var info = Master (0x1549A966, Element (0x4489, Float32 (1e20f)));
-		var file = Matroska (Master (0x18538067, info));
+		var info = Master (0x1549A966, Element (0x4489, FloatData4 (1e20f)));
+		var file = Document (Master (0x18538067, info));
 
 		var result = MatroskaFile.Read (file);
 
@@ -1474,11 +1476,11 @@ public partial class MatroskaFileTests
 	{
 		// 1500 segment ticks at 1 ms per tick is 1.5 seconds.
 		var scale = Element (0x2AD7B1, new byte[] { 0x0F, 0x42, 0x40 });
-		var duration = Element (0x4489, Float32 (1500f));
-		var info = Master (0x1549A966, Concat (scale, duration));
-		var audio = Master (0x1654AE6B, Master (0xAE, Element (0x83, new byte[] { 2 })));
-		var video = Master (0x1654AE6B, Master (0xAE, Element (0x83, new byte[] { 1 })));
-		var file = Matroska (Master (0x18538067, Concat (info, audio, video, Tags (Tag (30, Simple ("GENRE", "Drama"))))));
+		var duration = Element (0x4489, FloatData4 (1500f));
+		var info = Master (0x1549A966, Nesting.Concat (scale, duration));
+		var audio = TracksElement (Master (0xAE, Element (0x83, new byte[] { 2 })));
+		var video = TracksElement (Master (0xAE, Element (0x83, new byte[] { 1 })));
+		var file = Document (Master (0x18538067, Nesting.Concat (info, audio, video, TagsElement (TagElement (30, SimpleTag ("GENRE", "Drama"))))));
 
 		var result = MatroskaFile.Read (file);
 
@@ -1492,11 +1494,11 @@ public partial class MatroskaFileTests
 	public void Read_PaddingBeforeInfo_StillReadsTheSegment ()
 	{
 		// A live-style segment uses an unknown size and then padding before the first element.
-		var info = Master (0x1549A966, Concat (
+		var info = Master (0x1549A966, Nesting.Concat (
 			Element (0x7BA9, "After Junk"u8),
-			Element (0x4489, Float32 (2000f))));
-		var segment = Concat (Id (0x18538067), new byte[] { 0xFF }, new byte[] { 0x0A, 0x0A, 0x0A, 0x0A }, info);
-		var result = MatroskaFile.Read (Matroska (segment));
+			Element (0x4489, FloatData4 (2000f))));
+		var segment = Nesting.Concat (Nesting.EbmlId (0x18538067), new byte[] { 0xFF }, new byte[] { 0x0A, 0x0A, 0x0A, 0x0A }, info);
+		var result = MatroskaFile.Read (Document (segment));
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual ("After Junk", result.File!.Tag.Title);
@@ -1506,20 +1508,20 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_Tracks_ReportAudioAndVideoProperties ()
 	{
-		var audio = Master (0xAE, Concat (
+		var audio = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x86, "A_VORBIS"u8),
-			Master (0xE1, Concat (
-				Element (0xB5, Float32 (48000f)),
+			Master (0xE1, Nesting.Concat (
+				Element (0xB5, FloatData4 (48000f)),
 				Element (0x9F, new byte[] { 2 }),
 				Element (0x6264, new byte[] { 16 })))));
-		var video = Master (0xAE, Concat (
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x86, "V_VP8"u8),
-			Master (0xE0, Concat (
+			Master (0xE0, Nesting.Concat (
 				Element (0xB0, new byte[] { 0x02, 0x80 }),
 				Element (0xBA, new byte[] { 0x01, 0x68 })))));
-		var file = FileWith (Master (0x1654AE6B, Concat (audio, video)));
+		var file = DocumentWithSegment (TracksElement (Nesting.Concat (audio, video)));
 
 		IMediaFile media = MatroskaFile.Read (file).File!;
 
@@ -1554,14 +1556,14 @@ public partial class MatroskaFileTests
 	{
 		var projection = Master (0x7670,
 			Element (0x7671, [(byte)projectionType]),
-			Element (0x7673, Float64 (yaw)),
-			Element (0x7674, Float64 (pitch)),
-			Element (0x7675, Float64 (roll)));
-		var video = Master (0xAE, Concat (
+			Element (0x7673, FloatData8 (yaw)),
+			Element (0x7674, FloatData8 (pitch)),
+			Element (0x7675, FloatData8 (roll)));
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x86, "V_MPEG4/ISO/AVC"u8),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x01, 0x40 }), Element (0xBA, new byte[] { 0xF0 }), projection))));
-		var file = FileWith (Master (0x1654AE6B, video));
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 0x01, 0x40 }), Element (0xBA, new byte[] { 0xF0 }), projection))));
+		var file = DocumentWithSegment (TracksElement (video));
 
 		IMediaFile media = MatroskaFile.Read (file).File!;
 
@@ -1571,11 +1573,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_VideoWithoutProjection_HasNoRotation ()
 	{
-		var video = Master (0xAE, Concat (
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x01, 0x40 }), Element (0xBA, new byte[] { 0xF0 })))));
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 0x01, 0x40 }), Element (0xBA, new byte[] { 0xF0 })))));
 
-		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, video))).File!;
+		IMediaFile media = MatroskaFile.Read (DocumentWithSegment (TracksElement (video))).File!;
 
 		Assert.AreEqual (0, media.VideoProperties!.Value.Rotation);
 	}
@@ -1584,21 +1586,21 @@ public partial class MatroskaFileTests
 	public void Read_DefaultTrack_WinsOverAnEarlierDisabledTrack ()
 	{
 		// FlagDefault defaults to 1. A commentary track marked 0 must not hide the main track.
-		var commentary = Master (0xAE, Concat (
+		var commentary = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x88, new byte[] { 0 }),
-			Master (0xE1, Element (0xB5, Float32 (22050f)))));
-		var main = Master (0xAE, Concat (
+			Master (0xE1, Element (0xB5, FloatData4 (22050f)))));
+		var main = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
-			Master (0xE1, Element (0xB5, Float32 (48000f)))));
-		var small = Master (0xAE, Concat (
+			Master (0xE1, Element (0xB5, FloatData4 (48000f)))));
+		var small = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x88, new byte[] { 0 }),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 1, 0x40 }), Element (0xBA, new byte[] { 0xF0 })))));
-		var picture = Master (0xAE, Concat (
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 1, 0x40 }), Element (0xBA, new byte[] { 0xF0 })))));
+		var picture = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x02, 0x80 }), Element (0xBA, new byte[] { 0x01, 0x68 })))));
-		var file = FileWith (Master (0x1654AE6B, Concat (commentary, main, small, picture)));
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 0x02, 0x80 }), Element (0xBA, new byte[] { 0x01, 0x68 })))));
+		var file = DocumentWithSegment (TracksElement (Nesting.Concat (commentary, main, small, picture)));
 
 		IMediaFile media = MatroskaFile.Read (file).File!;
 		var video = media.VideoProperties!.Value;
@@ -1614,12 +1616,12 @@ public partial class MatroskaFileTests
 		var header = new byte[40];
 		header[0] = 40;
 		"MP42"u8.CopyTo (header.AsSpan (16));
-		var video = Master (0xAE, Concat (
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x86, "V_MS/VFW/FOURCC"u8),
 			Element (0x63A2, header),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x03, 0x56 }), Element (0xBA, new byte[] { 0x01, 0xE0 })))));
-		var file = FileWith (Master (0x1654AE6B, video));
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 0x03, 0x56 }), Element (0xBA, new byte[] { 0x01, 0xE0 })))));
+		var file = DocumentWithSegment (TracksElement (video));
 
 		var videoProps = ((IMediaFile)MatroskaFile.Read (file).File!).VideoProperties!.Value;
 
@@ -1632,12 +1634,12 @@ public partial class MatroskaFileTests
 		var header = new byte[40];
 		header[0] = 40;
 		"H264"u8.CopyTo (header.AsSpan (16));
-		var video = Master (0xAE, Concat (
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x86, "V_MS/VFW/FOURCC"u8),
 			Element (0x63A2, header),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 0x02, 0x80 }), Element (0xBA, new byte[] { 0x01, 0x68 })))));
-		var file = FileWith (Master (0x1654AE6B, video));
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 0x02, 0x80 }), Element (0xBA, new byte[] { 0x01, 0x68 })))));
+		var file = DocumentWithSegment (TracksElement (video));
 
 		var videoProps = ((IMediaFile)MatroskaFile.Read (file).File!).VideoProperties!.Value;
 
@@ -1647,12 +1649,12 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_NestedSortWith_FillsTheSortNames ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, SimpleSorted ("TITLE", "The Album", "album")),
-			Tag (30,
-				SimpleSorted ("TITLE", "The Song", "song"),
-				SimpleSorted ("ARTIST", "Ada", "ada"),
-				Simple ("TITLE_SORT", "flat"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("TITLE", "The Album", "album")),
+			TagElement (30,
+				SimpleTagWithSort ("TITLE", "The Song", "song"),
+				SimpleTagWithSort ("ARTIST", "Ada", "ada"),
+				SimpleTag ("TITLE_SORT", "flat"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1667,11 +1669,11 @@ public partial class MatroskaFileTests
 	public void Read_ZeroTargetUid_StaysOnTheFile ()
 	{
 		foreach (var id in new ulong[] { 0x63C5, 0x63C9, 0x63C4, 0x63C6 }) {
-			var file = FileWith (Tags (ChapterTag (30, Element (id, new byte[] { 0 }), Simple ("TITLE", "All"))));
+			var file = DocumentWithSegment (TagsElement (ChapterTagElement (30, Element (id, new byte[] { 0 }), SimpleTag ("TITLE", "All"))));
 			Assert.AreEqual ("All", MatroskaFile.Read (file).File!.Tag.Title, id.ToString ("X", System.Globalization.CultureInfo.InvariantCulture));
 		}
 
-		var empty = FileWith (Tags (ChapterTag (30, Element (0x63C5, Array.Empty<byte> ()), Simple ("TITLE", "Empty"))));
+		var empty = DocumentWithSegment (TagsElement (ChapterTagElement (30, Element (0x63C5, Array.Empty<byte> ()), SimpleTag ("TITLE", "Empty"))));
 		Assert.AreEqual ("Empty", MatroskaFile.Read (empty).File!.Tag.Title);
 	}
 
@@ -1680,9 +1682,9 @@ public partial class MatroskaFileTests
 	{
 		foreach (var id in new ulong[] { 0x63C5, 0x63C9, 0x63C4, 0x63C6 }) {
 			var label = id.ToString ("X", System.Globalization.CultureInfo.InvariantCulture);
-			var zeroThenSpecific = Concat (Element (id, new byte[] { 0 }), Element (id, new byte[] { 1 }));
-			var specificThenZero = Concat (Element (id, new byte[] { 1 }), Element (id, new byte[] { 0 }));
-			var twoSpecific = Concat (Element (id, new byte[] { 1 }), Element (id, new byte[] { 2 }));
+			var zeroThenSpecific = Nesting.Concat (Element (id, new byte[] { 0 }), Element (id, new byte[] { 1 }));
+			var specificThenZero = Nesting.Concat (Element (id, new byte[] { 1 }), Element (id, new byte[] { 0 }));
+			var twoSpecific = Nesting.Concat (Element (id, new byte[] { 1 }), Element (id, new byte[] { 2 }));
 
 			Assert.AreEqual ("All", TitleOf (zeroThenSpecific), label);
 			Assert.AreEqual ("All", TitleOf (specificThenZero), label);
@@ -1692,14 +1694,14 @@ public partial class MatroskaFileTests
 
 	static string? TitleOf (byte[] targetUids)
 	{
-		var file = FileWith (Tags (ChapterTag (30, targetUids, Simple ("TITLE", "All"))));
+		var file = DocumentWithSegment (TagsElement (ChapterTagElement (30, targetUids, SimpleTag ("TITLE", "All"))));
 		return MatroskaFile.Read (file).File!.Tag.Title;
 	}
 
 	[TestMethod]
 	public void Read_DocTypeTerminatedByNul_StillOpens ()
 	{
-		var file = Matroska (Master (0x18538067, Tags (Tag (30, Simple ("TITLE", "Kept")))), "matroska\0");
+		var file = Document (Master (0x18538067, TagsElement (TagElement (30, SimpleTag ("TITLE", "Kept")))), "matroska\0");
 
 		var result = MatroskaFile.Read (file);
 
@@ -1710,7 +1712,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_TagString_StopsAtTheFirstNul ()
 	{
-		var file = FileWith (Tags (Tag (30, Simple ("TITLE", "eb\0l"))));
+		var file = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "eb\0l"))));
 
 		Assert.AreEqual ("eb", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -1718,11 +1720,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SortSet_ReplacesTheNestedSort ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, SimpleSorted ("TITLE", "The Album", "album")),
-			Tag (30,
-				SimpleSorted ("TITLE", "The Song", "song"),
-				SimpleSorted ("ARTIST", "Ada", "ada"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("TITLE", "The Album", "album")),
+			TagElement (30,
+				SimpleTagWithSort ("TITLE", "The Song", "song"),
+				SimpleTagWithSort ("ARTIST", "Ada", "ada"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		tag.TitleSort = "other";
@@ -1748,9 +1750,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SortSet_SharedAlbumTitle_KeepsBothSorts ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, SimpleSorted ("TITLE", "The Album", "album")),
-			Tag (30, Simple ("GENRE", "Jazz"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("TITLE", "The Album", "album")),
+			TagElement (30, SimpleTag ("GENRE", "Jazz"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		Assert.AreEqual ("The Album", tag.Title);
@@ -1773,23 +1775,23 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void SortSet_Null_ClearsAFlatSortAboveTheItem ()
 	{
-		var album = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, SimpleSorted ("TITLE", "The Album", "album"), Simple ("ALBUM_SORT", "flat")),
-			Tag (30, Simple ("GENRE", "Jazz"))))).File!.Tag;
+		var album = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTagWithSort ("TITLE", "The Album", "album"), SimpleTag ("ALBUM_SORT", "flat")),
+			TagElement (30, SimpleTag ("GENRE", "Jazz"))))).File!.Tag;
 		Assert.AreEqual ("album", album.AlbumSort);
 		album.AlbumSort = null;
 		Assert.IsNull (album.AlbumSort);
 
-		var title = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("TITLE", "The Album"), Simple ("TITLE_SORT", "flat")),
-			Tag (30, Simple ("TITLE", "The Song"))))).File!.Tag;
+		var title = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "The Album"), SimpleTag ("TITLE_SORT", "flat")),
+			TagElement (30, SimpleTag ("TITLE", "The Song"))))).File!.Tag;
 		Assert.IsNull (title.TitleSort);
 		title.TitleSort = null;
 		Assert.IsNull (title.TitleSort);
 
-		var artist = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST_SORT", "flat")),
-			Tag (30, Simple ("ARTIST", "Ada"))))).File!.Tag;
+		var artist = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST_SORT", "flat")),
+			TagElement (30, SimpleTag ("ARTIST", "Ada"))))).File!.Tag;
 		Assert.AreEqual ("flat", artist.ArtistSort);
 		artist.ArtistSort = null;
 		Assert.IsNull (artist.ArtistSort);
@@ -1798,8 +1800,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_DecimalBpm_Truncates ()
 	{
-		var whole = FileWith (Tags (Tag (30, Simple ("BPM", "120.0"))));
-		var fraction = FileWith (Tags (Tag (30, Simple ("BPM", "98.7"))));
+		var whole = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("BPM", "120.0"))));
+		var fraction = DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("BPM", "98.7"))));
 
 		Assert.AreEqual (120u, MatroskaFile.Read (whole).File!.Tag.BeatsPerMinute);
 		Assert.AreEqual (98u, MatroskaFile.Read (fraction).File!.Tag.BeatsPerMinute);
@@ -1808,10 +1810,10 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_OmittedSamplingFrequency_DefaultsTo8000 ()
 	{
-		var audio = Master (0xAE, Concat (
+		var audio = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Master (0xE1, Element (0x9F, new byte[] { 2 }))));
-		var file = FileWith (Master (0x1654AE6B, audio));
+		var file = DocumentWithSegment (TracksElement (audio));
 
 		var media = (IMediaFile)MatroskaFile.Read (file).File!;
 
@@ -1822,13 +1824,13 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_OutputSamplingFrequency_IsThePlaybackRate ()
 	{
-		var audio = Master (0xAE, Concat (
+		var audio = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x86, "A_AAC"u8),
-			Master (0xE1, Concat (
-				Element (0xB5, Float32 (24000f)),
-				Element (0x78B5, Float32 (48000f))))));
-		var file = FileWith (Master (0x1654AE6B, audio));
+			Master (0xE1, Nesting.Concat (
+				Element (0xB5, FloatData4 (24000f)),
+				Element (0x78B5, FloatData4 (48000f))))));
+		var file = DocumentWithSegment (TracksElement (audio));
 
 		Assert.AreEqual (48000, ((IMediaFile)MatroskaFile.Read (file).File!).AudioProperties!.SampleRate);
 	}
@@ -1836,35 +1838,35 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_Opus_Reports48000UnlessTheOutputFrequencyIsSet ()
 	{
-		var stored = Master (0xAE, Concat (
+		var stored = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x86, "A_OPUS"u8),
-			Master (0xE1, Element (0xB5, Float32 (44100f)))));
-		var overridden = Master (0xAE, Concat (
+			Master (0xE1, Element (0xB5, FloatData4 (44100f)))));
+		var overridden = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x86, "A_OPUS"u8),
-			Master (0xE1, Concat (
-				Element (0xB5, Float32 (44100f)),
-				Element (0x78B5, Float32 (16000f))))));
+			Master (0xE1, Nesting.Concat (
+				Element (0xB5, FloatData4 (44100f)),
+				Element (0x78B5, FloatData4 (16000f))))));
 
-		Assert.AreEqual (48000, ((IMediaFile)MatroskaFile.Read (FileWith (Master (0x1654AE6B, stored))).File!).AudioProperties!.SampleRate);
-		Assert.AreEqual (16000, ((IMediaFile)MatroskaFile.Read (FileWith (Master (0x1654AE6B, overridden))).File!).AudioProperties!.SampleRate);
+		Assert.AreEqual (48000, ((IMediaFile)MatroskaFile.Read (DocumentWithSegment (TracksElement (stored))).File!).AudioProperties!.SampleRate);
+		Assert.AreEqual (16000, ((IMediaFile)MatroskaFile.Read (DocumentWithSegment (TracksElement (overridden))).File!).AudioProperties!.SampleRate);
 	}
 
 	[TestMethod]
 	public void Read_ImageAttachment_IsAPicture_AndAFontIsNot ()
 	{
 		var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3 };
-		var cover = Master (0x61A7, Concat (
+		var cover = Master (0x61A7, Nesting.Concat (
 			Element (0x466E, "cover.png"u8),
 			Element (0x4660, "image/png"u8),
 			Element (0x467E, "Front"u8),
 			Element (0x465C, png)));
-		var font = Master (0x61A7, Concat (
+		var font = Master (0x61A7, Nesting.Concat (
 			Element (0x466E, "font.ttf"u8),
 			Element (0x4660, "application/x-truetype-font"u8),
 			Element (0x465C, new byte[] { 1, 2, 3, 4 })));
-		var file = FileWith (Master (0x1941A469, Concat (cover, font)));
+		var file = DocumentWithSegment (Master (0x1941A469, Nesting.Concat (cover, font)));
 
 		var pictures = MatroskaFile.Read (file).File!.Tag.Pictures;
 
@@ -1878,13 +1880,13 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_OfficialTagNames_FillTheCommonProperties ()
 	{
-		var file = FileWith (Tags (Tag (30,
-			Simple ("DATE_RECORDED", "2017"),
-			Simple ("ACTOR", "Lime"),
-			Simple ("SUBTITLE", "Theme"),
-			Simple ("BPM", "96"),
-			Simple ("MUSICBRAINZ_TRACKID", "abc"),
-			Simple ("TITLE_SORT", "lime"))));
+		var file = DocumentWithSegment (TagsElement (TagElement (30,
+			SimpleTag ("DATE_RECORDED", "2017"),
+			SimpleTag ("ACTOR", "Lime"),
+			SimpleTag ("SUBTITLE", "Theme"),
+			SimpleTag ("BPM", "96"),
+			SimpleTag ("MUSICBRAINZ_TRACKID", "abc"),
+			SimpleTag ("TITLE_SORT", "lime"))));
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
@@ -1901,7 +1903,7 @@ public partial class MatroskaFileTests
 	public void Read_TagsAfterKnownCluster_AreRead ()
 	{
 		var cluster = Master (0x1F43B675, Element (0xEC, new byte[4]));
-		var file = Matroska (Master (0x18538067, Concat (cluster, Tags (Tag (30, Simple ("TITLE", "After"))))));
+		var file = Document (Master (0x18538067, Nesting.Concat (cluster, TagsElement (TagElement (30, SimpleTag ("TITLE", "After"))))));
 
 		Assert.AreEqual ("After", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -1909,8 +1911,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownSizeCluster_DoesNotSwallowTheFollowingTags ()
 	{
-		var cluster = Concat (Id (0x1F43B675), new byte[] { 0xFF }, Element (0xEC, new byte[4]));
-		var file = Matroska (Master (0x18538067, Concat (cluster, Tags (Tag (30, Simple ("TITLE", "After"))))));
+		var cluster = Nesting.Concat (Nesting.EbmlId (0x1F43B675), new byte[] { 0xFF }, Element (0xEC, new byte[4]));
+		var file = Document (Master (0x18538067, Nesting.Concat (cluster, TagsElement (TagElement (30, SimpleTag ("TITLE", "After"))))));
 
 		Assert.AreEqual ("After", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -1918,8 +1920,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_Stream_UnknownSizeCluster_KeepsTheFollowingTitle ()
 	{
-		var cluster = Concat (Id (0x1F43B675), new byte[] { 0xFF }, Element (0xEC, new byte[4]));
-		var file = Matroska (Master (0x18538067, Concat (cluster, Tags (Tag (30, Simple ("TITLE", "After"))))));
+		var cluster = Nesting.Concat (Nesting.EbmlId (0x1F43B675), new byte[] { 0xFF }, Element (0xEC, new byte[4]));
+		var file = Document (Master (0x18538067, Nesting.Concat (cluster, TagsElement (TagElement (30, SimpleTag ("TITLE", "After"))))));
 
 		var opened = MatroskaFile.Read (new MemoryStream (file), null, null);
 
@@ -1930,8 +1932,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_Stream_UnknownSizeSeekHead_KeepsTheFollowingTitle ()
 	{
-		var seek = Concat (Id (MatroskaIds.SeekHead), new byte[] { 0xFF });
-		var file = Matroska (Master (0x18538067, Concat (seek, Tags (Tag (30, Simple ("TITLE", "After"))))));
+		var seek = Nesting.Concat (Nesting.EbmlId (MatroskaIds.SeekHead), new byte[] { 0xFF });
+		var file = Document (Master (0x18538067, Nesting.Concat (seek, TagsElement (TagElement (30, SimpleTag ("TITLE", "After"))))));
 
 		var opened = MatroskaFile.Read (new MemoryStream (file), null, null);
 
@@ -1943,7 +1945,7 @@ public partial class MatroskaFileTests
 	public void Read_Stream_KnownCluster_KeepsTheFollowingTitle ()
 	{
 		var cluster = Master (0x1F43B675, Element (0xEC, new byte[4]));
-		var file = Matroska (Master (0x18538067, Concat (cluster, Tags (Tag (30, Simple ("TITLE", "After"))))));
+		var file = Document (Master (0x18538067, Nesting.Concat (cluster, TagsElement (TagElement (30, SimpleTag ("TITLE", "After"))))));
 
 		var opened = MatroskaFile.Read (new MemoryStream (file), null, null);
 
@@ -1954,7 +1956,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_WebM_ReadsTags ()
 	{
-		var file = Matroska (Master (0x18538067, Tags (Tag (50, Simple ("TITLE", "Web")))), "webm");
+		var file = Document (Master (0x18538067, TagsElement (TagElement (50, SimpleTag ("TITLE", "Web")))), "webm");
 
 		var tag = MatroskaFile.Read (file).File!.Tag;
 		Assert.AreEqual ("Web", tag.Title);
@@ -1975,7 +1977,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void DetectFormat_EbmlMagicAndExtensions ()
 	{
-		var file = Matroska (Master (0x18538067, Tags (Tag (30, Simple ("TITLE", "A")))));
+		var file = Document (Master (0x18538067, TagsElement (TagElement (30, SimpleTag ("TITLE", "A")))));
 
 		Assert.AreEqual (MediaFormat.Matroska, MediaFile.DetectFormat (file));
 		Assert.AreEqual (MediaFormat.Matroska, MediaFile.DetectFormat (new byte[] { 1, 2, 3, 4 }, "movie.mkv"));
@@ -1986,9 +1988,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Title_Set_ReplacesOnlyTheTrackTitle ()
 	{
-		var file = FileWith (Tags (
-			Tag (50, Simple ("TITLE", "Album Name")),
-			Tag (30, Simple ("TITLE", "Track Name"))));
+		var file = DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "Album Name")),
+			TagElement (30, SimpleTag ("TITLE", "Track Name"))));
 		var tag = MatroskaFile.Read (file).File!.Tag;
 
 		tag.Title = "Renamed";
@@ -2002,16 +2004,16 @@ public partial class MatroskaFileTests
 	{
 		AssertFailure (new byte[] { 1, 2, 3, 4 }, "missing EBML header");
 		AssertFailure (new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }, "truncated");
-		AssertFailure (Matroska (Master (0x18538067), "mkv"), "DocType is mkv");
-		AssertFailure (Concat (EbmlWithoutDocType (), Master (0x18538067)), "DocType is missing");
-		AssertFailure (Concat (EbmlHeader (), new byte[] { 0xEC, 0xFF }), "unknown before Segment");
+		AssertFailure (Document (Master (0x18538067), "mkv"), "DocType is mkv");
+		AssertFailure (Nesting.Concat (EbmlHeaderWithoutDocType (), Master (0x18538067)), "DocType is missing");
+		AssertFailure (Nesting.Concat (EbmlHeader (), new byte[] { 0xEC, 0xFF }), "unknown before Segment");
 		AssertFailure (EbmlHeader (), "no Segment");
 	}
 
 	[TestMethod]
 	public void Read_ZeroByteBeforeInfo_StillReadsTheTitle ()
 	{
-		var file = Matroska (Master (0x18538067, Concat (new byte[] { 0 }, Tags (Tag (30, Simple ("TITLE", "Kept"))))));
+		var file = Document (Master (0x18538067, Nesting.Concat (new byte[] { 0 }, TagsElement (TagElement (30, SimpleTag ("TITLE", "Kept"))))));
 
 		Assert.AreEqual ("Kept", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -2021,7 +2023,7 @@ public partial class MatroskaFileTests
 	{
 		var payload = new byte[8];
 		BinaryPrimitives.WriteDoubleBigEndian (payload, 1000d);
-		var file = FileWith (Master (0x1549A966, Element (0x4489, payload)));
+		var file = DocumentWithSegment (Master (0x1549A966, Element (0x4489, payload)));
 
 		Assert.AreEqual (TimeSpan.FromSeconds (1), MatroskaFile.Read (file).File!.Duration);
 	}
@@ -2029,11 +2031,11 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_AudioOnlyFile_ExposesAudioAndNotVideo ()
 	{
-		var audio = Master (0xAE, Concat (
+		var audio = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 2 }),
 			Element (0x258688, "Pretty"u8),
-			Master (0xE1, Element (0xB5, Float32 (44100f)))));
-		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, audio))).File!;
+			Master (0xE1, Element (0xB5, FloatData4 (44100f)))));
+		IMediaFile media = MatroskaFile.Read (DocumentWithSegment (TracksElement (audio))).File!;
 
 		Assert.AreEqual ("Pretty", media.AudioProperties!.Codec);
 		Assert.AreEqual (44100, media.AudioProperties.SampleRate);
@@ -2081,8 +2083,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownSizeInsideACluster_StopsAtTheParent ()
 	{
-		var cluster = Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF, 0xEC, 0xFF });
-		var file = Matroska (Master (0x18538067, Concat (Tags (Tag (30, Simple ("TITLE", "Before"))), cluster)));
+		var cluster = Nesting.Concat (new byte[] { 0x1F, 0x43, 0xB6, 0x75, 0xFF, 0xEC, 0xFF });
+		var file = Document (Master (0x18538067, Nesting.Concat (TagsElement (TagElement (30, SimpleTag ("TITLE", "Before"))), cluster)));
 
 		Assert.AreEqual ("Before", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -2090,7 +2092,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Tag_Setters_RoundTripThroughRender ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (30, Simple ("TITLE", "Seed"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Seed"))))).File!.Tag;
 		tag.Title = "Song";
 		tag.Artist = "Ada";
 		tag.Performers = new[] { "Ada", "Bea" };
@@ -2207,7 +2209,7 @@ public partial class MatroskaFileTests
 	{
 		// 0x1FFFFF is the first payload length whose EBML size is four octets.
 		var comment = new string ('b', 0x1F_FFFF);
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (30, Simple ("TITLE", "Song"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Song"))))).File!.Tag;
 		tag.Comment = comment;
 
 		var again = Reread (tag);
@@ -2219,12 +2221,12 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Render_KeepsANonDefaultCommentBehindTheDefault ()
 	{
-		var only = MatroskaFile.Read (FileWith (Tags (Tag (30, Simple ("COMMENT", "quiet", isDefault: false))))).File!.Tag;
+		var only = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("COMMENT", "quiet", isDefault: false))))).File!.Tag;
 		Assert.AreEqual ("quiet", Reread (only).Comment);
 
-		var both = MatroskaFile.Read (FileWith (Tags (Tag (30,
-			Simple ("COMMENT", "quiet", isDefault: false),
-			Simple ("COMMENT", "loud"))))).File!.Tag;
+		var both = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30,
+			SimpleTag ("COMMENT", "quiet", isDefault: false),
+			SimpleTag ("COMMENT", "loud"))))).File!.Tag;
 		Assert.AreEqual ("loud", both.Comment);
 		Assert.AreEqual ("loud", Reread (both).Comment);
 	}
@@ -2232,7 +2234,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void AlbumSort_OnAnAlbumLevelFile_RoundTripsTheFlatName ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (50, Simple ("TITLE", "Album"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Album"))))).File!.Tag;
 		tag.AlbumSort = "album sort";
 
 		var again = Reread (tag);
@@ -2245,8 +2247,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Artist_Set_DoesNotReplaceTheAlbumArtist ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("ARTIST", "Album Person"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("ARTIST", "Album Person"))))).File!.Tag;
 
 		Assert.AreEqual ("Album Person", tag.Artist);
 		tag.Artist = "Track Person";
@@ -2262,7 +2264,7 @@ public partial class MatroskaFileTests
 	public void Title_BelowACollection_DisplaysWithoutBecomingTheAlbum ()
 	{
 		foreach (var level in new ulong[] { 10, 20, 40, 60 }) {
-			var tag = MatroskaFile.Read (FileWith (Tags (Tag (level, Simple ("TITLE", "Part"))))).File!.Tag;
+			var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (level, SimpleTag ("TITLE", "Part"))))).File!.Tag;
 
 			Assert.AreEqual ("Part", tag.Title, $"level {level}");
 			Assert.IsNull (tag.Album, $"level {level}");
@@ -2272,9 +2274,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Title_OnAPartTarget_StaysOffTheAlbumTitle ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (40, Simple ("TITLE", "Part")),
-			Tag (50, Simple ("TITLE", "Album"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (40, SimpleTag ("TITLE", "Part")),
+			TagElement (50, SimpleTag ("TITLE", "Album"))))).File!.Tag;
 
 		Assert.AreEqual ("Part", tag.Title);
 		Assert.AreEqual ("Album", tag.Album);
@@ -2283,7 +2285,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void TitleAndAlbum_OnAnAlbumTarget_StayIndependent ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (50, Simple ("TITLE", "Album"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (50, SimpleTag ("TITLE", "Album"))))).File!.Tag;
 
 		Assert.AreEqual ("Album", tag.Title);
 		Assert.AreEqual ("Album", tag.Album);
@@ -2300,9 +2302,9 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Title_SetEmpty_RemovesOnlyTheTrackTitle ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (
-			Tag (50, Simple ("TITLE", "Album")),
-			Tag (30, Simple ("TITLE", "Song"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (
+			TagElement (50, SimpleTag ("TITLE", "Album")),
+			TagElement (30, SimpleTag ("TITLE", "Song"))))).File!.Tag;
 
 		tag.Title = "";
 
@@ -2316,7 +2318,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Clear_DropsEveryTag ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (30, Simple ("TITLE", "Song"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Song"))))).File!.Tag;
 
 		tag.Clear ();
 
@@ -2359,7 +2361,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_VoidBeforeTheSegment_StillReadsTheTitle ()
 	{
-		var file = Matroska (Concat (Element (0xEC, Array.Empty<byte> ()), Master (0x18538067, Tags (Tag (30, Simple ("TITLE", "After"))))));
+		var file = Document (Nesting.Concat (Element (0xEC, Array.Empty<byte> ()), Master (0x18538067, TagsElement (TagElement (30, SimpleTag ("TITLE", "After"))))));
 
 		Assert.AreEqual ("After", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -2367,12 +2369,12 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_DefaultDuration_SetsTheFrameRate ()
 	{
-		var video = Master (0xAE, Concat (
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x86, "V_VP8"u8),
 			Element (0x23E383, new byte[] { 0x02, 0x62, 0x5A, 0x00 }),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 1 }), Element (0xBA, new byte[] { 1 })))));
-		var fps = ((IMediaFile)MatroskaFile.Read (FileWith (Master (0x1654AE6B, video))).File!).VideoProperties!.Value.FrameRate;
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 1 }), Element (0xBA, new byte[] { 1 })))));
+		var fps = ((IMediaFile)MatroskaFile.Read (DocumentWithSegment (TracksElement (video))).File!).VideoProperties!.Value.FrameRate;
 
 		Assert.AreEqual (25, fps, 0.1);
 	}
@@ -2380,8 +2382,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownSizeInfo_LeavesTheTitle ()
 	{
-		var unknownInfo = Concat (new byte[] { 0x15, 0x49, 0xA9, 0x66, 0xFF }, Element (0xEC, Array.Empty<byte> ()));
-		var file = Matroska (Master (0x18538067, Concat (Tags (Tag (30, Simple ("TITLE", "Kept"))), unknownInfo)));
+		var unknownInfo = Nesting.Concat (new byte[] { 0x15, 0x49, 0xA9, 0x66, 0xFF }, Element (0xEC, Array.Empty<byte> ()));
+		var file = Document (Master (0x18538067, Nesting.Concat (TagsElement (TagElement (30, SimpleTag ("TITLE", "Kept"))), unknownInfo)));
 
 		Assert.AreEqual ("Kept", MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -2389,8 +2391,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_UnknownSizeTagsStartingWithABadByte_HasNoTitle ()
 	{
-		var broken = Concat (new byte[] { 0x12, 0x54, 0xC3, 0x67, 0xFF, 0x00 });
-		var file = Matroska (Master (0x18538067, broken));
+		var broken = Nesting.Concat (new byte[] { 0x12, 0x54, 0xC3, 0x67, 0xFF, 0x00 });
+		var file = Document (Master (0x18538067, broken));
 
 		Assert.IsNull (MatroskaFile.Read (file).File!.Tag.Title);
 	}
@@ -2398,7 +2400,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Read_TitleOnly_LeavesTheOtherFieldsEmpty ()
 	{
-		var tag = MatroskaFile.Read (FileWith (Tags (Tag (30, Simple ("TITLE", "Only"))))).File!.Tag;
+		var tag = MatroskaFile.Read (DocumentWithSegment (TagsElement (TagElement (30, SimpleTag ("TITLE", "Only"))))).File!.Tag;
 
 		Assert.AreEqual ("Only", tag.Title);
 		Assert.AreEqual (TagTypes.Matroska, tag.TagType);
@@ -2415,7 +2417,7 @@ public partial class MatroskaFileTests
 	static MatroskaTag Reread (MatroskaTag tag)
 	{
 		var segment = EbmlWriter.Master (0x18538067, tag.Render ().Span);
-		var result = MatroskaFile.Read (Concat (EbmlHeader (), segment.Span.ToArray ()));
+		var result = MatroskaFile.Read (Nesting.Concat (EbmlHeader (), segment.Span.ToArray ()));
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		return result.File!.Tag;
 	}
@@ -2427,43 +2429,29 @@ public partial class MatroskaFileTests
 		StringAssert.Contains (result.Error, fragment);
 	}
 
-	static byte[] EbmlHeader () => Master (0x1A45DFA3, Element (0x4282, "matroska"u8));
-
-	static byte[] EbmlWithoutDocType () => Master (0x1A45DFA3, Element (0xEC, Array.Empty<byte> ()));
-
 	static string CodecOf (string? codecId, bool video = false)
 	{
 		var body = new List<byte[]> { Element (0x83, new byte[] { (byte)(video ? 1 : 2) }) };
 		if (codecId is not null)
 			body.Add (Element (0x86, Encoding.ASCII.GetBytes (codecId)));
 		body.Add (video
-			? Master (0xE0, Concat (Element (0xB0, new byte[] { 1 }), Element (0xBA, new byte[] { 1 })))
-			: Master (0xE1, Element (0xB5, Float32 (44100f))));
-		var parsed = MatroskaFile.Read (FileWith (Master (0x1654AE6B, Master (0xAE, Concat (body.ToArray ()))))).File!;
+			? Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 1 }), Element (0xBA, new byte[] { 1 })))
+			: Master (0xE1, Element (0xB5, FloatData4 (44100f))));
+		var parsed = MatroskaFile.Read (DocumentWithSegment (TracksElement (Master (0xAE, Nesting.Concat (body.ToArray ()))))).File!;
 		IMediaFile media = parsed;
 		return video ? media.VideoProperties!.Value.Codec! : media.AudioProperties!.Codec!;
 	}
 
 	static string FourCcCodec (byte[] header)
 	{
-		var video = Master (0xAE, Concat (
+		var video = Master (0xAE, Nesting.Concat (
 			Element (0x83, new byte[] { 1 }),
 			Element (0x86, "V_MS/VFW/FOURCC"u8),
 			Element (0x63A2, header),
-			Master (0xE0, Concat (Element (0xB0, new byte[] { 1 }), Element (0xBA, new byte[] { 1 })))));
-		IMediaFile media = MatroskaFile.Read (FileWith (Master (0x1654AE6B, video))).File!;
+			Master (0xE0, Nesting.Concat (Element (0xB0, new byte[] { 1 }), Element (0xBA, new byte[] { 1 })))));
+		IMediaFile media = MatroskaFile.Read (DocumentWithSegment (TracksElement (video))).File!;
 		return media.VideoProperties!.Value.Codec!;
 	}
-
-	static byte[] Tags (params byte[][] tags) => Master (0x1254C367, Concat (tags));
-
-	static byte[] FileWith (params byte[][] segmentChildren) =>
-		Matroska (Master (0x18538067, Concat (segmentChildren)));
-
-	static byte[] Tag (ulong level, params byte[][] simpleTags) =>
-		ChapterTag (level, null, simpleTags);
-
-	static byte[] BareTag (params byte[][] simpleTags) => Master (0x7373, Concat (simpleTags));
 
 	static bool AllTagsHaveTargets (byte[] file)
 	{
@@ -2637,96 +2625,12 @@ public partial class MatroskaFileTests
 		return string.Empty;
 	}
 
-	static byte[] ChapterTag (ulong level, byte[]? chapterUid, params byte[][] simpleTags)
-	{
-		var targets = Master (0x63C0, Concat (Element (0x68CA, new[] { (byte)level }), chapterUid ?? Array.Empty<byte> ()));
-		return Master (0x7373, Concat (targets, Concat (simpleTags)));
-	}
+	// Forwarders for the Core tests that still call these by their old names; each is the Kit builder of the same
+	// structure and goes once those callers use TestBuilders.Matroska.
+	internal static byte[] Matroska (byte[] segment, string docType = "matroska") => TestBuilders.Matroska.Document (segment, docType);
 
-	static byte[] Chapter (ulong uid) => Element (0x63C4, new[] { (byte)uid });
+	internal static byte[] Master (ulong id, params byte[][] children) => TestBuilders.Matroska.Master (id, children);
 
-	static byte[] Track (ulong uid) => Element (0x63C5, new[] { (byte)uid });
+	internal static byte[] Element (ulong id, ReadOnlySpan<byte> payload) => TestBuilders.Matroska.Element (id, payload);
 
-	static byte[] Edition (ulong uid) => Element (0x63C9, new[] { (byte)uid });
-
-	static byte[] SimpleSorted (string name, string text, string sort)
-	{
-		var sortTag = Master (0x67C8, Concat (
-			Element (0x45A3, "SORT_WITH"u8),
-			Element (0x4487, Encoding.UTF8.GetBytes (sort))));
-		return Master (0x67C8, Concat (
-			Element (0x45A3, Encoding.UTF8.GetBytes (name)),
-			Element (0x4487, Encoding.UTF8.GetBytes (text)),
-			sortTag));
-	}
-
-	static byte[] Simple (string name, string text, bool isDefault = true)
-	{
-		var body = Concat (Element (0x45A3, Encoding.UTF8.GetBytes (name)), Element (0x4487, Encoding.UTF8.GetBytes (text)));
-		if (!isDefault)
-			body = Concat (body, Element (0x4484, new byte[] { 0 }));
-		return Master (0x67C8, body);
-	}
-
-	internal static byte[] Matroska (byte[] segment, string docType = "matroska")
-	{
-		var ebml = Master (0x1A45DFA3, Element (0x4282, Encoding.ASCII.GetBytes (docType)));
-		return Concat (ebml, segment);
-	}
-
-	internal static byte[] Master (ulong id, params byte[][] children) => Element (id, Concat (children));
-
-	internal static byte[] Element (ulong id, ReadOnlySpan<byte> payload)
-	{
-		var size = payload.Length < 0x7F
-			? new[] { (byte)(0x80 | payload.Length) }
-			: new[] { (byte)(0x40 | (payload.Length >> 8)), (byte)payload.Length };
-		var idBytes = Id (id);
-		var result = new byte[idBytes.Length + size.Length + payload.Length];
-		idBytes.CopyTo (result, 0);
-		size.CopyTo (result, idBytes.Length);
-		payload.CopyTo (result.AsSpan (idBytes.Length + size.Length));
-		return result;
-	}
-
-	static byte[] Id (ulong id)
-	{
-		var width = id > 0xFFFFFF ? 4 : id > 0xFFFF ? 3 : id > 0xFF ? 2 : 1;
-		var bytes = new byte[width];
-		for (var i = width - 1; i >= 0; i--) {
-			bytes[i] = (byte)id;
-			id >>= 8;
-		}
-
-		return bytes;
-	}
-
-	static byte[] Float64 (double value)
-	{
-		var bytes = new byte[8];
-		System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian (bytes, BitConverter.DoubleToInt64Bits (value));
-		return bytes;
-	}
-
-	internal static byte[] Float32 (float value)
-	{
-		var bytes = new byte[4];
-		BinaryPrimitives.WriteSingleBigEndian (bytes, value);
-		return bytes;
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		foreach (var part in parts)
-			length += part.Length;
-		var result = new byte[length];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
-	}
 }

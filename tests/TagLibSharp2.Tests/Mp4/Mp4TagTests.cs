@@ -1105,8 +1105,6 @@ public class Mp4TagTests
 		Assert.AreEqual ("Digital", reFile.MediaType);
 	}
 
-	#region Duplicate Atoms Tests
-
 	[TestMethod]
 	public void GetText_MultipleDataAtoms_JoinsValues ()
 	{
@@ -1162,8 +1160,6 @@ public class Mp4TagTests
 		// Don't set any atoms - should return null
 		Assert.IsNull (file.Artist);
 	}
-
-	#endregion
 
 	// ═══════════════════════════════════════════════════════════════
 	// Podcast Metadata

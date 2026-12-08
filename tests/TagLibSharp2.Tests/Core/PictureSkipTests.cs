@@ -41,7 +41,7 @@ public sealed class PictureSkipTests
 	[TestMethod]
 	public void Discard_StreamThatCannotSeek_ReadsTheBytesIntoARentedBuffer ()
 	{
-		var stream = new SkipPicturesFixtures.OneShot (new byte[100_000]);
+		var stream = new Kit.NonSeekableStream (new byte[100_000]);
 		var allocated = Bounds.AllocatedBytes (() => PictureSkip.Discard (stream, 90_000));
 
 		Assert.AreEqual (10_000, stream.Read (new byte[20_000], 0, 20_000));

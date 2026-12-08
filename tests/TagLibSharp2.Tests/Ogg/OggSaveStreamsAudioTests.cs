@@ -244,27 +244,7 @@ public sealed class OggSaveStreamsAudioTests
 			laced += size;
 		Assert.AreEqual (body.Length, laced, "lacing does not cover the page body");
 
-		var page = new byte[27 + lacing.Length + body.Length];
-		page[0] = (byte)'O';
-		page[1] = (byte)'g';
-		page[2] = (byte)'g';
-		page[3] = (byte)'S';
-		page[5] = (byte)flags;
-		page[14] = 1;
-		page[18] = (byte)sequence;
-		page[19] = (byte)(sequence >> 8);
-		page[20] = (byte)(sequence >> 16);
-		page[21] = (byte)(sequence >> 24);
-		page[26] = (byte)lacing.Length;
-		lacing.CopyTo (page, 27);
-		body.CopyTo (page, 27 + lacing.Length);
-
-		var crc = OggCrc.Calculate (page);
-		page[22] = (byte)crc;
-		page[23] = (byte)(crc >> 8);
-		page[24] = (byte)(crc >> 16);
-		page[25] = (byte)(crc >> 24);
-		return page;
+		return TestBuilders.Ogg.CreatePage (body, sequence, flags, segmentTable: lacing);
 	}
 
 	static void AssertSameBytes (byte[] expected, byte[] actual)

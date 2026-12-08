@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 
 namespace TagLibSharp2.Tests.Id3.Id3v2;
@@ -112,58 +111,8 @@ public class Id3v2DuplicateTagTests
 		Assert.IsFalse (result.HasDuplicateTag, "Audio data should not be detected as duplicate");
 	}
 
-	static byte[] CreateTagWithVersion (byte version, string title, string artist)
-	{
-		using var builder = new BinaryDataBuilder ();
-
-		// Build frames first to calculate size
-		var titleFrame = CreateTextFrame ("TIT2", title);
-		var artistFrame = CreateTextFrame ("TPE1", artist);
-		var framesSize = titleFrame.Length + artistFrame.Length;
-
-		// ID3v2 header
-		builder.Add (System.Text.Encoding.ASCII.GetBytes ("ID3"));
-		builder.Add (version);
-		builder.Add ((byte)0); // Revision
-		builder.Add ((byte)0); // Flags
-
-		// Tag size (syncsafe)
-		builder.Add ((byte)((framesSize >> 21) & 0x7F));
-		builder.Add ((byte)((framesSize >> 14) & 0x7F));
-		builder.Add ((byte)((framesSize >> 7) & 0x7F));
-		builder.Add ((byte)(framesSize & 0x7F));
-
-		// Frames
-		builder.Add (titleFrame);
-		builder.Add (artistFrame);
-
-		return builder.ToBinaryData ().ToArray ();
-	}
-
-	static byte[] CreateTextFrame (string frameId, string text)
-	{
-		var textBytes = System.Text.Encoding.UTF8.GetBytes (text);
-		var contentSize = 1 + textBytes.Length; // encoding byte + text
-
-		using var builder = new BinaryDataBuilder ();
-
-		// Frame ID
-		builder.Add (System.Text.Encoding.ASCII.GetBytes (frameId));
-
-		// Frame size (syncsafe for simplicity, works for both v2.3 and v2.4 small frames)
-		builder.Add ((byte)0);
-		builder.Add ((byte)0);
-		builder.Add ((byte)0);
-		builder.Add ((byte)contentSize);
-
-		// Flags
-		builder.Add ((byte)0);
-		builder.Add ((byte)0);
-
-		// Content: encoding byte + text
-		builder.Add ((byte)3); // UTF-8
-		builder.Add (textBytes);
-
-		return builder.ToBinaryData ().ToArray ();
-	}
+	static byte[] CreateTagWithVersion (byte version, string title, string artist) =>
+		TestBuilders.Id3v2.CreateTag (version,
+			TestBuilders.Id3v2.CreateFrame ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Utf8, title), version),
+			TestBuilders.Id3v2.CreateFrame ("TPE1", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Utf8, artist), version));
 }

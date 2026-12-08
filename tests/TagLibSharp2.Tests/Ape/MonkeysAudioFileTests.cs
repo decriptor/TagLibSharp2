@@ -13,12 +13,10 @@ namespace TagLibSharp2.Tests.Ape;
 [TestCategory ("MonkeysAudio")]
 public class MonkeysAudioFileTests
 {
-	#region Magic and File Recognition
-
 	[TestMethod]
 	public void Parse_ValidMagic_ReturnsSuccess ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var result = MonkeysAudioFile.Read (data);
 		Assert.IsTrue (result.IsSuccess, result.Error);
 	}
@@ -45,15 +43,11 @@ public class MonkeysAudioFileTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-	#endregion
-
-	#region Version Handling
-
 	[TestMethod]
 	public void Parse_Version3990_ParsesCorrectly ()
 	{
 		// Version 3.99 = 3990 (new format with descriptor)
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -64,7 +58,7 @@ public class MonkeysAudioFileTests
 	public void Parse_Version3970_ParsesCorrectly ()
 	{
 		// Version 3.97 = 3970 (old format, last version without descriptor)
-		var data = CreateMinimalApeFileOldFormat (version: 3970);
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -75,21 +69,17 @@ public class MonkeysAudioFileTests
 	public void Parse_Version3980_UsesDescriptorFormat ()
 	{
 		// Version 3.98+ uses APE_DESCRIPTOR
-		var data = CreateMinimalApeFile (version: 3980);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3980);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (3980, result.File!.Version);
 	}
 
-	#endregion
-
-	#region Audio Properties
-
 	[TestMethod]
 	public void Parse_ExtractsSampleRate ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, sampleRate: 44100);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, sampleRate: 44100);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -99,7 +89,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_ExtractsChannels ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, channels: 2);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, channels: 2);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -109,7 +99,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_ExtractsBitsPerSample ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, bitsPerSample: 16);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, bitsPerSample: 16);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -119,7 +109,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_ExtractsTotalFrames ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, totalFrames: 1000);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, totalFrames: 1000);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -130,7 +120,7 @@ public class MonkeysAudioFileTests
 	public void Parse_CalculatesDuration ()
 	{
 		// With sample rate 44100 and enough samples for ~10 seconds
-		var data = CreateMinimalApeFile (version: 3990, sampleRate: 44100, totalFrames: 100, blocksPerFrame: 4410);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, sampleRate: 44100, totalFrames: 100, blocksPerFrame: 4410);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -142,21 +132,17 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_ExtractsCompressionLevel ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, compressionLevel: 2000); // Normal compression
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, compressionLevel: 2000); // Normal compression
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (2000, result.File!.CompressionLevel);
 	}
 
-	#endregion
-
-	#region AudioProperties Consistency
-
 	[TestMethod]
 	public void Properties_MatchesFileProperties ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, sampleRate: 48000, channels: 2, bitsPerSample: 24);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, sampleRate: 48000, channels: 2, bitsPerSample: 24);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -168,14 +154,10 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual (file.BitsPerSample, props.BitsPerSample);
 	}
 
-	#endregion
-
-	#region APE Tag Support
-
 	[TestMethod]
 	public void Parse_NoTag_ApeTagIsNull ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -207,7 +189,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void EnsureApeTag_CreatesTag ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var result = MonkeysAudioFile.Read (data);
 		Assert.IsTrue (result.IsSuccess, result.Error);
 
@@ -233,14 +215,10 @@ public class MonkeysAudioFileTests
 		Assert.IsNull (file.ApeTag);
 	}
 
-	#endregion
-
-	#region File I/O
-
 	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var mockFs = new MockFileSystem ();
 		mockFs.AddFile ("/test.ape", data);
 
@@ -252,7 +230,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public async Task ReadFromFileAsync_ValidFile_ReturnsSuccess ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var mockFs = new MockFileSystem ();
 		mockFs.AddFile ("/test.ape", data);
 
@@ -263,7 +241,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void SaveToFile_PreservesAudioData ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var mockFs = new MockFileSystem ();
 		mockFs.AddFile ("/test.ape", data);
 
@@ -285,7 +263,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void SaveToFile_WithoutPath_UsesSourcePath ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var mockFs = new MockFileSystem ();
 		mockFs.AddFile ("/music/song.ape", data);
 
@@ -303,14 +281,10 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
 	}
 
-	#endregion
-
-	#region Render
-
 	[TestMethod]
 	public void Render_WithNewTag_AppendsTagToAudioData ()
 	{
-		var data = CreateMinimalApeFile (version: 3990);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
 		var result = MonkeysAudioFile.Read (data);
 		Assert.IsTrue (result.IsSuccess);
 
@@ -350,18 +324,14 @@ public class MonkeysAudioFileTests
 	public void Render_Id3v1AfterApe_RewritesOneTagAndRemoveLeavesAudio ()
 	{
 		ApeTagTestData.AssertId3v1SaveRoundTrip (
-			CreateMinimalApeFile (version: 3990),
+			TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990),
 			ApeTagTestData.OpenMonkeysAudio);
 	}
-
-	#endregion
-
-	#region Old Format Tests (≤3.97)
 
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsSampleRate ()
 	{
-		var data = CreateMinimalApeFileOldFormat (version: 3970, sampleRate: 44100);
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, sampleRate: 44100);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -371,7 +341,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsChannels ()
 	{
-		var data = CreateMinimalApeFileOldFormat (version: 3970, channels: 2);
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, channels: 2);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -381,7 +351,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsBitsPerSample ()
 	{
-		var data = CreateMinimalApeFileOldFormat (version: 3970, bitsPerSample: 16);
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, bitsPerSample: 16);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -401,7 +371,7 @@ public class MonkeysAudioFileTests
 		const int sampleRate = 44100;
 		const uint totalFrames = 2;
 		const uint finalFrameBlocks = 44100;
-		var data = CreateMinimalApeFileOldFormat (
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (
 			version: version,
 			sampleRate: sampleRate,
 			compressionLevel: compression,
@@ -417,14 +387,10 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual ((uint)blocksPerFrame, result.File.BlocksPerFrame);
 	}
 
-	#endregion
-
-	#region Edge Cases
-
 	[TestMethod]
 	public void Parse_HighResAudio_96kHz24bit ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, sampleRate: 96000, bitsPerSample: 24);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, sampleRate: 96000, bitsPerSample: 24);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -435,7 +401,7 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_MonoFile ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, channels: 1);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, channels: 1);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
@@ -445,151 +411,11 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_MultiChannel_5Point1 ()
 	{
-		var data = CreateMinimalApeFile (version: 3990, channels: 6);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, channels: 6);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (6, result.File!.Channels);
-	}
-
-	#endregion
-
-	#region Helper Methods
-
-	/// <summary>
-	/// Creates a minimal APE file with new format (≥3.98) descriptor
-	/// </summary>
-	private static byte[] CreateMinimalApeFile (
-		int version = 3990,
-		int sampleRate = 44100,
-		int channels = 2,
-		int bitsPerSample = 16,
-		uint totalFrames = 100,
-		int compressionLevel = 2000,
-		uint blocksPerFrame = 73728)
-	{
-		using var ms = new MemoryStream ();
-
-		// Magic "MAC "
-		ms.Write ("MAC "u8);
-
-		// Version (uint16 LE)
-		WriteUInt16LE (ms, (ushort)version);
-
-		// APE_DESCRIPTOR (52 bytes total including version)
-		// Padding length (2 bytes) - already at offset 6
-		WriteUInt16LE (ms, 0); // padding
-
-		// Descriptor bytes (uint32 LE) - offset to APE_HEADER
-		WriteUInt32LE (ms, 52); // descriptor size
-
-		// Header bytes (uint32 LE)
-		WriteUInt32LE (ms, 24); // header size
-
-		// Seek table bytes (uint32 LE)
-		WriteUInt32LE (ms, 0);
-
-		// Wave header bytes (uint32 LE)
-		WriteUInt32LE (ms, 0);
-
-		// Audio data bytes (uint32 LE)
-		WriteUInt32LE (ms, 1000);
-
-		// Audio data bytes high (uint32 LE)
-		WriteUInt32LE (ms, 0);
-
-		// Terminating data bytes (uint32 LE)
-		WriteUInt32LE (ms, 0);
-
-		// MD5 hash (16 bytes)
-		ms.Write (new byte[16]);
-
-		// APE_HEADER (24 bytes)
-		// Compression type (uint16 LE)
-		WriteUInt16LE (ms, (ushort)compressionLevel);
-
-		// Format flags (uint16 LE)
-		WriteUInt16LE (ms, 0);
-
-		// Blocks per frame (uint32 LE)
-		WriteUInt32LE (ms, blocksPerFrame);
-
-		// Final frame blocks (uint32 LE)
-		WriteUInt32LE (ms, 4410);
-
-		// Total frames (uint32 LE)
-		WriteUInt32LE (ms, totalFrames);
-
-		// Bits per sample (uint16 LE)
-		WriteUInt16LE (ms, (ushort)bitsPerSample);
-
-		// Channels (uint16 LE)
-		WriteUInt16LE (ms, (ushort)channels);
-
-		// Sample rate (uint32 LE)
-		WriteUInt32LE (ms, (uint)sampleRate);
-
-		// Minimal audio data placeholder
-		ms.Write (new byte[100]);
-
-		return ms.ToArray ();
-	}
-
-	/// <summary>
-	/// Creates a minimal APE file with old format (≤3.97)
-	/// </summary>
-	private static byte[] CreateMinimalApeFileOldFormat (
-		int version = 3970,
-		int sampleRate = 44100,
-		int channels = 2,
-		int bitsPerSample = 16,
-		int compressionLevel = 2000,
-		uint totalFrames = 100,
-		uint finalFrameBlocks = 4410)
-	{
-		using var ms = new MemoryStream ();
-
-		// Magic "MAC "
-		ms.Write ("MAC "u8);
-
-		// Version (uint16 LE)
-		WriteUInt16LE (ms, (ushort)version);
-
-		// APE_HEADER_OLD format
-		// Compression type (uint16 LE)
-		WriteUInt16LE (ms, (ushort)compressionLevel);
-
-		// Format flags (uint16 LE)
-		WriteUInt16LE (ms, 0);
-
-		// Channels (uint16 LE)
-		WriteUInt16LE (ms, (ushort)channels);
-
-		// Sample rate (uint32 LE)
-		WriteUInt32LE (ms, (uint)sampleRate);
-
-		// Header bytes (uint32 LE)
-		WriteUInt32LE (ms, 0);
-
-		// Terminating bytes (uint32 LE)
-		WriteUInt32LE (ms, 0);
-
-		// Total frames (uint32 LE)
-		WriteUInt32LE (ms, totalFrames);
-
-		// Final frame blocks (uint32 LE)
-		WriteUInt32LE (ms, finalFrameBlocks);
-
-		// Bits per sample (uint16 LE) - in old format, at specific offset
-		WriteUInt16LE (ms, (ushort)bitsPerSample);
-
-		// Padding to align
-		WriteUInt16LE (ms, 0);
-
-		// Minimal audio data placeholder
-		ms.Write (new byte[100]);
-
-		return ms.ToArray ();
 	}
 
 	/// <summary>
@@ -598,72 +424,6 @@ public class MonkeysAudioFileTests
 	private static byte[] CreateMinimalApeFileWithTag (
 		int version = 3990,
 		string? title = null,
-		string? artist = null)
-	{
-		var audioData = CreateMinimalApeFile (version);
-
-		// Build APEv2 tag items
-		var items = new List<byte[]> ();
-		if (title is not null)
-			items.Add (CreateApeTagItem ("Title", title));
-		if (artist is not null)
-			items.Add (CreateApeTagItem ("Artist", artist));
-
-		var itemsData = items.SelectMany (x => x).ToArray ();
-
-		var ms = new MemoryStream ();
-		ms.Write (audioData);
-
-		// APEv2 header (32 bytes)
-		ms.Write ("APETAGEX"u8);
-		WriteUInt32LE (ms, 2000); // Version
-		WriteUInt32LE (ms, (uint)(itemsData.Length + 32)); // Size (items + footer)
-		WriteUInt32LE (ms, (uint)items.Count);
-		WriteUInt32LE (ms, 0x80000000); // Flags: header present
-		ms.Write (new byte[8]); // Reserved
-
-		// Items
-		ms.Write (itemsData);
-
-		// APEv2 footer (32 bytes)
-		ms.Write ("APETAGEX"u8);
-		WriteUInt32LE (ms, 2000);
-		WriteUInt32LE (ms, (uint)(itemsData.Length + 32));
-		WriteUInt32LE (ms, (uint)items.Count);
-		WriteUInt32LE (ms, 0); // Flags: footer, no header flag
-		ms.Write (new byte[8]);
-
-		return ms.ToArray ();
-	}
-
-	private static byte[] CreateApeTagItem (string key, string value)
-	{
-		using var ms = new MemoryStream ();
-		var valueBytes = System.Text.Encoding.UTF8.GetBytes (value);
-		var keyBytes = System.Text.Encoding.UTF8.GetBytes (key);
-
-		WriteUInt32LE (ms, (uint)valueBytes.Length);
-		WriteUInt32LE (ms, 0); // Flags (UTF-8 text)
-		ms.Write (keyBytes);
-		ms.WriteByte (0); // Null terminator for key
-		ms.Write (valueBytes);
-
-		return ms.ToArray ();
-	}
-
-	private static void WriteUInt32LE (Stream s, uint v)
-	{
-		s.WriteByte ((byte)v);
-		s.WriteByte ((byte)(v >> 8));
-		s.WriteByte ((byte)(v >> 16));
-		s.WriteByte ((byte)(v >> 24));
-	}
-
-	private static void WriteUInt16LE (Stream s, ushort v)
-	{
-		s.WriteByte ((byte)v);
-		s.WriteByte ((byte)(v >> 8));
-	}
-
-	#endregion
+		string? artist = null) =>
+		[.. TestBuilders.MonkeysAudio.CreateNewFormat (version), .. TestBuilders.Ape.CreateTitleArtistTag (title, artist)];
 }

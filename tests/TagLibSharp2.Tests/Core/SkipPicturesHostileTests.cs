@@ -55,7 +55,7 @@ public sealed class SkipPicturesHostileTests
 		// file or allocates the declared 1,000,000 bytes.
 		var free = Overflowing ("free", 1_000_000);
 		var tail = new byte[64 * 1024];
-		var bytes = Mp4WithTitle ("Hostile", Concat (free, tail), extraInsideMoov: true);
+		var bytes = Mp4WithTitle ("Hostile", Nesting.Concat (free, tail), extraInsideMoov: true);
 		using var counted = new CountingStream (new MemoryStream (bytes, writable: false));
 
 		MediaFileResult skip = null!;
@@ -134,7 +134,7 @@ public sealed class SkipPicturesHostileTests
 		var chunk = new byte[12];
 		System.Text.Encoding.ASCII.GetBytes (id).CopyTo (chunk, 0);
 		BinaryPrimitives.WriteUInt64BigEndian (chunk.AsSpan (4), size);
-		var bytes = Concat (TestBuilders.Dff.CreateMinimal (), chunk);
+		var bytes = Nesting.Concat (TestBuilders.Dff.CreateMinimal (), chunk);
 		foreach (var entry in new[] { "stream", "data", "noseek" }) {
 			// A skip read of bytes in memory walks them as a stream read does (see SkipPicturesPropertyTests).
 			var full = SkipPicturesFixtures.Read (bytes, "huge.dff", "stream", skip: false);
@@ -189,7 +189,7 @@ public sealed class SkipPicturesHostileTests
 	public void AsfHeaderSizeOfTheWholeFile_DoesNotReserveIt ()
 	{
 		var (_, fixture) = SkipPicturesFixtures.All["asf"];
-		var bytes = Concat (fixture, new byte[4 * 1024 * 1024]);
+		var bytes = Nesting.Concat (fixture, new byte[4 * 1024 * 1024]);
 		BinaryPrimitives.WriteUInt64LittleEndian (bytes.AsSpan (16), (ulong)bytes.Length);
 		var files = new MockFileSystem ();
 		files.AddFile ("/claims.wma", bytes);
@@ -212,7 +212,7 @@ public sealed class SkipPicturesHostileTests
 		"ID3 "u8.CopyTo (chunk);
 		const ulong size = 0x9000_0000;
 		BinaryPrimitives.WriteUInt64BigEndian (chunk.AsSpan (4), size);
-		var head = Concat (TestBuilders.Dff.CreateMinimal (), chunk);
+		var head = Nesting.Concat (TestBuilders.Dff.CreateMinimal (), chunk);
 		var length = head.Length + (long)size;
 
 		var full = MediaFile.Read (new Sparse (head, length), default, "huge.dff");
@@ -235,12 +235,12 @@ public sealed class SkipPicturesHostileTests
 		const uint size = 0x9000_0000;
 		BinaryPrimitives.WriteUInt32BigEndian (free, size);
 		"free"u8.CopyTo (free.AsSpan (4));
-		var head = Concat (ftyp, moov, free);
+		var head = Nesting.Concat (ftyp, moov, free);
 		var positions = new List<long> ();
 
 		var kept = Mp4PictureSkip.Read (new Sparse (head, ftyp.Length + moov.Length + (long)size), positions);
 
-		CollectionAssert.AreEqual (Concat (ftyp, moov), kept);
+		CollectionAssert.AreEqual (Nesting.Concat (ftyp, moov), kept);
 		CollectionAssert.AreEqual (new List<long> { 0, ftyp.Length }, positions);
 	}
 
@@ -278,17 +278,7 @@ public sealed class SkipPicturesHostileTests
 		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
 	}
 
-	static byte[] Overflowing (string type, ulong largesize)
-	{
-		var box = new byte[16];
-		BinaryPrimitives.WriteUInt32BigEndian (box, 1);
-		box[4] = (byte)type[0];
-		box[5] = (byte)type[1];
-		box[6] = (byte)type[2];
-		box[7] = (byte)type[3];
-		BinaryPrimitives.WriteUInt64BigEndian (box.AsSpan (8), largesize);
-		return box;
-	}
+	static byte[] Overflowing (string type, ulong largesize) => TestBuilders.Mp4.CreateExtendedSizeBox (type, largesize, []);
 
 	static byte[] Mp4WithTitle (string title, byte[] extra, bool extraInsideMoov)
 	{
@@ -298,9 +288,9 @@ public sealed class SkipPicturesHostileTests
 		var hdlr = TestBuilders.Mp4.CreateBox ("hdlr", [.. new byte[8], .. "mdir"u8.ToArray (), .. new byte[13]]);
 		var meta = TestBuilders.Mp4.CreateBox ("meta", [.. new byte[4], .. hdlr, .. ilst]);
 		var udta = TestBuilders.Mp4.CreateBox ("udta", meta);
-		var moovBody = extraInsideMoov ? Concat (udta, extra) : udta;
+		var moovBody = extraInsideMoov ? Nesting.Concat (udta, extra) : udta;
 		var moov = TestBuilders.Mp4.CreateBox ("moov", moovBody);
-		return extraInsideMoov ? Concat (ftyp, moov) : Concat (ftyp, moov, extra);
+		return extraInsideMoov ? Nesting.Concat (ftyp, moov) : Nesting.Concat (ftyp, moov, extra);
 	}
 
 	[TestMethod]
@@ -340,20 +330,8 @@ public sealed class SkipPicturesHostileTests
 		AddSize (withGap, 12, 16);
 		AddSize (withGap, withGap.Length - 32 + 12, 16);
 
-		var audio = new byte[180];
-		"MAC "u8.CopyTo (audio);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (4), 3990);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (8), 52);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (12), 24);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (24), 1000);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (52), 2000);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (56), 4410);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (60), 4410);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (64), 100);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (68), 16);
-		BinaryPrimitives.WriteUInt16LittleEndian (audio.AsSpan (70), 2);
-		BinaryPrimitives.WriteUInt32LittleEndian (audio.AsSpan (72), 44100);
-		return Concat (audio, withGap);
+		var audio = TestBuilders.MonkeysAudio.CreateNewFormat (blocksPerFrame: 4410, finalFrameBlocks: 4410, trailingBytes: 104);
+		return Nesting.Concat (audio, withGap);
 	}
 
 	static void AddSize (byte[] data, int offset, int extra)
@@ -537,23 +515,14 @@ public sealed class SkipPicturesHostileTests
 		var libraryBody = new byte[2 + record.Length];
 		BinaryPrimitives.WriteUInt16LittleEndian (libraryBody, 1);
 		record.CopyTo (libraryBody, 2);
-		var library = Object (AsfGuids.MetadataLibraryObject, libraryBody);
+		var library = AsfTestBuilder.CreateObject (AsfGuids.MetadataLibraryObject, libraryBody);
 		var extensionBody = new byte[22 + library.Length];
 		AsfGuids.HeaderObject.Render ().Span.CopyTo (extensionBody);
 		BinaryPrimitives.WriteUInt32LittleEndian (extensionBody.AsSpan (18), (uint)library.Length);
 		library.CopyTo (extensionBody, 22);
-		var extension = Object (AsfGuids.HeaderExtensionObject, extensionBody);
+		var extension = AsfTestBuilder.CreateObject (AsfGuids.HeaderExtensionObject, extensionBody);
 		var content = AsfTestBuilder.CreateContentDescriptionObject ("Hostile");
 		return AsfTestBuilder.CreateHeaderObject (content, extension);
-	}
-
-	static byte[] Object (AsfGuid guid, byte[] payload)
-	{
-		var result = new byte[24 + payload.Length];
-		guid.Render ().Span.CopyTo (result);
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (16), (ulong)result.Length);
-		payload.CopyTo (result, 24);
-		return result;
 	}
 
 	/// <summary>Skip-reads an MP4 whose udta boxes nest <paramref name="depth"/> deep. A throw is a failed run.</summary>
@@ -563,8 +532,8 @@ public sealed class SkipPicturesHostileTests
 			// "meta": the chain is under an ISO meta FullBox (ISO 14496-12 §8.11.1) below 40 udta, past the walked
 			// depth.
 			var chain = type == "meta"
-				? Nesting.IsoBoxChain ("udta", 40, Nesting.IsoBox ("meta", Concat ([0, 0, 0, 0], Nesting.IsoBoxChain ("free", depth, Nesting.IsoBox ("free", [])))))
-				: Nesting.IsoBoxChain (type, depth, Nesting.IsoBox ("free", []));
+				? Nesting.IsoBoxChain ("udta", 40, TestBuilders.Mp4.CreateExtendedSizeBox ("meta", Nesting.Concat ([0, 0, 0, 0], Nesting.IsoBoxChain ("free", depth, TestBuilders.Mp4.CreateExtendedSizeBox ("free", [])))))
+				: Nesting.IsoBoxChain (type, depth, TestBuilders.Mp4.CreateExtendedSizeBox ("free", []));
 			var bytes = Mp4WithTitle ("Outer", chain, extraInsideMoov: true);
 			var full = SkipPicturesFixtures.Read (bytes, "deep.m4a", "path", skip: false);
 			var skip = SkipPicturesFixtures.Read (bytes, "deep.m4a", "path", skip: true);
@@ -577,20 +546,5 @@ public sealed class SkipPicturesHostileTests
 			Console.WriteLine ($"mp4-skip depth={depth} THREW {ex.GetType ().Name}: {ex.Message}");
 			return 3;
 		}
-	}
-
-	static byte[] Concat (params byte[][] parts)
-	{
-		var length = 0;
-		foreach (var part in parts)
-			length += part.Length;
-		var result = new byte[length];
-		var offset = 0;
-		foreach (var part in parts) {
-			part.CopyTo (result, offset);
-			offset += part.Length;
-		}
-
-		return result;
 	}
 }

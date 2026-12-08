@@ -163,10 +163,10 @@ public static class DepthCases
 	}
 
 	static byte[] Mp4UserData (int depth) =>
-		Mp4File (Nesting.IsoBoxChain ("udta", depth, Nesting.IsoBox ("free", [])));
+		Mp4File (Nesting.IsoBoxChain ("udta", depth, TestBuilders.Mp4.CreateExtendedSizeBox ("free", [])));
 
 	static byte[] Mp4TrackLayout (int depth) =>
-		Mp4File (Nesting.IsoBox ("trak", Nesting.IsoBoxChain ("mdia", depth, Nesting.IsoBox ("free", []))));
+		Mp4File (TestBuilders.Mp4.CreateExtendedSizeBox ("trak", Nesting.IsoBoxChain ("mdia", depth, TestBuilders.Mp4.CreateExtendedSizeBox ("free", []))));
 
 	static byte[] Mp4File (byte[] chain)
 	{
@@ -178,7 +178,7 @@ public static class DepthCases
 		var hdlr = TestBuilders.Mp4.CreateBox ("hdlr", Nesting.Concat (new byte[8], "mdir"u8.ToArray (), new byte[13]));
 		var meta = TestBuilders.Mp4.CreateBox ("meta", Nesting.Concat (new byte[4], hdlr, ilst));
 		var udta = TestBuilders.Mp4.CreateBox ("udta", meta);
-		return Nesting.Concat (ftyp, Nesting.IsoBox ("moov", Nesting.Concat (udta, chain)));
+		return Nesting.Concat (ftyp, TestBuilders.Mp4.CreateExtendedSizeBox ("moov", Nesting.Concat (udta, chain)));
 	}
 
 	static byte[] WavLists (int depth)
@@ -237,12 +237,7 @@ public static class DepthCases
 
 	static byte[] Mp3File (byte[] frames)
 	{
-		// MPEG-1 Layer III, 128 kbps, 44.1 kHz: 417-byte frames (ISO/IEC 11172-3 §2.4.2.3).
-		var frame = new byte[417];
-		frame[0] = 0xFF;
-		frame[1] = 0xFB;
-		frame[2] = 0x90;
-		return Nesting.Concat (Nesting.Id3v2Tag (frames), frame, frame);
+		return Nesting.Concat (TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4, frames), Aac.AacTestBuilder.Mp3Frames (2));
 	}
 
 	/// <summary>

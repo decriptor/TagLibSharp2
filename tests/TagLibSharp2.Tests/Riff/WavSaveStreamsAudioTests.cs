@@ -1,8 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
-using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Core;
@@ -80,49 +78,10 @@ public sealed class WavSaveStreamsAudioTests
 		return ((WavFile)opened.File!, original, fs);
 	}
 
-	static byte[] WavWithAudio (byte[] audio)
-	{
-		var pad = audio.Length & 1;
-		var riffSize = 4 + (8 + 16) + (8 + audio.Length + pad);
-		using var data = new MemoryStream ();
-		WriteAscii (data, "RIFF");
-		WriteU32 (data, (uint)riffSize);
-		WriteAscii (data, "WAVE");
-		WriteAscii (data, "fmt ");
-		WriteU32 (data, 16);
-		WriteU16 (data, 1);
-		WriteU16 (data, 1);
-		WriteU32 (data, 44100);
-		WriteU32 (data, 88200);
-		WriteU16 (data, 2);
-		WriteU16 (data, 16);
-		WriteAscii (data, "data");
-		WriteU32 (data, (uint)audio.Length);
-		data.Write (audio, 0, audio.Length);
-		if (pad == 1)
-			data.WriteByte (0);
-		return data.ToArray ();
-	}
-
-	static void WriteAscii (Stream stream, string text)
-	{
-		var bytes = Encoding.ASCII.GetBytes (text);
-		stream.Write (bytes, 0, bytes.Length);
-	}
-
-	static void WriteU16 (Stream stream, ushort value)
-	{
-		Span<byte> bytes = stackalloc byte[2];
-		BinaryPrimitives.WriteUInt16LittleEndian (bytes, value);
-		stream.Write (bytes.ToArray (), 0, 2);
-	}
-
-	static void WriteU32 (Stream stream, uint value)
-	{
-		var bytes = new byte[4];
-		BinaryPrimitives.WriteUInt32LittleEndian (bytes, value);
-		stream.Write (bytes, 0, 4);
-	}
+	static byte[] WavWithAudio (byte[] audio) =>
+		TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (1, 1, 44100, 16)),
+			TestBuilders.Riff.Chunk ("data", audio));
 
 	static void Check (byte[] original, byte[] expected, ChunkBoundedFileSystem fs, Func<FileWriteResult> save)
 	{

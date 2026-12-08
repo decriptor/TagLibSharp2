@@ -22,7 +22,7 @@ static class ExifTestData
 	internal static byte[] InCarrier (string carrier, byte[] tiff) => carrier switch {
 		"jpeg" or "jpeg APP1" => Jpeg (JpegExif (tiff), JpegSegment (0xFE, "c"u8.ToArray ())),
 		"png" or "png eXIf" => Png (PngChunk ("eXIf", tiff), Text ("Comment", "c")),
-		_ => Png (RawProfile ("exif", Concat ("Exif\0\0"u8.ToArray (), tiff)), Text ("Comment", "c")),
+		_ => Png (RawProfile ("exif", ExifTestBuilder.WithSignature (tiff)), Text ("Comment", "c")),
 	};
 
 	/// <summary>The Exif TIFF a file holds in a carrier (without the "Exif\0\0" signature), or null when it holds none.</summary>
@@ -57,9 +57,9 @@ static class ExifTestData
 	// UserComment and XPComment, the comment copies, wherever the tests' reader finds them.
 	internal static List<long> UserCommentsInEveryExifIfd (byte[] tiff) => ExifReaderModel.Of (tiff).CopiesOf (0x9286, 0x9C9C);
 
-	internal static readonly byte[] OldOne = "ASCII\0\0\0old comment one"u8.ToArray ();
-	internal static readonly byte[] OldTwo = "ASCII\0\0\0old comment two"u8.ToArray ();
+	internal static readonly byte[] OldOne = ExifTestBuilder.UserComment ("old comment one");
+	internal static readonly byte[] OldTwo = ExifTestBuilder.UserComment ("old comment two");
 
-	internal static readonly byte[] SecretUc = "ASCII\0\0\0secret-uc\u0001"u8.ToArray ();
-	internal static readonly byte[] HiddenUc = "ASCII\0\0\0hidden-uc"u8.ToArray ();
+	internal static readonly byte[] SecretUc = ExifTestBuilder.UserComment ("secret-uc\u0001");
+	internal static readonly byte[] HiddenUc = ExifTestBuilder.UserComment ("hidden-uc");
 }

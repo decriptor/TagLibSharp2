@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using TagLibSharp2.Id3.Id3v2;
 
 namespace TagLibSharp2.Tests.Kit;
 
@@ -79,17 +80,6 @@ public static class Nesting
 	}
 
 	/// <summary>
-	/// An ISO BMFF box with a 64-bit size: size 1, the type, then largesize (ISO/IEC 14496-12 §4.2).
-	/// </summary>
-	public static byte[] IsoBox (string type, ReadOnlySpan<byte> payload)
-	{
-		var result = new byte[16 + payload.Length];
-		WriteIsoHeader (result, type, result.Length);
-		payload.CopyTo (result.AsSpan (16));
-		return result;
-	}
-
-	/// <summary>
 	/// <paramref name="depth"/> nested ISO BMFF boxes of one type, each with a 64-bit size,
 	/// around <paramref name="innermost"/>.
 	/// </summary>
@@ -126,7 +116,7 @@ public static class Nesting
 	{
 		// Element ID "c", then times 0..1000 ms and offsets 0xFFFFFFFF (unused).
 		ReadOnlySpan<byte> fields = [(byte)'c', 0, 0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-		return FrameChain ("CHAP", depth, fields, Id3v2TextFrame ("TIT2", innermostTitle));
+		return FrameChain ("CHAP", depth, fields, Id3v2Utf8Title (innermostTitle));
 	}
 
 	/// <summary>
@@ -141,40 +131,14 @@ public static class Nesting
 	{
 		// Element ID "t", flags 0x01 (ordered), one child "c".
 		ReadOnlySpan<byte> fields = [(byte)'t', 0, 0x01, 1, (byte)'c', 0];
-		return FrameChain ("CTOC", depth, fields, Id3v2TextFrame ("TIT2", innermostTitle));
-	}
-
-	/// <summary>An ID3v2.4 text frame in UTF-8.</summary>
-	public static byte[] Id3v2TextFrame (string id, string text)
-	{
-		var body = new byte[1 + Encoding.UTF8.GetByteCount (text)];
-		body[0] = 0x03;
-		Encoding.UTF8.GetBytes (text, body.AsSpan (1));
-		var frame = new byte[10 + body.Length];
-		WriteFrameHeader (frame, id, body.Length);
-		body.CopyTo (frame, 10);
-		return frame;
-	}
-
-	/// <summary>An ID3v2.4 tag around <paramref name="frames"/>: no flags, syncsafe size (id3v2.4.0-structure §3.1).</summary>
-	public static byte[] Id3v2Tag (ReadOnlySpan<byte> frames)
-	{
-		var result = new byte[10 + frames.Length];
-		"ID3"u8.CopyTo (result);
-		result[3] = 4;
-		WriteSyncsafe (result.AsSpan (6), frames.Length);
-		frames.CopyTo (result.AsSpan (10));
-		return result;
+		return FrameChain ("CTOC", depth, fields, Id3v2Utf8Title (innermostTitle));
 	}
 
 	/// <summary>Writes a 28-bit syncsafe integer: seven bits per byte, high bit clear.</summary>
 	public static void WriteSyncsafe (Span<byte> destination, int value)
 	{
 		ArgumentOutOfRangeException.ThrowIfGreaterThan (value, 0x0FFF_FFFF);
-		destination[0] = (byte)((value >> 21) & 0x7F);
-		destination[1] = (byte)((value >> 14) & 0x7F);
-		destination[2] = (byte)((value >> 7) & 0x7F);
-		destination[3] = (byte)(value & 0x7F);
+		Syncsafe.Write (destination, value);
 	}
 
 	/// <summary>Joins byte arrays.</summary>
@@ -190,6 +154,10 @@ public static class Nesting
 
 		return result;
 	}
+
+	// The TIT2 that ends a chain: an ID3v2.4 text frame in UTF-8.
+	static byte[] Id3v2Utf8Title (string title) =>
+		TestBuilders.Id3v2.CreateTextFrame ("TIT2", title, TestConstants.Id3v2.Version4, TextEncodingType.Utf8);
 
 	static byte[] FrameChain (string id, int depth, ReadOnlySpan<byte> fields, ReadOnlySpan<byte> innermost)
 	{

@@ -5,6 +5,8 @@ using System.Runtime.ExceptionServices;
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -22,11 +24,11 @@ public partial class MatroskaFileTests
 	{
 		// SeekHead[Info] with no Void after it, so a title edit moves everything after the SeekHead
 		// and walks the Cues in place. The Cues hold 10,000 CuePoints, each inside the last.
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var headLength = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, 0)).Length;
-		var head = Master (MatroskaIds.SeekHead, Seek2 (MatroskaIds.Info, (ulong)headLength));
-		var cues = Wide8 (MatroskaIds.Cues, NestedCuePoints (NestedDepth, CuePoint (0, Two (0x40))));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
+		var info = SegmentInfo ("Info");
+		var headLength = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0, 2)).Length;
+		var head = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, (ulong)headLength, 2));
+		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.EbmlChain (MatroskaIds.CuePoint, NestedDepth, [], CuePoint (0, FixedWidth ((ulong)(0x40), 2))));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
 		var original = WideFile (head, info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Deep";
@@ -48,10 +50,10 @@ public partial class MatroskaFileTests
 		// before that Cluster and everything from it on moves. Every Cues element is walked for
 		// positions to move, and this one holds 10,000 CuePoints, each inside the last.
 		var live = new byte[] { 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var cues = Wide8 (MatroskaIds.Cues, NestedCuePoints (NestedDepth, CuePoint (0, Two (0x40))));
-		var cluster = Concat (Id (MatroskaIds.Cluster), live, Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }));
-		var original = Concat (Master (0x1A45DFA3, Element (0x4282, "matroska"u8)), Id (MatroskaIds.Segment), live, info, cues, cluster);
+		var info = SegmentInfo ("Info");
+		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.EbmlChain (MatroskaIds.CuePoint, NestedDepth, [], CuePoint (0, FixedWidth ((ulong)(0x40), 2))));
+		var cluster = Nesting.Concat (Nesting.EbmlId (MatroskaIds.Cluster), live, Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 }));
+		var original = Nesting.Concat (Master (0x1A45DFA3, Element (0x4282, "matroska"u8)), Nesting.EbmlId (MatroskaIds.Segment), live, info, cues, cluster);
 		var parsed = MatroskaFile.Read (original).File!;
 		parsed.Tag.Title = "Live";
 		var fs = new MockFileSystem ();
@@ -70,11 +72,11 @@ public partial class MatroskaFileTests
 	{
 		// One spec CuePoint at 0xFFFF in two octets, which one more octet before it pushes past two
 		// octets, so the Cues are written again; then 10,000 nested CuePoints.
-		var tracks = Master (0x1654AE6B, new byte[] { 0xEC, 0x80 });
-		var grown = Master (0x1654AE6B, new byte[] { 0xEC, 0x81, 0x00 });
-		var nested = NestedCuePoints (NestedDepth, CuePoint (1, Two (0x40)));
-		var cues = Wide8 (MatroskaIds.Cues, Concat (CuePoint (0, Two (0xFFFF)), nested));
-		var cluster = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
+		var tracks = TracksElement (new byte[] { 0xEC, 0x80 });
+		var grown = TracksElement (new byte[] { 0xEC, 0x81, 0x00 });
+		var nested = Nesting.EbmlChain (MatroskaIds.CuePoint, NestedDepth, [], CuePoint (1, FixedWidth ((ulong)(0x40), 2)));
+		var cues = Nesting.EbmlElement (MatroskaIds.Cues, Nesting.Concat (CuePoint (0, FixedWidth ((ulong)(0xFFFF), 2)), nested));
+		var cluster = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (0xA3, new byte[] { 0x81, 0, 0, 0x80, 0x55 })));
 		var original = WideFile (tracks, cues, cluster);
 
 		var (ok, bytes, error) = OnSmallStack (() => (MatroskaRewrite.TryGrow (original, grown, out var output, out var message), output, message));
@@ -90,21 +92,20 @@ public partial class MatroskaFileTests
 		// RFC 9559 section 5.1.5: CueClusterPosition lives in CueTrackPositions, CueRefCluster in
 		// CueReference. The same IDs anywhere else in the Cues are not positions and are not moved,
 		// in place or rendered.
-		var info = Master (0x1549A966, Element (0x7BA9, "Info"u8));
-		var stray = Concat (Element (0xF1, Two (0x40)), Element (0x97, Two (0x41)));
-		var strayInCuePoint = Master (0xBB, Concat (Element (0xB3, new byte[] { 9 }), stray));
-		var strayInCues = Element (0xF1, Two (0x42));
-		var reference = Master (0xDB, Concat (Element (0x96, new byte[] { 1 }), Element (0x97, Two (0x43))));
-		var clusterInReference = Master (0xBB, Concat (Element (0xB3, new byte[] { 8 }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (0xF1, Two (0x44)), reference))));
+		var info = SegmentInfo ("Info");
+		var stray = Nesting.Concat (Element (0xF1, FixedWidth ((ulong)(0x40), 2)), Element (0x97, FixedWidth ((ulong)(0x41), 2)));
+		var strayInCuePoint = Master (0xBB, Nesting.Concat (Element (0xB3, new byte[] { 9 }), stray));
+		var strayInCues = Element (0xF1, FixedWidth ((ulong)(0x42), 2));
+		var reference = Master (0xDB, Nesting.Concat (Element (0x96, new byte[] { 1 }), Element (0x97, FixedWidth ((ulong)(0x43), 2))));
+		var clusterInReference = CuePoint (8, FixedWidth ((ulong)(0x44), 2), reference);
 		foreach (var widen in new[] { false, true }) {
 			// With widen, the spec CuePoint holds 0xFFFF and must grow, so the Cues are rendered.
-			var spec = CuePoint (0, Two (widen ? 0xFFFF : 0x45));
-			var tracks = Master (0x1654AE6B, new byte[] { 0xEC, 0x80 });
-			var grown = Master (0x1654AE6B, new byte[] { 0xEC, 0x81, 0x00 });
-			var cues = Master (MatroskaIds.Cues, Concat (spec, strayInCuePoint, strayInCues, clusterInReference));
+			var spec = CuePoint (0, FixedWidth ((ulong)(widen ? 0xFFFF : 0x45), 2));
+			var tracks = TracksElement (new byte[] { 0xEC, 0x80 });
+			var grown = TracksElement (new byte[] { 0xEC, 0x81, 0x00 });
+			var cues = Master (MatroskaIds.Cues, Nesting.Concat (spec, strayInCuePoint, strayInCues, clusterInReference));
 			// The Cues start past every value, so only the Tracks octet moves them.
-			var filler = WideVoid (0x10010 - tracks.Length - info.Length);
+			var filler = VoidWithFourOctetSize (0x10010 - tracks.Length - info.Length);
 			var original = WideFile (tracks, info, filler, cues);
 
 			Assert.IsTrue (MatroskaRewrite.TryGrow (original, grown, out var bytes, out var error), error);
@@ -133,41 +134,5 @@ public partial class MatroskaFileTests
 		thread.Join ();
 		failure?.Throw ();
 		return result;
-	}
-
-	/// <summary>
-	/// <paramref name="depth"/> CuePoints, each the only child of the last, around
-	/// <paramref name="inner"/>. Each has an eight-octet size, which RFC 8794 section 6.1 allows.
-	/// </summary>
-	static byte[] NestedCuePoints (int depth, byte[] inner)
-	{
-		const int header = 9;
-		var bytes = new byte[(depth * header) + inner.Length];
-		for (var level = 0; level < depth; level++) {
-			var at = level * header;
-			bytes[at] = 0xBB;
-			WriteSize8 (bytes, at + 1, (ulong)(bytes.Length - at - header));
-		}
-
-		inner.CopyTo (bytes, depth * header);
-		return bytes;
-	}
-
-	/// <summary>A four-octet-ID element with an eight-octet size.</summary>
-	static byte[] Wide8 (ulong id, byte[] payload)
-	{
-		var bytes = new byte[12 + payload.Length];
-		for (var i = 0; i < 4; i++)
-			bytes[i] = (byte)(id >> (8 * (3 - i)));
-		WriteSize8 (bytes, 4, (ulong)payload.Length);
-		payload.CopyTo (bytes, 12);
-		return bytes;
-	}
-
-	static void WriteSize8 (byte[] bytes, int at, ulong size)
-	{
-		bytes[at] = 0x01;
-		for (var i = 1; i < 8; i++)
-			bytes[at + i] = (byte)(size >> (8 * (7 - i)));
 	}
 }

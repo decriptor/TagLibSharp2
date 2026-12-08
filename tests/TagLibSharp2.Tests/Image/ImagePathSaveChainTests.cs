@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -26,20 +27,20 @@ public sealed class ImagePathSaveChainTests
 	];
 
 	static readonly Dictionary<string, Func<byte[]>> Images = new () {
-		[".png"] = () => Concat (
+		[".png"] = () => Nesting.Concat (
 			PngSignature,
 			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 			Text ("Comment", "Old"),
 			PngChunk ("IDAT", new byte[700]),
 			PngChunk ("IEND", [])),
-		[".jpg"] = () => Concat (
+		[".jpg"] = () => Nesting.Concat (
 			[0xFF, 0xD8],
 			JpegSegment (0xFE, "Old"u8.ToArray ()),
 			JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
 			JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]),
 			Enumerable.Repeat ((byte)0x11, 700).ToArray (),
 			[0xFF, 0xD9]),
-		[".gif"] = () => Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (700), [0x3B]),
+		[".gif"] = () => Nesting.Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (700), [0x3B]),
 	};
 
 	public static IEnumerable<object[]> Rows ()

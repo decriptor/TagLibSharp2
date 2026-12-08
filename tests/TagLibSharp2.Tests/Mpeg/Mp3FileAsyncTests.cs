@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Core;
 
@@ -10,24 +9,11 @@ namespace TagLibSharp2.Tests.Mpeg;
 [TestClass]
 public class Mp3FileAsyncTests
 {
-	static byte[] CreateMp3WithId3v2 (string? title = null)
-	{
-		var tag = new Id3v2Tag ();
-		if (!string.IsNullOrEmpty (title))
-			tag.Title = title;
-		var tagData = tag.Render ();
-		var audioData = new byte[256];
-		var result = new byte[tagData.Length + audioData.Length];
-		tagData.Span.CopyTo (result);
-		audioData.CopyTo (result.AsSpan (tagData.Length));
-		return result;
-	}
-
 	[TestMethod]
 	public async Task ReadFromFileAsync_ValidFile_ReturnsSuccess ()
 	{
 		var mockFs = new MockFileSystem ();
-		var data = CreateMp3WithId3v2 (title: "Test");
+		var data = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Test");
 		mockFs.AddFile ("/test.mp3", data);
 
 		var result = await Mp3File.ReadFromFileAsync ("/test.mp3", mockFs);
@@ -52,7 +38,7 @@ public class Mp3FileAsyncTests
 	public async Task ReadFromFileAsync_WithCancellation_ReturnsFailure ()
 	{
 		var mockFs = new MockFileSystem ();
-		var data = CreateMp3WithId3v2 (title: "Test");
+		var data = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Test");
 		mockFs.AddFile ("/test.mp3", data);
 
 		using var cts = new CancellationTokenSource ();
@@ -70,7 +56,7 @@ public class Mp3FileAsyncTests
 	{
 		// Mp3File requires originalData for SaveToFileAsync
 		var mockFs = new MockFileSystem ();
-		var originalData = CreateMp3WithId3v2 (title: "Original");
+		var originalData = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
 		var readResult = Mp3File.Read (originalData);
 		Assert.IsTrue (readResult.IsSuccess);
 
@@ -90,7 +76,7 @@ public class Mp3FileAsyncTests
 	public async Task SaveToFileAsync_PreservesMetadata ()
 	{
 		var mockFs = new MockFileSystem ();
-		var originalData = CreateMp3WithId3v2 (title: "Test");
+		var originalData = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Test");
 		var readResult = Mp3File.Read (originalData);
 		Assert.IsTrue (readResult.IsSuccess);
 
@@ -111,7 +97,7 @@ public class Mp3FileAsyncTests
 	public async Task SaveToFileAsync_NoSourcePath_ReturnsFailure ()
 	{
 		// Create a file without source path (parsed from bytes, not from file)
-		var data = CreateMp3WithId3v2 (title: "Test");
+		var data = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Test");
 		var result = Mp3File.Read (data);
 		var file = result.File!;
 
@@ -126,7 +112,7 @@ public class Mp3FileAsyncTests
 	public async Task SaveToFileAsync_WithSourcePath_ReReadsAndSaves ()
 	{
 		var mockFs = new MockFileSystem ();
-		var originalData = CreateMp3WithId3v2 (title: "Original");
+		var originalData = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
 		mockFs.AddFile ("/source.mp3", originalData);
 
 		var readResult = await Mp3File.ReadFromFileAsync ("/source.mp3", mockFs);
@@ -149,7 +135,7 @@ public class Mp3FileAsyncTests
 	public async Task SaveToFileAsync_BackToSource_Succeeds ()
 	{
 		var mockFs = new MockFileSystem ();
-		var originalData = CreateMp3WithId3v2 (title: "Original");
+		var originalData = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
 		mockFs.AddFile ("/test.mp3", originalData);
 
 		var readResult = await Mp3File.ReadFromFileAsync ("/test.mp3", mockFs);

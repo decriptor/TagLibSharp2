@@ -13,7 +13,6 @@ using TagLibSharp2.Musepack;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Asf;
-using TagLibSharp2.Tests.Matroska;
 using TagLibSharp2.Tests.Mp4;
 using TagLibSharp2.Tests.Riff;
 
@@ -66,8 +65,8 @@ public sealed class DurationUnknownTests
 		// File Properties Play and Send Duration of 1e19 (100 ns units), 1e12 s: past 2^63 ticks.
 		[".wma"] = () => WithPlayDuration (AsfTestBuilder.CreateMinimalWma (), 10_000_000_000_000_000_000UL),
 		// Info/Duration of 1e20 ticks at the default TimestampScale of 1 ms: 1e17 s.
-		[".mkv"] = () => MatroskaFileTests.Matroska (MatroskaFileTests.Master (0x18538067,
-			MatroskaFileTests.Master (0x1549A966, MatroskaFileTests.Element (0x4489, MatroskaFileTests.Float32 (1e20f))))),
+		[".mkv"] = () => TestBuilders.Matroska.Document (TestBuilders.Matroska.Master (0x18538067,
+			TestBuilders.Matroska.Master (0x1549A966, TestBuilders.Matroska.Element (0x4489, TestBuilders.Matroska.FloatData4 (1e20f))))),
 		// A 'DSD ' chunk of 2^61 + 17 bytes: 2^63 + 68 samples per channel at 2,822,400 Hz, stereo (3.3e12 s). Its
 		// size in bits, the size times 8, does not fit 64 bits (#182); its odd last byte holds 4 samples a channel.
 		[".dff"] = () => WithDsdChunkSize (TestBuilders.Dff.CreateMinimal (), (1UL << 61) + 17),
@@ -103,7 +102,7 @@ public sealed class DurationUnknownTests
 			return wv;
 		},
 		// The version 3 header inside RIFF/WAVE keeps its sample count 16 bytes in (#191).
-		[".v3unknown.wv"] = () => TagLibSharp2.Tests.WavPack.WavPackFileTests.CreateLegacyRiffWavPack (3, uint.MaxValue, 4096),
+		[".v3unknown.wv"] = () => TestBuilders.WavPack.CreateLegacyRiff (3, uint.MaxValue, 4096),
 	};
 
 	// The WavPack marker is no sample count: TotalSamples is 0, as for a header with none (#191).

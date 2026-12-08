@@ -19,8 +19,6 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 [TestClass]
 public class Id3v2AppleFrameTests
 {
-	#region WFED (Podcast Feed URL) Tests
-
 	[TestMethod]
 	public void UrlFrame_IsUrlFrameId_RecognizesWfed ()
 	{
@@ -53,10 +51,6 @@ public class Id3v2AppleFrameTests
 		Assert.AreEqual (url, result.Tag!.PodcastFeedUrl, "PodcastFeedUrl should return WFED value");
 	}
 
-	#endregion
-
-	#region MVNM (Movement Name) Tests
-
 	[TestMethod]
 	public void Read_MvnmFrame_ParsesCorrectly ()
 	{
@@ -80,10 +74,6 @@ public class Id3v2AppleFrameTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (movementName, result.Tag!.Movement, "Movement should return MVNM value");
 	}
-
-	#endregion
-
-	#region MVIN (Movement Index/Total) Tests
 
 	[TestMethod]
 	public void Read_MvinFrame_ParsesCorrectly ()
@@ -130,6 +120,4 @@ public class Id3v2AppleFrameTests
 		Assert.AreEqual (5u, result.Tag!.MovementNumber, "MovementNumber should return index even without total");
 		Assert.IsNull (result.Tag!.MovementTotal, "MovementTotal should be null when not specified");
 	}
-
-	#endregion
 }

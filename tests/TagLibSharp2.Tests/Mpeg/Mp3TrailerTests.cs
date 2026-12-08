@@ -5,6 +5,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Core;
 using static TagLibSharp2.Tests.Core.SpanSaveKit;
 
@@ -21,7 +22,7 @@ namespace TagLibSharp2.Tests.Mpeg;
 [TestCategory ("Mpeg")]
 public sealed class Mp3TrailerTests
 {
-	static readonly byte[] Audio = Mp3Frames (100);
+	static readonly byte[] Audio = AacTestBuilder.Mp3Frames (100);
 
 	public static IEnumerable<object[]> Rows ()
 	{

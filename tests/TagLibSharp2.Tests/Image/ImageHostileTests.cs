@@ -16,7 +16,7 @@ namespace TagLibSharp2.Tests.Image;
 [TestCategory ("Unit")]
 public class ImageHostileTests
 {
-	static readonly byte[] ZeroHeightJpeg = Concat (
+	static readonly byte[] ZeroHeightJpeg = Nesting.Concat (
 		[0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x00, 0x00, 0x08, 0x01, 0x01, 0x11, 0x00],
 		[0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00],
 		[0x12, 0xFF, 0x00, 0xFF, 0xD0, 0x34],
@@ -31,7 +31,7 @@ public class ImageHostileTests
 			PngChunk ("eXIf", exif),
 			CompressedText ("Comment", "c"u8.ToArray ()),
 			RawProfile ("xmp", Encoding.UTF8.GetBytes (XmpPacket (Alt ("dc:rights", "r")))),
-			RawProfile ("exif", Concat ("Exif\0\0"u8.ToArray (), exif)),
+			RawProfile ("exif", Nesting.Concat ("Exif\0\0"u8.ToArray (), exif)),
 			InternationalText ("Description", "d ✓", compressed: true),
 			Text ("Artist", "exiftool artist"),
 			PngChunk ("caBX", C2paStore ()),
@@ -44,8 +44,8 @@ public class ImageHostileTests
 		yield return ["jpeg-title", "a.jpg", Jpeg (JpegExif (CameraExif ("Xp")), JpegXmp (XmpPacket (Alt ("dc:title", "x"))), JpegSegment (0xFE, "c"u8.ToArray ()))];
 		yield return ["jpeg-title-mm", "a.jpg", Jpeg (JpegExif (CameraExif ("Xp", bigEndian: true)), JpegSegment (0xFE, "c"u8.ToArray ()))];
 		yield return ["jpeg-mirrors", "a.jpg", MpfJpeg (
-			Concat (JpegExif (ExifTiff ([(0x010F, "Canon"), (0x9C9C, "xp")], [(0x9286, "ASCII\0\0\0uc")])), JpegXmp (XmpPacket (Alt ("exif:UserComment", "x")))),
-			Concat (Jumbf (3, 1, C2paStore ()), JpegSegment (0xFE, "c"u8.ToArray ())), out _)];
+			Nesting.Concat (JpegExif (ExifTiff ([(0x010F, "Canon"), (0x9C9C, "xp")], [(0x9286, "ASCII\0\0\0uc")])), JpegXmp (XmpPacket (Alt ("exif:UserComment", "x")))),
+			Nesting.Concat (Jumbf (3, 1, C2paStore ()), JpegSegment (0xFE, "c"u8.ToArray ())), out _)];
 		// A version-65536 Apple gain map: Clear keeps the primary's maker-note headroom (AppleHeadroom.Keep).
 		var appleNote = AppleMakerNote ([(0x000B, 2, 5, "Jane\0"u8.ToArray ()), (0x0021, 10, 1, SRational (4, 5)), (0x0030, 10, 1, SRational (0, 1))]);
 		yield return ["jpeg-apple-v1", "a.jpg", MpfJpeg (
@@ -59,9 +59,9 @@ public class ImageHostileTests
 		yield return ["netpbm", "a.pgm", Encoding.ASCII.GetBytes ("P5\n# comment\n2 3\n255\n\0\0\0\0\0\0")];
 		yield return ["tiff", "a.tif", TiffChain ([[(254, 1), (256, 4), (257, 3), (330, 8 + 2 + 48 + 4)], [(254, 0), (256, 40), (257, 30)]])];
 		yield return ["dng", "a.dng", TiffChain ([[(254, 1), (256, 4), (257, 3), (330, 8 + 2 + 60 + 4), (0xC612, 1)], [(254, 0), (256, 40), (257, 30)]])];
-		yield return ["bigtiff", "a.tif", BigTiff (70, 46, littleEndian: false)];
+		yield return ["bigtiff", "a.tif", BigTiff (70, 46, bigEndian: true)];
 		yield return ["svg", "a.svg", Encoding.UTF8.GetBytes ("""<?xml version="1.0"?><!-- c --><!DOCTYPE svg [<!ENTITY a "]>">]><?pi x?><svg width="3cm" height="2in" viewBox="0 0 9 8"></svg>""")];
-		yield return ["svg-utf16", "a.svg", Concat ([0xFE, 0xFF], Encoding.BigEndianUnicode.GetBytes ("""<svg:svg viewBox="0 0 9 8"/>"""))];
+		yield return ["svg-utf16", "a.svg", Nesting.Concat ([0xFE, 0xFF], Encoding.BigEndianUnicode.GetBytes ("""<svg:svg viewBox="0 0 9 8"/>"""))];
 	}
 
 	static void ReadEverywhere (byte[] data, string name)
@@ -139,7 +139,7 @@ public class ImageHostileTests
 		yield return ["gif comment sub-blocks", (Func<int, byte[]>)(n => Gif ([.. Enumerable.Range (0, n).Select (i => GifComment (new string ('c', 200)))])), "a.gif", 200];
 		yield return ["gif application extensions", (Func<int, byte[]>)(n => Gif ([.. Enumerable.Range (0, n).Select (i => GifApplication ("MGKIPTC0000", new byte[200]))])), "a.gif", 200];
 		yield return ["jpeg APP segments", (Func<int, byte[]>)(n => Jpeg ([.. Enumerable.Range (0, n).Select (i => JpegApp (0xE1, "Exif\0\0", new string ('e', 200)))])), "a.jpg", 200];
-		yield return ["jpeg DNL scan", (Func<int, byte[]>)(n => Concat (ZeroHeightJpeg.AsSpan (0, 25).ToArray (), Enumerable.Repeat (new byte[] { 0x11, 0xFF, 0x00 }, n * 50).SelectMany (b => b).ToArray (), [0xFF, 0xDC, 0x00, 0x04, 0x00, 0x05])), "a.jpg", 200];
+		yield return ["jpeg DNL scan", (Func<int, byte[]>)(n => Nesting.Concat (ZeroHeightJpeg.AsSpan (0, 25).ToArray (), Enumerable.Repeat (new byte[] { 0x11, 0xFF, 0x00 }, n * 50).SelectMany (b => b).ToArray (), [0xFF, 0xDC, 0x00, 0x04, 0x00, 0x05])), "a.jpg", 200];
 		yield return ["tiff IFD chain", (Func<int, byte[]>)(n => TiffChain ([[(254, 1), (256, 2), (257, 2)], .. Enumerable.Range (0, n).Select (_ => Array.Empty<(int, int)> ())])), "a.tif", 200];
 		yield return ["svg prolog", (Func<int, byte[]>)(n => Encoding.UTF8.GetBytes ("<!--" + new string ('x', n * 50) + """--><svg width="2" height="3"/>""")), "a.svg", 100];
 		yield return ["netpbm comments", (Func<int, byte[]>)(n => Encoding.ASCII.GetBytes ("P5\n" + string.Concat (Enumerable.Repeat ("# comment line\n", n)) + "2 3\n255\n")), "a.pgm", 200];

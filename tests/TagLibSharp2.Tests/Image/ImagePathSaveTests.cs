@@ -185,7 +185,7 @@ public sealed class ImagePathSaveTests
 	public async Task PngPathSave_OverOneChunk_CopiesTheImageDataInChunks (bool saveAsync)
 	{
 		var payload = new byte[80 * 1024 - 12];
-		var data = Concat (
+		var data = Nesting.Concat (
 			PngSignature,
 			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 			Text ("Title", "Old"),
@@ -323,7 +323,7 @@ public sealed class ImagePathSaveTests
 	[DataRow (true)]
 	public async Task GifPathSave_OverOneChunk_CopiesTheImageInChunks (bool saveAsync)
 	{
-		var data = Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (80 * 1024), [0x3B]);
+		var data = Nesting.Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (80 * 1024), [0x3B]);
 		var fs = new ChunkBoundedFileSystem (data.Length + ChunkBoundedFileSystem.MaxChunk);
 		fs.Add ("/in.gif", data);
 		fs.MaxRead = data.Length;
@@ -716,7 +716,7 @@ public sealed class ImagePathSaveTests
 
 	static (StillImageFile File, ChunkBoundedFileSystem Fs) OpenEditedGif (int imageLength)
 	{
-		var data = Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (imageLength), [0x3B]);
+		var data = Nesting.Concat (GifScreen (1, 1, flags: 0), GifComment ("Old"), GifImage (imageLength), [0x3B]);
 		var fs = new ChunkBoundedFileSystem (data.Length + ChunkBoundedFileSystem.MaxChunk);
 		fs.Add ("/in.gif", data);
 		fs.MaxRead = data.Length;
@@ -729,7 +729,7 @@ public sealed class ImagePathSaveTests
 
 	static (StillImageFile File, ChunkBoundedFileSystem Fs) OpenEditedPng (int payloadLength)
 	{
-		var data = Concat (
+		var data = Nesting.Concat (
 			PngSignature,
 			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 			Text ("Title", "Old"),
@@ -749,7 +749,7 @@ public sealed class ImagePathSaveTests
 	{
 		var scan = new byte[scanLength];
 		Array.Fill (scan, (byte)0x11);
-		var data = Concat (
+		var data = Nesting.Concat (
 			[0xFF, 0xD8],
 			JpegSegment (0xFE, "Old"u8.ToArray ()),
 			JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
@@ -803,20 +803,10 @@ public sealed class ImagePathSaveTests
 			PngChunk ("eXIf", ExifTiff ([(0x010F, "Canon"), (0x013B, "Jane")], [])),
 			Text ("Author", "Jane")),
 		"raw-title" => Png (RawProfile ("xmp", "abcd"u8.ToArray ()), Text ("Title", "Old")),
-		"idot-title" => IdotPng (),
-		"idot-comment" => IdotPng (Text ("Comment", "Old")),
+		"idot-title" => PngWithIdot (),
+		"idot-comment" => PngWithIdot (Text ("Comment", "Old")),
 		_ => Png (Text ("Comment", "Old"))
 	};
-
-	static byte[] IdotPng (params byte[][] between) =>
-		Concat (
-			PngSignature,
-			PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
-			Text ("Title", "Old"),
-			PngChunk ("iDOT", new byte[28]),
-			Concat (between),
-			PngChunk ("IDAT", [0x78, 0x9C, 0x03, 0x00]),
-			PngChunk ("IEND", []));
 
 	static void ApplyPng (StillImageFile file, string op)
 	{

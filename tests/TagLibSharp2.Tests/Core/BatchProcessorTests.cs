@@ -50,34 +50,30 @@ public class BatchProcessorTests
 	}
 
 	[TestMethod]
-	public async Task ProcessAsync_ReportsProgress ()
+	public async Task ProcessAsync_ReportsProgressOncePerFile ()
 	{
+		// IProgress<T>.Report is called on the processing thread; Progress<T> would post it on, and the count would
+		// depend on when the posts run. This one records each report as it is made.
 		var paths = new[] { "file1.mp3", "file2.mp3", "file3.mp3" };
-		var progressCount = 0;
-		var allReported = new TaskCompletionSource<bool> ();
-
-		var progress = new Progress<BatchProgress> (p => {
-			if (Interlocked.Increment (ref progressCount) >= paths.Length)
-				allReported.TrySetResult (true);
-		});
+		var progress = new RecordingProgress ();
 
 		var results = await BatchProcessor.ProcessAsync (
 			paths,
 			(path, ct) => Task.FromResult (path),
 			progress: progress);
 
-		// Progress callbacks are posted asynchronously. Wait for them, and cancel the timer
-		// if they arrive first so CA2027 does not leave a Task.Delay running.
-		using var timeout = new CancellationTokenSource (TimeSpan.FromSeconds (1));
-		try {
-			await allReported.Task.WaitAsync (timeout.Token);
-		} catch (OperationCanceledException) when (timeout.IsCancellationRequested) {
-		}
-
 		Assert.HasCount (3, results);
 		Assert.IsTrue (results.All (r => r.IsSuccess));
-		// Verify progress was reported (may not always complete in time due to async nature)
-		Assert.IsTrue (progressCount > 0, "Expected at least one progress report");
+		Assert.AreEqual (paths.Length, progress.Count);
+	}
+
+	sealed class RecordingProgress : IProgress<BatchProgress>
+	{
+		int _count;
+
+		public int Count => Volatile.Read (ref _count);
+
+		public void Report (BatchProgress value) => Interlocked.Increment (ref _count);
 	}
 
 	[TestMethod]

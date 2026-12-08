@@ -23,7 +23,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_ValidV24Header_ParsesCorrectly ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0, size: 1024);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0, size: 1024);
 
 		var result = Id3v2Header.Read (data);
 
@@ -37,7 +37,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_ValidV23Header_ParsesCorrectly ()
 	{
-		var data = CreateHeader (version: 3, revision: 0, flags: 0, size: 2048);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 3, revision: 0, flags: 0, size: 2048);
 
 		var result = Id3v2Header.Read (data);
 
@@ -71,7 +71,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_UnsupportedVersion_ReturnsFailure ()
 	{
-		var data = CreateHeader (version: 5, revision: 0, flags: 0, size: 100);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 5, revision: 0, flags: 0, size: 100);
 
 		var result = Id3v2Header.Read (data);
 
@@ -96,7 +96,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_UnsyncFlag_DetectedCorrectly ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0x80, size: 100);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0x80, size: 100);
 
 		var result = Id3v2Header.Read (data);
 
@@ -108,7 +108,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_ExtendedHeaderFlag_DetectedCorrectly ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0x40, size: 100);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0x40, size: 100);
 
 		var result = Id3v2Header.Read (data);
 
@@ -120,7 +120,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_FooterFlag_DetectedCorrectly ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0x10, size: 100);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0x10, size: 100);
 
 		var result = Id3v2Header.Read (data);
 
@@ -132,7 +132,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_MultipleFlags_AllDetected ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0xF0, size: 100);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0xF0, size: 100);
 
 		var result = Id3v2Header.Read (data);
 
@@ -149,7 +149,7 @@ public class Id3v2HeaderTests
 	public void Read_ExtendedHeaderFlagOnV22_IsNotAnExtendedHeader ()
 	{
 		// ID3v2.2 uses bit 6 for compression. The extended header flag is v2.3 and v2.4.
-		var data = CreateHeader (version: 2, revision: 0, flags: 0x40, size: 0);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 2, revision: 0, flags: 0x40, size: 0);
 
 		var result = Id3v2Header.Read (data);
 
@@ -160,7 +160,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void Read_ExtendedHeaderFlagOnV23_IsAnExtendedHeader ()
 	{
-		var data = CreateHeader (version: 3, revision: 0, flags: 0x40, size: 100);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 3, revision: 0, flags: 0x40, size: 100);
 
 		var result = Id3v2Header.Read (data);
 
@@ -173,7 +173,7 @@ public class Id3v2HeaderTests
 	{
 		// Bit 4 is the v2.4 footer. v2.3 does not define it. Treating it as a
 		// footer makes TotalSize 10 bytes too big and a save skips the MPEG sync.
-		var data = CreateHeader (version: 3, revision: 0, flags: 0x10, size: 0);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 3, revision: 0, flags: 0x10, size: 0);
 
 		var result = Id3v2Header.Read (data);
 
@@ -185,7 +185,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void TotalSize_WithoutFooter_IncludesHeaderOnly ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0, size: 1000);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0, size: 1000);
 
 		var result = Id3v2Header.Read (data);
 
@@ -196,7 +196,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void TotalSize_WithFooter_IncludesHeaderAndFooter ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0x10, size: 1000);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0x10, size: 1000);
 
 		var result = Id3v2Header.Read (data);
 
@@ -207,7 +207,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void BytesConsumed_Always10 ()
 	{
-		var data = CreateHeader (version: 4, revision: 0, flags: 0, size: 5000);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0, size: 5000);
 
 		var result = Id3v2Header.Read (data);
 
@@ -309,7 +309,7 @@ public class Id3v2HeaderTests
 	[TestMethod]
 	public void ReadFooter_ValidFooter_ParsesCorrectly ()
 	{
-		var footerData = CreateFooter (version: 4, revision: 0, flags: 0x10, size: 2048);
+		var footerData = TestBuilders.Id3v2.CreateFooter (version: 4, revision: 0, flags: 0x10, size: 2048);
 
 		var result = Id3v2Header.ReadFooter (footerData);
 
@@ -323,7 +323,7 @@ public class Id3v2HeaderTests
 	public void ReadFooter_WrongMagic_ReturnsNotFound ()
 	{
 		// "ID3" magic instead of "3DI"
-		var data = CreateHeader (version: 4, revision: 0, flags: 0x10, size: 1000);
+		var data = TestBuilders.Id3v2.CreateHeader (version: 4, revision: 0, flags: 0x10, size: 1000);
 
 		var result = Id3v2Header.ReadFooter (data);
 
@@ -361,7 +361,7 @@ public class Id3v2HeaderTests
 	public void ReadFooter_V23_ReturnsFailure ()
 	{
 		// Footer is only valid for v2.4
-		var footerData = CreateFooter (version: 3, revision: 0, flags: 0x10, size: 1000);
+		var footerData = TestBuilders.Id3v2.CreateFooter (version: 3, revision: 0, flags: 0x10, size: 1000);
 
 		var result = Id3v2Header.ReadFooter (footerData);
 
@@ -369,43 +369,4 @@ public class Id3v2HeaderTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 	}
-
-	static byte[] CreateHeader (byte version, byte revision, byte flags, uint size)
-	{
-		var data = new byte[10];
-		data[0] = (byte)'I';
-		data[1] = (byte)'D';
-		data[2] = (byte)'3';
-		data[3] = version;
-		data[4] = revision;
-		data[5] = flags;
-
-		// Encode size as syncsafe integer
-		data[6] = (byte)((size >> 21) & 0x7F);
-		data[7] = (byte)((size >> 14) & 0x7F);
-		data[8] = (byte)((size >> 7) & 0x7F);
-		data[9] = (byte)(size & 0x7F);
-
-		return data;
-	}
-
-	static byte[] CreateFooter (byte version, byte revision, byte flags, uint size)
-	{
-		var data = new byte[10];
-		data[0] = (byte)'3';
-		data[1] = (byte)'D';
-		data[2] = (byte)'I';
-		data[3] = version;
-		data[4] = revision;
-		data[5] = flags;
-
-		// Encode size as syncsafe integer
-		data[6] = (byte)((size >> 21) & 0x7F);
-		data[7] = (byte)((size >> 14) & 0x7F);
-		data[8] = (byte)((size >> 7) & 0x7F);
-		data[9] = (byte)(size & 0x7F);
-
-		return data;
-	}
-
 }

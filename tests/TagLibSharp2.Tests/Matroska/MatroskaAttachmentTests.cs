@@ -1,10 +1,11 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
 
@@ -71,8 +72,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_WithoutTouchingPictures_KeepsTheAttachmentsBytes ()
 	{
-		var attachments = Attachments (CoverPng (5), Font (6));
-		var original = Movie (Tags (Tag (50, Simple ("TITLE", "Film"))), attachments, Master (MatroskaIds.Cluster, new byte[] { 4 }));
+		var attachments = AttachmentsElement (CoverPng (5), Font (6));
+		var original = Movie (TagsElement (TagElement (50, SimpleTag ("TITLE", "Film"))), attachments, Master (MatroskaIds.Cluster, new byte[] { 4 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Artist = "Someone";
 
@@ -85,7 +86,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_SameOrCopiedOrReorderedPictures_KeepTheAttachmentsBytes ()
 	{
-		var attachments = Attachments (CoverPng (5), Font (6), Picture ("back.jpg", "image/jpeg", null, Jpeg, 7));
+		var attachments = AttachmentsElement (CoverPng (5), Font (6), AttachedFile ("back.jpg", "image/jpeg", null, Jpeg, 7));
 		var original = Movie (attachments, Master (MatroskaIds.Cluster, new byte[] { 4 }));
 
 		var same = MatroskaFile.Read (original).File!;
@@ -107,7 +108,7 @@ public partial class MatroskaFileTests
 	{
 		var cover = CoverPng (5);
 		var font = Font (6);
-		var original = Movie (Attachments (cover, font), Master (MatroskaIds.Cluster, new byte[] { 4 }));
+		var original = Movie (AttachmentsElement (cover, font), Master (MatroskaIds.Cluster, new byte[] { 4 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [.. file.Tag.Pictures, new TestPicture ("image/jpeg", PictureType.BackCover, "Back side", Jpeg)];
 
@@ -132,7 +133,7 @@ public partial class MatroskaFileTests
 	public void Save_ReplacingTheFrontCover_RemovesOnlyThatImage_AndPutsTheNewCoverFirst ()
 	{
 		var font = Font (6);
-		var original = Movie (Attachments (font, CoverPng (5)), Master (MatroskaIds.Cluster, new byte[] { 4 }));
+		var original = Movie (AttachmentsElement (font, CoverPng (5)), Master (MatroskaIds.Cluster, new byte[] { 4 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
@@ -150,7 +151,7 @@ public partial class MatroskaFileTests
 	public void Save_RemovingEveryPicture_KeepsTheFont ()
 	{
 		var font = Font (6);
-		var original = Movie (Attachments (CoverPng (5), font), Master (MatroskaIds.Cluster, new byte[] { 4 }));
+		var original = Movie (AttachmentsElement (CoverPng (5), font), Master (MatroskaIds.Cluster, new byte[] { 4 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [];
 
@@ -166,7 +167,7 @@ public partial class MatroskaFileTests
 	public void Save_Clear_RemovesPicturesButNotFonts ()
 	{
 		var font = Font (6);
-		var original = Movie (Tags (Tag (50, Simple ("TITLE", "Film"))), Attachments (CoverPng (5), font), Master (MatroskaIds.Cluster, new byte[] { 4 }));
+		var original = Movie (TagsElement (TagElement (50, SimpleTag ("TITLE", "Film"))), AttachmentsElement (CoverPng (5), font), Master (MatroskaIds.Cluster, new byte[] { 4 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Clear ();
 
@@ -183,18 +184,18 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_RemovingTheOnlyAttachment_VoidsTheElement_AndItsSeek ()
 	{
-		var attachments = Attachments (CoverPng (5));
+		var attachments = AttachmentsElement (CoverPng (5));
 		var info = Info ();
 		var cluster = Master (MatroskaIds.Cluster, new byte[] { 4 });
-		var seekHead = Master (MatroskaIds.SeekHead, Concat (
+		var seekHead = Master (MatroskaIds.SeekHead, Nesting.Concat (
 			SeekEntry (MatroskaIds.Info, 0),
 			SeekEntry (MatroskaIds.Attachments, 0)));
 		var infoAt = (ulong)seekHead.Length;
 		var attachmentsAt = infoAt + (ulong)info.Length;
-		seekHead = Master (MatroskaIds.SeekHead, Concat (
+		seekHead = Master (MatroskaIds.SeekHead, Nesting.Concat (
 			SeekEntry (MatroskaIds.Info, infoAt),
 			SeekEntry (MatroskaIds.Attachments, attachmentsAt)));
-		var original = FileWith (seekHead, info, attachments, cluster);
+		var original = DocumentWithSegment (seekHead, info, attachments, cluster);
 		Assert.IsTrue (IsElementAt (original, attachmentsAt, MatroskaIds.Attachments));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [];
@@ -264,8 +265,8 @@ public partial class MatroskaFileTests
 	public void Save_NewName_DoesNotCollideWithAKeptAttachment ()
 	{
 		var keptCover = CoverPng (5);
-		var stray = Picture ("cover.jpg", "application/octet-stream", null, Jpeg, 9);
-		var original = Movie (Attachments (keptCover, stray), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var stray = AttachedFile ("cover.jpg", "application/octet-stream", null, Jpeg, 9);
+		var original = Movie (AttachmentsElement (keptCover, stray), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [.. file.Tag.Pictures, new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
@@ -350,7 +351,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_PicturesOnWebM_FailsAndLeavesTheFile ()
 	{
-		var original = Matroska (Master (MatroskaIds.Segment, Concat (Info (), Master (MatroskaIds.Cluster, new byte[] { 1 }))), "webm");
+		var original = Document (Master (MatroskaIds.Segment, Nesting.Concat (Info (), Master (MatroskaIds.Cluster, new byte[] { 1 }))), "webm");
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
@@ -360,7 +361,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_NoPicturesOnWebM_StillSavesTheTags ()
 	{
-		var original = Matroska (Master (MatroskaIds.Segment, Concat (Info (), Master (MatroskaIds.Cluster, new byte[] { 1 }))), "webm");
+		var original = Document (Master (MatroskaIds.Segment, Nesting.Concat (Info (), Master (MatroskaIds.Cluster, new byte[] { 1 }))), "webm");
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [];
 		file.Tag.Title = "Clip";
@@ -374,18 +375,18 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_RemovedAttachment_DropsTheTagsThatTargetedIt ()
 	{
-		var onlyAttachment = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }))),
-			Simple ("TITLE", "Cover title")));
-		var attachmentAndTrack = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }), Element (0x63C5, new byte[] { 1 }))),
-			Simple ("TITLE", "Shared title")));
-		var fontTag = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 6 }))),
-			Simple ("TITLE", "Font title")));
+		var onlyAttachment = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }))),
+			SimpleTag ("TITLE", "Cover title")));
+		var attachmentAndTrack = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }), Element (0x63C5, new byte[] { 1 }))),
+			SimpleTag ("TITLE", "Shared title")));
+		var fontTag = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 6 }))),
+			SimpleTag ("TITLE", "Font title")));
 		var original = Movie (
-			Tags (Tag (50, Simple ("TITLE", "Film")), onlyAttachment, attachmentAndTrack, fontTag),
-			Attachments (CoverPng (5), Font (6)),
+			TagsElement (TagElement (50, SimpleTag ("TITLE", "Film")), onlyAttachment, attachmentAndTrack, fontTag),
+			AttachmentsElement (CoverPng (5), Font (6)),
 			Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [];
@@ -408,7 +409,7 @@ public partial class MatroskaFileTests
 		hole[1] = 0x40;
 		hole[2] = 200 - 3;
 		var cluster = Master (MatroskaIds.Cluster, new byte[] { 0x5A, 0x5B });
-		var original = FileWith (Info (), hole, cluster);
+		var original = DocumentWithSegment (Info (), hole, cluster);
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
@@ -439,13 +440,13 @@ public partial class MatroskaFileTests
 	public void Save_NewAttachments_BeforeAnUnknownSizeCluster_ShiftTheCuesAndSeeks ()
 	{
 		var info = Info ();
-		var cluster = Unknown (MatroskaIds.Cluster, Element (0xE7, new byte[] { 0 }));
-		var cuesPlaceholder = CueElement (0);
+		var cluster = ElementOfUnknownSize (MatroskaIds.Cluster, Element (0xE7, new byte[] { 0 }));
+		var cuesPlaceholder = CuesWithCrc (CuePoint (0, UIntPayload (0)));
 		var room = Element (MatroskaIds.Void, new byte[20]);
-		var seekHead = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, 0x10), SeekEntry (MatroskaIds.Cluster, 0x10), room));
+		var seekHead = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0x10), SeekEntry (MatroskaIds.Cluster, 0x10), room));
 		var clusterAt = (ulong)(seekHead.Length + info.Length + cuesPlaceholder.Length);
-		seekHead = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, (ulong)seekHead.Length), SeekEntry (MatroskaIds.Cluster, clusterAt), room));
-		var original = Matroska (Unknown (MatroskaIds.Segment, Concat (seekHead, info, CueElement (clusterAt), cluster)));
+		seekHead = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, (ulong)seekHead.Length), SeekEntry (MatroskaIds.Cluster, clusterAt), room));
+		var original = Document (ElementOfUnknownSize (MatroskaIds.Segment, Nesting.Concat (seekHead, info, CuesWithCrc (CuePoint (0, UIntPayload (clusterAt))), cluster)));
 		Assert.IsTrue (IsElementAtUnknown (original, clusterAt, MatroskaIds.Cluster));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
@@ -467,27 +468,21 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_NewAttachments_ShiftClusterPositionAndCues_LikeATagsInsert ()
 	{
-		// Attachments go in before the last, unknown-size Cluster, so that Cluster moves. Its Position
-		// (RFC 9559 section 5.1.3.2) and its CueClusterPosition move with it; the earlier Cluster stays.
-		static byte[] Two (ulong value) => [(byte)(value >> 8), (byte)value];
-		static byte[] Cue (ulong time, ulong at) => Master (0xBB, Concat (
-			Element (0xB3, new[] { (byte)time }),
-			Master (0xB7, Concat (Element (0xF7, new byte[] { 1 }), Element (MatroskaIds.CueClusterPosition, Two (at))))));
 		var info = Info ();
 		var room = Element (MatroskaIds.Void, new byte[24]);
 		byte[] Build (ulong first, ulong second)
 		{
-			var seekHead = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, 0x10), SeekEntry (MatroskaIds.Cues, 0x10), room));
-			var cues = Master (MatroskaIds.Cues, Concat (Cue (0, first), Cue (1, second)));
-			var known = Master (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 0 }), Element (MatroskaIds.Position, Two (first))));
-			var unknown = Unknown (MatroskaIds.Cluster, Concat (Element (0xE7, new byte[] { 1 }), Element (MatroskaIds.Position, Two (second))));
-			return Concat (seekHead, info, cues, known, unknown);
+			var seekHead = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0x10), SeekEntry (MatroskaIds.Cues, 0x10), room));
+			var cues = Cues (CuePoint (0, FixedWidth (first, 2)), CuePoint (1, FixedWidth (second, 2)));
+			var known = Master (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 0 }), Element (MatroskaIds.Position, FixedWidth ((ulong)(first), 2))));
+			var unknown = ElementOfUnknownSize (MatroskaIds.Cluster, Nesting.Concat (Element (0xE7, new byte[] { 1 }), Element (MatroskaIds.Position, FixedWidth ((ulong)(second), 2))));
+			return Nesting.Concat (seekHead, info, cues, known, unknown);
 		}
 
 		var probe = Build (0x100, 0x100);
-		var firstAt = (ulong)IndexOf (probe, Id (MatroskaIds.Cluster));
-		var secondAt = (ulong)probe.AsSpan ((int)firstAt + 1).IndexOf (Id (MatroskaIds.Cluster)) + firstAt + 1;
-		var original = Matroska (Unknown (MatroskaIds.Segment, Build (firstAt, secondAt)));
+		var firstAt = (ulong)IndexOf (probe, Nesting.EbmlId (MatroskaIds.Cluster));
+		var secondAt = (ulong)probe.AsSpan ((int)firstAt + 1).IndexOf (Nesting.EbmlId (MatroskaIds.Cluster)) + firstAt + 1;
+		var original = Document (ElementOfUnknownSize (MatroskaIds.Segment, Build (firstAt, secondAt)));
 		Assert.IsTrue (IsElementAtUnknown (original, firstAt, MatroskaIds.Cluster));
 		Assert.IsTrue (IsElementAtUnknown (original, secondAt, MatroskaIds.Cluster));
 		var file = MatroskaFile.Read (original).File!;
@@ -574,7 +569,7 @@ public partial class MatroskaFileTests
 		var cluster = Master (MatroskaIds.Cluster, new byte[] { 0xE7, 0x81, 0x00, 0xA3, 0x82, 0x51, 0x52 });
 		var probe = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0));
 		var seekHead = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, (ulong)probe.Length));
-		var original = FileWith (seekHead, info, cluster);
+		var original = DocumentWithSegment (seekHead, info, cluster);
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
@@ -600,10 +595,10 @@ public partial class MatroskaFileTests
 		var hole = new byte[64];
 		hole[0] = 0xEC;
 		hole[1] = 0x80 | 62;
-		var probe = WithCrc (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, 0), filler));
+		var probe = WithCrc (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0), filler));
 		Assert.AreEqual (4 + 1 + 120, probe.Length);
-		var seekHead = WithCrc (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, (ulong)(probe.Length + hole.Length)), filler));
-		var original = FileWith (seekHead, hole, info, Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var seekHead = WithCrc (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, (ulong)(probe.Length + hole.Length)), filler));
+		var original = DocumentWithSegment (seekHead, hole, info, Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
@@ -625,7 +620,7 @@ public partial class MatroskaFileTests
 	{
 		var hole = Element (MatroskaIds.Void, new byte[100]);
 		var cluster = Master (MatroskaIds.Cluster, new byte[] { 1 });
-		var roomy = FileWith (Info (), hole, cluster);
+		var roomy = DocumentWithSegment (Info (), hole, cluster);
 		var fits = MatroskaFile.Read (roomy).File!;
 		fits.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 		var bytes = Save (fits, roomy);
@@ -634,7 +629,7 @@ public partial class MatroskaFileTests
 
 		// Without a SeekHead a player reads only up to the first Cluster (RFC 9559 section 25.3.4).
 		// With no Void there, the attachments are inserted before the Cluster, which moves once.
-		var full = FileWith (Info (), cluster);
+		var full = DocumentWithSegment (Info (), cluster);
 		var after = MatroskaFile.Read (full).File!;
 		after.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 		var moved = Save (after, full);
@@ -646,21 +641,21 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_NewAttachments_BeforeTheOnlyUnknownSizeCluster_WithoutASeekHead_AreWritten ()
 	{
-		var cluster = Unknown (MatroskaIds.Cluster, Element (0xE7, new byte[] { 0 }));
-		var original = Matroska (Unknown (MatroskaIds.Segment, Concat (Info (), cluster)));
+		var cluster = ElementOfUnknownSize (MatroskaIds.Cluster, Element (0xE7, new byte[] { 0 }));
+		var original = Document (ElementOfUnknownSize (MatroskaIds.Segment, Nesting.Concat (Info (), cluster)));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
 
 		var bytes = Save (file, original);
 
 		Assert.AreEqual (1, MatroskaFile.Read (bytes).File!.Tag.Pictures.Length);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Id (MatroskaIds.Attachments)) < bytes.AsSpan ().IndexOf (Id (MatroskaIds.Cluster)));
+		Assert.IsTrue (bytes.AsSpan ().IndexOf (Nesting.EbmlId (MatroskaIds.Attachments)) < bytes.AsSpan ().IndexOf (Nesting.EbmlId (MatroskaIds.Cluster)));
 	}
 
 	[TestMethod]
 	public void Save_ExistingAttachmentsAfterTheClusters_WithoutASeekHead_CanGrowInPlace ()
 	{
-		var original = FileWith (Info (), Master (MatroskaIds.Cluster, new byte[] { 1 }), Attachments (CoverPng (5)));
+		var original = DocumentWithSegment (Info (), Master (MatroskaIds.Cluster, new byte[] { 1 }), AttachmentsElement (CoverPng (5)));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [.. file.Tag.Pictures, new TestPicture ("image/jpeg", PictureType.BackCover, "", Jpeg)];
 
@@ -675,14 +670,14 @@ public partial class MatroskaFileTests
 		// A second SeekHead MUST only reference Clusters (RFC 9559 section 6.3).
 		var room = Element (MatroskaIds.Void, new byte[24]);
 		var info = Info ();
-		var second = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Cluster, 0), room));
-		var firstProbe = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, 0), SeekEntry (MatroskaIds.SeekHead, 0)));
+		var second = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Cluster, 0), room));
+		var firstProbe = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, 0), SeekEntry (MatroskaIds.SeekHead, 0)));
 		var infoAt = (ulong)firstProbe.Length;
 		var secondAt = infoAt + (ulong)info.Length;
 		var clusterAt = secondAt + (ulong)second.Length;
-		second = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Cluster, clusterAt), room));
-		var first = Master (MatroskaIds.SeekHead, Concat (SeekEntry (MatroskaIds.Info, infoAt), SeekEntry (MatroskaIds.SeekHead, secondAt)));
-		var original = FileWith (first, info, second, Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		second = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Cluster, clusterAt), room));
+		var first = Master (MatroskaIds.SeekHead, Nesting.Concat (SeekEntry (MatroskaIds.Info, infoAt), SeekEntry (MatroskaIds.SeekHead, secondAt)));
+		var original = DocumentWithSegment (first, info, second, Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		Assert.IsTrue (IsElementAt (original, clusterAt, MatroskaIds.Cluster));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
@@ -717,7 +712,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_AttachmentsWithCrc_GetANewCrc ()
 	{
-		var attachments = WithCrc (MatroskaIds.Attachments, Concat (CoverPng (5), Font (6)));
+		var attachments = WithCrc (MatroskaIds.Attachments, Nesting.Concat (CoverPng (5), Font (6)));
 		var original = Movie (attachments, Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		Assert.IsTrue (EveryCrcMatches (original));
 		var file = MatroskaFile.Read (original).File!;
@@ -738,7 +733,7 @@ public partial class MatroskaFileTests
 	public void Save_TwoAttachmentsElements_BecomeOne ()
 	{
 		var font = Font (6);
-		var original = Movie (Attachments (CoverPng (5)), Attachments (font), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var original = Movie (AttachmentsElement (CoverPng (5)), AttachmentsElement (font), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (1, file.Tag.Pictures.Length);
 		file.Tag.Pictures = [];
@@ -755,7 +750,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_MalformedAttachments_FailsOnlyWhenPicturesChange ()
 	{
-		var broken = Master (MatroskaIds.Attachments, Concat (CoverPng (5), new byte[] { 0x61, 0xA7, 0x88, 0x01 }));
+		var broken = Master (MatroskaIds.Attachments, Nesting.Concat (CoverPng (5), new byte[] { 0x61, 0xA7, 0x88, 0x01 }));
 		var original = Movie (broken, Master (MatroskaIds.Cluster, new byte[] { 1 }));
 
 		var untouched = MatroskaFile.Read (original).File!;
@@ -771,7 +766,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void ReadAndSave_AttachmentsCutAtEveryByte_NeverThrow ()
 	{
-		var payload = Concat (CoverPng (5), Font (6), Picture ("back.jpg", "image/jpeg", "Back", Jpeg, 7));
+		var payload = Nesting.Concat (CoverPng (5), Font (6), AttachedFile ("back.jpg", "image/jpeg", "Back", Jpeg, 7));
 		for (var cut = 0; cut <= payload.Length; cut++) {
 			var original = Movie (Master (MatroskaIds.Attachments, payload.AsSpan (0, cut).ToArray ()), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 			var read = MatroskaFile.Read (original);
@@ -804,12 +799,12 @@ public partial class MatroskaFileTests
 	{
 		// The reader surfaces every image/ attachment, so the writer must match it as stored.
 		// RFC 9559 section 5.1.6.1.3 asks for an RFC 6838 type, but muxers write what they are given.
-		var loose = Picture ("cover.jpg", mediaType, null, Jpeg, 5);
-		var targeted = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }))),
-			Simple ("COMMENT", "hello")));
+		var loose = AttachedFile ("cover.jpg", mediaType, null, Jpeg, 5);
+		var targeted = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }))),
+			SimpleTag ("COMMENT", "hello")));
 		var font = Font (6);
-		var original = Movie (Tags (targeted), Attachments (loose, font), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var original = Movie (TagsElement (targeted), AttachmentsElement (loose, font), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		Assert.AreEqual (1, MatroskaFile.Read (original).File!.Tag.Pictures.Length);
 
 		var same = MatroskaFile.Read (original).File!;
@@ -843,8 +838,8 @@ public partial class MatroskaFileTests
 	{
 		// RFC 9559 section 21.1: the normal cover is cover.(jpg|png) and SHOULD be the first
 		// attachment. small_ and _land variants are not the normal cover, and names are case-sensitive.
-		var kept = Picture (keptName, "image/jpeg", null, Jpeg, 5);
-		var original = Movie (Attachments (kept, Font (6)), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var kept = AttachedFile (keptName, "image/jpeg", null, Jpeg, 5);
+		var original = Movie (AttachmentsElement (kept, Font (6)), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (keptType, file.Tag.Pictures.Single ().PictureType);
 		file.Tag.Pictures = [.. file.Tag.Pictures, new TestPicture ("image/jpeg", PictureType.FrontCover, "", Png)];
@@ -862,8 +857,8 @@ public partial class MatroskaFileTests
 	{
 		// A kept cover.* that the reader does not surface (empty FileData or a non-image type) cannot
 		// be shown, so it is not the normal cover of RFC 9559 section 21.1: the new cover goes first.
-		var kept = Picture (keptName, keptType, null, emptyData ? [] : Jpeg, 5);
-		var original = Movie (Attachments (kept, Font (6)), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var kept = AttachedFile (keptName, keptType, null, emptyData ? [] : Jpeg, 5);
+		var original = Movie (AttachmentsElement (kept, Font (6)), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (0, file.Tag.Pictures.Length);
 		file.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Png)];
@@ -880,9 +875,9 @@ public partial class MatroskaFileTests
 	public void Save_CoverAndTrackFlag_AreBothWritten (bool flagStored, int voidAfterTracks)
 	{
 		// The track pass writes FlagEnabled first, then the attachments and tags passes run on its output.
-		var tracks = Master (MatroskaIds.Tracks, Concat (
-			AudioEntry (1, 44100, flagStored ? [Enabled (1)] : []),
-			VideoEntry (2, 320)));
+		var tracks = Master (MatroskaIds.Tracks, Nesting.Concat (
+			AudioTrackEntry (1, 44100, flagStored ? [TrackFlagEnabled (1)] : []),
+			VideoTrackEntry (2, 320)));
 		var original = CoverAndTracksFile (tracks, voidAfterTracks);
 		var file = MatroskaFile.Read (original).File!;
 		Assert.IsTrue (file.Tracks[0].IsEnabled);
@@ -905,7 +900,7 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void Save_UntouchedCoverAndTracks_IsByteIdentical ()
 	{
-		var tracks = Master (MatroskaIds.Tracks, Concat (AudioEntry (1, 44100, Enabled (1)), VideoEntry (2, 320)));
+		var tracks = Master (MatroskaIds.Tracks, Nesting.Concat (AudioTrackEntry (1, 44100, TrackFlagEnabled (1)), VideoTrackEntry (2, 320)));
 		var withCover = CoverAndTracksFile (tracks, 0);
 		var first = MatroskaFile.Read (withCover).File!;
 		first.Tag.Pictures = [new TestPicture ("image/jpeg", PictureType.FrontCover, "", Jpeg)];
@@ -925,22 +920,22 @@ public partial class MatroskaFileTests
 	static byte[] CoverAndTracksFile (byte[] tracks, int voidAfterTracks)
 	{
 		var info = Info ();
-		var hole = voidAfterTracks == 0 ? Array.Empty<byte> () : MakeVoid (voidAfterTracks);
-		var tags = Tags (Tag (50, Simple ("TITLE", "Movie")));
+		var hole = voidAfterTracks == 0 ? Array.Empty<byte> () : Void (voidAfterTracks);
+		var tags = TagsElement (TagElement (50, SimpleTag ("TITLE", "Movie")));
 		var cluster = Master (MatroskaIds.Cluster, ClusterMarker);
 		return Layout (new[] { MatroskaIds.Info, MatroskaIds.Tracks, MatroskaIds.Tags, MatroskaIds.Cues, MatroskaIds.Cluster },
-			(seekHead, positions) => Concat (seekHead, MakeVoid (64), info, tracks, hole, tags, CueElement (positions[4]), cluster));
+			(seekHead, positions) => Nesting.Concat (seekHead, Void (64), info, tracks, hole, tags, CuesWithCrc (CuePoint (0, UIntPayload (positions[4]))), cluster));
 	}
 
 	[TestMethod]
 	public void Save_CopyWithAnEmptyMediaType_MatchesByTheDetectedType ()
 	{
 		// Picture.DetectMimeType reads image/jpeg from the bytes, which is the stored type.
-		var cover = Picture ("cover.jpg", "image/jpeg", null, Jpeg, 5);
-		var targeted = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }))),
-			Simple ("COMMENT", "hello")));
-		var original = Movie (Tags (targeted), Attachments (cover), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var cover = AttachedFile ("cover.jpg", "image/jpeg", null, Jpeg, 5);
+		var targeted = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }))),
+			SimpleTag ("COMMENT", "hello")));
+		var original = Movie (TagsElement (targeted), AttachmentsElement (cover), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [.. file.Tag.Pictures.Select (p => (IPicture)new TestPicture ("", p.PictureType, p.Description, p.PictureData.ToArray ()))];
 
@@ -954,8 +949,8 @@ public partial class MatroskaFileTests
 	public void Save_CopyWithAnotherCase_MatchesTheStoredMediaType ()
 	{
 		// Media types are case-insensitive (RFC 6838 section 4.2), so IMAGE/JPEG and image/jpeg match.
-		var cover = Picture ("cover.jpg", "IMAGE/JPEG", null, Jpeg, 5);
-		var original = Movie (Attachments (cover, Font (6)), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var cover = AttachedFile ("cover.jpg", "IMAGE/JPEG", null, Jpeg, 5);
+		var original = Movie (AttachmentsElement (cover, Font (6)), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		file.Tag.Pictures = [.. file.Tag.Pictures.Select (p => (IPicture)new TestPicture ("image/jpeg", p.PictureType, p.Description, p.PictureData.ToArray ()))];
 
@@ -965,8 +960,8 @@ public partial class MatroskaFileTests
 	[TestMethod]
 	public void ReadAndSave_ImageWithEmptyFileData_IsNotAPicture_AndIsKept ()
 	{
-		var empty = Picture ("cover.png", "image/png", null, [], 5);
-		var original = Movie (Attachments (empty), Master (MatroskaIds.Cluster, new byte[] { 1 }));
+		var empty = AttachedFile ("cover.png", "image/png", null, [], 5);
+		var original = Movie (AttachmentsElement (empty), Master (MatroskaIds.Cluster, new byte[] { 1 }));
 
 		var file = MatroskaFile.Read (original).File!;
 		Assert.AreEqual (0, file.Tag.Pictures.Length);
@@ -1066,7 +1061,7 @@ public partial class MatroskaFileTests
 	[DataRow ("poster.jpg", null, PictureType.Other)]
 	public void Read_AttachmentName_MapsToThePictureType (string name, string? description, PictureType expected)
 	{
-		var file = Movie (Attachments (Picture (name, "image/jpeg", description, Jpeg, 1)));
+		var file = Movie (AttachmentsElement (AttachedFile (name, "image/jpeg", description, Jpeg, 1)));
 
 		var pictures = MatroskaFile.Read (file).File!.Tag.Pictures;
 
@@ -1108,8 +1103,6 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (size.Length, width);
 	}
 
-	static byte[] Info () => Master (MatroskaIds.Info, Element (0x2AD7B1, new byte[] { 0x0F, 0x42, 0x40 }));
-
 	/// <summary>A SeekHead with room, Info, then <paramref name="children"/>.</summary>
 	static byte[] Movie (params byte[][] children) => WithSeekHeadRoom (Info (), children);
 
@@ -1121,30 +1114,16 @@ public partial class MatroskaFileTests
 		hole[1] = 0x80 | 62;
 		var probe = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, 0));
 		var seekHead = Master (MatroskaIds.SeekHead, SeekEntry (MatroskaIds.Info, (ulong)(probe.Length + hole.Length)));
-		return FileWith (Concat (seekHead, hole, info), Concat (rest));
+		return DocumentWithSegment (Nesting.Concat (seekHead, hole, info), Nesting.Concat (rest));
 	}
 
-	static byte[] Attachments (params byte[][] files) => Master (MatroskaIds.Attachments, Concat (files));
+	static byte[] CoverPng (byte uid) => AttachedFile ("cover.png", "image/png", null, Png, uid);
 
-	static byte[] CoverPng (byte uid) => Picture ("cover.png", "image/png", null, Png, uid);
-
-	static byte[] Font (byte uid) => Master (MatroskaIds.AttachedFile, Concat (
+	static byte[] Font (byte uid) => Master (MatroskaIds.AttachedFile, Nesting.Concat (
 		Element (MatroskaIds.FileName, "font.ttf"u8),
 		Element (MatroskaIds.FileMimeType, "application/x-truetype-font"u8),
 		Element (MatroskaIds.FileData, FontBytes),
 		Element (MatroskaIds.FileUid, new[] { uid })));
-
-	static byte[] Picture (string name, string mediaType, string? description, byte[] data, byte uid)
-	{
-		var parts = new List<byte[]> ();
-		if (description is not null)
-			parts.Add (Element (MatroskaIds.FileDescription, Encoding.UTF8.GetBytes (description)));
-		parts.Add (Element (MatroskaIds.FileName, Encoding.UTF8.GetBytes (name)));
-		parts.Add (Element (MatroskaIds.FileMimeType, Encoding.UTF8.GetBytes (mediaType)));
-		parts.Add (Element (MatroskaIds.FileData, data));
-		parts.Add (Element (MatroskaIds.FileUid, new[] { uid }));
-		return Master (MatroskaIds.AttachedFile, Concat (parts.ToArray ()));
-	}
 
 	/// <summary>The segment offset of the first segment child with <paramref name="id"/>, or -1.</summary>
 	static int OffsetOfChild (byte[] file, ulong id)
@@ -1201,7 +1180,7 @@ public partial class MatroskaFileTests
 	static bool IsElementAtUnknown (byte[] file, ulong segmentPosition, ulong id)
 	{
 		var bodyAt = UnknownSegmentBodyAt (file);
-		var idBytes = Id (id);
+		var idBytes = Nesting.EbmlId (id);
 		var at = bodyAt + (int)segmentPosition;
 		return at + idBytes.Length <= file.Length && file.AsSpan (at, idBytes.Length).SequenceEqual (idBytes);
 	}
@@ -1259,15 +1238,15 @@ public partial class MatroskaFileTests
 		// A Tag that targets an attachment and a track belongs to that item (RFC 9559 section 5.1.8.1.1), even at a
 		// level the file's sorts climb through. A sort clear and the split it makes leave it alone, in memory too:
 		// removing the attachment later renders that Tag from memory, without the attachment's UID.
-		var atTrack = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }), Element (0x63C5, new byte[] { 1 }))),
-			Simple ("ARTIST", "Shared"), Simple ("ARTIST_SORT", "shared sort")));
-		var atAlbum = Master (0x7373, Concat (
-			Master (0x63C0, Concat (Element (0x68CA, new byte[] { 50 }), Element (0x63C6, new byte[] { 5 }), Element (0x63C9, new byte[] { 1 }))),
-			Simple ("ARTIST", "Other")));
+		var atTrack = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 30 }), Element (0x63C6, new byte[] { 5 }), Element (0x63C5, new byte[] { 1 }))),
+			SimpleTag ("ARTIST", "Shared"), SimpleTag ("ARTIST_SORT", "shared sort")));
+		var atAlbum = Master (0x7373, Nesting.Concat (
+			Master (0x63C0, Nesting.Concat (Element (0x68CA, new byte[] { 50 }), Element (0x63C6, new byte[] { 5 }), Element (0x63C9, new byte[] { 1 }))),
+			SimpleTag ("ARTIST", "Other")));
 		var original = Movie (
-			Tags (Tag (50, SimpleSorted ("ARTIST", "Band", "band")), Tag (30, Simple ("TITLE", "Song"), Simple ("ARTIST_SORT", "solo")), atTrack, atAlbum),
-			Attachments (CoverPng (5)),
+			TagsElement (TagElement (50, SimpleTagWithSort ("ARTIST", "Band", "band")), TagElement (30, SimpleTag ("TITLE", "Song"), SimpleTag ("ARTIST_SORT", "solo")), atTrack, atAlbum),
+			AttachmentsElement (CoverPng (5)),
 			Master (MatroskaIds.Cluster, new byte[] { 1 }));
 		var file = MatroskaFile.Read (original).File!;
 		Assert.AreEqual ("band", file.Tag.ArtistSort);

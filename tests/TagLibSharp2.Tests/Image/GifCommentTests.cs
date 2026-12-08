@@ -7,6 +7,7 @@ using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Image;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 using static TagLibSharp2.Tests.Image.ImageTestBuilder;
 
 namespace TagLibSharp2.Tests.Image;
@@ -84,6 +85,6 @@ public partial class GifCommentTests
 		var header = imageFirst.AsSpan (0, commentAt).ToArray ();
 		var commentBlock = imageFirst.AsSpan (commentAt, imageAt - commentAt).ToArray ();
 		var rest = imageFirst.AsSpan (imageAt).ToArray ();
-		return Concat (header, rest[..^1], commentBlock, [0x3B]);
+		return Nesting.Concat (header, rest[..^1], commentBlock, [0x3B]);
 	}
 }

@@ -6,7 +6,6 @@ using TagLibSharp2.Aiff;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
 using TagLibSharp2.Riff;
-using TagLibSharp2.Tests.Matroska;
 
 namespace TagLibSharp2.Tests.Core;
 
@@ -42,9 +41,9 @@ public sealed class ChainedSaveTests
 		[".aif"] = () => TestBuilders.Aiff.CreateMinimal (soundBytes: 1024),
 		[".wav"] = () => TestBuilders.Wav.CreateMinimal (soundBytes: 1024),
 		[".m4a"] = () => TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac),
-		[".mkv"] = () => MatroskaFileTests.Matroska (MatroskaFileTests.Master (0x18538067,
-			MatroskaFileTests.Master (0x1549A966, MatroskaFileTests.Element (0x4489, MatroskaFileTests.Float32 (1000f))),
-			MatroskaFileTests.Master (0x1F43B675, MatroskaFileTests.Element (0xA3, SpanSaveKit.Sound (256))))),
+		[".mkv"] = () => TestBuilders.Matroska.Document (TestBuilders.Matroska.Master (0x18538067,
+			TestBuilders.Matroska.Master (0x1549A966, TestBuilders.Matroska.Element (0x4489, TestBuilders.Matroska.FloatData4 (1000f))),
+			TestBuilders.Matroska.Master (0x1F43B675, TestBuilders.Matroska.Element (0xA3, SpanSaveKit.Sound (256))))),
 	};
 
 	static byte[] Build (string fixture) => Shapes.TryGetValue (fixture, out var build) ? build () : SpanSaveKit.Fixtures[fixture].Build ();

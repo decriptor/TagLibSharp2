@@ -9,6 +9,7 @@ using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Image;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Tests.Mpeg;
 using static TagLibSharp2.Tests.Core.SpanSaveKit;
 
@@ -33,13 +34,13 @@ public sealed class SecondSaveStateTests
 			file => ((MpegPsFile)file).Id3v2Tag = null),
 		// The appended tag moved to the front as v2.3; a v2.4 tag after that is written in front too.
 		["mpg: an appended tag moved to the front, then a v2.4 tag"] = (".mpg",
-			() => [.. MpegPsTestBuilder.ProgramStream (), .. MpegPsAppendedTagTests.Appended ("App"), .. MpegPsFileTests.Id3v1 ("Back")],
+			() => [.. MpegPsTestBuilder.ProgramStream (), .. MpegPsAppendedTagTests.Appended ("App"), .. TestBuilders.Id3v1.CreateTag ("Back")],
 			file => ((MpegPsFile)file).Id3v2Tag = new Id3v2Tag (Id3v2Version.V23) { Title = "Front" },
 			file => ((MpegPsFile)file).Id3v2Tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Next" }),
 		// An appended tag that is not an update stays one: the tag kept in front is not made its earlier tag.
 		["mpg: a tag in front and an appended tag kept, ID3v1 edited twice"] = (".mpg",
 			() => [.. new Id3v2Tag (Id3v2Version.V24) { Title = "Front" }.Render ().Span, .. MpegPsTestBuilder.ProgramStream (),
-				.. MpegPsAppendedTagTests.Appended ("App"), .. MpegPsFileTests.Id3v1 ("Back")],
+				.. MpegPsAppendedTagTests.Appended ("App"), .. TestBuilders.Id3v1.CreateTag ("Back")],
 			file => ((MpegPsFile)file).Id3v1Tag!.Title = "One",
 			file => ((MpegPsFile)file).Id3v1Tag!.Title = "Two"),
 		// An update tag replaced by a new tag is not an update of the tag that was in front.
@@ -63,7 +64,7 @@ public sealed class SecondSaveStateTests
 		// The comment written is the text of the file, with nothing pending: a title edit after it changes only the
 		// title.
 		["png: a comment, then a title"] = (".png",
-			() => ImageTestBuilder.Concat (
+			() => Nesting.Concat (
 				ImageTestBuilder.PngSignature,
 				ImageTestBuilder.PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 				ImageTestBuilder.Text ("Comment", "Old"),
@@ -73,7 +74,7 @@ public sealed class SecondSaveStateTests
 			file => file.Tag!.Comment = "A comment written by the first save",
 			file => file.Tag!.Title = "Next"),
 		["png: cleared, then a title"] = (".png",
-			() => ImageTestBuilder.Concat (
+			() => Nesting.Concat (
 				ImageTestBuilder.PngSignature,
 				ImageTestBuilder.PngChunk ("IHDR", [0, 0, 0, 2, 0, 0, 0, 3, 8, 0, 0, 0, 0]),
 				ImageTestBuilder.Text ("Comment", "Old"),

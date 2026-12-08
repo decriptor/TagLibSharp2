@@ -6,6 +6,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Core;
@@ -488,106 +489,25 @@ public class WindowedReadEdgeTests
 		return frame!;
 	}
 
+	// A frame and the next frame's header, then zeros up to the length (MPEG-1 Layer III, 128 kbps, 44.1 kHz).
 	static byte[] TinyMp3 (int length)
 	{
-		var frame = Frame ();
-		var audio = new byte[Math.Max (length, frame.FrameSize + MpegFrame.HeaderSize)];
-		new byte[] { 0xFF, 0xFB, 0x90, 0x00 }.CopyTo (audio, 0);
-		new byte[] { 0xFF, 0xFB, 0x90, 0x00 }.CopyTo (audio, frame.FrameSize);
-		if (audio.Length != length && length > audio.Length)
-			return audio;
-		if (length < audio.Length)
-			return audio.AsSpan (0, Math.Max (length, frame.FrameSize + 4)).ToArray ();
-		return audio;
+		byte[] frames = [.. TestBuilders.Mpeg.CreateAudioFrame (), .. TestBuilders.Mpeg.CreateFrameHeader ()];
+		return [.. frames, .. new byte[Math.Max (0, length - frames.Length)]];
 	}
 
-	static byte[] WavWithTitle (string title, byte[]? samples)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddStringLatin1 ("WAVE");
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (8000);
-		body.AddUInt32LE (8000);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (8);
-		if (samples is not null) {
-			body.AddStringLatin1 ("data");
-			body.AddUInt32LE ((uint)samples.Length);
-			if (samples.Length > 0)
-				body.Add (samples);
-			if ((samples.Length & 1) == 1)
-				body.Add (0);
-		}
+	static byte[] WavWithTitle (string title, byte[]? samples) => TestBuilders.Riff.Form ("WAVE", [
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1, sampleRate: 8000, bitsPerSample: 8)),
+		.. samples is null ? (byte[][])[] : [TestBuilders.Riff.Chunk ("data", samples)],
+		ListChunk (title)]);
 
-		var text = System.Text.Encoding.ASCII.GetBytes (title + "\0");
-		using var info = new BinaryDataBuilder ();
-		info.AddStringLatin1 ("INFO");
-		info.AddStringLatin1 ("INAM");
-		info.AddUInt32LE ((uint)text.Length);
-		info.Add (text);
-		var list = info.ToBinaryData ();
-		body.AddStringLatin1 ("LIST");
-		body.AddUInt32LE ((uint)list.Length);
-		body.Add (list);
-		return Riff (body);
-	}
+	// A WAVE whose data chunk declares dataSize and holds none, in a RIFF whose size is the streamed writer's placeholder.
+	static byte[] WavPrefix (uint dataSize) => TestBuilders.Riff.FormDeclaring ("WAVE", uint.MaxValue,
+		TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1, sampleRate: 8000, bitsPerSample: 8)),
+		TestBuilders.Riff.Chunk ("data", [], declaredSize: dataSize));
 
-	static byte[] Riff (string form) => Riff (System.Text.Encoding.ASCII.GetBytes (form));
-
-	static byte[] Riff (BinaryDataBuilder body) => Riff (body.ToBinaryData ().Span);
-
-	static byte[] WavPrefix (uint dataSize)
-	{
-		using var body = new BinaryDataBuilder ();
-		body.AddStringLatin1 ("WAVE");
-		body.AddStringLatin1 ("fmt ");
-		body.AddUInt32LE (16);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (1);
-		body.AddUInt32LE (8000);
-		body.AddUInt32LE (8000);
-		body.AddUInt16LE (1);
-		body.AddUInt16LE (8);
-		body.AddStringLatin1 ("data");
-		body.AddUInt32LE (dataSize);
-		var form = body.ToBinaryData ().Span;
-		var file = new byte[8 + form.Length];
-		"RIFF"u8.CopyTo (file);
-		file[4] = 0xFF;
-		file[5] = 0xFF;
-		file[6] = 0xFF;
-		file[7] = 0xFF;
-		form.CopyTo (file.AsSpan (8));
-		return file;
-	}
-
-	static byte[] ListChunk (string title)
-	{
-		var text = System.Text.Encoding.ASCII.GetBytes (title + "\0");
-		using var info = new BinaryDataBuilder ();
-		info.AddStringLatin1 ("INFO");
-		info.AddStringLatin1 ("INAM");
-		info.AddUInt32LE ((uint)text.Length);
-		info.Add (text);
-		var list = info.ToBinaryData ();
-		var chunk = new byte[8 + list.Length];
-		"LIST"u8.CopyTo (chunk);
-		BitConverter.GetBytes ((uint)list.Length).CopyTo (chunk, 4);
-		list.Span.CopyTo (chunk.AsSpan (8));
-		return chunk;
-	}
-
-	static byte[] Riff (ReadOnlySpan<byte> body)
-	{
-		var file = new byte[8 + body.Length];
-		"RIFF"u8.CopyTo (file);
-		BitConverter.GetBytes ((uint)body.Length).CopyTo (file, 4);
-		body.CopyTo (file.AsSpan (8));
-		return file;
-	}
+	static byte[] ListChunk (string title) =>
+		TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (null, ("INAM", title)), padByte: null);
 
 	static int IndexOf (byte[] data, byte[] pattern)
 	{
@@ -599,16 +519,7 @@ public class WindowedReadEdgeTests
 		return -1;
 	}
 
-	static byte[] AiffWithSound ()
-	{
-		var data = TestBuilders.Aiff.CreateMinimal ();
-		var size = (uint)(data.Length - 8);
-		data[4] = (byte)(size >> 24);
-		data[5] = (byte)(size >> 16);
-		data[6] = (byte)(size >> 8);
-		data[7] = (byte)size;
-		return data;
-	}
+	static byte[] AiffWithSound () => TestBuilders.Aiff.CreateMinimal ();
 
 	sealed class ThrowingFileSystem : IFileSystem
 	{
@@ -723,21 +634,5 @@ public class WindowedReadEdgeTests
 
 			return read;
 		}
-	}
-
-	sealed class NonSeekableStream : Stream
-	{
-		readonly Stream _inner;
-		public NonSeekableStream (Stream inner) => _inner = inner;
-		public override bool CanRead => true;
-		public override bool CanSeek => false;
-		public override bool CanWrite => false;
-		public override long Length => throw new NotSupportedException ();
-		public override long Position { get => throw new NotSupportedException (); set => throw new NotSupportedException (); }
-		public override void Flush () { }
-		public override int Read (byte[] buffer, int offset, int count) => _inner.Read (buffer, offset, count);
-		public override long Seek (long offset, SeekOrigin origin) => throw new NotSupportedException ();
-		public override void SetLength (long value) => throw new NotSupportedException ();
-		public override void Write (byte[] buffer, int offset, int count) => throw new NotSupportedException ();
 	}
 }

@@ -4,9 +4,8 @@
 using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
-using TagLibSharp2.Tests.Image;
 using TagLibSharp2.Tests.Kit;
-using TagLibSharp2.Tests.Matroska;
+using TagLibSharp2.Tests.Kit.Contracts;
 
 namespace TagLibSharp2.Tests.Core;
 
@@ -37,33 +36,19 @@ public sealed class SaveNeverThrowsTests
 			return aiff;
 		},
 		[".m4a"] = () => TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac),
-		[".png"] = () => ImageTestBuilder.Png (ImageTestBuilder.Text ("Comment", "Old"), ImageTestBuilder.PngChunk ("prVt", SpanSaveKit.Sound (256))),
-		[".gif"] = () => ImageTestBuilder.Concat (ImageTestBuilder.GifScreen (1, 1, flags: 0), ImageTestBuilder.GifComment ("Old"), ImageTestBuilder.GifImage (512), [0x3B]),
-		[".jpg"] = () => ImageTestBuilder.Concat (
-			[0xFF, 0xD8],
-			ImageTestBuilder.JpegSegment (0xFE, "Old"u8.ToArray ()),
-			ImageTestBuilder.JpegSegment (0xC0, [0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00]),
-			ImageTestBuilder.JpegSegment (0xDA, [0x01, 0x01, 0x00, 0x00, 0x3F, 0x00]),
-			SpanSaveKit.Sound (512).Select (b => b == 0xFF ? (byte)0x11 : b).ToArray (),
-			[0xFF, 0xD9]),
-		[".mkv"] = () => MatroskaFileTests.Matroska (MatroskaFileTests.Master (0x18538067,
-			MatroskaFileTests.Master (0x1549A966, MatroskaFileTests.Element (0x4489, MatroskaFileTests.Float32 (1000f))),
-			MatroskaFileTests.Master (0x1F43B675, MatroskaFileTests.Element (0xA3, SpanSaveKit.Sound (256))))),
+		[".png"] = FormatRegistry.Copy ("png"),
+		[".gif"] = FormatRegistry.Copy ("gif"),
+		[".jpg"] = FormatRegistry.Copy ("jpg"),
+		[".mkv"] = () => TestBuilders.Matroska.Document (TestBuilders.Matroska.Master (0x18538067,
+			TestBuilders.Matroska.Master (0x1549A966, TestBuilders.Matroska.Element (0x4489, TestBuilders.Matroska.FloatData4 (1000f))),
+			TestBuilders.Matroska.Master (0x1F43B675, TestBuilders.Matroska.Element (0xA3, SpanSaveKit.Sound (256))))),
 		// Review 4's six formats with no fixture here; each carries pixels, or bytes after the image, past the mutated span.
-		[".bmp"] = () => {
-			var bmp = ImageTestBuilder.Bmp (4, 2, length: 54 + 24);
-			BinaryPrimitives.WriteInt32LittleEndian (bmp.AsSpan (2), bmp.Length);
-			BinaryPrimitives.WriteInt32LittleEndian (bmp.AsSpan (10), 54);
-			SpanSaveKit.Sound (24).CopyTo (bmp, 54);
-			return [.. bmp, .. SpanSaveKit.Sound (96)];
-		},
-		[".pcx"] = () => [.. ImageTestBuilder.Pcx (0, 0, 7, 7, planes: 1), .. SpanSaveKit.Sound (128)],
-		[".pgm"] = () => [.. "P5\n8 8\n255\n"u8.ToArray (), .. SpanSaveKit.Sound (64), .. SpanSaveKit.Sound (96)],
-		[".tif"] = () => [.. ImageTestBuilder.TiffImage (2, 3), .. new byte[64], .. SpanSaveKit.Sound (96)],
-		[".dng"] = () => [.. ImageTestBuilder.TiffImage (2, 3, dng: true), .. new byte[64], .. SpanSaveKit.Sound (96)],
-		[".svg"] = () => Encoding.UTF8.GetBytes (
-			"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"3\"><rect width=\"2\" height=\"3\" fill=\"#123456\"/>" +
-			"<desc>a description long enough to run past the mutated span of the file</desc></svg>"),
+		[".bmp"] = FormatRegistry.Copy ("bmp"),
+		[".pcx"] = FormatRegistry.Copy ("pcx"),
+		[".pgm"] = FormatRegistry.Copy ("pgm"),
+		[".tif"] = FormatRegistry.Copy ("tif"),
+		[".dng"] = FormatRegistry.Copy ("dng"),
+		[".svg"] = FormatRegistry.Copy ("svg"),
 	};
 
 	// What the property finds on main as well, each an issue of its own: the mutated bytes, and what the save does. A
@@ -81,10 +66,10 @@ public sealed class SaveNeverThrowsTests
 		[".comm19.aif"] = ([19], "COMM grown further into SSND (19)"),
 	};
 
-	// The fixtures whose bytes past the mutated span hold no run a save keeps: the whole file is header and tag. Their
-	// saves are held to the read-back alone. Monkey's Audio and WavPack left this list when a save began to keep the
-	// APEv2 tag's header (#217): their saves now keep a run of 16 bytes or more past the span.
-	static readonly HashSet<string> NoPayloadPastSpan = [".mpc"];
+	// The fixtures whose bytes past the mutated span hold no run a save keeps outside a tag: the whole file is header
+	// and tag. Their saves are held to the read-back alone. Monkey's Audio and WavPack are back on this list since the
+	// payload search stops at a trailing APEv2 tag: the run their saves kept past the span was the tag's header.
+	static readonly HashSet<string> NoPayloadPastSpan = [".mpc", ".ape", ".wv"];
 
 	// Stereo, 16 bits, 1,024 bytes of sound: COMM counts its 256 frames.
 	static byte[] Aiff ()
@@ -275,18 +260,31 @@ public sealed class SaveNeverThrowsTests
 		}
 
 		// Past the mutated bytes, where no mutant changes the payload and a save must copy it whole; an Ogg save rewrites
-		// page headers, and its payload is the longest run anywhere, held by half.
+		// page headers, and its payload is the longest run anywhere, held by half. Before a trailing APEv2 tag: a run
+		// into the tag's header is no payload, since a mutant the read takes as another tag may write it otherwise.
+		var end = valid.Length - TrailingApeTag (valid);
 		var (bestStart, bestLength) = (0, 0);
-		for (var start = RewritesPageHeaders (extension) ? 0 : Math.Min (Span + 3, valid.Length); start + bestLength < valid.Length; start++) {
+		for (var start = RewritesPageHeaders (extension) ? 0 : Math.Min (Span + 3, end); start + bestLength < end; start++) {
 			// Grow the run at this start while every saved file still holds it.
 			var length = bestLength + 1;
-			while (start + length <= valid.Length && KeptByAll (kept, valid.AsSpan (start, length)))
+			while (start + length <= end && KeptByAll (kept, valid.AsSpan (start, length)))
 				(bestStart, bestLength) = (start, length++);
 		}
 
 		var listed = NoPayloadPastSpan.Contains (fixture);
 		Assert.AreEqual (listed, bestLength < 16, $"{fixture}: the longest run a save keeps is {bestLength} bytes; NoPayloadPastSpan should {(listed ? "not " : "")}list it");
 		return listed ? null : bestStart..(bestStart + bestLength);
+	}
+
+	// The length of the APEv2 tag at the end of the file, header included, or 0 (APEv2 specification: the footer's tag
+	// size counts the items and the footer; flag bit 31 says a 32-byte header precedes them).
+	static int TrailingApeTag (byte[] file)
+	{
+		if (file.Length < 32 || !file.AsSpan (file.Length - 32, 8).SequenceEqual ("APETAGEX"u8))
+			return 0;
+		var size = (int)BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (file.Length - 20));
+		var header = (BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (file.Length - 12)) & 0x80000000) != 0 ? 32 : 0;
+		return Math.Min (file.Length, size + header);
 	}
 
 	static bool KeptByAll (List<byte[]> kept, ReadOnlySpan<byte> run)
