@@ -12,8 +12,8 @@ namespace TagLibSharp2.Tests.Core;
 /// A text list splits on NUL only: a slash is part of a value in an ID3v2.4 tag (ID3v2.4 structure §4: NUL separates the
 /// values of a text frame) and in Vorbis comments, which repeat the field. ID3v2.3 defines no NUL separator: its text
 /// frames end at the first NUL and its §4.2 separates several artists, composers, lyricists and original artists with a
-/// slash. The v2.3 rows assert that layout and fail until #286 decides the library's v2.3 rule (and what a name that
-/// holds a slash, AC/DC, becomes).
+/// slash (<c>TPE1</c>, <c>TCOM</c>, <c>TEXT</c>, <c>TOLY</c>, <c>TOPE</c>); reading still does not split on <c>"/"</c>
+/// so names holding a slash (such as AC/DC) stay whole (#286).
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -57,7 +57,6 @@ public class TextListSeparatorTests
 	[DataRow ("TEXT")]
 	[DataRow ("TOLY")]
 	[DataRow ("TOPE")]
-	[KnownFailure (286, "TPE1|TCOM|TEXT|TOLY|TOPE", Expect = "written as 00410042", Why = "an ID3v2.3 text frame holds several values NUL-separated, the ID3v2.4 rule")]
 	public void Id3v23_SeveralNames_AreOneSlashSeparatedString (string frameId)
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V23);

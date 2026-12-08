@@ -1633,7 +1633,10 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="frameId">The frame ID.</param>
 	/// <param name="values">The values to set.</param>
 	/// <remarks>
-	/// Values are joined with null characters for ID3v2.4 compatibility.
+	/// In ID3v2.4, values are joined with NUL per ID3v2.4.0 structure §4.
+	/// In ID3v2.3 (and v2.2 rendered as v2.3), the frames ID3v2.3.0 §4.2 defines as slash-separated
+	/// (<c>TPE1</c>, <c>TCOM</c>, <c>TEXT</c>, <c>TOLY</c>, <c>TOPE</c>) are joined with <c>"/"</c>
+	/// so strict v2.3 readers do not truncate after a NUL terminator (#286).
 	/// </remarks>
 	public void SetTextFrameValues (string frameId, IEnumerable<string>? values)
 	{
@@ -1653,15 +1656,21 @@ public sealed partial class Id3v2Tag : Tag
 			return;
 		}
 
-		// Join with null for ID3v2.4 multi-value support
-		var joined = string.Join ("\0", list);
+		var joined = string.Join (MultiValueSeparator (frameId), list);
 		SetTextFrame (frameId, joined);
 	}
 
+	// ID3v2.3.0 §4.2 separates multiple values with "/" in TPE1, TCOM, TEXT, TOLY and TOPE (#286).
+	static bool IsV23SlashFrame (string frameId) =>
+		frameId is "TPE1" or "TCOM" or "TEXT" or "TOLY" or "TOPE";
+
+	string MultiValueSeparator (string frameId) =>
+		Version <= 3 && IsV23SlashFrame (frameId) ? "/" : "\0";
+
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TPE1 (Lead performer) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TPE1 (Lead performer) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 per ID3v2.3.0 §4.2.
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[] Performers {
@@ -1674,7 +1683,7 @@ public sealed partial class Id3v2Tag : Tag
 				SetTextFrame ("TPE1", null);
 				return;
 			}
-			SetTextFrame ("TPE1", string.Join ("\0", value));
+			SetTextFrame ("TPE1", string.Join (MultiValueSeparator ("TPE1"), value));
 		}
 	}
 
@@ -1699,8 +1708,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TCOM (Composer) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TCOM (Composer) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 per ID3v2.3.0 §4.2.
 	/// </remarks>
 	public override string[] Composers {
 		get {
@@ -1712,7 +1721,7 @@ public sealed partial class Id3v2Tag : Tag
 				SetTextFrame ("TCOM", null);
 				return;
 			}
-			SetTextFrame ("TCOM", string.Join ("\0", value));
+			SetTextFrame ("TCOM", string.Join (MultiValueSeparator ("TCOM"), value));
 		}
 	}
 

@@ -31,8 +31,11 @@ public class Id3v2WrittenEncodingTests
 		id[0] == 'T' || id is "IPLS" or "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "MVNM" or "MVIN";
 
 	/// <summary>A way a caller puts <c>text</c> into a tag, and what a fresh read of that tag gives back.</summary>
-	public sealed record Kind (string Name, Action<Id3v2Tag, string> Set, Func<Id3v2Tag, string?> Get, Func<string, string> Expected)
+	public sealed record Kind (string Name, Action<Id3v2Tag, string> Set, Func<Id3v2Tag, string?> Get, Func<string, Id3v2Version, string> Expected)
 	{
+		public Kind (string name, Action<Id3v2Tag, string> set, Func<Id3v2Tag, string?> get, Func<string, string> expected)
+			: this (name, set, get, (s, _) => expected (s)) { }
+
 		public override string ToString () => Name;
 	}
 
@@ -40,7 +43,7 @@ public class Id3v2WrittenEncodingTests
 
 	static readonly Kind[] Kinds = [
 		new ("TIT2 Title", (t, s) => t.Title = s, t => t.Title, Same),
-		new ("TPE1 Performers multi-value", (t, s) => t.Performers = [s, s + "2"], t => string.Join ("|", t.Performers), s => s + "|" + s + "2"),
+		new ("TPE1 Performers multi-value", (t, s) => t.Performers = [s, s + "2"], t => string.Join ("|", t.Performers), (s, v) => v == Id3v2Version.V24 ? s + "|" + s + "2" : s + "/" + s + "2"),
 		new ("TCOM SetTextFrameValues", (t, s) => t.SetTextFrameValues ("TCOM", [s]), t => t.Composers.FirstOrDefault (), Same),
 		new ("TXXX SetUserText", (t, s) => t.SetUserText ("NOTE", s), t => t.GetUserText ("NOTE"), Same),
 		new ("TXXX UserTextFrame description", (t, s) => t.AddUserTextFrame (new UserTextFrame (s, s)), t => t.UserTextFrames.Count == 1 ? t.UserTextFrames[0].Description + "=" + t.UserTextFrames[0].Value : null, s => s + "=" + s),
@@ -143,7 +146,7 @@ public class Id3v2WrittenEncodingTests
 		foreach (var (id, encoding) in encodings)
 			Assert.AreEqual ((byte)expected, encoding, $"{id} encoding byte");
 
-		Assert.AreEqual (kind.Expected (value), kind.Get (reread), "fresh read");
+		Assert.AreEqual (kind.Expected (value, version), kind.Get (reread), "fresh read");
 	}
 
 	/// <summary>A frame object built with an encoding the caller chose, and what a fresh read of a tag holding it gives back.</summary>
@@ -299,7 +302,7 @@ public class Id3v2WrittenEncodingTests
 	/// what it should give. The encoding byte covers every string in the frame, so that one string makes it UTF-16.
 	/// </summary>
 	public static IEnumerable<object[]> OneWideString => new (string Name, Action<Id3v2Tag> Add, Func<Id3v2Tag, string?> Get, string Expected)[] {
-		("TPE1 second value", t => t.Performers = ["a", W], t => string.Join ("|", t.Performers), "a|" + W),
+		("TPE1 second value", t => t.Performers = ["a", W], t => string.Join ("|", t.Performers), "a/" + W),
 		("TXXX description", t => t.SetUserText (W, "v"), t => t.GetUserText (W), "v"),
 		("TXXX value", t => t.SetUserText ("d", W), t => t.GetUserText ("d"), W),
 		("TXXX second value", t => t.SetCustomField ("d", "a", W), t => string.Join ("|", t.GetCustomField ("d")), "a|" + W),

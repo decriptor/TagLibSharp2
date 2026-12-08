@@ -12,8 +12,7 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// and that all strings in a frame share one byte order; ID3v2.3.0 §3.3 says Unicode strings begin with a BOM.
 /// So each string may carry its own BOM, and none of them is part of the text. Only ID3v2.4 defines a 00 00 separator
 /// between the strings of a frame; ID3v2.3.0 §4.2 ends a text frame at the first termination and separates several
-/// artists with a slash. The v2.3 TPE1 row asserts that layout and fails until #286 decides the rule; the v2.3 TXXX rows
-/// pin the library's layout, which ID3v2.3 does not define either way.
+/// artists with a slash (#286). The v2.3 TXXX rows pin the library's multi-string layout, which ID3v2.3 does not define.
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -101,7 +100,7 @@ public class Utf16MultiStringTests
 	}
 
 	// A TXXX value that a v2.3 tag writes in UTF-16 though it holds another encoding: a BOM before every string
-	// (ID3v2.3 §3.3). ID3v2.3 defines no list in a TXXX value; this pins the library's layout, pending #286.
+	// (ID3v2.3 §3.3). ID3v2.3 defines no list in a TXXX value; this pins the library's layout.
 	[TestMethod]
 	public void Id3v23_UserTextWrittenInUtf16_WritesABomBeforeEachValue ()
 	{
@@ -115,25 +114,22 @@ public class Utf16MultiStringTests
 		CollectionAssert.AreEqual (expected, content);
 	}
 
-	// What the library writes today for several v2.3 performers: a BOM before each value (#255). The slash form ID3v2.3.0
-	// §4.2 names is the known failure below; this fails if a BOM is dropped.
+	// Non-slash v2.3 multi-value frames (such as TPE2) write a BOM before each NUL-separated value (#255).
 	[TestMethod]
-	public void Id3v23_PerformersWrittenInUtf16_WriteABomBeforeEachValue ()
+	public void Id3v23_AlbumArtistsWrittenInUtf16_WriteABomBeforeEachValue ()
 	{
-		var tag = new Id3v2Tag (Id3v2Version.V23) { Performers = ["first\u65E5", "second\u65E5"] };
+		var tag = new Id3v2Tag (Id3v2Version.V23) { AlbumArtists = ["first\u65E5", "second\u65E5"] };
 
-		var content = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ()).Single (f => f.Id == "TPE1").Body;
+		var content = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ()).Single (f => f.Id == "TPE2").Body;
 
 		byte[] expected = [0x01, .. TestBuilders.Id3v2.CreateUtf16String ("first\u65E5"), 0, 0, .. TestBuilders.Id3v2.CreateUtf16String ("second\u65E5")];
 		CollectionAssert.AreEqual (expected, content);
 	}
 
 	// Several artists in a v2.3 TPE1 written in UTF-16: ID3v2.3.0 §4.2 ends a text frame's information at its first
-	// termination and separates several artists with "/", so the frame is one string, one BOM, "first/second". Which rule
-	// the library takes for v2.3 lists (and for a name that holds "/") is #286's decision; until then this row fails.
+	// termination and separates several artists with "/", so the frame is one string, one BOM, "first/second" (#286).
 	[ContractTestMethod]
 	[DataRow ("TPE1")]
-	[KnownFailure (286, "TPE1", Expect = "written as 01FFFE66006900720073007400E5650000FFFE7300650063006F006E006400E565", Why = "an ID3v2.3 text frame holds several values NUL-separated, the ID3v2.4 rule")]
 	public void Id3v23_SeveralArtistsInUtf16_AreOneSlashSeparatedString (string frameId)
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V23) { Performers = ["first\u65E5", "second\u65E5"] };

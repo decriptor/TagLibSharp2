@@ -52,7 +52,11 @@ public sealed class MemberCapabilityContract
 			"Album", "Artist", "Comment", "Genre", "Title", "Track", "Year").Keeping ("Performers", First)
 			.Keeping ("Genres", Id3v1GenreOrNothing, "ID3v1 holds one genre, and only a name from its list"),
 		// TORY is the original release year (ID3v2.3.0 section 4.2.1): the year of the date set remains.
-		["Id3v2Tag.v3"] = Line.Drops ().Keeping ("OriginalReleaseDate", _ => "2019", "ID3v2.3 TORY holds a year only (ID3v2.3.0 4.2.1)"),
+		// TPE1 and TCOM join several names with "/" in v2.3 (ID3v2.3.0 section 4.2) and are not split on read (#286).
+		["Id3v2Tag.v3"] = Line.Drops ()
+			.Keeping ("OriginalReleaseDate", _ => "2019", "ID3v2.3 TORY holds a year only (ID3v2.3.0 4.2.1)")
+			.Keeping ("Performers", SlashJoined, "ID3v2.3 TPE1 joins several names with \"/\" (ID3v2.3.0 4.2)")
+			.Keeping ("Composers", SlashJoined, "ID3v2.3 TCOM joins several names with \"/\" (ID3v2.3.0 4.2)"),
 		["Id3v2Tag.v4"] = Line.Drops (),
 		["ImageTag.gif"] = Line.Holds ("GIF89a holds text only in a comment extension (GIF89a section 24)", "Comment"),
 		["ImageTag.jpg"] = Line.Holds ("a JPEG comment (COM) and the Exif ImageDescription; Exif Artist and Copyright are #167", "Comment", "Title"),
@@ -120,6 +124,9 @@ public sealed class MemberCapabilityContract
 
 	// A tag with one artist or genre field holds the first of several: Performers is Artist, Genres is Genre.
 	static object? First (object sample) => new[] { ((string[])sample)[0] };
+
+	// ID3v2.3.0 section 4.2 joins several names in TPE1/TCOM with "/"; reading does not split on "/".
+	static object? SlashJoined (object sample) => new[] { string.Join ("/", (string[])sample) };
 
 	// "Genres1" is not an ID3v1 genre, so it stores nothing. "Rock" is, and the tag keeps that one name.
 	static object? Id3v1GenreOrNothing (object sample) =>

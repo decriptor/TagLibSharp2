@@ -301,9 +301,10 @@ public class Id3v2WriteBackTests
 		tag.Genre = tag.Genre;
 		var reparsed = Reparse (tag);
 
-		Assert.AreEqual ("P1|P2", string.Join ("|", reparsed.Performers));
+		var sep = version == Id3v2Version.V24 ? "|" : "/";
+		Assert.AreEqual ("P1" + sep + "P2", string.Join ("|", reparsed.Performers));
 		Assert.AreEqual ("A1|A2", string.Join ("|", reparsed.AlbumArtists));
-		Assert.AreEqual ("C1|C2", string.Join ("|", reparsed.Composers));
+		Assert.AreEqual ("C1" + sep + "C2", string.Join ("|", reparsed.Composers));
 		Assert.AreEqual ("Rock|Pop", string.Join ("|", reparsed.Genres));
 	}
 
