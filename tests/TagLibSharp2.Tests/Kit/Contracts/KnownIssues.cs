@@ -9,12 +9,6 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 /// </summary>
 internal static class KnownIssues
 {
-	/// <summary>#263: the performer-role frames of ID3v2.4 in a v2.3 tag (<see cref="SavedOutput"/>).</summary>
-	public const string PerformerRoleFrames = "frame TMCL, which only v2.4 defines|frame TIPL, which only v2.4 defines";
-
-	/// <summary>#263.</summary>
-	public const string PerformerRoleFramesWhy = "an ID3v2.3 tag is written with the v2.4-only TMCL and TIPL frames for performer roles";
-
 	/// <summary>#271: the other frames only ID3v2.4 defines, in a v2.3 tag (<see cref="SavedOutput"/>).</summary>
 	public const string V24Frames = "frame TDTG, which only v2.4|frame TMOO, which only v2.4|frame TSOA, which only v2.4|frame TSOP, which only v2.4|frame TSOT, which only v2.4|frame TSST, which only v2.4";
 

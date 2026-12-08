@@ -48,8 +48,7 @@ public sealed class SaveSequenceTests
 	/// </summary>
 	internal static readonly KnownSequenceFailure[] Known = [
 		// The saved files that are malformed (SavedOutput), by what the problem says: any step whose save writes a
-		// performer-role frame (#263; a step can set PerformersRole) or another v2.4-only frame (#271) in a v2.3 tag.
-		new (263, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.PerformerRoleFramesWhy) { Expect = KnownIssues.PerformerRoleFrames },
+		// v2.4-only frame (#271) in a v2.3 tag.
 		new (271, Id3v2Carriers, "*", "*", SequenceProperty.SavedOutput, KnownIssues.V24FramesWhy) { Expect = KnownIssues.V24Frames },
 	];
 
