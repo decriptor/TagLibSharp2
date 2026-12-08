@@ -59,7 +59,7 @@ public class Id3v2WrittenEncodingTests
 		new ("WXXX SetUserUrl", (t, s) => t.SetUserUrl (s, "http://a.b/"), t => t.UserUrlFrames.Count == 1 ? t.UserUrlFrames[0].Description + "=" + t.GetUserUrl (t.UserUrlFrames[0].Description) : null, s => s + "=http://a.b/"),
 		new ("GEOB", (t, s) => t.AddGeneralObject (new GeneralObjectFrame ("application/octet-stream", s, s, new BinaryData ([1, 2, 3]))), t => t.GetGeneralObject () is { } g ? g.FileName + "=" + g.Description : null, s => s + "=" + s),
 		new ("SYLT", AddSyncLyrics, t => t.GetSyncLyrics () is { SyncItems.Count: 2 } f ? f.Description + "=" + f.SyncItems[0].Text + "|" + f.SyncItems[1].Text : null, s => s + "=" + s + "|" + s + "2"),
-		new ("TIPL InvolvedPeopleFrame", AddInvolvedPeople, t => t.GetInvolvedPeopleFrame ("TIPL") is { Count: 1 } f ? f.Pairs[0].Role + "=" + f.Pairs[0].Person : null, s => s + "=" + s),
+		new ("TIPL InvolvedPeopleFrame", AddInvolvedPeople, t => t.InvolvedPeopleFrames is [{ Count: 1 } f] ? f.Pairs[0].Role + "=" + f.Pairs[0].Person : null, s => s + "=" + s),
 		new ("CHAP title", (t, s) => t.AddChapter (new ChapterFrame ("ch1", 0, 1000) { Title = s }), t => t.GetChapter ("ch1")?.Title, Same),
 		new ("CTOC title", AddTableOfContents, t => t.GetTableOfContents ()?.Title, Same),
 		new ("CopyTo from Vorbis", CopyFromVorbis, t => t.Title + "|" + t.Comment + "|" + DescribePicture (t), s => s + "|" + s + "|" + s),
@@ -165,7 +165,7 @@ public class Id3v2WrittenEncodingTests
 		new ("GEOB", (s, e) => new GeneralObjectFrame ("application/octet-stream", s, s, new BinaryData ([1, 2, 3]), e), t => t.GetGeneralObject () is { } g ? g.FileName + "=" + g.Description : null, s => s + "=" + s),
 		new ("APIC", (s, e) => new PictureFrame ("image/jpeg", PictureType.FrontCover, s, Jpeg, e), DescribePicture, Same),
 		new ("SYLT", CreateSyncLyrics, t => t.GetSyncLyrics () is { SyncItems.Count: 2 } f ? f.Description + "=" + f.SyncItems[0].Text + "|" + f.SyncItems[1].Text : null, s => s + "=" + s + "|" + s + "2"),
-		new ("TIPL", CreateInvolvedPeople, t => t.GetInvolvedPeopleFrame ("TIPL") is { Count: 1 } f ? f.Pairs[0].Role + "=" + f.Pairs[0].Person : null, s => s + "=" + s),
+		new ("TIPL", CreateInvolvedPeople, t => t.InvolvedPeopleFrames is [{ Count: 1 } f] ? f.Pairs[0].Role + "=" + f.Pairs[0].Person : null, s => s + "=" + s),
 	];
 
 	static SyncLyricsFrame CreateSyncLyrics (string text, TextEncodingType encoding)
@@ -287,7 +287,8 @@ public class Id3v2WrittenEncodingTests
 
 		var rendered = original.Render ().ToArray ();
 
-		var written = WrittenFrames (rendered).Single (f => f.Id == id).Body;
+		// A v2.3 tag writes a TIPL's pairs into its one IPLS (#263), with the same body.
+		var written = WrittenFrames (rendered).Single (f => f.Id == (id == "TIPL" ? "IPLS" : id)).Body;
 		var expected = V23Encoding (encoding, text);
 		Assert.AreEqual ((byte)expected, written[0], $"{id} encoding byte");
 		if (expected == encoding)
@@ -340,7 +341,7 @@ public class Id3v2WrittenEncodingTests
 	}
 
 	static string? DescribePeople (Id3v2Tag tag) =>
-		tag.GetInvolvedPeopleFrame ("TIPL") is { } f ? string.Join ("|", f.Pairs.Select (p => p.Role + "=" + p.Person)) : null;
+		tag.InvolvedPeopleFrames is [var f] ? string.Join ("|", f.Pairs.Select (p => p.Role + "=" + p.Person)) : null;
 
 	[TestMethod]
 	[DynamicData (nameof (OneWideString))]

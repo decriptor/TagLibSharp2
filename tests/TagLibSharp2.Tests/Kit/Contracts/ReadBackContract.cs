@@ -49,8 +49,6 @@ public sealed class ReadBackContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (263, KnownIssues.Id3v2Carriers + "|" + KnownIssues.CorpusId3v2, "Id3v2Tag|Id3v2Tag.v3|view",
-		Listed = "ReadBack.263.271", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
 	[KnownFailure (271, KnownIssues.Id3v2Carriers + "|" + KnownIssues.CorpusId3v2, "Id3v2Tag|Id3v2Tag.v3|view",
 		Listed = "ReadBack.263.271", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
 	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
@@ -94,7 +92,6 @@ public sealed class ReadBackContract
 	/// </summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (ClearRows))]
-	[KnownFailure (263, "mp3.v23|wav.id3v23", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
 	[KnownFailure (271, "mp3.v23|wav.id3v23", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
 	[KnownFailure (308, "m4a.bare", "inplace|inplace-async|path|path-async|span|span-async", Expect = ClearLeftBytes,
 		Why = "after a save over the source, a Clear leaves an empty udta, meta and hdlr in moov (53 bytes)")]

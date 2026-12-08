@@ -1106,6 +1106,12 @@ public sealed partial class Id3v2Tag : Tag
 	/// The setter combines roles with the current Performers to create role-person pairs.
 	/// For full control over TMCL content, use <see cref="InvolvedPeopleFrames"/> directly.
 	/// </para>
+	/// <para>
+	/// ID3v2.3 has one involved-people list, IPLS, for musicians and technicians alike (https://id3.org/id3v2.3.0
+	/// §4.4), and a tag written as v2.3 puts every pair of its TIPL, TMCL and IPLS frames into it. So in a v2.2 or v2.3
+	/// tag the getter returns the roles of every involved-people frame, in order, which is what that IPLS reads back as,
+	/// and the setter replaces them all.
+	/// </para>
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[]? PerformersRole {
@@ -1114,7 +1120,9 @@ public sealed partial class Id3v2Tag : Tag
 			if (_performersRoleCacheValid)
 				return _performersRoleCache;
 
-			var tmcl = GetInvolvedPeopleFrame ("TMCL");
+			var tmcl = Version >= 4
+				? GetInvolvedPeopleFrame ("TMCL")
+				: WrittenInvolvedPeople (Id3v2Version.V23) is [var list] ? list : null;
 			if (tmcl is null || tmcl.Count == 0) {
 				_performersRoleCache = null;
 				_performersRoleCacheValid = true;
@@ -1131,8 +1139,9 @@ public sealed partial class Id3v2Tag : Tag
 			return roles;
 		}
 		set {
-			// Remove existing TMCL frames (this also invalidates cache)
-			RemoveInvolvedPeopleFrames ("TMCL");
+			// Remove existing TMCL frames, and in v2.2 and v2.3 the other lists the getter reads (this also
+			// invalidates cache)
+			RemoveInvolvedPeopleFrames (Version >= 4 ? "TMCL" : null);
 
 			if (value is null || value.Length == 0)
 				return;
@@ -1151,6 +1160,17 @@ public sealed partial class Id3v2Tag : Tag
 		}
 	}
 #pragma warning restore CA1819
+
+	/// <summary>
+	/// The involved-people frames a tag of <paramref name="version"/> writes. ID3v2.4 has TIPL and TMCL
+	/// (https://id3.org/id3v2.4.0-frames §4.2.2), and they are written as they are. ID3v2.3 has neither, only IPLS, and
+	/// "there may only be one 'IPLS' frame in each tag" (https://id3.org/id3v2.3.0 §4.4), so every pair goes into one
+	/// IPLS, in the first frame's encoding: an IPLS read from the file, alone, is written with the bytes it was read from.
+	/// </summary>
+	List<InvolvedPeopleFrame> WrittenInvolvedPeople (Id3v2Version version) =>
+		version == Id3v2Version.V24 || _involvedPeopleFrames.Count == 0
+			? _involvedPeopleFrames
+			: [InvolvedPeopleFrame.Merge ("IPLS", _involvedPeopleFrames)];
 
 	/// <summary>
 	/// Gets the list of involved people frames (TIPL/TMCL) in this tag.
@@ -2093,10 +2113,11 @@ public sealed partial class Id3v2Tag : Tag
 			framesSize += frameHeader.Length + content.Length;
 		}
 
-		// Render involved people frames (TIPL, TMCL)
-		for (var i = 0; i < _involvedPeopleFrames.Count; i++) {
-			var content = _involvedPeopleFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader (_involvedPeopleFrames[i].Id, content.Length);
+		// Render involved people frames: TIPL and TMCL in v2.4, the one merged IPLS in v2.3 (#263).
+		var involvedPeople = WrittenInvolvedPeople (version);
+		for (var i = 0; i < involvedPeople.Count; i++) {
+			var content = involvedPeople[i].RenderContent (version);
+			var frameHeader = RenderFrameHeader (involvedPeople[i].Id, content.Length);
 			frameDataList.Add (frameHeader);
 			frameDataList.Add (content);
 			framesSize += frameHeader.Length + content.Length;
@@ -2178,6 +2199,10 @@ public sealed partial class Id3v2Tag : Tag
 		for (var i = 0; i < _unreadFrames.Count; i++) {
 			var unread = _unreadFrames[i];
 			if (!unread.FitsVersion (WrittenVersion))
+				continue;
+			// ID3v2.3 holds at most one involved-people list (IPLS, §4.4): writing the merged IPLS replaces
+			// any rejected TIPL, TMCL or IPLS frame (#267).
+			if (version != Id3v2Version.V24 && involvedPeople.Count > 0 && unread.Id is "TIPL" or "TMCL" or "IPLS")
 				continue;
 			var frameHeader = RenderFrameHeader (unread.Id, unread.Body.Length,
 				unread.Version == WrittenVersion ? unread.Status : (byte)0, unread.Version == WrittenVersion ? unread.Format : (byte)0);

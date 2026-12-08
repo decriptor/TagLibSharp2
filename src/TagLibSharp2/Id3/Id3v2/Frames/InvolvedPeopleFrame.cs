@@ -91,6 +91,18 @@ public sealed class InvolvedPeopleFrame
 	}
 
 	/// <summary>
+	/// One frame of <paramref name="frameId"/> holding every pair of <paramref name="frames"/>, in order, in the first
+	/// frame's encoding: the one involved-people list ID3v2.3 has (IPLS, https://id3.org/id3v2.3.0 §4.4).
+	/// </summary>
+	internal static InvolvedPeopleFrame Merge (string frameId, IReadOnlyList<InvolvedPeopleFrame> frames)
+	{
+		var merged = new InvolvedPeopleFrame (frameId) { Encoding = frames[0].Encoding };
+		foreach (var frame in frames)
+			merged._pairs.AddRange (frame._pairs);
+		return merged;
+	}
+
+	/// <summary>
 	/// Adds a role/person pair. Multiple people can have the same role.
 	/// </summary>
 	/// <param name="role">The role or instrument. Cannot be null or empty.</param>

@@ -205,7 +205,6 @@ public sealed class MemberCapabilityContract
 	/// <summary>Every multi-value member a tag holds, given two values and saved, reads back with both.</summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (ListRows))]
-	[KnownFailure (263, KnownIssues.Id3v2Carriers, "Id3v2Tag|Id3v2Tag.v3|view", Listed = "TwoValues.263.271", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
 	[KnownFailure (271, KnownIssues.Id3v2Carriers, "Id3v2Tag|Id3v2Tag.v3|view", Listed = "TwoValues.263.271", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
 	public void TwoValues_SurviveASave (string fixtureName, string variantName)
 	{
