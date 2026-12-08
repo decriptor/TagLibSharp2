@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-// Shared by the file-based tools in tools/compare and tools/fuzz (included with #:include).
+// Shared by the file-based tools in tools/compare, tools/crosscheck and tools/fuzz (included with #:include).
 // Uses only public library API that has been stable for many releases, so a copy built
 // against an older base worktree still compiles.
 
@@ -16,15 +16,6 @@ static class ToolSupport
 {
 	/// <summary>Environment variable: path-separated files or directories to use when no paths are given.</summary>
 	public const string CorpusVariable = "TAGLIBSHARP2_TEST_CORPUS";
-
-	static readonly HashSet<string> MediaExtensions = new (StringComparer.OrdinalIgnoreCase) {
-		".mp3", ".m4a", ".m4b", ".m4p", ".m4v", ".mp4", ".mov", ".3gp", ".mkv", ".mka", ".mks", ".mk3d", ".webm",
-		".flac", ".ogg", ".oga", ".ogv", ".opus", ".spx", ".wav", ".aif", ".aiff", ".aifc", ".dsf", ".dff",
-		".wv", ".ape", ".mpc", ".mp+", ".mpp", ".wma", ".wmv", ".asf", ".mpg", ".mpeg", ".mpe", ".vob",
-		".mpv", ".m1v", ".m2v", ".avi", ".aac", ".aa", ".aax", ".tta",
-		".jpg", ".jpeg", ".jpe", ".png", ".gif", ".bmp", ".dib", ".pcx",
-		".pbm", ".pgm", ".ppm", ".pnm", ".tif", ".tiff", ".dng", ".svg",
-	};
 
 	// Never opened, even with --all: source and text that sits beside sample media.
 	static readonly HashSet<string> TextExtensions = new (StringComparer.OrdinalIgnoreCase) {
@@ -49,31 +40,38 @@ static class ToolSupport
 		var entry = AppContext.GetData ("EntryPointFilePath") as string
 			?? throw new InvalidOperationException ("--lib needs SDK 10 file-based apps (EntryPointFilePath)");
 		var toolsRoot = Path.GetDirectoryName (Path.GetDirectoryName (entry))!;
-		var copyRoot = Path.Combine (Path.GetTempPath (), "tls2-tools", ShortHash (System.Text.Encoding.UTF8.GetBytes (project)));
+		var copyRoot = Path.Combine (Path.GetTempPath (), "tls2-tools", $"{ShortHash (System.Text.Encoding.UTF8.GetBytes (project))}-{Environment.ProcessId}");
+		var pathComparison = OperatingSystem.IsWindows () || OperatingSystem.IsMacOS () ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+		var fullEntry = Path.GetFullPath (entry);
 
 		// Copy the tool sources with the same layout so #:include paths still resolve,
 		// and point the entry file's #:project at the chosen library.
-		foreach (var source in Directory.EnumerateFiles (toolsRoot, "*.cs", SearchOption.AllDirectories)) {
-			var relative = Path.GetRelativePath (toolsRoot, source);
-			if (relative.Split (Path.DirectorySeparatorChar)[0] is not ("compare" or "fuzz" or "Shared"))
-				continue;
-			var target = Path.Combine (copyRoot, relative);
-			Directory.CreateDirectory (Path.GetDirectoryName (target)!);
-			var lines = File.ReadAllLines (source);
-			if (Path.GetFullPath (source) == Path.GetFullPath (entry))
-				lines = [.. lines.Select (l => l.StartsWith ("#:project ", StringComparison.Ordinal) ? "#:project " + project : l)];
-			File.WriteAllLines (target, lines);
-		}
+		try {
+			foreach (var source in Directory.EnumerateFiles (toolsRoot, "*.cs", SearchOption.AllDirectories)) {
+				var relative = Path.GetRelativePath (toolsRoot, source);
+				if (relative.Split (Path.DirectorySeparatorChar)[0] is not ("compare" or "crosscheck" or "fuzz" or "Shared"))
+					continue;
+				var target = Path.Combine (copyRoot, relative);
+				Directory.CreateDirectory (Path.GetDirectoryName (target)!);
+				var lines = File.ReadAllLines (source);
+				if (string.Equals (Path.GetFullPath (source), fullEntry, pathComparison))
+					lines = [.. lines.Select (l => l.StartsWith ("#:project ", StringComparison.Ordinal) ? "#:project " + project : l)];
+				File.WriteAllLines (target, lines);
+			}
 
-		var copy = Path.Combine (copyRoot, Path.GetRelativePath (toolsRoot, entry));
-		Console.Error.WriteLine ($"# library: {project}");
-		var start = new ProcessStartInfo (DotnetHost ()) { UseShellExecute = false };
-		// --no-cache: the copy's sources do not change when the library does, so force a build.
-		foreach (var argument in new[] { "run", "--no-cache", "--file", copy, "--" }.Concat (rest))
-			start.ArgumentList.Add (argument);
-		using var process = Process.Start (start)!;
-		process.WaitForExit ();
-		return process.ExitCode;
+			var copy = Path.Combine (copyRoot, Path.GetRelativePath (toolsRoot, entry));
+			Console.Error.WriteLine ($"# library: {project}");
+			var start = new ProcessStartInfo (DotnetHost ()) { UseShellExecute = false };
+			// --no-cache: the copy's sources do not change when the library does, so force a build.
+			foreach (var argument in new[] { "run", "--no-cache", "--file", copy, "--" }.Concat (rest))
+				start.ArgumentList.Add (argument);
+			using var process = Process.Start (start)!;
+			process.WaitForExit ();
+			return process.ExitCode;
+		} finally {
+			if (Directory.Exists (copyRoot))
+				Directory.Delete (copyRoot, recursive: true);
+		}
 	}
 
 	static string ResolveProject (string path)
@@ -118,6 +116,10 @@ static class ToolSupport
 		var files = new SortedSet<string> (StringComparer.Ordinal);
 		foreach (var root in roots) {
 			if (File.Exists (root)) {
+				if (new FileInfo (root).Length > maxBytes) {
+					Console.Error.WriteLine ($"# skipped (over --max-mb): {root}");
+					continue;
+				}
 				files.Add (Path.GetFullPath (root));
 				continue;
 			}
@@ -132,7 +134,7 @@ static class ToolSupport
 				var extension = Path.GetExtension (file);
 				if (name.StartsWith ('.') || TextExtensions.Contains (extension) || name is "LICENSE" or "README")
 					continue;
-				if (!all && !MediaExtensions.Contains (extension))
+				if (!all && !MediaExtensions.All.Contains (extension))
 					continue;
 				if (new FileInfo (file).Length > maxBytes) {
 					Console.Error.WriteLine ($"# skipped (over --max-mb): {file}");
@@ -150,7 +152,7 @@ static class ToolSupport
 
 	/// <summary>
 	/// Saves through the file's own type: <c>SaveToFile (path, originalData, fs)</c> where it exists,
-	/// else <c>SaveToFile (path, fs)</c> (WAV and AIFF keep their bytes).
+	/// else <c>SaveToFile (path, fs)</c>.
 	/// </summary>
 	public static FileWriteResult Save (object file, ReadOnlySpan<byte> originalData, string path, IFileSystem? fileSystem)
 	{
@@ -171,14 +173,14 @@ static class ToolSupport
 	/// <summary>The first 12 hex digits of the SHA-256 of <paramref name="data"/>.</summary>
 	public static string ShortHash (ReadOnlySpan<byte> data) => Convert.ToHexString (SHA256.HashData (data))[..12];
 
-	/// <summary>Parses <c>--name value</c> as an integer, or returns the default.</summary>
+	/// <summary>Parses <c>--name value</c> as a non-negative integer, or returns the default.</summary>
 	public static long Option (List<string> args, string name, long fallback)
 	{
 		var at = args.IndexOf (name);
 		if (at < 0)
 			return fallback;
-		if (at + 1 >= args.Count || !long.TryParse (args[at + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
-			throw new ArgumentException ($"{name} needs a number");
+		if (at + 1 >= args.Count || !long.TryParse (args[at + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) || value < 0)
+			throw new ArgumentException ($"{name} needs a non-negative number");
 		args.RemoveRange (at, 2);
 		return value;
 	}
@@ -215,7 +217,8 @@ sealed class MemoryFiles : IFileSystem
 	public void Move (string sourcePath, string destinationPath)
 	{
 		_files[destinationPath] = Get (sourcePath);
-		_files.Remove (sourcePath);
+		if (!StringComparer.Ordinal.Equals (sourcePath, destinationPath))
+			_files.Remove (sourcePath);
 	}
 
 	public string? GetDirectoryName (string path) => Path.GetDirectoryName (path);

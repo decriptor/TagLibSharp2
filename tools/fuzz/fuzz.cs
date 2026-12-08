@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:project ../../src/TagLibSharp2/TagLibSharp2.csproj
+#:include ../Shared/MediaExtensions.cs
 #:include ../Shared/ToolSupport.cs
 #:property PublishAot=false
 #:property AnalysisLevel=latest-recommended
@@ -79,13 +80,12 @@ foreach (var path in files) {
 			step = "stream";
 			using var stream = new MemoryStream (input, writable: false);
 			var streamed = MediaFile.Read (stream, path);
-
-			if (save && streamed.IsSuccess && streamed.File is not null) {
-				step = "save";
-				_ = ToolSupport.Save (streamed.File, input, "/out" + Path.GetExtension (path), new MemoryFiles ());
+			using (streamed.File as IDisposable) {
+				if (save && streamed.IsSuccess && streamed.File is not null) {
+					step = "save";
+					_ = ToolSupport.Save (streamed.File, input, "/out" + Path.GetExtension (path), new MemoryFiles ());
+				}
 			}
-
-			(streamed.File as IDisposable)?.Dispose ();
 		} catch (Exception ex) {
 			throws++;
 			var frame = ex.StackTrace?.Split ('\n').FirstOrDefault (l => l.Contains ("TagLibSharp2.", StringComparison.Ordinal))?.Trim ();

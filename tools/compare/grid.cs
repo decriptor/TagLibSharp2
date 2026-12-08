@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:project ../../src/TagLibSharp2/TagLibSharp2.csproj
+#:include ../Shared/MediaExtensions.cs
 #:include ../Shared/ToolSupport.cs
 #:property PublishAot=false
 #:property AnalysisLevel=latest-recommended
@@ -14,7 +15,6 @@
 //
 // See tools/README.md.
 
-using System.Diagnostics;
 using TagLibSharp2.Core;
 
 var fromLibrary = ToolSupport.RunAgainstLibrary (args);
@@ -67,53 +67,58 @@ string Row (string path)
 	if (!read.IsSuccess)
 		return $"{ToolSupport.Cell (name)}\tFAIL {ToolSupport.Cell (read.Error)}";
 
-	var tag = read.Tag;
-	var duration = (read.File as IMediaFile)?.AudioProperties?.Duration.TotalMilliseconds;
-	(read.File as IDisposable)?.Dispose ();
-	var cells = new List<string> {
-		ToolSupport.Cell (name), read.Format.ToString (), ToolSupport.Cell (tag?.Title), ToolSupport.Cell (tag?.Artist),
-		ToolSupport.Cell (tag?.Album), ToolSupport.Cell (tag?.Year), tag?.Track?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "-",
-		duration is double ms ? ((long)ms).ToString (System.Globalization.CultureInfo.InvariantCulture) : "-",
-	};
-
-	var original = File.ReadAllBytes (path);
-	cells.Add (SpanAgrees (original, path, read, tag));
-	foreach (var (editName, apply, check) in edits)
+	// Read every value before the file is disposed: a view tag reads through the file (#295).
+	List<string> cells;
+	byte[] original;
+	using (read.File as IDisposable) {
+		var tag = read.Tag;
+		var duration = (read.File as IMediaFile)?.AudioProperties?.Duration.TotalMilliseconds;
+		cells = [
+			ToolSupport.Cell (name), read.Format.ToString (), ToolSupport.Cell (tag?.Title), ToolSupport.Cell (tag?.Artist),
+			ToolSupport.Cell (tag?.Album), ToolSupport.Cell (tag?.Year), tag?.Track?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "-",
+			duration is double ms ? ((long)ms).ToString (System.Globalization.CultureInfo.InvariantCulture) : "-",
+		];
+		original = File.ReadAllBytes (path);
+		cells.Add (SpanAgrees (original, path, read, tag?.Title));
+	}
+	foreach (var (_, apply, check) in edits)
 		cells.Add (Edit (path, original, apply, check));
 	return string.Join ('\t', cells);
 }
 
 // The span entry point must agree with the path entry point on format and title.
-static string SpanAgrees (byte[] original, string path, MediaFileResult read, Tag? tag)
+static string SpanAgrees (byte[] original, string path, MediaFileResult read, string? title)
 {
 	try {
 		var span = MediaFile.ReadFromData (original, path);
-		(span.File as IDisposable)?.Dispose ();
-		if (span.IsSuccess && span.Format == read.Format && span.Tag?.Title == tag?.Title)
+		string? spanTitle;
+		using (span.File as IDisposable)
+			spanTitle = span.Tag?.Title;
+		if (span.IsSuccess && span.Format == read.Format && spanTitle == title)
 			return "=";
-		return span.IsSuccess ? $"{span.Format}/{ToolSupport.Cell (span.Tag?.Title)}" : "FAIL";
+		return span.IsSuccess ? $"{span.Format}/{ToolSupport.Cell (spanTitle)}" : "FAIL";
 	} catch (Exception ex) {
 		return "THREW " + ex.GetType ().Name;
 	}
 }
 
-// Hash of the saved bytes; "=same" when a no-op save is byte-identical; "!reread" or "!value"
+// Hash of the saved bytes; "=same" when the saved file is byte-identical to the input; "!reread" or "!value"
 // when the saved file does not read back or does not hold the edit.
 string Edit (string path, byte[] original, Action<Tag> apply, Func<Tag?, bool> check)
 {
 	var output = Path.Combine (scratch, "out" + Path.GetExtension (path));
 	try {
+		FileWriteResult write;
 		var read = MediaFile.Read (path);
-		if (!read.IsSuccess || read.File is null)
-			return "FAIL";
-		if (read.Tag is null) {
-			(read.File as IDisposable)?.Dispose ();
-			return "no-tag";
-		}
+		using (read.File as IDisposable) {
+			if (!read.IsSuccess || read.File is null)
+				return "FAIL";
+			if (read.Tag is null)
+				return "no-tag";
 
-		apply (read.Tag);
-		var write = ToolSupport.Save (read.File, original, output, null);
-		(read.File as IDisposable)?.Dispose ();
+			apply (read.Tag);
+			write = ToolSupport.Save (read.File, original, output, null);
+		}
 		if (!write.IsSuccess)
 			return "SAVEFAIL " + ToolSupport.Cell (write.Error);
 
@@ -122,11 +127,12 @@ string Edit (string path, byte[] original, Action<Tag> apply, Func<Tag?, bool> c
 		if (saved.AsSpan ().SequenceEqual (original))
 			cell += "=same";
 		var again = MediaFile.ReadFromData (saved, path);
-		if (!again.IsSuccess)
-			cell += "!reread";
-		else if (!check (again.Tag))
-			cell += "!value";
-		(again.File as IDisposable)?.Dispose ();
+		using (again.File as IDisposable) {
+			if (!again.IsSuccess)
+				cell += "!reread";
+			else if (!check (again.Tag))
+				cell += "!value";
+		}
 		return cell;
 	} catch (Exception ex) {
 		return $"THREW {ex.GetType ().Name}: {ToolSupport.Cell (ex.Message)}";

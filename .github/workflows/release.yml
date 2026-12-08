@@ -54,7 +54,7 @@ jobs:
         run: dotnet build --configuration Release -p:ReleaseVersion=${{ steps.version.outputs.version }}
 
       - name: Test
-        run: dotnet test --configuration Release --no-build --verbosity normal
+        run: dotnet test --configuration Release --no-build --verbosity normal --filter "TestCategory!=Nightly"
 
   publish:
     name: Publish to NuGet
