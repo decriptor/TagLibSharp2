@@ -286,14 +286,21 @@ internal static partial class OggWindow
 	}
 
 	// flacHeaders: the header packets an Ogg FLAC first packet declares after itself (OggPageHelper.OggFlacHeaderPackets).
+	// Opus has 2 header packets and Vorbis 3 (RFC 7845 §5, Vorbis I §4.2): once they are complete the rest is audio,
+	// even when a further packet is open. Ogg FLAC's count is in its mapping, so it stops on the page after them.
+	static bool HeaderPacketsComplete (OggHeaderKind kind, int complete) =>
+		kind switch {
+			OggHeaderKind.Opus => complete >= 2,
+			OggHeaderKind.Vorbis => complete >= 3,
+			_ => false,
+		};
+
 	static bool ShouldStop (Stream stream, PageHeader header, OggHeaderKind kind, int complete, bool open, int flacHeaders)
 	{
 		// complete counts packets already kept. The page that finishes the last header
 		// packet is still ahead of that count, so it stays. A later continuation, or a
 		// fresh page that starts with a header type, is audio.
-		if (kind == OggHeaderKind.Opus && complete >= 2)
-			return true;
-		if (kind == OggHeaderKind.Vorbis && complete >= 3)
+		if (HeaderPacketsComplete (kind, complete))
 			return true;
 		if (header.Continued || open)
 			return false;
@@ -314,13 +321,16 @@ internal static partial class OggWindow
 		return one[0] is not (1 or 3 or 5);
 	}
 
-	static void CountPackets (PageHeader header, ref int complete, ref bool open)
+	static void CountPackets (PageHeader header, ref int complete, ref bool open) =>
+		CountLacing (header.Lacing, header.Continued, ref complete, ref open);
+
+	static void CountLacing (ReadOnlySpan<byte> lacing, bool continued, ref int complete, ref bool open)
 	{
 		var index = 0;
-		if (header.Continued) {
-			if (!open || header.Lacing.Length == 0)
+		if (continued) {
+			if (!open || lacing.Length == 0)
 				return;
-			if (header.Lacing[0] < 255) {
+			if (lacing[0] < 255) {
 				complete++;
 				open = false;
 			}
@@ -331,8 +341,8 @@ internal static partial class OggWindow
 			open = false;
 		}
 
-		for (; index < header.Lacing.Length; index++) {
-			if (header.Lacing[index] < 255) {
+		for (; index < lacing.Length; index++) {
+			if (lacing[index] < 255) {
 				complete++;
 				open = false;
 			} else {

@@ -130,6 +130,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 
 	// The last granule position: the stream's samples when STREAMINFO does not give them.
 	private ulong _granuleSamples;
+	private OggChainTotals? _chainTotals;
 	private PacketWalkResult? _cachedWalk;
 
 	// Counts packet walks. A cache hit does not increment. Test hook only.
@@ -257,7 +258,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
 	// granulePage: the page a stream read found the duration in; null when data is the whole file.
-	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data, byte[]? granulePage = null)
+	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data, byte[]? granulePage = null, OggChainTotals? chain = null)
 	{
 		if (data.Length < MinHeaderSize)
 			return OggFlacFileReadResult.Failure ("Invalid Ogg FLAC file: data too short for header");
@@ -323,11 +324,13 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		var headerBytes = file.ParseVorbisComment (data);
 		file._audioStart = headerBytes;
 
-		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
-		// point (#175, #185).
-		file._granuleSamples = granulePage is null
-			? OggWindow.DurationGranule (data, headerBytes)
-			: OggWindow.DurationGranule (data, headerBytes, granulePage);
+		// Chained files sum every link's duration and audio bytes (#309); single-link files stay on the tail-page path (#175, #185).
+		var tailPage = granulePage is null ? OggWindow.GranulePage (data) : granulePage.AsSpan ();
+		if (granulePage is null && chain is null)
+			chain = OggWindow.ReadChain (data, tailPage, OggHeaderKind.Flac, headerBytes);
+
+		file._chainTotals = chain;
+		file._granuleSamples = OggWindow.DurationGranule (data, headerBytes, tailPage);
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -351,7 +354,9 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 		}
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures, out var headerEnd);
-		var result = SourceLength.Recorded (Parse (headers, OggWindow.ReadGranulePage (stream)), stream.Length);
+		var granulePage = OggWindow.ReadGranulePage (stream);
+		var chain = OggWindow.ReadChain (stream, headers, granulePage, OggHeaderKind.Flac, headerEnd);
+		var result = SourceLength.Recorded (Parse (headers, granulePage, chain), stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return WithSource (result, sourcePath, fileSystem, stream.Length, headerEnd);
@@ -460,6 +465,18 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHo
 	{
 		if (SampleRate <= 0) {
 			Properties = default;
+			return;
+		}
+
+		if (_chainTotals is { } totals) {
+			Properties = new AudioProperties (
+				totals.Duration,
+				totals.Kbps,
+				SampleRate,
+				BitsPerSample,
+				Channels,
+				"FLAC"
+			);
 			return;
 		}
 

@@ -48,7 +48,7 @@ public static class FormatRegistry
 		// Each Ogg stream ends with an audio page, as a real file does, so a save has a payload to carry.
 		new ("ogg", ".ogg", () => WithAudio (TestBuilders.Ogg.CreateMinimalFile ())),
 		new ("ogg.empty", ".ogg", () => WithAudio (TestBuilders.Ogg.CreateMinimalFile (title: "", artist: ""))),
-		new ("opus", ".opus", () => WithAudio (TestBuilders.Opus.CreateMinimalFile ())),
+		new ("opus", ".opus", () => WithOpusAudio (TestBuilders.Opus.CreateMinimalFile ())),
 		new ("opus.empty", ".opus", () => WithAudio (TestBuilders.Opus.CreateMinimalFile (title: "", artist: ""))),
 		// A chained file (RFC 3533 4): a second link, its own logical stream, after the first one's EOS page.
 		new ("opus.chained", ".opus", () => [.. WithAudio (TestBuilders.Opus.CreateMinimalFile ()), .. TestBuilders.Ogg.WithSerial (WithAudio (TestBuilders.Opus.CreateMinimalFile (title: "Second", artist: "Link")), 0x5EC0)]),
@@ -199,6 +199,11 @@ public static class FormatRegistry
 	// An audio packet (its first byte even: not a Vorbis header packet) of sound, on a last page with a granule.
 	static byte[] WithAudio (byte[] headerPages) =>
 		TestBuilders.Ogg.AppendAudioPage (headerPages, [0, .. SpanSaveKit.Sound (255)], 4096);
+
+	// An Opus packet whose TOC byte 0 is one 10 ms SILK frame, 480 samples (RFC 6716 §3.1), after the minimal file's
+	// audio page at granule 480000: the page's granule is the samples decoded by its end (RFC 7845 §4).
+	static byte[] WithOpusAudio (byte[] headerPages) =>
+		TestBuilders.Ogg.AppendAudioPage (headerPages, [0, .. SpanSaveKit.Sound (255)], 480_000 + 480);
 
 	// An Ogg FLAC audio packet opens with a FLAC frame's sync code (FLAC format, FRAME_HEADER), so the header walk ends.
 	static byte[] WithFlacAudio (byte[] headerPages) =>
