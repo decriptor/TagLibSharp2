@@ -15,6 +15,14 @@ public sealed class CountingFileSystem : IFileSystem
 {
 	readonly MockFileSystem _inner = new ();
 	readonly List<CountingStream> _opened = [];
+	readonly int _readBufferSize;
+
+	/// <summary>
+	/// <paramref name="readBufferSize"/> wraps each <see cref="OpenRead"/> in a <see cref="BufferedStream"/> of that
+	/// size, the buffer <c>File.OpenRead</c> uses (4096), so <see cref="BytesRead"/> counts bytes pulled from the
+	/// underlying stream rather than the calls the reader makes.
+	/// </summary>
+	public CountingFileSystem (int readBufferSize = 0) => _readBufferSize = readBufferSize;
 
 	/// <summary>The bytes read through every stream <see cref="OpenRead"/> returned.</summary>
 	public long BytesRead => _opened.Sum (stream => stream.BytesRead);
@@ -31,7 +39,7 @@ public sealed class CountingFileSystem : IFileSystem
 	{
 		var stream = new CountingStream (_inner.OpenRead (path));
 		_opened.Add (stream);
-		return stream;
+		return _readBufferSize > 0 ? new BufferedStream (stream, _readBufferSize) : stream;
 	}
 
 	public bool FileExists (string path) => _inner.FileExists (path);

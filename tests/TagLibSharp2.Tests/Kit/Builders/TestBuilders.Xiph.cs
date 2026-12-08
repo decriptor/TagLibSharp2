@@ -966,9 +966,115 @@ public static partial class TestBuilders
 
 			builder.Add (Ogg.CreatePage (opusHeadPacket, 0, OggPageFlags.BeginOfStream, calculateCrc: calculateCrc));
 			builder.Add (Ogg.CreatePage (CreateOpusTagsPacket (comment), 1, OggPageFlags.None, calculateCrc: calculateCrc));
-			builder.Add (Ogg.CreatePage (new byte[10], 2, OggPageFlags.EndOfStream, calculateCrc: calculateCrc, granulePosition: granulePosition));
+			var audio = DecodingTo (granulePosition);
+			builder.Add (Ogg.CreatePage (audio, 2, OggPageFlags.EndOfStream, calculateCrc: calculateCrc, granulePosition: granulePosition, segmentTable: [.. Enumerable.Repeat ((byte)2, audio.Length / 2)]));
 
 			return builder.ToArray ();
+		}
+
+		/// <summary>
+		/// The packets of an encoder's one audio page whose granule is <paramref name="samples"/>, laced back to back:
+		/// code 3 packets of up to 48 CELT 2.5 ms frames (TOC 0x83: configuration 16, 120 samples a frame; the frame
+		/// count in the next byte; RFC 6716 §3.1, §3.2.5), so they decode to <paramref name="samples"/> rounded up to
+		/// 120, and a reader that counts the page's samples (RFC 7845 §4.5) finds the stream starting at 0. The frames
+		/// are empty: no reader here decodes them. Each packet is 2 bytes, one lacing value.
+		/// </summary>
+		public static byte[] DecodingTo (ulong samples)
+		{
+			var frames = (samples + 119) / 120;
+			var packets = new List<byte[]> ();
+			for (; frames > 0; frames -= Math.Min (frames, 48))
+				packets.Add ([0x83, (byte)Math.Min (frames, 48)]);
+			return [.. packets.SelectMany (packet => packet)];
+		}
+
+		/// <summary>
+		/// One-frame CELT packets (TOC 0xF8: configuration 31, 20 ms fullband, frame count code 0, so 960 samples
+		/// each; RFC 6716 §3.1) holding <paramref name="totalBytes"/> between them and decoding to at least
+		/// <paramref name="samples"/>: the packets of an audio page whose granule an encoder wrote. A count above
+		/// <paramref name="samples"/> is end trimming, which RFC 7845 §4.4 allows only on an end-of-stream page and
+		/// limits to the last packet's samples.
+		/// </summary>
+		public static byte[][] AudioPackets (int totalBytes, ulong samples)
+		{
+			var count = Math.Max (1, (int)((samples + 959) / 960));
+			var size = Math.Max (1, totalBytes / count);
+			var packets = new byte[count][];
+			for (var i = 0; i < count; i++) {
+				packets[i] = new byte[i == count - 1 ? Math.Max (1, totalBytes - (size * (count - 1))) : size];
+				packets[i][0] = 0xF8;
+			}
+
+			return packets;
+		}
+
+		/// <summary>
+		/// Two Opus links, each one audio page of <c>packets</c> one-frame CELT packets: TOC 0xF8 is configuration 31
+		/// (20 ms fullband) with frame count code 0, so each packet decodes to 960 samples (RFC 6716 §3.1). Each link's
+		/// audio page carries the granule given, which RFC 7845 §4.5 compares with the samples it completes.
+		/// </summary>
+		public static byte[] TwoLinkChain (ushort preSkip, int link1Packets, ulong link1Granule, int link2Packets, ulong link2Granule)
+		{
+			var link1 = Link (0x1001, preSkip, link1Packets, link1Granule, "One");
+			var link2 = Link (0x1002, preSkip, link2Packets, link2Granule, "Two");
+			return [.. link1, .. link2];
+		}
+
+		/// <summary>
+		/// Two links of <paramref name="pagesPerLink"/> audio pages, each one packet of <paramref name="packetBytes"/>
+		/// that decodes to 960 samples (TOC 0xF8: one 20 ms CELT frame, RFC 6716 §3.1), as each page's granule says.
+		/// With <paramref name="sameSerial"/> the second link is the first again, as <c>cat a.opus a.opus</c> writes it.
+		/// </summary>
+		public static byte[] TwoLinkPaged (int pagesPerLink, int packetBytes, bool sameSerial = false) =>
+			LinksPaged (2, pagesPerLink, packetBytes, sameSerial);
+
+		/// <summary>
+		/// <paramref name="links"/> links built as <see cref="TwoLinkPaged"/> builds two. With <paramref name="sameSerial"/>
+		/// every link is the first again, as <c>cat a.opus a.opus a.opus</c> writes it. With <paramref name="fill"/> each
+		/// packet's bytes after its TOC byte repeat that text, such as the capture pattern inside packet data.
+		/// </summary>
+		public static byte[] LinksPaged (int links, int pagesPerLink, int packetBytes, bool sameSerial = false, string? fill = null)
+		{
+			var packet = new byte[packetBytes];
+			if (fill is not null) {
+				var text = System.Text.Encoding.ASCII.GetBytes (fill);
+				for (var i = 1; i < packetBytes; i++)
+					packet[i] = text[(i - 1) % text.Length];
+			}
+			packet[0] = 0xF8;
+			var bytes = new List<byte> ();
+			for (var i = 0; i < links; i++)
+				bytes.AddRange (Paged (sameSerial ? 0x2001u : 0x2001u + (uint)i, pagesPerLink, packet));
+			return [.. bytes];
+		}
+
+		static byte[] Link (uint serial, ushort preSkip, int packets, ulong granule, string title)
+		{
+			var head = CreateOpusHeadPacket (channels: 2, preSkip: preSkip);
+			var tags = CreateOpusTagsPacket (new TagLibSharp2.Xiph.VorbisComment { Title = title });
+			var audio = new byte[packets][];
+			for (var i = 0; i < packets; i++)
+				audio[i] = [0xF8, 0x00, 0x00];
+			return [
+				.. OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0),
+				.. OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1),
+				.. OggPageHelper.BuildOggPage (audio, OggPageFlags.EndOfStream, granule, serial, 2),
+			];
+		}
+
+		static byte[] Paged (uint serial, int audioPages, byte[] packet)
+		{
+			var head = CreateOpusHeadPacket (channels: 2, preSkip: 0);
+			var tags = CreateOpusTagsPacket (new TagLibSharp2.Xiph.VorbisComment { Title = "Link" });
+			var bytes = new List<byte> ();
+			bytes.AddRange (OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0));
+			bytes.AddRange (OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1));
+			for (var i = 0; i < audioPages; i++) {
+				var flags = i == audioPages - 1 ? OggPageFlags.EndOfStream : OggPageFlags.None;
+				bytes.AddRange (OggPageHelper.BuildOggPage ([packet], flags, (ulong)(i + 1) * 960, serial, (uint)(i + 2)));
+			}
+
+			return [.. bytes];
 		}
 	}
 
