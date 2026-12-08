@@ -2930,6 +2930,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	{
 		var children = new List<Mp4Box> ();
 		var sawHandler = false;
+		var hadIlst = false;
 		var placedList = false;
 		var placedKeys = keysContent is null;
 		foreach (var child in meta.Children) {
@@ -2951,6 +2952,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				placedKeys = true;
 			}
 			if (child.Type == "ilst") {
+				hadIlst = true;
 				if (!placedList && !ilstContent.IsEmpty) {
 					children.Add (new Mp4Box ("ilst", ilstContent));
 					placedList = true;
@@ -2969,7 +2971,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			children.Add (new Mp4Box ("keys", keysContent!.Value));
 		if (!placedList && !ilstContent.IsEmpty)
 			children.Add (new Mp4Box ("ilst", ilstContent));
-		if (children.Count == 0 && meta.UnparsedTail.Length == 0)
+		// A meta left with its handler, keys and padding holds nothing (#308): iTunes writes meta {hdlr, ilst, free},
+		// and with no ilst item no key has a value, however many keys it names.
+		if (meta.UnparsedTail.Length == 0 && (children.Count == 0
+			|| (ilstContent.IsEmpty && hadIlst && children.TrueForAll (static c => c.Type is "hdlr" or "free" or "skip" or "keys"))))
 			return BinaryData.Empty;
 
 		var rebuilt = new Mp4Box (

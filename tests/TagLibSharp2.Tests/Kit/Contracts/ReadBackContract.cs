@@ -90,10 +90,6 @@ public sealed class ReadBackContract
 	/// </summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (ClearRows))]
-	[KnownFailure (308, "m4a.bare", "inplace|inplace-async|path|path-async|span|span-async", Expect = ClearLeftBytes,
-		Why = "after a save over the source, a Clear leaves an empty udta, meta and hdlr in moov (53 bytes)")]
-	[KnownFailure (308, "wma.bare", "inplace|inplace-async|path|path-async|span|span-async", "path|async-path|format-path|format-async-path", Expect = ClearLeftBytes,
-		Why = "after a save over the source that wrote a picture, a Clear leaves a Header Extension holding an empty Metadata Library Object")]
 	public void Clear_LeavesNothingToReadBack (string fixtureName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

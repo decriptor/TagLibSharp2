@@ -357,6 +357,25 @@ public class Mp4QuickTimeKeysTests
 		Assert.AreEqual (-1, rendered.AsSpan ().IndexOf ("Old-"u8));
 	}
 
+	// Removing the last value one field at a time empties the meta as Clear does (#308): with no ilst item, no key
+	// has a value, so keys and the meta holding them go and the file is what Clear writes.
+	[TestMethod]
+	public void LastFieldRemoved_DropsTheKeysAndTheMeta_AsClearDoes ()
+	{
+		var data = Keyed (["com.apple.quicktime.title"], TestBuilders.Mp4.CreateMdtaItem (1, "Hello"));
+		var removed = Mp4File.Read (data).File!;
+		removed.Tag!.Title = null;
+		var cleared = Mp4File.Read (data).File!;
+		cleared.Tag!.Clear ();
+
+		var byField = removed.Render (data).ToArray ();
+		var byClear = cleared.Render (data).ToArray ();
+
+		Assert.AreEqual (-1, byField.AsSpan ().IndexOf ("keys"u8), "keys left");
+		Assert.AreEqual (-1, byField.AsSpan ().IndexOf ("mdta"u8), "mdta meta left");
+		CollectionAssert.AreEqual (byClear, byField);
+	}
+
 	// Clear removes all metadata: every item, mapped or not, and every key.
 	[TestMethod]
 	public void Clear_RemovesEveryItemAndKey ()
