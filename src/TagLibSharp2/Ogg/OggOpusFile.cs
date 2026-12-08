@@ -63,6 +63,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	// Where the audio pages start: RFC 7845 §3 puts the OpusHead and OpusTags packets in front of them, and neither is
 	// audio. The bitrate is the audio pages' bytes over the duration, so a tag or a picture does not change it (#285).
 	long _headerLength;
+	bool _hasChainProperties;
 
 	/// <summary>
 	/// Gets or sets the Vorbis Comment block containing metadata tags.
@@ -272,7 +273,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
 	// granulePage: the page a stream read found the duration in; null when data is the whole file.
-	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null)
+	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null, OggChainTotals? chain = null)
 	{
 		// Extract the first 2 header packets (OpusHead and OpusTags)
 		var packetsResult = OggPageHelper.ExtractHeaderPackets (data, maxPackets: 2, validateCrc);
@@ -308,14 +309,21 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			}
 		}
 
-		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
-		// point (#175, #185).
-		var granulePosition = granulePage is null
-			? OggWindow.DurationGranule (data, packetsResult.BytesConsumed)
-			: OggWindow.DurationGranule (data, packetsResult.BytesConsumed, granulePage);
+		// Chained files sum every link's duration and audio bytes (#309); single-link files stay on the tail-page path (#175, #185).
+		var tailPage = granulePage is null ? OggWindow.GranulePage (data) : granulePage.AsSpan ();
+		if (granulePage is null && chain is null && OggWindow.IsChained (data, tailPage))
+			chain = OggWindow.TryReadChainTotals (data, OggHeaderKind.Opus);
 
-		// Create audio properties (Opus always outputs at 48kHz)
-		var properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length - packetsResult.BytesConsumed);
+		AudioProperties properties;
+		if (chain is { } totals) {
+			var bitrate = totals.Duration.TotalSeconds > 0
+				? Rates.Kbps (totals.AudioBytes * 8 / totals.Duration.TotalSeconds)
+				: 0;
+			properties = new AudioProperties (totals.Duration, bitrate, 48000, 0, channels, "Opus");
+		} else {
+			var granulePosition = OggWindow.DurationGranule (data, packetsResult.BytesConsumed, tailPage);
+			properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length - packetsResult.BytesConsumed);
+		}
 
 		// Create the file and set properties
 		var file = new OggOpusFile (properties) {
@@ -324,7 +332,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			InputSampleRate = inputSampleRate,
 			OutputGain = outputGain,
 			_fileSize = data.Length,
-			_headerLength = packetsResult.BytesConsumed
+			_headerLength = packetsResult.BytesConsumed,
+			_hasChainProperties = chain is not null
 		};
 
 		return OggOpusFileReadResult.Success (file, data.Length);
@@ -347,7 +356,10 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures, out var headerEnd);
 		var granulePage = OggWindow.ReadGranulePage (stream);
-		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem, stream.Length, headerEnd);
+		var chain = OggWindow.IsChained (headers, granulePage)
+			? OggWindow.TryReadChainTotals (stream, OggHeaderKind.Opus)
+			: null;
+		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage, chain), stream.Length), sourcePath, fileSystem, stream.Length, headerEnd);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
@@ -371,7 +383,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	{
 		_fileSize = length;
 		_headerLength = headerEnd;
-		if (Properties.Duration.TotalSeconds <= 0)
+		if (_hasChainProperties || Properties.Duration.TotalSeconds <= 0)
 			return;
 
 		var bitrate = Rates.Kbps (Math.Max (0, length - headerEnd) * 8 / Properties.Duration.TotalSeconds);
