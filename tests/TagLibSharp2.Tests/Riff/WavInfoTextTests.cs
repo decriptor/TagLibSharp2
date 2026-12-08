@@ -72,6 +72,166 @@ public class WavInfoTextTests
 		Assert.AreEqual ("Ünï", WavFile.Read (file.Render ().Span).File!.InfoTag!.Title);
 	}
 
+	// CSET 932, which this library does not decode, with only ASCII text: no old bytes need keeping, so a non-ASCII
+	// title makes the list UTF-8 with CSET 65001 (#300), not bare UTF-8 with no CSET, which exiftool and MediaInfo
+	// read as Latin-1. CSET's first field is the code page, little-endian: 932 is A4 03, 65001 is E9 FD.
+	[TestMethod]
+	public void Cset932_AsciiOnly_NonAsciiChange_WritesCset65001 ()
+	{
+		var original = TestBuilders.Riff.AppendChunk (
+			WavWithInfo (("INAM", "Old"u8.ToArray ())),
+			TestBuilders.Riff.Chunk ("CSET", [0xA4, 0x03, 0, 0, 0, 0, 0, 0]));
+		var file = WavFile.Read (original).File!;
+
+		file.InfoTag!.Title = "日本語";
+
+		var saved = file.Render ().ToArray ();
+		var cset = saved.AsSpan ().IndexOf ("CSET"u8);
+		Assert.IsGreaterThanOrEqualTo (0, cset, "no CSET");
+		CollectionAssert.AreEqual (Cset65001, saved.AsSpan (cset + 8, 2).ToArray ());
+		Assert.AreEqual ("日本語", WavFile.Read (saved).File!.InfoTag!.Title);
+	}
+
+	static readonly byte[] Cset65001 = [0xE9, 0xFD];
+
+	// Save after save (the SaveAfterSave contract): the held object's second save writes what a fresh read of the first
+	// save's output writes for the same edit, so nothing the first save changed is remembered wrong.
+	static void AssertSecondSaveMatchesAFreshRead (byte[] original, Action<WavFile> first, Action<WavFile> second)
+	{
+		var files = new MockFileSystem ();
+		files.AddFile ("/a.wav", original);
+		var held = (WavFile)MediaFile.Read ("/a.wav", files).File!;
+		first (held);
+		Assert.IsTrue (held.SaveToFile (files).IsSuccess, "first save");
+		var afterFirst = files.ReadAllBytes ("/a.wav");
+		second (held);
+		Assert.IsTrue (held.SaveToFile (files).IsSuccess, "second save");
+
+		var freshFiles = new MockFileSystem ();
+		freshFiles.AddFile ("/a.wav", afterFirst);
+		var fresh = (WavFile)MediaFile.Read ("/a.wav", freshFiles).File!;
+		second (fresh);
+		Assert.IsTrue (fresh.SaveToFile (freshFiles).IsSuccess, "fresh save");
+
+		CollectionAssert.AreEqual (freshFiles.ReadAllBytes ("/a.wav"), files.ReadAllBytes ("/a.wav"));
+	}
+
+	// No CSET, a Windows-1252 value (0xE9, é) beside ASCII: a first save keeps the legacy bytes and writes the change
+	// by the read rule (no CSET), and the second save must start from what the first one wrote.
+	[TestMethod]
+	public void NoCset_LegacyValue_SecondSave_MatchesAFreshRead () =>
+		AssertSecondSaveMatchesAFreshRead (
+			WavWithInfo (("INAM", [0xE9]), ("IART", "Old"u8.ToArray ())),
+			wav => wav.InfoTag!.Artist = "Café",
+			wav => wav.InfoTag!.Title = "日本語");
+
+	// A CSET this library does not decode (932) and a legacy byte: a first save that leaves only ASCII keeps the CSET,
+	// and the second save, with non-ASCII text, starts from that ASCII list, as a fresh read does (#300).
+	[TestMethod]
+	public void Cset932_FirstSaveLeavesAscii_SecondSave_MatchesAFreshRead () =>
+		AssertSecondSaveMatchesAFreshRead (
+			TestBuilders.Riff.AppendChunk (
+				WavWithInfo (("INAM", [0xE9]), ("IART", "Old"u8.ToArray ())),
+				TestBuilders.Riff.Chunk ("CSET", [0xA4, 0x03, 0, 0, 0, 0, 0, 0])),
+			wav => wav.InfoTag!.Title = "New",
+			wav => {
+				wav.InfoTag!.Title = "é";
+				wav.InfoTag!.Artist = "日本語";
+			});
+
+	// A CSET 1252 chunk and no INFO list: a first save writes one, so a Clear then removes the list and the CSET that
+	// declared its code page, as it does on a fresh read of that file.
+	[TestMethod]
+	public void CsetWithoutInfo_FirstListThenClear_SecondSave_MatchesAFreshRead () =>
+		AssertSecondSaveMatchesAFreshRead (
+			TestBuilders.Riff.AppendChunk (TestBuilders.Wav.CreateMinimal (soundBytes: 64), TestBuilders.Riff.Chunk ("CSET", [0xE4, 0x04, 0, 0, 0, 0, 0, 0])),
+			wav => wav.InfoTag = new RiffInfoTag { Title = "Hello" },
+			wav => wav.InfoTag!.Clear ());
+
+	// An INFO field ID is four bytes (RIFF INFO list), and a field with an ID that is not four one-byte characters is not
+	// written. Its value is then no reason for a CSET, and a list with no field to write is no list.
+	[TestMethod]
+	[DataRow ("BAD")]
+	[DataRow ("AB\u0100C")]
+	public void FieldWithAnInvalidId_WritesNoCsetAndNoEmptyList (string id)
+	{
+		// "AB\u0100C" has four characters, and one of them takes more than a byte.
+		var file = WavFile.Read (TestBuilders.Wav.CreateMinimal (soundBytes: 64)).File!;
+		file.InfoTag = new RiffInfoTag ();
+		file.InfoTag.SetField (id, "日本語");
+
+		var saved = file.Render ().ToArray ();
+
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("CSET"u8), "CSET written");
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("INFO"u8), "empty INFO list written");
+	}
+
+	// The same, where a CSET declared the code page of a list the file held: a tag of only such fields writes no list,
+	// so the CSET of the list it replaces goes with that list, as after a Clear; and after a save that wrote CSET 65001,
+	// such a tag writes neither the list nor a CSET (#300).
+	[TestMethod]
+	public void OnlyInvalidIdFields_ReplacingAListUnderACset_WriteNoCsetAndNoList ()
+	{
+		var file = WavFile.Read (TestBuilders.Riff.AppendChunk (
+			TestBuilders.Riff.AppendChunk (TestBuilders.Wav.CreateMinimal (soundBytes: 64), TestBuilders.Riff.Chunk ("CSET", [0xE4, 0x04, 0, 0, 0, 0, 0, 0])),
+			TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (("INAM", "Old"u8.ToArray ()))))).File!;
+		file.InfoTag = new RiffInfoTag ();
+		file.InfoTag.SetField ("BAD", "日本語");
+
+		var saved = file.Render ().ToArray ();
+
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("CSET"u8), "CSET kept");
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("INFO"u8), "INFO list written");
+	}
+
+	[TestMethod]
+	public void OnlyInvalidIdFields_AfterASaveThatWroteCset65001_WriteNoCsetAndNoList ()
+	{
+		var files = new MockFileSystem ();
+		files.AddFile ("/a.wav", TestBuilders.Wav.CreateMinimal (soundBytes: 64));
+		var file = (WavFile)MediaFile.Read ("/a.wav", files).File!;
+		file.InfoTag = new RiffInfoTag { Title = "日本語" };
+		Assert.IsTrue (file.SaveToFile (files).IsSuccess, "first save");
+		Assert.AreNotEqual (-1, files.ReadAllBytes ("/a.wav").AsSpan ().IndexOf ("CSET"u8), "the first save writes CSET 65001");
+
+		file.InfoTag!.Clear ();
+		file.InfoTag.SetField ("BAD", "日本語");
+		Assert.IsTrue (file.SaveToFile (files).IsSuccess, "second save");
+
+		var saved = files.ReadAllBytes ("/a.wav");
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("CSET"u8), "CSET written");
+		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("INFO"u8), "INFO list written");
+	}
+
+	// A WAV with no samples (a 0-byte data chunk) is read whole from a stream, so a read with no path can save over a
+	// file that holds those bytes, as a read from the bytes can (#280). Both then go on from the file they wrote:
+	// after two saves over it, the stream read and the data read leave the same bytes.
+	[TestMethod]
+	public void NoSamples_StreamAndDataReads_SaveOverTheFileAlike ()
+	{
+		// CSET 1252 and an INFO title "é" (0xE9) beside a 0-byte data chunk.
+		var original = TestBuilders.Riff.AppendChunk (
+			TestBuilders.Riff.AppendChunk (TestBuilders.Wav.CreateMinimal (soundBytes: 0), TestBuilders.Riff.Chunk ("CSET", [0xE4, 0x04, 0, 0, 0, 0, 0, 0])),
+			TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (("INAM", [0xE9]))));
+
+		byte[] SaveTwice (Func<byte[], WavFile> read)
+		{
+			var files = new MockFileSystem ();
+			files.AddFile ("/a.wav", original);
+			var file = read (original);
+			file.InfoTag!.Title = "日本語";
+			Assert.IsTrue (file.SaveToFile ("/a.wav", files).IsSuccess, "first save");
+			file.InfoTag!.Title = "Café";
+			Assert.IsTrue (file.SaveToFile ("/a.wav", files).IsSuccess, "second save");
+			return files.ReadAllBytes ("/a.wav");
+		}
+
+		var fromStream = SaveTwice (bytes => (WavFile)MediaFile.Read (new MemoryStream (bytes), "x.wav").File!);
+		var fromData = SaveTwice (bytes => (WavFile)MediaFile.ReadFromData (bytes, "x.wav").File!);
+
+		CollectionAssert.AreEqual (fromData, fromStream);
+	}
+
 	// A WAV built from raw INFO fields: each value's bytes and a NUL, padded to even.
 	static byte[] WavWithInfo (params (string Id, byte[] Value)[] fields) =>
 		TestBuilders.Riff.AppendChunk (

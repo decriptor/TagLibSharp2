@@ -36,7 +36,8 @@ public class AviInfoTextTests
 	/// ASCII or UTF-8, is written as the UTF-8 of the text it read (exact or a guess, #220); it reads back the same
 	/// either way. With no CSET a legacy value next to a non-ASCII change keeps its bytes and the change is written by
 	/// the read rule, with no CSET; under CSET 932, which this library does not decode, the CSET is dropped and the
-	/// same holds.
+	/// same holds, unless every unchanged value is ASCII: then no old bytes need keeping, and the list becomes UTF-8
+	/// with CSET 65001, as #300 writes non-ASCII INFO text.
 	/// </summary>
 	[TestMethod]
 	[DynamicData (nameof (Matrix))]
@@ -57,7 +58,7 @@ public class AviInfoTextTests
 
 		var nativeUtf8 = codePage == 65001;
 		var kind = Kind (codePage, unchanged);
-		var dropsCset = changedKind == "nonascii" && codePage == 932;
+		var dropsCset = changedKind == "nonascii" && codePage == 932 && unchangedKind != "ascii";
 		var byReadRule = changedKind == "nonascii" && ((codePage < 0 && kind == "guess") || dropsCset);
 		var becameUtf8 = changedKind == "nonascii" && !nativeUtf8 && !byReadRule;
 		var reencoded = becameUtf8 && kind == "exact";
@@ -122,7 +123,7 @@ public class AviInfoTextTests
 		var result = file.SaveToFile ("/out.avi", original, fs);
 
 		var kind = Kind (codePage, unchanged);
-		var dropsCset = changedKind == "nonascii" && codePage == 932;
+		var dropsCset = changedKind == "nonascii" && codePage == 932 && unchangedKind != "ascii";
 		var byReadRule = changedKind == "nonascii" && ((codePage < 0 && kind == "guess") || dropsCset);
 		var becameUtf8 = changedKind == "nonascii" && codePage != 65001 && !byReadRule;
 		var cell = $"CSET {codePage}, unchanged {unchangedKind}, custom field {changedKind}";
@@ -766,5 +767,47 @@ public class AviInfoTextTests
 	{
 		var cset = (int)AviSaveTests.Offset (file, "CSET");
 		return BinaryPrimitives.ReadUInt16LittleEndian (file.AsSpan (cset + 8));
+	}
+
+	// After a save over its source the object holds the INFO text as a fresh read of the saved file does, so a second
+	// save from it writes what a fresh read's save writes (#300, as for WAV). Each row is a code page and two edits:
+	// a CSET 1252 list made UTF-8 and then given a value 1252 holds, a list with no CSET whose first save keeps a
+	// legacy byte, and a CSET this library does not decode (932) left with only ASCII and then given non-ASCII text.
+	[TestMethod]
+	[DataRow ((ushort)1252, "artist:日本語", "artist:Café")]
+	[DataRow ((ushort)0, "artist:Café", "title:日本語")]
+	[DataRow ((ushort)932, "title:New", "title:é|artist:日本語")]
+	public void SecondSaveOverTheSource_MatchesAFreshRead (ushort codePage, string first, string second)
+	{
+		var builder = new AviTestBuilder { CharacterSet = codePage == 0 ? null : codePage };
+		builder.InfoBytes.Add (("INAM", [0xE9]));
+		builder.Info.Add (("IART", "Old"));
+		var files = new MockFileSystem ();
+		files.AddFile ("/a.avi", builder.Build ());
+		var held = AviFile.ReadFromFile ("/a.avi", files).File!;
+		Edit (held, first);
+		Assert.IsTrue (held.SaveToFile ("/a.avi", files).IsSuccess, "first save");
+		var afterFirst = files.ReadAllBytes ("/a.avi");
+		Edit (held, second);
+		Assert.IsTrue (held.SaveToFile ("/a.avi", files).IsSuccess, "second save");
+
+		var freshFiles = new MockFileSystem ();
+		freshFiles.AddFile ("/a.avi", afterFirst);
+		var fresh = AviFile.ReadFromFile ("/a.avi", freshFiles).File!;
+		Edit (fresh, second);
+		Assert.IsTrue (fresh.SaveToFile ("/a.avi", freshFiles).IsSuccess, "fresh save");
+
+		CollectionAssert.AreEqual (freshFiles.ReadAllBytes ("/a.avi"), files.ReadAllBytes ("/a.avi"));
+	}
+
+	static void Edit (AviFile file, string edits)
+	{
+		foreach (var edit in edits.Split ('|')) {
+			var (field, value) = (edit[..edit.IndexOf (':', StringComparison.Ordinal)], edit[(edit.IndexOf (':', StringComparison.Ordinal) + 1)..]);
+			if (field == "title")
+				file.InfoTag.Title = value;
+			else
+				file.InfoTag.Artist = value;
+		}
 	}
 }

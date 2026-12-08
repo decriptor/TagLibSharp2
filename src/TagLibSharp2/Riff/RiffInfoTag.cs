@@ -38,28 +38,28 @@ public class RiffInfoTag : Tag
 	/// </summary>
 	readonly Dictionary<string, (string Value, byte[] Bytes, InfoTextKind Kind)> _stored = new (StringComparer.OrdinalIgnoreCase);
 
-	/// <summary>True for a tag in AVI text mode; false for WAV, whose changed values are written by the read rule.</summary>
-	readonly bool _avi;
+	/// <summary>True for a tag in CSET-aware mode (AVI and WAV, #300); false for standalone <see cref="RiffInfoTag()"/>.</summary>
+	readonly bool _csetMode;
 
-	/// <summary>The code page the file's CSET declared, for a tag in AVI text mode.</summary>
-	readonly InfoCharacterSet _characterSet;
+	/// <summary>The code page the file's CSET declared, for a tag in AVI or WAV CSET mode.</summary>
+	InfoCharacterSet _characterSet;
 
 	/// <summary>The CSET's wCodePage, or -1 when the file has none, for messages.</summary>
 	readonly int _codePage;
 
 	/// <summary>
-	/// Creates an empty tag as WAV INFO is read and written. <see cref="Parse(BinaryData)"/> reads a field as AVI reads a
+	/// Creates an empty RIFF INFO tag with no declared CSET. <see cref="Parse(BinaryData)"/> reads a field as a
 	/// list with no CSET (<see cref="InfoText"/>): valid UTF-8, as ffmpeg writes it, is UTF-8, and anything else is
-	/// Windows-1252, as Windows writes it. A changed value is written by the same rule, Windows-1252 when its bytes read
-	/// back as the value and UTF-8 otherwise, so any text without a NUL reads back unchanged; a field read from a file
-	/// and not changed keeps its bytes.
+	/// Windows-1252, as Windows writes it. Standalone <see cref="Render()"/> writes changed values by that rule;
+	/// AVI and WAV file saves use <see cref="RenderWithCset"/> to emit CSET 65001 for non-ASCII text (#300).
 	/// </summary>
 	public RiffInfoTag ()
 	{
 	}
 
 	/// <summary>
-	/// Creates an empty tag in AVI text mode, for a file whose CSET declares <paramref name="characterSet"/>.
+	/// Creates an empty tag in CSET-aware mode (used by AVI and WAV saves, #300), for a file whose CSET declares
+	/// <paramref name="characterSet"/>.
 	/// </summary>
 	/// <remarks>
 	/// <para>Values are decoded as <see cref="InfoText"/> describes.</para>
@@ -82,7 +82,7 @@ public class RiffInfoTag : Tag
 	{
 		_characterSet = characterSet;
 		_codePage = codePage;
-		_avi = true;
+		_csetMode = true;
 	}
 
 	/// <summary>
@@ -299,10 +299,9 @@ public class RiffInfoTag : Tag
 	/// <inheritdoc/>
 	/// <remarks>
 	/// Returns false for a name that is not four ASCII characters from 0x20 to 0x7E (a FOURCC, Microsoft
-	/// RIFF specification, "Chunks") and for more than one value. Any text is taken, as the mapped fields take it: a WAV
-	/// INFO list writes it in Windows-1252 or UTF-8 by the rule it is read with (see <see cref="RiffInfoTag()"/>), and an
-	/// AVI INFO list encodes it in the file's declared code page when every changed value fits, and otherwise makes the
-	/// list UTF-8 under a CSET of code page 65001 (see <see cref="RiffInfoTag(InfoCharacterSet, int)"/>).
+	/// RIFF specification, "Chunks") and for more than one value. Any text is taken, as the mapped fields take it:
+	/// AVI and WAV INFO lists encode it in the file's declared code page when every changed value fits, and otherwise
+	/// make the list UTF-8 under a CSET of code page 65001 (see <see cref="RiffInfoTag(InfoCharacterSet, int)"/>, #300).
 	/// </remarks>
 	public override bool SetCustomField (string name, params string[] values)
 	{
@@ -317,15 +316,25 @@ public class RiffInfoTag : Tag
 	public override bool RemoveCustomField (string name)
 	{
 		CustomFieldValues.ThrowIfNull (name);
-		return IsFourCC (name) && _fields.Remove (name);
+		if (!IsFourCC (name) || !_fields.Remove (name))
+			return false;
+		_stored.Remove (name);
+		return true;
 	}
 
-	static bool IsFourCC (string name)
+	// A four-character code (RIFF "Chunks"): four printable ASCII characters, the IDs the custom-field API takes.
+	static bool IsFourCC (string? name) => IsFourBytes (name, '\x20', '\x7E');
+
+	// An ID a list can hold: four characters of one byte each, which is every ID a read gives (Parse), so a save writes
+	// a stored field whatever bytes its ID has, as the file held it.
+	static bool IsListId (string? name) => IsFourBytes (name, '\0', '\xFF');
+
+	static bool IsFourBytes (string? name, char low, char high)
 	{
-		if (name.Length != 4)
+		if (name is not { Length: 4 })
 			return false;
 		foreach (var c in name) {
-			if (c < 0x20 || c > 0x7E)
+			if (c < low || c > high)
 				return false;
 		}
 		return true;
@@ -340,6 +349,20 @@ public class RiffInfoTag : Tag
 	/// Gets whether this tag has any fields.
 	/// </summary>
 	public override bool IsEmpty => _fields.Count == 0;
+
+	/// <summary>
+	/// Whether a save writes a list for this tag: a field whose ID is four one-byte characters, as an INFO list holds
+	/// (RenderFields leaves the others out). A tag of only other IDs writes no list, and so no CSET for one (#300).
+	/// </summary>
+	internal bool WritesAList {
+		get {
+			foreach (var (id, _) in _fields.InOrder ()) {
+				if (IsListId (id))
+					return true;
+			}
+			return false;
+		}
+	}
 
 	/// <summary>
 	/// Copies fields from a later INFO list that this tag left empty.
@@ -378,9 +401,8 @@ public class RiffInfoTag : Tag
 	public static RiffInfoTag? Parse (BinaryData data) => Parse (data, null);
 
 	/// <summary>
-	/// Parses a RIFF INFO tag. A <paramref name="characterSet"/> selects AVI text mode (see
-	/// <see cref="RiffInfoTag(InfoCharacterSet, int)"/>); null is WAV, whose values are read as AVI reads a list
-	/// with no CSET.
+	/// Parses a RIFF INFO tag. A <paramref name="characterSet"/> selects CSET-aware mode (used by AVI and WAV, #300;
+	/// see <see cref="RiffInfoTag(InfoCharacterSet, int)"/>); null creates a standalone tag with no declared CSET.
 	/// </summary>
 	internal static RiffInfoTag? Parse (BinaryData data, InfoCharacterSet? characterSet, int codePage = -1)
 	{
@@ -434,18 +456,17 @@ public class RiffInfoTag : Tag
 	}
 
 	/// <summary>
-	/// True when <paramref name="other"/> holds the same fields with the same values, in the same order.
-	/// A save leaves the INFO list alone when nothing changed.
+	/// True when <paramref name="other"/> holds the same fields a list holds, with the same values, in the same order.
+	/// A save leaves the INFO list alone when nothing changed; a field no list holds is not written, so it changes
+	/// nothing.
 	/// </summary>
 	internal bool SameFieldsAs (RiffInfoTag? other)
 	{
-		if (other is null)
-			return _fields.Count == 0;
-		if (other._fields.Count != _fields.Count)
+		var mine = ListFields ();
+		var theirs = other?.ListFields () ?? [];
+		if (theirs.Count != mine.Count)
 			return false;
 
-		var mine = _fields.InOrder ();
-		var theirs = other._fields.InOrder ();
 		for (var i = 0; i < mine.Count; i++) {
 			if (!string.Equals (mine[i].Key, theirs[i].Key, StringComparison.OrdinalIgnoreCase) || mine[i].Value != theirs[i].Value)
 				return false;
@@ -454,58 +475,159 @@ public class RiffInfoTag : Tag
 		return true;
 	}
 
+	// The fields a save writes, in order: those whose ID a list holds.
+	List<KeyValuePair<string, string>> ListFields ()
+	{
+		var fields = new List<KeyValuePair<string, string>> (_fields.Count);
+		foreach (var (id, value) in _fields.InOrder ()) {
+			if (IsListId (id))
+				fields.Add (new KeyValuePair<string, string> (id, value));
+		}
+		return fields;
+	}
+
 	bool IsUnchanged (string id, string value, out (string Value, byte[] Bytes, InfoTextKind Kind) stored) =>
 		_stored.TryGetValue (id, out stored) && stored.Value == value;
 
 	/// <summary>
-	/// Renders the list in AVI text mode, keeping the invariant on <see cref="RiffInfoTag(InfoCharacterSet, int)"/>.
+	/// Renders the list under RIFF CSET rules (shared by AVI and WAV, #300).
 	/// <paramref name="cset"/> says what the save does with the file's CSET chunk.
 	/// </summary>
-	internal BinaryData RenderAvi (out InfoCsetWrite cset)
+	internal BinaryData RenderWithCset (out InfoCsetWrite cset) =>
+		RenderForCharacterSet (_characterSet, keepStored: true, out cset);
+
+	/// <summary>
+	/// Renders the list under RIFF CSET rules against an explicit target character set.
+	/// Used by WAV when <see cref="WavFile.InfoTag"/> is not the tag parsed from that file (#300).
+	/// </summary>
+	internal BinaryData RenderForCharacterSet (InfoCharacterSet targetCharacterSet, bool keepStored, out InfoCsetWrite cset)
 	{
 		cset = InfoCsetWrite.Keep;
-		if (!_avi)
-			throw new InvalidOperationException ("Not an AVI text mode tag.");
 
 		var needsUtf8 = false;
 		var hasGuess = false;
 		foreach (var (id, value) in _fields.InOrder ()) {
-			if (!IsUnchanged (id, value, out var stored))
-				needsUtf8 |= !InfoText.CanEncode (value, _characterSet);
+			// A field RenderFields does not write (its ID is not four one-byte characters) asks nothing of the CSET.
+			if (!IsListId (id))
+				continue;
+			if (!keepStored || !IsUnchanged (id, value, out var stored))
+				needsUtf8 |= !InfoText.CanEncode (value, targetCharacterSet);
 			else
 				hasGuess |= stored.Kind == InfoTextKind.Guess;
 		}
 
 		// Only a file not already in UTF-8 needs it: UTF-8 encodes every value.
 		if (!needsUtf8)
-			return RenderFields (_characterSet, keepStored: true);
+			return RenderFields (targetCharacterSet, keepStored);
 
 		// With no CSET each field is read on its own (UTF-8, else Windows-1252). The legacy bytes stay, and the changed
 		// values are written by that rule, with no CSET to misdeclare the legacy ones: every value this reader returns is
 		// stored and reads back the same.
-		if (_characterSet == InfoCharacterSet.None && hasGuess)
-			return RenderFields (InfoCharacterSet.None, keepStored: true);
+		if (targetCharacterSet == InfoCharacterSet.None && hasGuess)
+			return RenderFields (InfoCharacterSet.None, keepStored);
 
 		// A code page this library does not decode (932, 1251, ...) is read by that same rule already, so dropping its
 		// CSET changes nothing this library reads, and every unchanged value keeps its bytes (#220): a reader that
 		// decodes the code page itself still has the original bytes, where a rewrite would leave the UTF-8 of their
-		// misreading.
-		if (_characterSet == InfoCharacterSet.Other) {
+		// misreading. With no such value left (every unchanged one ASCII), nothing needs the old bytes, and the list is
+		// written as UTF-8 with CSET 65001 like any other (#300).
+		if (targetCharacterSet == InfoCharacterSet.Other && hasGuess) {
 			cset = InfoCsetWrite.Drop;
-			return RenderFields (InfoCharacterSet.None, keepStored: true);
+			return RenderFields (InfoCharacterSet.None, keepStored);
 		}
 
 		cset = InfoCsetWrite.Utf8;
-		return RenderFields (InfoCharacterSet.Utf8, keepStored: true);
+		return RenderFields (InfoCharacterSet.Utf8, keepStored);
+	}
+
+	/// <summary>The character set the tag's values were read in or last saved as.</summary>
+	internal InfoCharacterSet CharacterSet => _characterSet;
+
+	/// <summary>
+	/// Whether, after a save over the source that wrote <paramref name="writtenList"/> (the whole LIST chunk, or nothing)
+	/// and left the file declaring <paramref name="after"/>, the tag holds anything that would make its next save differ
+	/// from a fresh read's, so <see cref="SettleTo"/> has something to do: the character set changed, or the tag and a
+	/// fresh read disagree on a field where either holds bytes a save keeps rather than writes anew (padding, legacy
+	/// bytes) or text read by guess, which steers the CSET a save writes. A field both hold as plain text the save would
+	/// write anyway makes no difference, so a save that changes a plain value settles nothing and reads nothing back (#300).
+	/// </summary>
+	internal bool NeedsSettle (BinaryData writtenList, InfoCharacterSet after)
+	{
+		if (after != _characterSet)
+			return true;
+		var fresh = Fresh (writtenList, after);
+		foreach (var pair in _stored) {
+			var held = pair.Value;
+			fresh.TryGetValue (pair.Key, out var read);
+			if (!Same (held, read) && (Special (held, after) || (read.Bytes is not null && Special (read, after))))
+				return true;
+		}
+
+		foreach (var pair in fresh) {
+			if (!_stored.ContainsKey (pair.Key) && Special (pair.Value, after))
+				return true;
+		}
+
+		return false;
+	}
+
+	// The stored fields a fresh read of the written list holds.
+	static Dictionary<string, (string Value, byte[] Bytes, InfoTextKind Kind)> Fresh (BinaryData writtenList, InfoCharacterSet after) =>
+		writtenList.Length > 8 && Parse (writtenList.Slice (8), after) is { } fresh
+			? fresh._stored
+			: new (StringComparer.OrdinalIgnoreCase);
+
+	static bool Same ((string Value, byte[] Bytes, InfoTextKind Kind) a, (string Value, byte[] Bytes, InfoTextKind Kind) b) =>
+		a.Bytes is not null && b.Bytes is not null && a.Kind == b.Kind && a.Value == b.Value && a.Bytes.AsSpan ().SequenceEqual (b.Bytes);
+
+	// A stored field that changes what a save writes. A save asks three things of an unchanged field
+	// (RenderForCharacterSet): whether it was read by guess, whether its bytes are other than a save writes for its value
+	// (kept rather than written anew), and whether the character set can encode it (only a changed one that cannot asks
+	// for UTF-8, so held and fresh decide the CSET apart when only one holds it as stored).
+	static bool Special ((string Value, byte[] Bytes, InfoTextKind Kind) entry, InfoCharacterSet after) =>
+		entry.Kind == InfoTextKind.Guess
+			|| !InfoText.CanEncode (entry.Value, after)
+			|| !entry.Bytes.AsSpan ().SequenceEqual (Encoded (entry.Value, after));
+
+	/// <summary>
+	/// What the tag holds after a save over its source wrote <paramref name="writtenList"/> (the whole LIST chunk, or
+	/// nothing) and left the file declaring <paramref name="after"/>: the character set and stored bytes a fresh read of
+	/// the saved file has, each field's bytes as written, so the next save writes what that read's save writes (#300).
+	/// WAV and AVI settle by this one rule.
+	/// </summary>
+	internal void SettleTo (BinaryData writtenList, InfoCharacterSet after)
+	{
+		_characterSet = after;
+		// The list as RenderFields writes it: LIST, its size, then INFO and the fields, which a read parses.
+		var fresh = Fresh (writtenList, after);
+		_stored.Clear ();
+		foreach (var pair in fresh)
+			_stored[pair.Key] = pair.Value;
+	}
+
+	// The bytes a save writes for a value it does not keep as stored: the value in the target character set, or by the
+	// read rule when the list has no CSET (RenderFields).
+	static byte[] Encoded (string value, InfoCharacterSet target) =>
+		target != InfoCharacterSet.None ? InfoText.Encode (value, target) : InfoText.EncodeByReadRule (value);
+
+	/// <summary>
+	/// Renders the list in CSET-aware mode, keeping the invariant on <see cref="RiffInfoTag(InfoCharacterSet, int)"/>.
+	/// <paramref name="cset"/> says what the save does with the file's CSET chunk.
+	/// </summary>
+	internal BinaryData RenderAvi (out InfoCsetWrite cset)
+	{
+		if (!_csetMode)
+			throw new InvalidOperationException ("Not a CSET-mode RIFF INFO tag.");
+		return RenderWithCset (out cset);
 	}
 
 	/// <inheritdoc />
-	/// <remarks>In AVI text mode this is the list <see cref="RenderAvi"/> writes.</remarks>
+	/// <remarks>In CSET-aware mode this is the list <see cref="RenderWithCset"/> writes.</remarks>
 	public override BinaryData Render ()
 	{
 		if (_fields.Count == 0)
 			return BinaryData.Empty;
-		return _avi ? RenderAvi (out _) : RenderFields (InfoCharacterSet.None, keepStored: true);
+		return _csetMode ? RenderWithCset (out _) : RenderFields (InfoCharacterSet.None, keepStored: true);
 	}
 
 	BinaryData RenderFields (InfoCharacterSet target, bool keepStored)
@@ -516,7 +638,7 @@ public class RiffInfoTag : Tag
 		var encodedFields = new List<(string Id, byte[] Bytes)> (_fields.Count);
 		var fieldsSize = 4; // "INFO" type
 		foreach (var (id, value) in _fields.InOrder ()) {
-			if (string.IsNullOrEmpty (id) || id.Length != 4)
+			if (!IsListId (id))
 				continue;
 
 			// An unchanged value keeps its bytes, except a legacy value (decoded exactly, or a guess) in a list that
@@ -524,10 +646,14 @@ public class RiffInfoTag : Tag
 			var bytes = keepStored && IsUnchanged (id, value, out var stored)
 					&& !(stored.Kind is InfoTextKind.Exact or InfoTextKind.Guess && target == InfoCharacterSet.Utf8 && _characterSet != InfoCharacterSet.Utf8)
 				? stored.Bytes
-				: _avi && target != InfoCharacterSet.None ? InfoText.Encode (value, target) : InfoText.EncodeByReadRule (value);
+				: Encoded (value, target);
 			encodedFields.Add ((id, bytes));
 			fieldsSize += 8 + bytes.Length + (bytes.Length & 1);
 		}
+
+		// No field to write is no list, not an empty one.
+		if (encodedFields.Count == 0)
+			return BinaryData.Empty;
 
 		using var builder = new BinaryDataBuilder (8 + fieldsSize);
 		builder.AddStringLatin1 ("LIST");
@@ -543,4 +669,15 @@ public class RiffInfoTag : Tag
 
 		return builder.ToBinaryData ();
 	}
+}
+
+/// <summary>
+/// What a WAV or AVI save did with the INFO list, for the tag to settle by after a save over its source
+/// (<see cref="RiffInfoTag.SettleTo"/>): the CSET decision, whether the save wrote the list anew, the list it wrote
+/// (the whole LIST chunk, or nothing when it wrote none), and the character set the saved file declares.
+/// </summary>
+internal readonly record struct InfoWrite (InfoCsetWrite Cset, bool Rewrote, BinaryData List, InfoCharacterSet After)
+{
+	/// <summary>A save that left the list and the CSET as they were.</summary>
+	public static InfoWrite Unchanged (InfoCharacterSet characterSet) => new (InfoCsetWrite.Keep, false, BinaryData.Empty, characterSet);
 }

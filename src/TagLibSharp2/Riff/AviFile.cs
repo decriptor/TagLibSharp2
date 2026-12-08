@@ -502,11 +502,11 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
 				return mismatch;
 
-			if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error))
+			if (!AviRewrite.TryRewrite (originalData, InfoTag, Id3v2Tag, out var rewritten, out var error, out var written))
 				return FileWriteResult.Failure (error);
 
 			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem ?? _sourceFileSystem, originalData);
-			return Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem), path, fileSystem, source);
+			return Saved (AtomicFileWriter.Write (path, rewritten, fileSystem ?? _sourceFileSystem), path, fileSystem, source, written);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -526,7 +526,7 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (string.IsNullOrEmpty (SourcePath))
 				return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-			return Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None), path, fileSystem, SourcePath);
+			return Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, CancellationToken.None, out var written), path, fileSystem, SourcePath, written);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -571,11 +571,11 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (Source.Refuse ("AVI", originalData.Length) is { } mismatch)
 				return Task.FromResult (mismatch);
 
-			if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error))
+			if (!AviRewrite.TryRewrite (originalData.Span, InfoTag, Id3v2Tag, out var rewritten, out var error, out var written))
 				return Task.FromResult (FileWriteResult.Failure (error));
 
 			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem ?? _sourceFileSystem, originalData.Span);
-			return Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, source);
+			return Saved (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, source, written);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -599,16 +599,18 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 			if (string.IsNullOrEmpty (SourcePath))
 				return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-			return Task.FromResult (Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken), path, fileSystem, SourcePath));
+			return Task.FromResult (Saved (SaveStreaming (path, fileSystem ?? _sourceFileSystem, cancellationToken, out var written), path, fileSystem, SourcePath, written));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
 	}
 
 	// Copies the file in chunks. movi payload is not read into one buffer. Indexes are patched
-	// from values taken off the source, because the destination stream is not readable.
-	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
+	// from values taken off the source, because the destination stream is not readable. written is what the save did
+	// with the INFO list and the CSET chunk.
+	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken, out InfoWrite written)
 	{
+		written = InfoWrite.Unchanged (InfoTag.CharacterSet);
 		OpenedFile? source = null;
 		byte[]? chunk = null;
 		try {
@@ -632,9 +634,10 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 
 			var copy = chunk;
 			var rewrite = plan!;
-			var written = PathSave.Replace (path, opened, output => AviRewrite.WritePlan (opened.Stream, output, rewrite, copy));
+			written = rewrite.Written;
+			var replaced = PathSave.Replace (path, opened, output => AviRewrite.WritePlan (opened.Stream, output, rewrite, copy));
 			source = null;
-			return written;
+			return replaced;
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -668,22 +671,30 @@ public sealed class AviFile : IMediaFile, IPictureSkippable
 	// save elsewhere the object still describes its source, which holds the tag (contract suite round 3).
 	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
 	// describes (#280).
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	// The INFO tag settles as WAV's does (RiffInfoTag.SettleTo, #300): after a save over the source that rewrote the
+	// list it holds the character set and bytes a fresh read of the saved file has (written), when anything differs.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, InfoWrite written)
 	{
-		if (result.IsSuccess && (_id3v2Tag is { IsEmpty: true } || _id3Gone)
+		var settlesInfo = written.Rewrote && InfoTag.NeedsSettle (written.List, written.After);
+		if (result.IsSuccess
+			&& (_id3v2Tag is { IsEmpty: true } || _id3Gone || settlesInfo)
 			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem)) {
-			_id3Gone = _id3v2Tag is { IsEmpty: true };
-			// The tag kept is now a new one, as a tag assigned to the saved file would be, so its next value is written as
-			// that one's (review 3 B1).
-			if (_id3Gone)
-				_id3v2Tag!.ResetToNew ();
+			if (settlesInfo)
+				InfoTag.SettleTo (written.List, written.After);
+			if (_id3v2Tag is { IsEmpty: true } || _id3Gone) {
+				_id3Gone = _id3v2Tag is { IsEmpty: true };
+				// The tag kept is now a new one, as a tag assigned to the saved file would be, so its next value is
+				// written as that one's (review 3 B1).
+				if (_id3Gone)
+					_id3v2Tag!.ResetToNew ();
+			}
 		}
 
 		return Source.Saved (result);
 	}
 
-	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source) =>
-		Saved (await save.ConfigureAwait (false), path, fileSystem, source);
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source, InfoWrite written) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem, source, written);
 
 	/// <summary>Releases the tags held by this instance.</summary>
 	public void Dispose ()
