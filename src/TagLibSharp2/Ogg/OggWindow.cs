@@ -98,8 +98,10 @@ internal static partial class OggWindow
 			var pageAt = stream.Position;
 			if (!TryReadHeader (stream, out var header)) {
 				var left = stream.Length - pageAt;
+				var head = StreamBytes.ReadAtMost (stream, (int)Math.Min (left, 27 + 255));
 				headerCut = !HeadersDone (kind, complete, open, flacHeaders)
-					&& OggPageHelper.IsPageCutShort (StreamBytes.ReadAtMost (stream, (int)Math.Min (left, 27 + 255)), left);
+					&& !OggPageHelper.BeginsLink (head)
+					&& OggPageHelper.IsPageCutShort (head, left);
 				stream.Position = pageAt;
 				break;
 			}
@@ -306,7 +308,7 @@ internal static partial class OggWindow
 
 		var one = StreamBytes.ReadAtMost (stream, 1);
 		if (one.Length == 0)
-			return true;
+			return HeadersDone (kind, complete, open, flacHeaders);
 		if (kind == OggHeaderKind.Flac)
 			return one[0] == 0xFF;
 		return one[0] is not (1 or 3 or 5);

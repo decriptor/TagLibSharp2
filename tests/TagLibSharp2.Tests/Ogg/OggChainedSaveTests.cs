@@ -144,10 +144,9 @@ public sealed class OggChainedSaveTests
 		from firstLinkAudio in Booleans
 		from cut in Cuts
 			// A first link of header pages alone cut in its last header page is refused (#199); cut where the next link
-			// starts, it is a file of one link with no audio page. An Ogg FLAC first link of header pages alone, then a page
-			// cut short, is a file of one link whose first audio page is cut short, which the span save refuses and the
-			// path save writes, chained or not.
-		where firstLinkAudio || (cut >= HeaderTypeEnd && codec != "flac")
+			// starts, it is a file of one link with no audio page. All three codecs (including Ogg FLAC, #310) agree on
+			// every cut past the next link's header type byte.
+		where firstLinkAudio || cut >= HeaderTypeEnd
 		select new object[] { codec, firstLinkAudio, cut };
 
 	// A chain cut short at or just past the start of its next link: the last page of the first link ends that link, and
@@ -165,6 +164,63 @@ public sealed class OggChainedSaveTests
 			Assert.IsTrue (result.IsSuccess, $"{codec} {cut} {save}: {result.Error}");
 			var written = files.ReadAllBytes (save.StartsWith ("span", StringComparison.Ordinal) || save.EndsWith ("in-place", StringComparison.Ordinal) ? "/in" + Extension (codec) : "/out" + Extension (codec));
 			CollectionAssert.AreEqual (bytes, written, $"{codec} {cut} {save}");
+		}
+	}
+
+	// #310: a single-link Ogg FLAC file whose first audio page is truncated at any byte offset must get the exact
+	// same outcome (and byte-identical output when written) from every save entry (span, path, in-place, sync/async).
+	[TestMethod]
+	[DataRow (true)]
+	[DataRow (false)]
+	public async Task OggFlac_TruncatedFirstAudioPage_EverySaveEntryAgrees (bool declaredHeaderCount)
+	{
+		var full = BuildChain ("flac", links: 1, firstLinkAudio: true);
+		if (!declaredHeaderCount) {
+			// Clear the 16-bit header packet count (mapping header bytes 7..8 inside page 0) to 0 (unknown) and fix CRC.
+			var page0Len = Pages (full)[0].Length;
+			var segments = full[26];
+			var packetOffset = 27 + segments;
+			full[packetOffset + 7] = 0;
+			full[packetOffset + 8] = 0;
+			full[22] = full[23] = full[24] = full[25] = 0;
+			var crc = OggCrc.Calculate (full.AsSpan (0, page0Len));
+			BinaryPrimitives.WriteUInt32LittleEndian (full.AsSpan (22), crc);
+		}
+
+		var pages = Pages (full);
+		// Page 0 = FLAC mapping header, Page 1 = VorbisComment, Page 2 = first audio page.
+		var audioStart = pages[2].Offset;
+		var audioLength = pages[2].Length;
+
+		// Test every truncation point inside the first audio page: header, segment table, body start, mid-body.
+		int[] cuts = [1, 4, 5, 6, 26, 27, 28, 29, audioLength - 1];
+		foreach (var cut in cuts) {
+			if (cut >= audioLength)
+				continue;
+			var bytes = full.AsSpan (0, audioStart + cut).ToArray ();
+			bool? firstSucceeded = null;
+			byte[]? firstWritten = null;
+			foreach (var save in PathSaves) {
+				var files = new MockFileSystem ();
+				var file = Open (bytes, ".oga", "path", files);
+				file.Tag!.Title = "Updated";
+				var result = await Save (file, save, bytes, files, ".oga");
+				if (firstSucceeded is null) {
+					firstSucceeded = result.IsSuccess;
+					if (result.IsSuccess)
+						firstWritten = files.ReadAllBytes (save.StartsWith ("span", StringComparison.Ordinal) || save.EndsWith ("in-place", StringComparison.Ordinal) ? "/in.oga" : "/out.oga");
+				} else {
+					Assert.AreEqual (firstSucceeded.Value, result.IsSuccess, $"declared={declaredHeaderCount} cut={cut} {save}: outcome disagreed ({result.Error})");
+					if (result.IsSuccess) {
+						var written = files.ReadAllBytes (save.StartsWith ("span", StringComparison.Ordinal) || save.EndsWith ("in-place", StringComparison.Ordinal) ? "/in.oga" : "/out.oga");
+						CollectionAssert.AreEqual (firstWritten!, written, $"declared={declaredHeaderCount} cut={cut} {save}: output disagreed");
+					}
+				}
+			}
+
+			// With declared header count (or once the 0xFF sync byte of the audio page is present), every save writes.
+			var expectedSuccess = declaredHeaderCount || cut >= 29;
+			Assert.AreEqual (expectedSuccess, firstSucceeded, $"declared={declaredHeaderCount} cut={cut}");
 		}
 	}
 

@@ -522,7 +522,7 @@ internal static class OggPageHelper
 	/// section 4: each logical stream has one EOS page) (#298). The next link's first page may be cut short: the source's
 	/// first link still ended there, and its bytes are written as they were.
 	/// </summary>
-	static bool BeginsLink (ReadOnlySpan<byte> head) =>
+	internal static bool BeginsLink (ReadOnlySpan<byte> head) =>
 		head.Length >= LinkHeadBytes && head[..4].SequenceEqual ("OggS"u8) && BeginsStream (head);
 
 	const int LinkHeadBytes = 6;
@@ -1047,11 +1047,16 @@ internal static class OggPageHelper
 						"Ogg FLAC packet continues past a readable page",
 						packets, serialNumber, offset);
 				// https://xiph.org/ogg/doc/framing.html: a page starts with OggS.
-				// Bytes that are not a page are not the audio packet.
-				if (stopAtFlacAudio && offset < data.Length)
+				// Bytes that are not a page are not the audio packet, unless the headers are already done
+				// (or the truncated page is the first audio page / next link), matching OggWindow.ReadHeaders (#310).
+				if (stopAtFlacAudio && offset < data.Length) {
+					var declared = packets.Count > 0 ? OggFlacHeaderPackets (packets[0]) : 0;
+					if (IsCutAfterFlacHeaders (data[offset..], declared, packets.Count))
+						break;
 					return HeaderPacketsResult.Failure (
 						$"Ogg FLAC stopped before a readable audio page: {pageResult.Error}",
 						packets, serialNumber, offset);
+				}
 				headerCut = IsPageCutShort (data[offset..], data.Length - offset);
 				break;
 			}
@@ -1201,6 +1206,30 @@ internal static class OggPageHelper
 		if (page.Length > 4 && page[4] != 0)
 			return false;
 		return !IsPageAt (page, left);
+	}
+
+	/// <summary>
+	/// Whether incomplete bytes at <paramref name="tail"/> after complete Ogg FLAC header packets belong after the
+	/// headers (so the headers are complete and audio/tail copying decides the rest) rather than cutting a header
+	/// packet short, matching <see cref="OggWindow.ReadHeaders(Stream, OggHeaderKind, out bool)"/> (#310).
+	/// </summary>
+	internal static bool IsCutAfterFlacHeaders (ReadOnlySpan<byte> tail, int declaredHeaders, int completePackets)
+	{
+		if (BeginsLink (tail))
+			return true;
+		if (tail.Length >= 27 && tail[..4].SequenceEqual ("OggS"u8) && tail[4] == 0) {
+			var segments = tail[26];
+			var bodyOffset = 27 + segments;
+			if (tail.Length >= bodyOffset) {
+				if ((tail[5] & (byte)OggPageFlags.Continuation) != 0)
+					return false;
+				if (tail.Length > bodyOffset)
+					return tail[bodyOffset] == 0xFF;
+				return declaredHeaders > 0 && completePackets >= 1 + declaredHeaders;
+			}
+		}
+
+		return !IsPageCutShort (tail, tail.Length) || (declaredHeaders > 0 && completePackets >= 1 + declaredHeaders);
 	}
 
 	static bool ExceedsPacketSize (int buffered, int fragmentLength, int maxPacketSize) =>
