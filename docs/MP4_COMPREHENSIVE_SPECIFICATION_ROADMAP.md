@@ -940,7 +940,7 @@ data atom (type = 0 or 21):
 
 | Atom Code | Name | Type | Range | Description |
 |-----------|------|------|-------|-------------|
-| `tmpo` | BPM (Tempo) | uint16 | 1-65535 | Beats per minute |
+| `tmpo` | BPM (Tempo) | int16 (QTFF type 21, signed) | 1-32767 in 2 bytes; a larger value takes 4 | Beats per minute |
 | `rtng` | Content Rating | uint8 | 0-4 | 0=None, 1=Explicit, 2=Clean, 4=Explicit (old) |
 | `stik` | Media Kind | uint8 | See table | Type of media (song, audiobook, etc.) |
 | `hdvd` | HD Video | uint8 | 0-2 | 0=No, 1=720p, 2=1080p (video files) |

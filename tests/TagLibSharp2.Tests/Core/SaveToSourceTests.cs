@@ -16,8 +16,8 @@ public class SaveToSourceTests
 {
 	const string Path = "/music/file";
 
-	// MP4's public Tag is its ilst, null until a tag exists (CHANGELOG, "Tag is no longer null"); IMediaFile.Tag is the
-	// view there.
+	// MP4's public Tag is its ilst, null until a tag exists (CHANGELOG, Breaking changes, "Tag is not null on an
+	// untagged file"); IMediaFile.Tag is the view there.
 	static readonly string[] TagIsNotTheView = ["m4a"];
 
 	public static IEnumerable<object[]> Formats => TaglessFixtures.All.Keys.Select (key => new object[] { key });
