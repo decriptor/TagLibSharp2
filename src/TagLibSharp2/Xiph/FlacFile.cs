@@ -28,7 +28,7 @@ namespace TagLibSharp2.Xiph;
 /// Reference: https://xiph.org/flac/format.html
 /// </para>
 /// </remarks>
-public sealed class FlacFile : IMediaFile, IPictureSkippable
+public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 {
 	/// <summary>
 	/// Gets whether picture bytes were loaded. False after a read with
@@ -881,7 +881,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -891,12 +890,16 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		if (RefuseLostBlocks () is { } lost)
 			return lost;
 
-		var rendered = Render (originalData);
+		if (originalData.Length < MetadataSize)
+			return FileWriteResult.Failure ("Failed to render FLAC file");
+
+		var rendered = RenderWithAudio (originalData.Slice (MetadataSize));
 		if (rendered.IsEmpty)
 			return FileWriteResult.Failure ("Failed to render FLAC file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), MetadataOf (rendered, originalData.Length), rendered.Length, fileSystem);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), MetadataOf (rendered, originalData.Length), rendered.Length, source, fileSystem);
 	}
 
 	// The metadata a render of a file of sourceLength bytes wrote in front of its audio.
@@ -905,18 +908,22 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179): its audio starts where the
 	// metadata written ends, and a save from those bytes, by span or by path, takes the audio from there.
-	FileWriteResult Adopt (FileWriteResult result, ReadOnlyMemory<byte> metadata, long length, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, ReadOnlyMemory<byte> metadata, long length, string? source, IFileSystem? fileSystem)
 	{
-		if (result.IsSuccess && SavedOverSource.Holds (SourcePath, fileSystem, length, new WrittenBytes (0, metadata))) {
+		if (!result.IsSuccess)
+			return result;
+		_tag?.Settle ();
+		if (SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (0, metadata))) {
 			MetadataSize = metadata.Length;
+			_tag?.Written ();
 			Source.Rewrote (length);
 		}
 
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, ReadOnlyMemory<byte> metadata, long length, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), metadata, length, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, ReadOnlyMemory<byte> metadata, long length, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), metadata, length, source, fileSystem);
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
@@ -934,7 +941,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -944,12 +950,19 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		if (RefuseLostBlocks () is { } lost)
 			return Task.FromResult (lost);
 
-		var rendered = Render (originalData.Span);
+		if (originalData.Length < MetadataSize)
+			return Task.FromResult (FileWriteResult.Failure ("Failed to render FLAC file"));
+
+		var rendered = RenderWithAudio (originalData.Span.Slice (MetadataSize));
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render FLAC file"));
 
+		if (cancellationToken.IsCancellationRequested)
+			return Task.FromResult (FileWriteResult.Failure ("Operation was cancelled"));
+
 		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), MetadataOf (rendered, originalData.Length), rendered.Length, fileSystem);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), MetadataOf (rendered, originalData.Length), rendered.Length, source, fileSystem);
 	}
 
 	/// <summary>
@@ -970,7 +983,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -994,7 +1006,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -1015,7 +1026,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -1063,7 +1073,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 				StreamCopy.Copy (opened.Stream, output, audioLength, copyBuffer);
 			});
 			source = null;
-			return Adopt (saved, metadata.Memory, metadata.Length + Math.Max (0, audioLength), fileSystem);
+			return Adopt (saved, metadata.Memory, metadata.Length + Math.Max (0, audioLength), SourcePath, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -1084,7 +1094,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_tag?.Settle ();
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -1102,7 +1111,6 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 	/// <returns>The complete file data, or empty if rendering failed.</returns>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
-		_tag?.Settle ();
 		// Validate that we have audio data to preserve
 		if (originalData.Length < MetadataSize)
 			return BinaryData.Empty;
@@ -1110,14 +1118,18 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable
 		if (RefuseLostBlocks () is not null)
 			return BinaryData.Empty;
 
-		return RenderWithAudio (originalData.Slice (MetadataSize));
+		var rendered = RenderWithAudio (originalData.Slice (MetadataSize));
+		if (!rendered.IsEmpty)
+			_tag?.Settle ();
+		return rendered;
 	}
 
 	// Metadata is rebuilt from the blocks already in memory. The audio span is appended unchanged.
 	BinaryData RenderWithAudio (ReadOnlySpan<byte> audioData)
 	{
 		// Render metadata blocks
-		var vorbisCommentData = VorbisComment?.Render () ?? BinaryData.Empty;
+		var comment = _tag is not null ? _tag.WrittenComment (VorbisComment) : VorbisComment;
+		var vorbisCommentData = comment?.Render () ?? BinaryData.Empty;
 		var cueSheetData = CueSheet?.Render () ?? BinaryData.Empty;
 		var pictureDataList = new List<BinaryData> (_pictures.Count);
 		for (var i = 0; i < _pictures.Count; i++)

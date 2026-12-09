@@ -920,7 +920,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return Mp4FileReadResult.Failure ("Invalid MP4 file: missing moov box");
 
 		// Extract audio and video properties from moov/trak/mdia. A video sample entry is not audio.
-		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov);
+		var (properties, audioCodec, video, firstChunk) = ExtractTrackProperties (moov, sampleSource?.Length ?? data.Length, fragments.Select (fragment => fragment.Moof).ToList ());
 		if (firstChunk is long chunk && MpegCodecName (ReadAt (data, sampleSource, chunk, MpegFrame.HeaderSize)) is string mpeg)
 			properties = properties with { Codec = mpeg };
 
@@ -988,7 +988,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// The movie's audio and video properties and its audio codec, and for MPEG audio the file offset of the sound
 	/// track's first chunk, where the frame that names its layer starts (<see cref="MpegCodecName"/>).
 	/// </summary>
-	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov)
+	static (AudioProperties Audio, Mp4AudioCodec Codec, VideoProperties? Video, long? FirstChunk) ExtractTrackProperties (Mp4Box moov, long fileLength, IReadOnlyList<Mp4Box> moofs)
 	{
 		// First try to get duration from mvhd (movie header) for overall duration
 		uint movieTimescale = 0;
@@ -1049,18 +1049,15 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (mdia is null)
 			return (AudioProperties.Empty, Mp4AudioCodec.Unknown, video, null);
 
-		// Parse mdhd for track-level timescale (used for sample rate if not found in stsd)
-		uint trackTimescale = movieTimescale;
+		// Parse mdhd for the audio track's own duration and timescale (#307).
+		var mediaDuration = TimeSpan.Zero;
+		uint mediaTimescale = 0;
 		var mdhd = mdia.FindChild ("mdhd");
-		if (mdhd is not null && mdhd.Data.Length >= 20) {
-			var mdhdData = mdhd.Data;
-			var mdhdVersion = mdhdData[0];
-			if (mdhdVersion == 0) {
-				trackTimescale = mdhdData.ToUInt32BE (12);
-			} else if (mdhdData.Length >= 28) {
-				trackTimescale = mdhdData.ToUInt32BE (20);
-			}
+		if (mdhd is not null) {
+			mediaDuration = Mp4AudioPropertiesParser.ParseMdhdDuration (mdhd.Data.Span);
+			mediaTimescale = Mp4AudioPropertiesParser.MdhdTimescale (mdhd.Data.Span);
 		}
+		var trackTimescale = mediaTimescale > 0 ? mediaTimescale : movieTimescale;
 
 		// Navigate to moov/trak/mdia/minf/stbl/stsd for codec info
 		var minf = mdia.FindChild ("minf");
@@ -1071,7 +1068,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var channels = 0;
 		var sampleRate = 0;
 		var bitsPerSample = 0;
-		var bitrate = 0;
+		long nominalBitsPerSecond = 0;
 
 		if (stsd is not null && stsd.Data.Length >= 16) {
 			// stsd is a FullBox: version(1) + flags(3) + entry_count(4) + sample_entries
@@ -1126,7 +1123,20 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				var sampleEntrySize = entryData.ToUInt32BE (0);
 				var boxes = AudioBoxesOffset (entryData);
 				if (sampleEntrySize > boxes && entryData.Length > boxes) {
-					bitrate = ExtractBitrateFromCodecBox (entryData.Slice (boxes), codec);
+					nominalBitsPerSecond = ExtractNominalBitsPerSecond (entryData.Slice (boxes), codec);
+				}
+
+				// ALAC keeps its configuration in the magic cookie: the bit depth, channels and sample rate it
+				// names are the codec's own. The entry fields are the fallback.
+				if (codec == Mp4AudioCodec.Alac && sampleEntrySize > boxes && entryData.Length > boxes) {
+					var end = (int)Math.Min (sampleEntrySize, (uint)entryData.Length);
+					if (AlacMagicCookie.ParseEntryBoxes (entryData.Slice (boxes, end - boxes).Span) is { } alac) {
+						nominalBitsPerSecond = alac.AvgBitrate;
+						bitsPerSample = alac.SampleSize;
+						channels = alac.Channels;
+						if (alac.SampleRate > 0)
+							sampleRate = alac.SampleRate;
+					}
 				}
 			}
 		}
@@ -1135,7 +1145,21 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (sampleRate == 0 && trackTimescale > 0)
 			sampleRate = Rates.SampleRate (trackTimescale);
 
-		var audioDuration = Mp4AudioPropertiesParser.FromSeconds (durationSeconds);
+		// One duration for the property and the bitrate: mdhd, else mvhd, else the movie fragments' sample durations (#307).
+		// Fragment sample durations are in the track's mdhd timescale (ISO/IEC 14496-12), not mvhd's movie timescale.
+		var fragments = FragmentSamples (moov, trak, moofs, fileLength);
+		var audioDuration = Mp4SampleTable.Duration (mediaDuration, Mp4AudioPropertiesParser.FromSeconds (durationSeconds), fragments, mediaTimescale);
+
+		// The bitrate is the track's sample bytes over its duration, as ffprobe and MediaInfo report it. What the
+		// codec declares (esds avgBitrate, the ALAC cookie's avgBitRate) is often nominal, and absent for codecs
+		// without such a field, so it is the fallback for a missing sample table or a zero duration.
+		var stsz = stbl?.FindChild ("stsz");
+		var bitrate = Mp4SampleTable.Kbps (
+			stsz is null ? default : stsz.Data.Span,
+			fragments,
+			fileLength,
+			audioDuration,
+			nominalBitsPerSecond);
 
 		var codecName = codec switch {
 			Mp4AudioCodec.Aac => "AAC",
@@ -1266,11 +1290,8 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// description of version 1 or 2 has, whose version is the first 2 of the reserved bytes (QTFF, Sound sample
 	/// descriptions).
 	/// </summary>
-	static int AudioBoxesOffset (BinaryData entry) => (entry.Length >= 18 ? entry.ToUInt16BE (16) : 0) switch {
-		1 => 36 + 16,
-		2 => 36 + 36,
-		_ => 36
-	};
+	static int AudioBoxesOffset (BinaryData entry) =>
+		entry.Length >= 8 ? 8 + Mp4AudioPropertiesParser.AudioSampleEntryBoxesOffset (entry.Span.Slice (8)) : 36;
 
 	/// <summary>
 	/// The codec an mp4a objectTypeIndication names (https://mp4ra.org/registered-types/object-types): 0x6B and 0x69
@@ -1313,9 +1334,32 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	};
 
 	/// <summary>
-	/// Extracts bitrate from codec-specific boxes (esds for AAC, alac for ALAC).
+	/// The sample bytes and durations of <paramref name="trak"/> in the movie fragments, or null: the track's tkhd
+	/// track_ID names its tfhd, and its trex (<c>moov/mvex</c>) gives the defaults a tfhd or trun leaves out.
 	/// </summary>
-	static int ExtractBitrateFromCodecBox (BinaryData codecExtensions, Mp4AudioCodec codec)
+	static Mp4SampleTable.FragmentTotals? FragmentSamples (Mp4Box moov, Mp4Box trak, IReadOnlyList<Mp4Box> moofs, long fileLength)
+	{
+		if (moofs.Count == 0)
+			return null;
+
+		var tkhd = trak.FindChild ("tkhd");
+		if (tkhd is null || Mp4SampleTable.TrackId (tkhd.Data.Span) is not uint trackId)
+			return null;
+
+		uint defaultDuration = 0;
+		uint defaultSize = 0;
+		foreach (var trex in moov.FindChild ("mvex")?.Children ?? []) {
+			if (trex.Type == "trex")
+				Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
+		}
+
+		return Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, fileLength);
+	}
+
+	/// <summary>
+	/// The bitrate in bits per second a sample entry's codec box declares (esds avgBitrate), or 0.
+	/// </summary>
+	static long ExtractNominalBitsPerSecond (BinaryData codecExtensions, Mp4AudioCodec codec)
 	{
 		if (codecExtensions.Length < 8)
 			return 0;
@@ -1334,7 +1378,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				if (boxSize < 12)
 					return 0;
 				var esds = EsdsParser.Parse (codecExtensions.Slice (offset + 12, (int)boxSize - 12).Span);
-				return esds is { } config ? Rates.Kbps ((long)config.AvgBitrate) : 0;
+				return esds is { } config ? config.AvgBitrate : 0;
 			}
 
 			offset += (int)boxSize;
@@ -1750,7 +1794,13 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// Rendering fails when <see cref="Chapters"/> was changed and the chapter track has samples in movie
 	/// fragments (see <see cref="Chapters"/>); <see cref="SaveToFile(string, ReadOnlySpan{byte}, IFileSystem?)"/> reports why.
 	/// </remarks>
-	public BinaryData Render (ReadOnlySpan<byte> originalData) => Render (originalData, out _);
+	public BinaryData Render (ReadOnlySpan<byte> originalData)
+	{
+		var rendered = Render (originalData, out _);
+		if (!rendered.IsEmpty)
+			_creation?.Settle ([Tag]);
+		return rendered;
+	}
 
 	BinaryData Render (ReadOnlySpan<byte> originalData, out string? error)
 	{
@@ -2534,21 +2584,22 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	// Null removes all metadata of every meta, the same as Clear on the tag read.
 	Mp4Tag? TagToSave (Mp4Box originalMoov)
 	{
-		_creation?.Settle ([Tag]);
-		if (Tag is not null && ReferenceEquals (Tag, _readTag))
-			return Tag;
+		// Omit a view-created tag that stores nothing without mutating Tag before the save clears refusal/cancellation (#281).
+		var tag = _creation?.Holds (Tag) == true && Tag is { StoresNothing: true } ? null : Tag;
+		if (tag is not null && ReferenceEquals (tag, _readTag))
+			return tag;
 
 		var (fileTag, _) = ExtractMetadata (originalMoov);
 		if (fileTag is null)
-			return Tag?.Detached ();
+			return tag?.Detached ();
 
-		if (Tag is null) {
+		if (tag is null) {
 			fileTag.Clear ();
 			return fileTag;
 		}
 
 		fileTag.ClearMappedFields ();
-		fileTag.TakeValuesFrom (Tag);
+		fileTag.TakeValuesFrom (tag);
 		return fileTag;
 	}
 
@@ -2667,11 +2718,12 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 			if (!replacedMeta && child.Type == "meta" && (inMovieMeta || movieSource is not null)) {
 				replacedMeta = true;
-				var (ilst, keys) = inMovieMeta ? RenderTag (child, tag) : (movieSource!.RenderMovieIlst (), movieSource.RenderMovieKeys ());
+				var (ilst, keys) = inMovieMeta ? RenderTag (child, tag) : movieSource!.RenderMovie ();
 				var rebuilt = RebuildMeta (child, ilst, keys, tag?.DropsUnreadKeys == true);
-				if (!rebuilt.IsEmpty)
+				if (!rebuilt.IsEmpty) {
 					moovContent.Add (rebuilt);
-				emittedChild = true;
+					emittedChild = true;
+				}
 				continue;
 			}
 
@@ -2764,6 +2816,9 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		return false;
 	}
 
+	static bool IsEmptyKeysBox (ReadOnlySpan<byte> data) =>
+		data.Length == 8 && BinaryPrimitives.ReadUInt32BigEndian (data.Slice (4, 4)) == 0;
+
 	/// <summary>
 	/// Builds moov/udta. An existing udta keeps every child except meta, and meta keeps
 	/// every child except ilst. Chapters and the meta version/flags survive a tag edit.
@@ -2790,18 +2845,17 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 	/// <summary>
 	/// Renders the ilst, and the keys when the target meta's handler is "mdta". A tag that was not
-	/// read from such a meta takes its keys, so no iTunes atom is written into it.
+	/// read from such a meta uses its keys for this render without mutating the tag (#278).
 	/// </summary>
 	static (BinaryData Ilst, BinaryData? Keys) RenderTag (Mp4Box? targetMeta, Mp4Tag? tag)
 	{
 		if (tag is null)
 			return (BinaryData.Empty, null);
 
-		if (tag.QuickTimeKeys is null && targetMeta is not null && Mp4QuickTimeKeys.Read (targetMeta) is { } keys)
-			tag.UseQuickTimeKeys (keys);
-
-		var ilst = tag.Render ();
-		return (ilst, tag.QuickTimeKeys?.Render ());
+		var fallbackKeys = tag.QuickTimeKeys is null && targetMeta is not null
+			? Mp4QuickTimeKeys.Read (targetMeta)
+			: null;
+		return tag.RenderWithKeys (fallbackKeys);
 	}
 
 	static BinaryData RebuildUdta (Mp4Box udta, BinaryData ilstContent, BinaryData? keysContent, bool dropUnreadKeys, BinaryData? chpl)
@@ -2878,6 +2932,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	{
 		var children = new List<Mp4Box> ();
 		var sawHandler = false;
+		var hadIlst = false;
 		var placedList = false;
 		var placedKeys = keysContent is null;
 		foreach (var child in meta.Children) {
@@ -2899,6 +2954,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				placedKeys = true;
 			}
 			if (child.Type == "ilst") {
+				hadIlst = true;
 				if (!placedList && !ilstContent.IsEmpty) {
 					children.Add (new Mp4Box ("ilst", ilstContent));
 					placedList = true;
@@ -2917,7 +2973,8 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			children.Add (new Mp4Box ("keys", keysContent!.Value));
 		if (!placedList && !ilstContent.IsEmpty)
 			children.Add (new Mp4Box ("ilst", ilstContent));
-		if (children.Count == 0 && meta.UnparsedTail.Length == 0)
+		if (meta.UnparsedTail.Length == 0 && (children.Count == 0
+			|| (ilstContent.IsEmpty && hadIlst && children.TrueForAll (static c => c.Type == "hdlr" || (c.Type == "keys" && IsEmptyKeysBox (c.Data.Span))))))
 			return BinaryData.Empty;
 
 		var rebuilt = new Mp4Box (
@@ -2972,7 +3029,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -2981,7 +3037,8 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure (error ?? "Failed to render MP4 file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), fileSystem, rendered);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), source, fileSystem, rendered);
 	}
 
 	/// <summary>
@@ -2998,7 +3055,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 
@@ -3006,20 +3062,24 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (rendered.IsEmpty)
 			return Task.FromResult (FileWriteResult.Failure (error ?? "Failed to render MP4 file"));
 
+		if (cancellationToken.IsCancellationRequested)
+			return Task.FromResult (FileWriteResult.Failure ("Operation was cancelled"));
+
 		fileSystem ??= _sourceFileSystem;
-		return AdoptAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), fileSystem, rendered);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return AdoptAsync (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), source, fileSystem, rendered);
 	}
 
 	// A save of the whole file in memory: its moov is found where the render put it.
-	FileWriteResult Adopt (FileWriteResult result, IFileSystem? fileSystem, BinaryData written)
+	FileWriteResult Adopt (FileWriteResult result, string? source, IFileSystem? fileSystem, BinaryData written)
 	{
 		if (!result.IsSuccess || FindTopLevel (written.Span, "moov") is not { } moov)
 			return result;
-		return Adopt (result, fileSystem, written.Length, moov.Offset, written.Memory.Slice ((int)moov.Offset, (int)moov.Length));
+		return Adopt (result, source, fileSystem, written.Length, moov.Offset, written.Memory.Slice ((int)moov.Offset, (int)moov.Length));
 	}
 
-	async Task<FileWriteResult> AdoptAsync (Task<FileWriteResult> save, IFileSystem? fileSystem, BinaryData written) =>
-		Adopt (await save.ConfigureAwait (false), fileSystem, written);
+	async Task<FileWriteResult> AdoptAsync (Task<FileWriteResult> save, string? source, IFileSystem? fileSystem, BinaryData written) =>
+		Adopt (await save.ConfigureAwait (false), source, fileSystem, written);
 
 	/// <summary>
 	/// After a save over the source the object goes on as a fresh read of the saved file does (#252): its tag takes the
@@ -3032,9 +3092,12 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// takes the state of the tag read back, or of a new tag when the save wrote no ilst, as a fresh read's view
 	/// creates one.
 	/// </summary>
-	FileWriteResult Adopt (FileWriteResult result, IFileSystem? fileSystem, long length, long moovOffset, ReadOnlyMemory<byte> moov)
+	FileWriteResult Adopt (FileWriteResult result, string? source, IFileSystem? fileSystem, long length, long moovOffset, ReadOnlyMemory<byte> moov)
 	{
-		if (!result.IsSuccess || !SavedOverSource.Holds (SourcePath, fileSystem, length, new WrittenBytes (moovOffset, moov)))
+		if (!result.IsSuccess)
+			return result;
+		_creation?.Settle ([Tag]);
+		if (!SavedOverSource.Holds (source, fileSystem, length, new WrittenBytes (moovOffset, moov)))
 			return result;
 
 		var parsed = Mp4Box.Parse (moov.Span);
@@ -3043,7 +3106,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		var (readBack, placement) = ExtractMetadata (parsed.Box);
 		MetaPlacement = placement;
-		_creation = null;
+		_creation?.Written ();
 		if (Tag is not null)
 			Tag.AdoptStateOf (readBack ?? new Mp4Tag ());
 		else
@@ -3080,7 +3143,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3102,7 +3164,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <returns>A result indicating success or failure.</returns>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3123,7 +3184,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))
@@ -3275,7 +3335,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 				}
 			});
 			source = null;
-			return Adopt (written, fileSystem, length, moovAt, moovBytes);
+			return Adopt (written, SourcePath, fileSystem, length, moovAt, moovBytes);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -3456,7 +3516,6 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([Tag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		if (string.IsNullOrEmpty (SourcePath))

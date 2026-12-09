@@ -457,8 +457,18 @@ internal static class OggPageHelper
 	{
 		var audio = audioStart < file.Length ? file[audioStart..] : [];
 		var pages = WholePages (audio, out var walked);
+		if (OggWindow.DurationPageBefore (file, audioStart))
+			return null;
+
+		// A chained file's later links are other logical streams (RFC 3533 section 4): they are written as they were,
+		// with every byte after them, and only the first link's pages are renumbered (#298).
+		if (NextLink (audio, pages) is int link) {
+			var linkStart = pages[link].Offset;
+			return [.. Renumber (audio, pages.GetRange (0, link), linkStart, serialNumber, startSequence, endsStream: true), .. audio[linkStart..]];
+		}
+
 		var tail = audio[walked..];
-		if (HasPageFrom (audio, walked) || OggWindow.DurationPageBefore (file, audioStart))
+		if (HasPageFrom (audio, walked))
 			return null;
 
 		// The bytes after the last whole page (a last page the end cuts short, or bytes that are no page) are written
@@ -475,8 +485,101 @@ internal static class OggPageHelper
 	/// <param name="serialNumber">The stream serial number to set on all pages.</param>
 	/// <param name="startSequence">The starting sequence number (typically 2 after header pages).</param>
 	/// <returns>The fixed audio pages with correct serial/sequence numbers and EOS flag.</returns>
-	public static byte[] RenumberAudioPages (ReadOnlySpan<byte> audioData, uint serialNumber, uint startSequence) =>
-		Renumber (audioData, WholePages (audioData, out var walked), walked, serialNumber, startSequence, endsStream: true);
+	/// <remarks>
+	/// Only the pages before the first beginning-of-stream page are renumbered: that page starts the next link of a
+	/// chained file, another logical stream with its own serial number and page sequence (RFC 3533 section 4), so it and
+	/// every page after it are copied as they are (#298).
+	/// </remarks>
+	public static byte[] RenumberAudioPages (ReadOnlySpan<byte> audioData, uint serialNumber, uint startSequence)
+	{
+		var pages = WholePages (audioData, out var walked);
+		if (NextLink (audioData, pages) is not int link)
+			return Renumber (audioData, pages, walked, serialNumber, startSequence, endsStream: true);
+
+		var linkStart = pages[link].Offset;
+		return [.. Renumber (audioData, pages.GetRange (0, link), linkStart, serialNumber, startSequence, endsStream: true), .. audioData[linkStart..walked]];
+	}
+
+	/// <summary>
+	/// The index of the first page with the beginning-of-stream flag, which starts the next link of a chained file
+	/// (RFC 3533 section 4: a chained bitstream is the end-of-stream page of one logical stream followed by the
+	/// beginning-of-stream page of the next), or null when the pages hold one link.
+	/// </summary>
+	static int? NextLink (ReadOnlySpan<byte> audioData, List<(int Offset, int Length)> pages)
+	{
+		for (var i = 0; i < pages.Count; i++) {
+			if (BeginsStream (audioData[pages[i].Offset..]))
+				return i;
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="head"/> starts with the header of a page that begins a stream: the next link of a chained
+	/// file, at the end of the first link's header pages when that link has no audio page. The save then ends the first
+	/// link on its last header page (<see cref="EndStream"/>), as it ends it on its last audio page otherwise (RFC 3533
+	/// section 4: each logical stream has one EOS page) (#298). The next link's first page may be cut short: the source's
+	/// first link still ended there, and its bytes are written as they were.
+	/// </summary>
+	internal static bool BeginsLink (ReadOnlySpan<byte> head) =>
+		head.Length >= LinkHeadBytes && head[..4].SequenceEqual ("OggS"u8) && BeginsStream (head);
+
+	const int LinkHeadBytes = 6;
+
+	/// <summary>
+	/// Whether the first link ends on its last header page, with no audio page of its own after
+	/// <paramref name="after"/> (<paramref name="left"/> bytes to the end of the file): at the end of the file (#299),
+	/// before the next link's beginning-of-stream page (#298), or before trailing bytes that are neither a whole page
+	/// nor a page cut short. A cut-short audio page ends the stream as in the source (#215), so the header page before
+	/// it is not marked.
+	/// </summary>
+	internal static bool EndsStreamBefore (ReadOnlySpan<byte> after, long left)
+	{
+		if (left <= 0 || after.IsEmpty)
+			return true;
+		if (BeginsLink (after))
+			return true;
+		if (IsPageAt (after, left) || IsPageCutShort (after, left))
+			return false;
+		return true;
+	}
+
+	/// <summary><see cref="EndsStreamBefore(ReadOnlySpan{byte}, long)"/> for the bytes at <paramref name="at"/> in <paramref name="file"/>.</summary>
+	internal static bool EndsStreamAt (ReadOnlySpan<byte> file, int at) =>
+		at < 0 || at >= file.Length || EndsStreamBefore (file[at..], file.Length - at);
+
+	/// <summary><see cref="EndsStreamBefore(ReadOnlySpan{byte}, long)"/> at the current position of <paramref name="source"/>, leaving the stream where it was.</summary>
+	internal static bool EndsStreamAt (Stream source)
+	{
+		var at = source.Position;
+		var left = source.Length - at;
+		if (left <= 0)
+			return true;
+		var head = StreamBytes.ReadAtMost (source, 27 + MaxSegmentsPerPage);
+		source.Position = at;
+		return EndsStreamBefore (head, left);
+	}
+
+	/// <summary>Marks <paramref name="page"/>, one whole page, as the end of its stream, and sets its CRC again.</summary>
+	internal static void EndStream (Span<byte> page)
+	{
+		page[5] |= (byte)OggPageFlags.EndOfStream;
+		SetCrc (page);
+	}
+
+	static void SetCrc (Span<byte> page)
+	{
+		page[22] = 0;
+		page[23] = 0;
+		page[24] = 0;
+		page[25] = 0;
+		var crc = OggCrc.Calculate (page);
+		page[22] = (byte)crc;
+		page[23] = (byte)(crc >> 8);
+		page[24] = (byte)(crc >> 16);
+		page[25] = (byte)(crc >> 24);
+	}
 
 	// walked: where the pages end, at the first bytes that are not a whole page.
 	// The whole pages from the start of <paramref name="audioData"/>, and where their walk stops.
@@ -586,7 +689,7 @@ internal static class OggPageHelper
 	// in the <paramref name="left"/> bytes from there to the end.
 	static bool IsPageAt (ReadOnlySpan<byte> header, long left)
 	{
-		if (header.Length < 27 || header[4] != 0)
+		if (header.Length < 27 || !header[..4].SequenceEqual ("OggS"u8) || header[4] != 0)
 			return false;
 		var segmentCount = header[26];
 		if (header.Length < 27 + segmentCount)
@@ -612,7 +715,9 @@ internal static class OggPageHelper
 	/// gets the end-of-stream bit unless a page cut short follows it, which ends the stream as in the source. The next page
 	/// header is consumed instead of rewound, and reads are filled one maximum page at a time.
 	/// The stream length is read once: on Unix, <see cref="FileStream.Length"/> is an fstat.
-	/// The page buffer is reused.
+	/// The page buffer is reused. A page that begins a stream starts the next link of a chained file: the copy ends the
+	/// first link on the page before it, and copies that page and every byte after it as they were, through the page
+	/// buffer (#298).
 	/// </remarks>
 	/// <returns>False when a readable page follows the bytes the copy stopped at, so the pages after them were not
 	/// carried across (#199), as <see cref="CarryAudioPages(ReadOnlySpan{byte}, int, uint, uint)"/> decides it. A copy
@@ -636,9 +741,30 @@ internal static class OggPageHelper
 		if (!TryReadCompletePage (buffered, page, ref left, out var length, out var pending))
 			return !HasPageAfter (page.AsSpan (0, pending), buffered, start, sourceLength, destination);
 
+		// A first audio page that begins a stream starts the next link: the first link has no audio page, and every
+		// link is written as it was (#298).
+		if (BeginsStream (page)) {
+			destination.Write (page, 0, length);
+			StreamCopy.Copy (buffered, destination, left, page);
+			return true;
+		}
+
 		while (true) {
 			var next = sourceLength - left;
 			var last = !TryReadNextHeader (buffered, peekHeader, peekSegments, ref left, out var segmentCount, out var body, out pending);
+
+			// The next page begins a stream: it starts the next link of a chained file, another logical stream with its
+			// own serial number and page sequence (RFC 3533 section 4). This page ends the first link, and the next
+			// link and every byte after it are written as they were (#298), as CarryAudioPages writes them.
+			if (!last && BeginsStream (peekHeader)) {
+				PatchCopiedPage (page.AsSpan (0, length), serialNumber, sequence, endOfStream: true);
+				destination.Write (page, 0, length);
+				destination.Write (peekHeader, 0, 27);
+				destination.Write (peekSegments, 0, segmentCount);
+				StreamCopy.Copy (buffered, destination, left, page);
+				return true;
+			}
+
 			if (last) {
 				Buffer.BlockCopy (peekHeader, 0, tailHead, 0, Math.Min (pending, 27));
 				if (pending > 27)
@@ -695,6 +821,9 @@ internal static class OggPageHelper
 			windowAt += searched;
 		}
 	}
+
+	// Whether the header type flags of the page header at the start of header mark the first page of a stream.
+	static bool BeginsStream (ReadOnlySpan<byte> header) => (header[5] & (byte)OggPageFlags.BeginOfStream) != 0;
 
 	static int Fill (Stream source, byte[] buffer, int offset, int count)
 	{
@@ -805,15 +934,7 @@ internal static class OggPageHelper
 		if (endOfStream)
 			page[5] |= 0x04;
 
-		page[22] = 0;
-		page[23] = 0;
-		page[24] = 0;
-		page[25] = 0;
-		var crc = OggCrc.Calculate (page);
-		page[22] = (byte)crc;
-		page[23] = (byte)(crc >> 8);
-		page[24] = (byte)(crc >> 16);
-		page[25] = (byte)(crc >> 24);
+		SetCrc (page);
 	}
 
 	static bool ReadExact (Stream source, byte[] buffer, int offset, int count) =>
@@ -926,14 +1047,24 @@ internal static class OggPageHelper
 						"Ogg FLAC packet continues past a readable page",
 						packets, serialNumber, offset);
 				// https://xiph.org/ogg/doc/framing.html: a page starts with OggS.
-				// Bytes that are not a page are not the audio packet.
-				if (stopAtFlacAudio && offset < data.Length)
+				// Bytes that are not a page are not the audio packet, unless the headers are already done
+				// (or the truncated page is the first audio page / next link), matching OggWindow.ReadHeaders (#310).
+				if (stopAtFlacAudio && offset < data.Length) {
+					var declared = packets.Count > 0 ? OggFlacHeaderPackets (packets[0]) : 0;
+					if (IsCutAfterFlacHeaders (data[offset..], declared, packets.Count))
+						break;
 					return HeaderPacketsResult.Failure (
 						$"Ogg FLAC stopped before a readable audio page: {pageResult.Error}",
 						packets, serialNumber, offset);
+				}
 				headerCut = IsPageCutShort (data[offset..], data.Length - offset);
 				break;
 			}
+
+			// A beginning-of-stream page after the first starts the next link of a chained file, another logical stream
+			// (RFC 3533 section 4): the first link's header packets end before it, as at the end of the data (#298).
+			if (!isFirstPage && pageResult.Page.IsBeginOfStream)
+				break;
 
 			// First page must have BOS flag
 			if (isFirstPage) {
@@ -1075,6 +1206,30 @@ internal static class OggPageHelper
 		if (page.Length > 4 && page[4] != 0)
 			return false;
 		return !IsPageAt (page, left);
+	}
+
+	/// <summary>
+	/// Whether incomplete bytes at <paramref name="tail"/> after complete Ogg FLAC header packets belong after the
+	/// headers (so the headers are complete and audio/tail copying decides the rest) rather than cutting a header
+	/// packet short, matching <see cref="OggWindow.ReadHeaders(Stream, OggHeaderKind, out bool)"/> (#310).
+	/// </summary>
+	internal static bool IsCutAfterFlacHeaders (ReadOnlySpan<byte> tail, int declaredHeaders, int completePackets)
+	{
+		if (BeginsLink (tail))
+			return true;
+		if (tail.Length >= 27 && tail[..4].SequenceEqual ("OggS"u8) && tail[4] == 0) {
+			var segments = tail[26];
+			var bodyOffset = 27 + segments;
+			if (tail.Length >= bodyOffset) {
+				if ((tail[5] & (byte)OggPageFlags.Continuation) != 0)
+					return false;
+				if (tail.Length > bodyOffset)
+					return tail[bodyOffset] == 0xFF;
+				return declaredHeaders > 0 && completePackets >= 1 + declaredHeaders;
+			}
+		}
+
+		return !IsPageCutShort (tail, tail.Length) || (declaredHeaders > 0 && completePackets >= 1 + declaredHeaders);
 	}
 
 	static bool ExceedsPacketSize (int buffered, int fragmentLength, int maxPacketSize) =>

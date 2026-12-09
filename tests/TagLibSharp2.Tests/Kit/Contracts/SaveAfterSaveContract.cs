@@ -51,34 +51,8 @@ public sealed class SaveAfterSaveContract
 		}
 	}
 
-	// Each known failure covers exactly the built rows its list names (KnownFailureRows), and corpus rows of the formats,
-	// edits, saves and reads it was seen on.
-	internal const string EmptiedWhy = "a tag the view created and a save wrote, then emptied, is dropped by the same object, as it should be, while a fresh read of that file writes it again as a frameless ID3v2 tag or an empty Vorbis comment; the fix writes no tag that holds nothing";
-
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (269, "aac.bare|dff.bare|dsf.bare|mp3.bare|mpg.bare", "*", "*", "*", "*",
-		Listed = "SaveAfterSave.269", Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer", Why = EmptiedWhy)]
-	[KnownFailure (269, "aac.bare|dff.bare|dsf.bare|mp3.bare|mpg.bare", "new:Id3v2Tag.v3|new:Id3v2Tag.v4", "*", "*", "*",
-		Listed = "SaveAfterSave.269.assigned", Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
-	[KnownFailure (269, "aac|aac.ape|dff|dsf|mp3.v1|mp3.v23|mp3.v24|mp3.v24+v1|mpg", "*", "*", "*", "*",
-		Listed = "SaveAfterSave.269", Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
-	[KnownFailure (269, "flac.bare|flac.picture", "*", "*", "*", "*",
-		Listed = "SaveAfterSave.269", Expect = "the second save, a fresh read is longer", Why = "a second save of a bare or picture FLAC writes fewer bytes than a fresh read")]
-	[KnownFailure (269, "corpus:*.flac", "*", "clear|title-null|custom-remove|pictures-none", "inplace|inplace-async|path|path-async|span|span-async", "*",
-		Expect = "the second save, a fresh read is longer", Why = "a second save of a bare or picture FLAC writes fewer bytes than a fresh read")]
-	[KnownFailure (269, KnownIssues.CorpusId3v2Bare, "*", "clear|title-null|custom-remove|pictures-none", "inplace|inplace-async|path|path-async|span|span-async", "*",
-		Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer", Why = EmptiedWhy)]
-	[KnownFailure (269, KnownIssues.CorpusId3v2Bare, "*", "*", "*", "*",
-		Expect = KnownIssues.Frameless, Why = EmptiedWhy)]
-	[KnownFailure (280, "aa|aa.bare|aac|aac.ape|aac.bare|flac|flac.bare|flac.picture|mp3.bare|mp3.v1|mp3.v23|mp3.v24|mp3.v24+v1|mpg|mpg.bare|" + KnownIssues.CorpusRefusedSpan, "*", "*", "span|span-async", "async-stream|data|noseek|stream",
-		Listed = "SaveAfterSave.280.refused", Expect = "the second save failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
-	[KnownFailure (280, "ape|mpc|mpc.sv7|png|wav.id3v23|wav.info|wma.bare|wv|wv.riff|" + KnownIssues.CorpusAiff + "|corpus:*.ape|" + KnownIssues.CorpusAsf + "|" + KnownIssues.CorpusMp4 + "|" + KnownIssues.CorpusMpc + "|corpus:*.png|corpus:*.wav|corpus:*.wv", "clear|custom|performers|title-null", "custom|performers|title|title-long", "path|path-async|span", "async-stream|data|noseek|skip-stream",
-		Listed = "SaveAfterSave.280.missaved", Expect = "the second save, a fresh read", Why = "an object read from a stream or data saves again from the state of the first read")]
-	[KnownFailure (282, "wma|wma.bare|" + KnownIssues.CorpusAsf, "custom|picture|pictures-two|title|title-long", "performers|title|title-long", "inplace|inplace-async|path|path-async", "format-async-path|format-path",
-		Listed = "SaveAfterSave.282", Expect = "the second save, a fresh read", Why = "after the format's own read, a save after a save differs from a fresh read of the file it wrote")]
-	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void SecondSave_WritesWhatAFreshReadWrites (string fixtureName, string firstName, string secondName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
@@ -155,8 +129,6 @@ public sealed class SaveAfterSaveContract
 	/// </summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (RefusalRows))]
-	[KnownFailure (281, "dff.bare|dsf.bare", "new:Id3v2Tag.v3|new:Id3v2Tag.v4", "inplace-async|path-async|path-other|span|span-async", "async-stream|skip-async-path|skip-data|skip-path|skip-stream|stream",
-		Listed = "Refusal.281", Expect = "and changed the object", Why = "a refused save ends the view's pending tag creation, so the view becomes the stored ID3v2 tag")]
 	public void RefusedSave_NamesItsRefusal_AndChangesNothing (string fixtureName, string editName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

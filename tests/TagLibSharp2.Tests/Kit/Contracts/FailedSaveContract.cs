@@ -21,11 +21,6 @@ public sealed class FailedSaveContract
 	// Past this many operations a save's faults are sampled evenly, first and last included.
 	const int MaxFaults = 48;
 
-	const string NonSpanSaves = "inplace|inplace-async|path|path-async|path-other";
-	// AacTail.Locate is the same read once the runtime inlines AacTailSource.Read into it.
-	const string SourceFault = "threw IOException from AacTailSource.Read|threw IOException from AacTail.Locate|threw IOException from ApeTagLocation.ReadAt|threw IOException from ApeTagLocation.WriteFromSource|threw IOException from AsfFile.SaveFromSource|threw IOException from MpegPsFile.ReadRange|threw IOException from MpegPsFile.SaveFromSource";
-	const string SourceFaultWhy = "an error reading the source during the save throws IOException from AacTailSource.Read or AacTail.Locate, ApeTagLocation.ReadAt or ApeTagLocation.WriteFromSource, AsfFile.SaveFromSource, or MpegPsFile.ReadRange or MpegPsFile.SaveFromSource";
-
 	static readonly Edit Retitle = Edit.Common.Single (edit => edit.Name == "title-long");
 
 	/// <summary>The built fixtures × their save entries: a fault takes the same path through a writer whatever the file.</summary>
@@ -38,12 +33,6 @@ public sealed class FailedSaveContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	// After a format's own read, an APEv2 carrier and ASF keep what the save needs, so the fault does not reach #270's
-	// source read; AAC and MPEG-PS still read the source.
-	[KnownFailure (270, "ape|ape.*|mpc|mpc.*|wv|wv.*|wma|wma.*", NonSpanSaves, "path|async-path", Expect = SourceFault, Why = SourceFaultWhy)]
-	[KnownFailure (270, "aac|aac.*|mpg|mpg.*", NonSpanSaves, "path|async-path|format-path|format-async-path", Expect = SourceFault, Why = SourceFaultWhy)]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void FailedSave_LeavesTheFilesAndTheObjectAsTheyWere (string fixtureName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

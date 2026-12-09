@@ -3,6 +3,7 @@
 
 #pragma warning disable CA1008 // Enums should have zero value
 #pragma warning disable CA1028 // Enum storage should be Int32
+#pragma warning disable CA1069 // Enum values should not be duplicated: Surround50/Surround51 keep their numeric values for compatibility
 
 namespace TagLibSharp2.Dsf;
 
@@ -31,26 +32,38 @@ public enum DsfSampleRate
 }
 
 /// <summary>
-/// DSF channel type identifiers.
+/// DSF channel type identifiers, as defined by the Channel Type field of the DSF File Format
+/// Specification v1.01 (fmt chunk, Annotation 1).
 /// </summary>
 public enum DsfChannelType
 {
 	/// <summary>Mono (1 channel).</summary>
 	Mono = 1,
 
-	/// <summary>Stereo (2 channels).</summary>
+	/// <summary>Stereo (2 channels: front left, front right).</summary>
 	Stereo = 2,
 
-	/// <summary>3 channels.</summary>
+	/// <summary>3 channels (front left, front right, center).</summary>
 	ThreeChannels = 3,
 
-	/// <summary>Quad (4 channels).</summary>
+	/// <summary>Quad (4 channels: front left, front right, back left, back right).</summary>
 	Quad = 4,
 
-	/// <summary>5 channels (5.0 surround).</summary>
+	/// <summary>4 channels, 3.1 (front left, front right, center, LFE). Specification value 5.</summary>
+	ThreePointOne = 5,
+
+	/// <summary>5 channels, 5.0 surround (front left, front right, center, back left, back right). Specification value 6.</summary>
+	FivePointZero = 6,
+
+	/// <summary>6 channels, 5.1 surround (front left, front right, center, LFE, back left, back right). Specification value 7.</summary>
+	FivePointOne = 7,
+
+	/// <summary>Value 5 is four channels with an LFE, not 5.0 surround.</summary>
+	[Obsolete ("Value 5 is four channels (front left, front right, center, LFE) in the DSF specification. Use ThreePointOne.")]
 	Surround50 = 5,
 
-	/// <summary>5.1 surround (6 channels).</summary>
+	/// <summary>Value 6 is 5.0 surround (5 channels), not 5.1. For 5.1 (value 7) use FivePointOne.</summary>
+	[Obsolete ("Value 6 is 5.0 surround (5 channels) in the DSF specification. Use FivePointZero, or FivePointOne for 5.1 (value 7).")]
 	Surround51 = 6
 }
 

@@ -47,22 +47,35 @@ internal static partial class OggWindow
 		public bool Continued { get; }
 
 		public byte[] Lacing { get; }
+
+		// The first page of a logical stream; after the first page, the first page of a chained file's next link.
+		public bool BeginsStream => (Prefix[5] & (byte)OggPageFlags.BeginOfStream) != 0;
 	}
 
 	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind) =>
 		ReadHeaders (stream, kind, skipPictures: false);
 
-	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures)
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures) =>
+		ReadHeaders (stream, kind, skipPictures, out _);
+
+	/// <summary>
+	/// <see cref="ReadHeaders(Stream, OggHeaderKind, bool)"/>, and <paramref name="headerEnd"/>: the offset in the stream
+	/// where the audio pages start. A skip read rebuilds the header pages shorter than the file holds them, so the
+	/// returned bytes cannot say it.
+	/// </summary>
+	public static byte[] ReadHeaders (Stream stream, OggHeaderKind kind, bool skipPictures, out long headerEnd)
 	{
 		if (skipPictures) {
-			var stripped = ReadHeadersSkipping (stream, kind, out var fullRead);
+			var stripped = ReadHeadersSkipping (stream, kind, out var fullRead, out headerEnd);
 			if (!fullRead)
 				return stripped;
 			// The packet scan would stop or fail on these pages before their pictures matter, or a dropped value was
 			// not a picture: the pages are read as they are, and the caller forgets the pictures they hold.
 		}
 
-		return ReadHeaders (stream, kind, out _);
+		var pages = ReadHeaders (stream, kind, out _);
+		headerEnd = pages.Length;
+		return pages;
 	}
 
 	/// <summary>
@@ -85,14 +98,17 @@ internal static partial class OggWindow
 			var pageAt = stream.Position;
 			if (!TryReadHeader (stream, out var header)) {
 				var left = stream.Length - pageAt;
+				var head = StreamBytes.ReadAtMost (stream, (int)Math.Min (left, 27 + 255));
 				headerCut = !HeadersDone (kind, complete, open, flacHeaders)
-					&& OggPageHelper.IsPageCutShort (StreamBytes.ReadAtMost (stream, (int)Math.Min (left, 27 + 255)), left);
+					&& !OggPageHelper.BeginsLink (head)
+					&& OggPageHelper.IsPageCutShort (head, left);
 				stream.Position = pageAt;
 				break;
 			}
 
+			// The next link of a chained file ends the first link's header pages, as the packet scan ends them (#298).
 			var bodyAt = stream.Position;
-			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
+			if ((kept.Length > 0 && header.BeginsStream) || ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
 				stream.Position = pageAt;
 				break;
 			}
@@ -292,19 +308,22 @@ internal static partial class OggWindow
 
 		var one = StreamBytes.ReadAtMost (stream, 1);
 		if (one.Length == 0)
-			return true;
+			return HeadersDone (kind, complete, open, flacHeaders);
 		if (kind == OggHeaderKind.Flac)
 			return one[0] == 0xFF;
 		return one[0] is not (1 or 3 or 5);
 	}
 
-	static void CountPackets (PageHeader header, ref int complete, ref bool open)
+	static void CountPackets (PageHeader header, ref int complete, ref bool open) =>
+		CountLacing (header.Lacing, header.Continued, ref complete, ref open);
+
+	static void CountLacing (ReadOnlySpan<byte> lacing, bool continued, ref int complete, ref bool open)
 	{
 		var index = 0;
-		if (header.Continued) {
-			if (!open || header.Lacing.Length == 0)
+		if (continued) {
+			if (!open || lacing.Length == 0)
 				return;
-			if (header.Lacing[0] < 255) {
+			if (lacing[0] < 255) {
 				complete++;
 				open = false;
 			}
@@ -315,8 +334,8 @@ internal static partial class OggWindow
 			open = false;
 		}
 
-		for (; index < header.Lacing.Length; index++) {
-			if (header.Lacing[index] < 255) {
+		for (; index < lacing.Length; index++) {
+			if (lacing[index] < 255) {
 				complete++;
 				open = false;
 			} else {

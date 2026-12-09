@@ -29,11 +29,6 @@ public sealed class AudioPropertiesContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (285, "ape|ape.bare|mpc|mpc.bare|mpc.sv7|oga|oga.headers|opus|opus.chained|opus.empty|wv|wv.bare|wv.riff", Listed = "AudioProperties.285", Expect = "Bitrate: ",
-		Why = "AudioProperties.Bitrate changes with the size of the tag")]
-	[KnownFailure (269, "aac|dff|dsf|mp3.v23|mp3.v24|mp3.v24+v1|mpg", "clear", Expect = KnownIssues.Frameless, Why = KnownIssues.FramelessWhy)]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void TagEdit_LeavesTheAudioPropertiesAsTheyWere (string fixtureName, string editName, string saveName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

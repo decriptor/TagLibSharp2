@@ -733,6 +733,6 @@ public partial class MatroskaFileTests
 
 		var after = tag.Render ().ToArray ();
 		Assert.AreEqual (before.Length, after.Length);
-		Assert.IsTrue (after.AsSpan ().IndexOf ("BACH"u8) < after.AsSpan ().IndexOf ("GENRE"u8), "the sort keeps its place");
+		Assert.IsTrue (IndexOf (after, "BACH"u8) < IndexOf (after, "GENRE"u8), "the sort keeps its place");
 	}
 }

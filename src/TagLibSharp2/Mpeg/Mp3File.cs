@@ -51,6 +51,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	// there, whatever tag the object holds now.
 	int _trailerSize;
 
+	// A stack of ID3v2 tags, or a run of ID3v1 tags, read as one (#195): the merged tag as read, rendered. A save whose tag
+	// renders the same keeps the stack or run as it is; any other writes the one tag in its place.
+	BinaryData? _stackAsRead;
+	BinaryData? _runAsRead;
+
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
 	/// </summary>
@@ -78,7 +83,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <remarks>
 	/// May be null if the file has no ID3v2 tag. Will be automatically created
-	/// when setting tag properties if no ID3v2 tag exists.
+	/// when setting tag properties if no ID3v2 tag exists. A save writes no ID3v2 tag that holds no frame (ID3v2.3.0
+	/// section 3.3, ID3v2.4.0 section 4) unless it is the tag the file was read with, empty as it was read (#269). After
+	/// a successful save over the file that wrote no tag because this one was empty, the object goes on as a fresh read of
+	/// the saved file would: this property keeps the same tag, cleared and made ID3v2.4, as a view creates one. A save
+	/// elsewhere, a refused or failed save, and a save with no edit leave it as it was.
 	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
@@ -86,7 +95,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// Gets or sets the ID3v1 tag.
 	/// </summary>
 	/// <remarks>
-	/// May be null if the file has no ID3v1 tag.
+	/// May be null if the file has no ID3v1 tag. A save writes no ID3v1 tag with no field set unless it is the tag the
+	/// file was read with, blank as it was read (#269). After a successful save over the file that wrote no ID3v1 tag
+	/// because this one was blank, the object goes on as a fresh read of the saved file would and this property is null:
+	/// a reference to the tag taken before that save no longer belongs to the file. A save elsewhere, a refused or failed
+	/// save, and a save with no edit leave it as it was.
 	/// </remarks>
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
@@ -94,6 +107,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// Gets the size of the ID3v2 tag in bytes (0 if no tag) of the file the object describes: the one it read or,
 	/// after a save over its source, the one that save wrote.
 	/// </summary>
+	/// <remarks>A stack of ID3v2 tags back to back is read as one (#195), and this is the size of the whole stack.</remarks>
 	public int Id3v2Size { get; private set; }
 
 	/// <summary>
@@ -371,26 +385,34 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		var file = new Mp3File ();
 		var binaryData = new BinaryData (data);
 
-		// Try to read ID3v2 from the beginning
-		var id3v2Result = Id3v2Tag.Read (data);
+		// Read ID3v2 from the beginning: every tag of a stack, merged (#195)
+		var id3v2Result = Id3v2Tag.ReadStack (data, new InflateBudget (), out var stacked);
 		if (id3v2Result.IsSuccess) {
 			file.Id3v2Tag = id3v2Result.Tag;
 			file.Id3v2Size = id3v2Result.BytesConsumed;
+			if (stacked > 1)
+				file._stackAsRead = id3v2Result.Tag!.RenderAsRead ();
+			file._heldEmptyId3v2 = EmptiedId3.HeldEmpty (file.Id3v2Tag);
 		}
 
-		// Try to read ID3v1 from the end (last 128 bytes)
+		// Read ID3v1 from the end: the last 128 bytes, and every ID3v1 tag back to back before them, merged (#195)
 		if (data.Length >= Id3v1Size) {
-			var id3v1Data = data.Slice (data.Length - Id3v1Size, Id3v1Size);
-			var id3v1Result = Id3v1Tag.Read (id3v1Data);
+			var run = Id3v1Tag.RunLength (data, file.Id3v2Size);
+			var id3v1Result = run > 1
+				? Id3v1Tag.ReadRun (data.Slice (data.Length - run * Id3v1Size))
+				: Id3v1Tag.Read (data.Slice (data.Length - Id3v1Size, Id3v1Size));
 			if (id3v1Result.IsSuccess) {
 				file.Id3v1Tag = id3v1Result.Tag;
-				file._trailerSize = Id3v1Size;
+				file._trailerSize = id3v1Result.BytesConsumed;
+				if (run > 1)
+					file._runAsRead = id3v1Result.Tag!.Render ();
+				file._heldBlankId3v1 = EmptiedId3.HeldEmpty (file.Id3v1Tag);
 			}
 		}
 
 		// Parse audio properties (duration, bitrate, etc.)
-		// Audio starts after ID3v2 tag
-		if (MpegAudioProperties.TryParse (binaryData, file.Id3v2Size, out var audioProps))
+		// Audio starts after ID3v2 tag and ends before any trailing ID3v1 tag(s).
+		if (MpegAudioProperties.TryParse (binaryData, file.Id3v2Size, binaryData.Length, out var audioProps, out _, trailerBytes: file._trailerSize))
 			file.Properties = audioProps;
 
 		file.Source.Record (data.Length);
@@ -432,13 +454,19 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		if (length < 4 || !header.IsSuccess)
 			return MarkSkipped (ReadWindow (stream, static (source, count) => StreamBytes.ReadAtMost (source, count)));
 
+		// A stack of tags in front (#195) is copied tag by tag without its pictures, and the probe follows it.
 		var tagEnd = Math.Min ((long)header.Header.TotalSize, length);
+		var firstEnd = Math.Min ((long)header.Header.TotalSizeIn (stream, 0), length);
+		var stackEnd = Id3v2Tag.StackEnd (stream, firstEnd, length);
+		if (stackEnd > firstEnd)
+			tagEnd = stackEnd;
+		stream.Position = 0;
 		var prefixEnd = tagEnd + Math.Min (Mp3Window.AudioProbeBytes, length - tagEnd);
 		var wholeFile = length - prefixEnd <= Id3v1Size;
 		if (wholeFile)
 			prefixEnd = length;
 
-		var tag = Id3v2Tag.CopyWithoutPictures (stream, prefixEnd);
+		var tag = stackEnd > firstEnd ? Id3v2Tag.CopyStackWithoutPictures (stream, stackEnd) : Id3v2Tag.CopyWithoutPictures (stream, prefixEnd);
 		stream.Position = tag.Consumed;
 		var rest = StreamBytes.ReadAtMost (stream, (int)Math.Max (0, prefixEnd - tag.Consumed));
 		var prefix = new byte[tag.Bytes.Length + rest.Length];
@@ -446,17 +474,22 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		rest.CopyTo (prefix, tag.Bytes.Length);
 
 		// The ID3v1 footer is the last 128 bytes of the file, as a full read takes them, even when they overlap the tag.
-		stream.Position = Math.Max (0, length - Id3v1Size);
-		var tail = StreamBytes.ReadAtMost (stream, (int)Math.Min (Id3v1Size, length));
+		stream.Position = Math.Max (0, length - Mp3Window.TailBytes);
+		var tail = StreamBytes.ReadAtMost (stream, (int)Math.Min (Mp3Window.TailBytes, length));
 		var removed = tag.Consumed - tag.Bytes.Length;
-		var parsed = ReadWindows (prefix, tail, length - removed, out var needsEntireFile, removed);
-		if (needsEntireFile) {
+		var parsed = ReadWindows (prefix, tail, length - removed, out var need, out var headEnd, removed, stackRead: true);
+		if (need == WindowNeed.Run)
+			parsed = ReadWindows (prefix, RunTail (stream, length, headEnd), length - removed, out need, out _, removed, stackRead: true, wholeRun: true);
+		if (need != WindowNeed.None) {
 			stream.Position = 0;
 			return MarkSkipped (Read (StreamBytes.ReadToEnd (stream)));
 		}
 
 		if (parsed.IsSuccess && parsed.File?.Id3v2Tag is not null)
 			parsed.File.Id3v2Size = tag.Consumed;
+		// A tag empty only for the pictures left out is not one the file holds empty (#269).
+		if (tag.DroppedPictures && parsed.File is not null)
+			parsed.File._heldEmptyId3v2 = null;
 		return MarkSkipped (parsed);
 	}
 
@@ -469,19 +502,21 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		return parsed;
 	}
 
-	internal static async Task<Mp3FileReadResult> ReadAsync (Stream stream, CancellationToken cancellationToken)
+	internal static Task<Mp3FileReadResult> ReadAsync (Stream stream, CancellationToken cancellationToken) =>
+		ReadAsync (stream, resumed: null, cancellationToken);
+
+	// resumed, when given, is a first window over a stack of tags, which this window goes on from (#195).
+	static async Task<Mp3FileReadResult> ReadAsync (Stream stream, Mp3Window? resumed, CancellationToken cancellationToken)
 	{
 		if (!stream.CanSeek)
 			return Read (await StreamBytes.ReadToEndAsync (stream, cancellationToken).ConfigureAwait (false));
-
-		if (stream.Position != 0)
-			stream.Position = 0;
 
 		var length = stream.Length;
 		if (length < 4)
 			return Mp3FileReadResult.Failure ("Invalid MP3 file: data too short");
 
-		var window = new Mp3Window (length);
+		var window = resumed ?? new Mp3Window (length);
+		stream.Position = window.Resumed;
 		while (true) {
 			cancellationToken.ThrowIfCancellationRequested ();
 			switch (window.Next (stream.Position, out var count, out var seek)) {
@@ -490,8 +525,11 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 					break;
 				case Mp3WindowStep.ReadTail:
 					var asyncTail = await StreamBytes.ReadAtMostAsync (stream, count, cancellationToken).ConfigureAwait (false);
-					if (TryFinishWindow (window, asyncTail, out var asyncParsed))
+					var asyncParsed = FinishWindow (stream, window, asyncTail, resumed is not null, out var asyncNeed);
+					if (asyncNeed == WindowNeed.None)
 						return asyncParsed;
+					if (asyncNeed == WindowNeed.Stack)
+						return await ReadAsync (stream, window.Resume (StackEndAfterFirst (stream, length)), cancellationToken).ConfigureAwait (false);
 					stream.Position = 0;
 					return Read (await StreamBytes.ReadToEndAsync (stream, cancellationToken).ConfigureAwait (false));
 				case Mp3WindowStep.Seek:
@@ -520,24 +558,27 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		window.Commit (read);
 	}
 
-	static Mp3FileReadResult ReadWindow (Stream stream, Func<Stream, int, byte[]> read)
+	// resumed, when given, is a first window over a stack of tags: the window goes on from its bytes to the end of the
+	// stack the caller found, and reads its probe after it (#195).
+	static Mp3FileReadResult ReadWindow (Stream stream, Func<Stream, int, byte[]> read, Mp3Window? resumed = null)
 	{
-		if (stream.Position != 0)
-			stream.Position = 0;
-
 		var length = stream.Length;
 		if (length < 4)
 			return Mp3FileReadResult.Failure ("Invalid MP3 file: data too short");
 
-		var window = new Mp3Window (length);
+		var window = resumed ?? new Mp3Window (length);
+		stream.Position = window.Resumed;
 		while (true) {
 			switch (window.Next (stream.Position, out var count, out var seek)) {
 				case Mp3WindowStep.ReadPrefix:
 					FillPrefix (window, stream, count);
 					break;
 				case Mp3WindowStep.ReadTail:
-					if (TryFinishWindow (window, read (stream, count), out var parsed))
+					var parsed = FinishWindow (stream, window, read (stream, count), resumed is not null, out var need);
+					if (need == WindowNeed.None)
 						return parsed;
+					if (need == WindowNeed.Stack)
+						return ReadWindow (stream, read, window.Resume (StackEndAfterFirst (stream, length)));
 					stream.Position = 0;
 					return Read (StreamBytes.ReadToEnd (stream));
 				case Mp3WindowStep.Seek:
@@ -550,11 +591,51 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		}
 	}
 
-	static bool TryFinishWindow (Mp3Window window, byte[] tail, out Mp3FileReadResult result)
+	// The window's prefix and tail read as a file, after the reads a stack or a run still needs: a run that fills the
+	// tail is walked back on the stream and read whole (#195). A stack makes the caller read the window again over it.
+	static Mp3FileReadResult FinishWindow (Stream stream, Mp3Window window, byte[] tail, bool stackRead, out WindowNeed need)
 	{
-		result = ReadWindows (window.Prefix (), tail, window.Length, out var needsEntireFile);
-		result.File?.Source.Record (window.Length);
-		return !needsEntireFile;
+		var prefix = window.Prefix ();
+		var result = ReadWindows (prefix, tail, window.Length, out need, out var headEnd, stackRead: stackRead);
+		if (need == WindowNeed.Run)
+			result = ReadWindows (prefix, RunTail (stream, window.Length, headEnd), window.Length, out need, out _, stackRead: stackRead, wholeRun: true);
+		if (need == WindowNeed.None)
+			result.File?.Source.Record (window.Length);
+		return result;
+	}
+
+	// The end of the stack of tags that starts the stream, or of its first tag when none follows it (#195).
+	static long StackEndAfterFirst (Stream stream, long length)
+	{
+		stream.Position = 0;
+		var header = Id3v2Header.Read (StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize));
+		if (!header.IsSuccess)
+			return 0;
+		var first = Math.Min ((long)header.Header.TotalSizeIn (stream, 0), length);
+		return Id3v2Tag.StackEnd (stream, first, length);
+	}
+
+	// The ID3v1 run that ends the stream, read whole: its start found by three-byte reads, at most Id3v1Tag.MaxRun tags,
+	// none before floor, the end of the tags in front (#195).
+	static byte[] RunTail (Stream stream, long length, long floor)
+	{
+		var magic = new byte[3];
+		var start = Id3v1Tag.RunStart (length - Id3v1Size, floor, at => {
+			stream.Position = at;
+			return StreamBytes.Read (stream, magic, 0, magic.Length) == magic.Length && Id3v1Tag.IsMagic (magic);
+		});
+		stream.Position = start;
+		return StreamBytes.ReadAtMost (stream, (int)(length - start));
+	}
+
+	// What a windowed read needs before it can describe the file: nothing more, the window again over a stack of tags,
+	// the whole of an ID3v1 run (#195), or the whole file for the MPEG frame count.
+	enum WindowNeed
+	{
+		None,
+		Stack,
+		Run,
+		EntireFile,
 	}
 
 	enum Mp3WindowStep
@@ -573,12 +654,39 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		public const int AudioProbeBytes = 32 * 1024;
 
+		// The ID3v1 footer and the 128 bytes before it, where a second ID3v1 tag of a run would start (#195).
+		public const int TailBytes = 2 * Id3v1Size;
+
 		byte[] _prefix = [];
 		int _count;
 		readonly long _length;
 		int _stage;
 
+		long _headEnd;
+		int _resumed;
+
 		public Mp3Window (long length) => _length = length;
+
+		/// <summary>Where the stream is read from next: 0, or the end of the prefix a resumed window kept.</summary>
+		public int Resumed => _resumed;
+
+		/// <summary>
+		/// A window that goes on from this one's prefix, which the first read over a stack of tags left: it reads on to
+		/// <paramref name="headEnd"/>, the end of the stack, and then its probe, so no byte of the prefix is read again
+		/// (#195). The tail this window read is read again, 256 bytes.
+		/// </summary>
+		public Mp3Window Resume (long headEnd)
+		{
+			var prefix = Prefix ();
+			var next = new Mp3Window (_length) {
+				_prefix = prefix,
+				_count = prefix.Length,
+				_headEnd = Math.Max (headEnd, prefix.Length >= Id3v2Header.HeaderSize ? Id3v2Header.HeaderSize : 0),
+				_resumed = prefix.Length,
+				_stage = 1,
+			};
+			return next;
+		}
 
 		public long Length => _length;
 
@@ -646,9 +754,18 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 					goto case 2;
 				case 2:
 					count = AudioProbeBytes;
+					// A resumed window already holds part of the probe after the stack: it reads the rest (#195).
+					if (_resumed > 0) {
+						count = (int)Math.Max (0, Math.Min (_headEnd + AudioProbeBytes, _length) - _count);
+						if (count == 0) {
+							_stage = 3;
+							goto case 3;
+						}
+					}
+
 					return Mp3WindowStep.ReadPrefix;
 				case 3:
-					if (position < _length && _length - position <= Id3v1Size) {
+					if (position < _length && _length - position <= TailBytes) {
 						count = (int)(_length - position);
 						return Mp3WindowStep.ReadPrefix;
 					}
@@ -658,10 +775,10 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				case 4:
 					if (position >= _length)
 						return Mp3WindowStep.ParsePrefix;
-					seek = _length - Id3v1Size;
+					seek = _length - TailBytes;
 					return Mp3WindowStep.Seek;
 				default:
-					count = Id3v1Size;
+					count = TailBytes;
 					return Mp3WindowStep.ReadTail;
 			}
 		}
@@ -670,6 +787,9 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 
 		int Id3Remainder ()
 		{
+			// A stack of tags is read whole, to the end the caller found (#195).
+			if (_headEnd > 0)
+				return (int)Math.Max (0, Math.Min (_headEnd, _length) - _count);
 			var header = Id3v2Header.Read (_prefix.AsSpan (0, _count));
 			if (!header.IsSuccess)
 				return 0;
@@ -678,31 +798,68 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		}
 	}
 
-	static Mp3FileReadResult ReadWindows (byte[] prefix, byte[] tail, long fileLength, out bool needsEntireFile, long removedBytes = 0)
+	// The window read as a file. headEnd is where the tags in front end, in the stream's coordinates. Without stackRead a
+	// stack asks for the window again over all of it, so the probe follows it as on the span read; a run of ID3v1 tags
+	// that fills the tail and may go on before it asks for the whole run (wholeRun once it is the tail) (#195).
+	static Mp3FileReadResult ReadWindows (byte[] prefix, byte[] tail, long fileLength, out WindowNeed need, out long headEnd,
+		long removedBytes = 0, bool stackRead = false, bool wholeRun = false)
 	{
-		needsEntireFile = false;
-		var file = new Mp3File ();
-		var id3v2Result = Id3v2Tag.Read (prefix);
-		if (id3v2Result.IsSuccess) {
-			file.Id3v2Tag = id3v2Result.Tag;
-			file.Id3v2Size = id3v2Result.BytesConsumed;
+		need = WindowNeed.None;
+		headEnd = 0;
+
+		// A stack is found from its headers, before any frame is inflated, so the read again spends the read's one budget.
+		if (!stackRead && Id3v2Tag.StartsAStack (prefix)) {
+			need = WindowNeed.Stack;
+			return Mp3FileReadResult.Failure ("A stack of tags is read again with the window over all of it");
 		}
 
-		if (tail.Length >= Id3v1Size) {
-			var id3v1Result = Id3v1Tag.Read (tail.AsSpan (tail.Length - Id3v1Size, Id3v1Size));
-			if (id3v1Result.IsSuccess) {
-				file.Id3v1Tag = id3v1Result.Tag;
-				file._trailerSize = Id3v1Size;
-			}
+		// Every pass that sends the read elsewhere (the whole ID3v1 run, or the whole file for the MPEG frame count) is
+		// decided from the headers, before a frame is parsed, so a read parses its tags once, within its one inflation
+		// budget (#195, #275).
+		var headSize = Id3v2Tag.HeadSize (prefix);
+		headEnd = headSize + removedBytes;
+
+		// The tail ends the file, so its first byte is fileLength - tail.Length in the read's coordinates, as is the tag's
+		// end; floor is where the tags in front end, in the tail's coordinates, below 0 when the tail starts after them.
+		var floor = headSize - (fileLength - tail.Length);
+		var run = Id3v1Tag.RunLength (tail, Math.Max (0, floor));
+		if (!wholeRun && run > 1 && run < Id3v1Tag.MaxRun && run * Id3v1Size == tail.Length && floor < 0) {
+			need = WindowNeed.Run;
+			return Mp3FileReadResult.Failure ("A run of ID3v1 tags is read whole");
 		}
 
-		if (MpegAudioProperties.TryParse (BinaryData.WrapUnsafe (prefix), file.Id3v2Size, fileLength, out var audioProps, out needsEntireFile, removedBytes))
-			file.Properties = audioProps;
-		else if (needsEntireFile) {
-			file.Dispose ();
+		var parsedProperties = MpegAudioProperties.TryParse (BinaryData.WrapUnsafe (prefix), headSize, fileLength, out var audioProps, out var needsEntireFile, removedBytes, trailerBytes: (long)run * Id3v1Size);
+		if (!parsedProperties && needsEntireFile) {
+			need = WindowNeed.EntireFile;
 			return Mp3FileReadResult.Failure ("The MPEG frame count has to be read from the audio");
 		}
 
+		var file = new Mp3File ();
+		var id3v2Result = Id3v2Tag.ReadStack (prefix, new InflateBudget (), out var stacked);
+		if (id3v2Result.IsSuccess) {
+			file.Id3v2Tag = id3v2Result.Tag;
+			file.Id3v2Size = id3v2Result.BytesConsumed;
+			file._heldEmptyId3v2 = EmptiedId3.HeldEmpty (file.Id3v2Tag);
+		}
+
+		if (stacked > 1)
+			file._stackAsRead = file.Id3v2Tag!.RenderAsRead ();
+
+		if (tail.Length >= Id3v1Size) {
+			var id3v1Result = run > 1
+				? Id3v1Tag.ReadRun (tail.AsSpan (tail.Length - run * Id3v1Size))
+				: Id3v1Tag.Read (tail.AsSpan (tail.Length - Id3v1Size, Id3v1Size));
+			if (id3v1Result.IsSuccess) {
+				file.Id3v1Tag = id3v1Result.Tag;
+				file._trailerSize = id3v1Result.BytesConsumed;
+				if (run > 1)
+					file._runAsRead = id3v1Result.Tag!.Render ();
+				file._heldBlankId3v1 = EmptiedId3.HeldEmpty (file.Id3v1Tag);
+			}
+		}
+
+		if (parsedProperties)
+			file.Properties = audioProps;
 		return Mp3FileReadResult.Success (file);
 	}
 
@@ -777,10 +934,12 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	/// <exception cref="InvalidOperationException">The ID3v1 tag holds text Latin-1 cannot hold that no other tag of the file holds.</exception>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
-		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
-		return Assemble (originalData, Plan (originalData.Length));
+		var rendered = Assemble (originalData, Plan (originalData.Length));
+		if (!rendered.IsEmpty)
+			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
+		return rendered;
 	}
 
 	static BinaryData Assemble (ReadOnlySpan<byte> originalData, Written written)
@@ -793,34 +952,80 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 		return builder.ToBinaryData ();
 	}
 
-	// The file a save writes: the current tags around the audio of the file it copies.
-	readonly record struct Written (BinaryData Id3v2, long AudioStart, long AudioLength, BinaryData Id3v1)
+	// The file a save writes: the current tags around the audio of the file it copies. A stack of ID3v2 tags or a run of
+	// ID3v1 tags the save keeps as it is (KeptHead, KeptTail bytes) is copied with the audio (#195).
+	readonly record struct Written (BinaryData Id3v2, long AudioStart, long AudioLength, BinaryData Id3v1, long KeptHead = 0, long KeptTail = 0)
 	{
 		public long Length => Id3v2.Length + AudioLength + Id3v1.Length;
 	}
 
-	// The audio runs from the end of the ID3v2 tag to the ID3v1 tag of the file the object describes.
-	Written Plan (long fileLength) =>
-		new (Id3v2Tag?.Render () ?? BinaryData.Empty, Id3v2Size, AudioByteCount (fileLength), Id3v1Tag?.Render () ?? BinaryData.Empty);
+	// The audio runs from the end of the ID3v2 tag to the ID3v1 tag of the file the object describes. A stack or a run
+	// whose merged tag renders as it did when read is kept, so a save with no edit writes the file as it is; any edit
+	// writes one tag in its place (#195), or none when the edit left it empty (#269).
+	Written Plan (long fileLength)
+	{
+		var id3v2 = EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2)?.Render () ?? BinaryData.Empty;
+		var id3v1 = EmptiedId3.Written (Id3v1Tag, _heldBlankId3v1)?.Render () ?? BinaryData.Empty;
+		var keptHead = RendersAsRead (_stackAsRead, id3v2) ? Id3v2Size : 0;
+		var keptTail = RendersAsRead (_runAsRead, id3v1) ? _trailerSize : 0;
+		return new (
+			keptHead > 0 ? BinaryData.Empty : id3v2,
+			keptHead > 0 ? 0 : Id3v2Size,
+			AudioByteCount (fileLength) + keptHead + keptTail,
+			keptTail > 0 ? BinaryData.Empty : id3v1,
+			keptHead,
+			keptTail);
+	}
+
+	static bool RendersAsRead (BinaryData? asRead, BinaryData rendered) =>
+		asRead is { } read && read.Span.SequenceEqual (rendered.Span);
+
+	// The empty tags the file the object describes holds as they were read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+	Id3v1Tag? _heldBlankId3v1;
+
+	// After a save over the file it describes, the object holds the tags that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's. The ID3v2 tag stays for a caller who holds it, as a view creates one
+	// (ResetToNew); the ID3v1 tag goes, so the view writes no ID3v1 tag the file does not hold (#269).
+	void AdoptTags (Written written)
+	{
+		var wroteId3v2 = written.Id3v2.Length > 0 || written.KeptHead > 0;
+		var wroteId3v1 = written.Id3v1.Length > 0 || written.KeptTail > 0;
+		if (!wroteId3v2 && Id3v2Tag is not null)
+			Id3v2Tag.ResetToNew ();
+		if (!wroteId3v1)
+			Id3v1Tag = null;
+		_heldEmptyId3v2 = wroteId3v2 ? EmptiedId3.HeldEmpty (Id3v2Tag) : null;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (Id3v1Tag);
+	}
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179): its ID3v2 tag ends where
 	// the one written ends, and a save from those bytes, by span or by path, takes the audio from there.
-	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, Written written, string? source, IFileSystem? fileSystem)
 	{
-		if (result.IsSuccess
-			&& SavedOverSource.Holds (SourcePath, fileSystem, written.Length,
+		if (!result.IsSuccess)
+			return result;
+		_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
+		if (SavedOverSource.Holds (source, fileSystem, written.Length,
 				new WrittenBytes (0, written.Id3v2.Memory),
 				new WrittenBytes (written.Length - written.Id3v1.Length, written.Id3v1.Memory))) {
-			Id3v2Size = written.Id3v2.Length;
-			_trailerSize = written.Id3v1.Length;
+			Id3v2Size = (int)(written.Id3v2.Length + written.KeptHead);
+			_trailerSize = (int)(written.Id3v1.Length + written.KeptTail);
+			// A stack or run the save replaced is one tag now.
+			if (written.KeptHead == 0)
+				_stackAsRead = null;
+			if (written.KeptTail == 0)
+				_runAsRead = null;
+			AdoptTags (written);
+			_creation?.Written ();
 			Source.Rewrote (written.Length);
 		}
 
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, source, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
@@ -835,7 +1040,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -850,7 +1054,8 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("Failed to render MP3 file");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -874,7 +1079,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -888,8 +1092,12 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 			if (rendered.IsEmpty)
 				return Task.FromResult (FileWriteResult.Failure ("Failed to render MP3 file"));
 
+			if (cancellationToken.IsCancellationRequested)
+				return Task.FromResult (FileWriteResult.Failure ("Operation was cancelled"));
+
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -915,7 +1123,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -946,7 +1153,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -974,7 +1180,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -1026,7 +1231,7 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 			});
 			// Replace closes the source before the destination is replaced.
 			source = null;
-			return Adopt (saved, written, fileSystem);
+			return Adopt (saved, written, SourcePath, fileSystem);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -1050,7 +1255,6 @@ public sealed class Mp3File : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)

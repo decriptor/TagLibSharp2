@@ -382,6 +382,7 @@ public sealed class FormatRegistryTests
 		["dsf"] = "a DSF save renders its ID3v2 tag with the library's default 1,024 bytes of padding",
 		["ogg"] = "an Ogg Vorbis save lays the comment and setup headers out on one page",
 		["ogg.empty"] = "an Ogg Vorbis save lays the comment and setup headers out on one page",
+		["ogg.headers"] = "an Ogg Vorbis save lays the comment and setup headers out on one page",
 	};
 
 	public static IEnumerable<object[]> BuiltWithAType () =>
@@ -389,8 +390,6 @@ public sealed class FormatRegistryTests
 
 	[ContractTestMethod]
 	[DynamicData (nameof (BuiltWithAType))]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void NoEditSave_WritesTheFixturesBytes_OrSaysWhyNot (string fixtureName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

@@ -59,8 +59,10 @@ internal static class OggStreamSave
 
 			byte[] headers;
 			bool headerCut;
+			bool endsStream;
 			try {
 				headers = OggWindow.ReadHeaders (source, kind, out headerCut);
+				endsStream = OggPageHelper.EndsStreamAt (source);
 			} catch (IOException ex) {
 				return FileWriteResult.Failure ($"Failed to re-read source file: Failed to read file: {ex.Message}");
 			} catch (UnauthorizedAccessException ex) {
@@ -72,8 +74,12 @@ internal static class OggStreamSave
 				return FileWriteResult.Failure (renderError);
 
 			var rendered = renderHeaders (headers);
-			if (rendered is null || rendered.Length == 0 || !TryDescribe (rendered, out var serial, out var startSequence))
+			if (rendered is null || rendered.Length == 0 || !TryDescribe (rendered, out var serial, out var startSequence, out var lastPageAt))
 				return FileWriteResult.Failure (renderError);
+
+			// A stream or first link with no audio page ends on its last header page (#298, #299).
+			if (endsStream)
+				OggPageHelper.EndStream (rendered.AsSpan (lastPageAt));
 
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Operation was cancelled");
@@ -95,14 +101,16 @@ internal static class OggStreamSave
 		}
 	}
 
-	static bool TryDescribe (byte[] rendered, out uint serial, out uint pageCount)
+	static bool TryDescribe (byte[] rendered, out uint serial, out uint pageCount, out int lastPageAt)
 	{
 		serial = 0;
 		pageCount = 0;
+		lastPageAt = 0;
 		var offset = 0;
 		while (offset < rendered.Length) {
 			if (!TryPageLength (rendered, offset, out var length))
 				return false;
+			lastPageAt = offset;
 			if (pageCount == 0) {
 				serial = rendered[offset + 14]
 					| ((uint)rendered[offset + 15] << 8)

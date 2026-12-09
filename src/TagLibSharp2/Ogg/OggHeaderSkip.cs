@@ -29,8 +29,9 @@ internal static partial class OggWindow
 	/// and a packet left open at the end of the pages is cut there by the packet scan, which a rebuilt packet cannot
 	/// be.
 	/// </summary>
-	static byte[] ReadHeadersSkipping (Stream stream, OggHeaderKind kind, out bool fullRead)
+	static byte[] ReadHeadersSkipping (Stream stream, OggHeaderKind kind, out bool fullRead, out long headerEnd)
 	{
+		headerEnd = 0;
 		if (stream.Position != 0)
 			stream.Position = 0;
 
@@ -50,9 +51,10 @@ internal static partial class OggWindow
 			if (!TryReadHeader (stream, out var header))
 				break;
 
+			// The next link of a chained file ends the first link's header pages, as the packet scan ends them (#298).
 			var bodyAt = stream.Position;
 			var flacHeaders = flac && packets.Count > 0 ? OggPageHelper.OggFlacHeaderPackets (packets[0]) : 0;
-			if (ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
+			if ((!first && header.BeginsStream) || ShouldStop (stream, header, kind, complete, open, flacHeaders)) {
 				stream.Position = pageAt;
 				break;
 			}
@@ -88,6 +90,7 @@ internal static partial class OggWindow
 			stream.Position = bodyAt;
 			for (var i = 0; i < header.Lacing.Length; i++)
 				assembler.Take (stream, header.Lacing[i], ends: header.Lacing[i] < 255, packets);
+			headerEnd = bodyAt + header.BodySize;
 
 			CountPackets (header, ref complete, ref open);
 		}

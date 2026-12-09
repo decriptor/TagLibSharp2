@@ -8,7 +8,7 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 [TestCategory ("Kit")]
 public sealed class KnownSequenceFailureTests
 {
-	static readonly KnownSequenceFailure Emptied = SaveSequenceTests.Known.Single (known => known.Issue == 269 && known.Property == SequenceProperty.BytesFreshLonger);
+	static readonly KnownSequenceFailure Emptied = new (269, "flac.bare|flac.picture|corpus:*.flac", "*", SaveSequenceTests.Emptying, SequenceProperty.BytesFreshLonger, "emptied") { UntaggedOnly = true, AfterASaveOnly = true, Expect = "a fresh read is longer" };
 
 	static readonly KnownSequenceFailure RoleFrames = new (1, "*", "*", "*", SequenceProperty.SavedOutput, "roles") { Expect = "frame TMCL" };
 
@@ -18,7 +18,10 @@ public sealed class KnownSequenceFailureTests
 		new ("mp3.v23", 1, "path", false, [], new SaveSequence.Failure (2, ["title"], SequenceProperty.SavedOutput,
 			$"the saved file is malformed: {problems.Length} problem(s)\n  " + string.Join ("\n  ", problems), true));
 
-	static readonly KnownSequenceFailure[] OwnRead = [.. SaveSequenceTests.Known.Where (known => known.Issue == 282)];
+	static readonly KnownSequenceFailure[] OwnRead = [
+		new (282, "wma|wma.bare|corpus:*.wma", "format-path", "*", SequenceProperty.BytesSameLength, "own read") { AfterASaveOnly = true, Expect = "a fresh read is the same length" },
+		new (282, "wma|wma.bare|corpus:*.wma", "format-path", "*", SequenceProperty.BytesFreshLonger, "own read") { AfterASaveOnly = true, Expect = "a fresh read is longer" },
+	];
 
 	static SaveSequence.Report Report (string fixture, int seed, SequenceProperty property, params string[] pending) =>
 		Report (fixture, "path", untagged: true, seed, property, pending);
@@ -34,15 +37,6 @@ public sealed class KnownSequenceFailureTests
 			_ => "longer",
 		};
 		return new (fixture, seed, read, untagged, [], new SaveSequence.Failure (2, pending, property, $"step 2: the save wrote 1B, a fresh read is {direction}: 2B", afterASave));
-	}
-
-	[TestMethod]
-	public void Emptied_RecognisesTheBugUnderASeedOtherThanTheOneThatFoundIt ()
-	{
-		// Seed 6 empties flac.bare's view-created tag at step 2 (an entry keyed on seed 3 missed it).
-		var report = SaveSequence.Run (FormatRegistry.Named ("flac.bare"), 6, 8);
-
-		Assert.IsTrue (Emptied.Explains (report), report.ToString ());
 	}
 
 	[TestMethod]
@@ -70,7 +64,7 @@ public sealed class KnownSequenceFailureTests
 	[TestMethod]
 	public void Emptied_AFramelessFileThatIsAlsoShorter_IsTheSameBug ()
 	{
-		var frameless = SaveSequenceTests.Known.Single (known => known.Issue == 269 && known.Property == SequenceProperty.SavedOutput && known.UntaggedOnly);
+		var frameless = new KnownSequenceFailure (269, "mp3.bare", "*", SaveSequenceTests.Emptying, SequenceProperty.SavedOutput, "emptied") { UntaggedOnly = true, AfterASaveOnly = true, Expect = KnownIssues.Frameless + "|a fresh read is longer" };
 		var report = new SaveSequence.Report ("mp3.bare", 1, "path", true, [], new SaveSequence.Failure (2, ["clear"], SequenceProperty.SavedOutput,
 			"step 2: 2 problem(s)\n  ID3v2 at 0: the tag holds no frame\n  the save wrote 1B, a fresh read is longer: 2B", true));
 
@@ -80,7 +74,7 @@ public sealed class KnownSequenceFailureTests
 	[TestMethod]
 	public void Frameless_DoesNotExplainAByteMismatchOnATaggedFile ()
 	{
-		var broad = SaveSequenceTests.Known.Single (known => known.Issue == 269 && known.Property == SequenceProperty.SavedOutput && !known.UntaggedOnly);
+		var broad = new KnownSequenceFailure (269, "mp3.*", "*", "*", SequenceProperty.SavedOutput, KnownIssues.FramelessWhy) { Expect = KnownIssues.Frameless };
 
 		Assert.IsFalse (broad.ExplainsLine ("the save wrote 1B, a fresh read is longer: 2B"));
 	}
@@ -94,16 +88,6 @@ public sealed class KnownSequenceFailureTests
 
 		Assert.IsTrue (Emptied.Explains (bare), bare.ToString ());
 		Assert.IsFalse (Emptied.Explains (tagged), tagged.ToString ());
-	}
-
-	[TestMethod]
-	[DataRow ("wma", 4)]
-	[DataRow ("wma.bare", 6)]
-	public void OwnRead_RecognisesTheBugUnderEverySeedThatReachesIt (string fixture, int seed)
-	{
-		var report = SaveSequence.Run (FormatRegistry.Named (fixture), seed, 8);
-
-		Assert.IsTrue (OwnRead.Any (known => known.Explains (report)), report.ToString ());
 	}
 
 	[TestMethod]

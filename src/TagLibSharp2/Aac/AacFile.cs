@@ -72,6 +72,11 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// tag's own read layout is the file's.
 	bool? _readApeHeader;
 
+	// A stack of ID3v2 tags, or a run of ID3v1 tags, read as one (#195): the merged tag as read, rendered. A save whose tag
+	// renders the same keeps the stack or run as it is; any other writes the one tag in its place.
+	BinaryData? _stackAsRead;
+	BinaryData? _runAsRead;
+
 	AacFile ()
 	{
 	}
@@ -84,6 +89,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets or sets the ID3v2 tag in front of the stream. Set to null to remove it on save.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v2 tag that holds no frame (ID3v2.3.0 section 3.3, ID3v2.4.0 section 4) unless it is the tag
+	/// the file was read with, empty as it was read (#269). After a successful save over the file that wrote no tag
+	/// because this one was empty, the object goes on as a fresh read of the saved file would: this property keeps the
+	/// same tag, cleared and made ID3v2.4, as a view creates one. A save elsewhere, a refused or failed save, and a save
+	/// with no edit leave it as it was.
+	/// </remarks>
 	public Id3v2Tag? Id3v2Tag { get; set; }
 
 	/// <summary>
@@ -111,6 +123,13 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <summary>
 	/// Gets or sets the ID3v1 tag in the last 128 bytes. Set to null to remove it on save.
 	/// </summary>
+	/// <remarks>
+	/// A save writes no ID3v1 tag with no field set unless it is the tag the file was read with, blank as it was read
+	/// (#269). After a successful save over the file that wrote no ID3v1 tag because this one was blank, the object goes
+	/// on as a fresh read of the saved file would and this property is null: a reference to the tag taken before that
+	/// save no longer belongs to the file. A save elsewhere, a refused or failed save, and a save with no edit leave it as
+	/// it was.
+	/// </remarks>
 	public Id3v1Tag? Id3v1Tag { get; set; }
 
 	/// <summary>
@@ -242,15 +261,23 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		var prefix = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
 		var header = Id3v2Header.Read (prefix);
 		if (header.IsSuccess) {
-			// The audio starts after the tag, and after its footer only when one is there (#202).
+			// The audio starts after the tag, and after its footer only when one is there (#202), and after every tag
+			// stacked behind it, which are read merged with it (#195).
 			audioStart = Math.Min ((long)header.Header.TotalSizeIn (stream, 0), length);
+			audioStart = Id3v2Tag.StackEnd (stream, audioStart, length);
 			stream.Position = 0;
+			int stacked;
+			var droppedPictures = false;
 			var tag = options.SkipPictures
-				? Id3v2Tag.ReadWithoutPictures (stream, audioStart)
-				: Id3v2Tag.Read (StreamBytes.ReadAtMost (stream, (int)audioStart));
+				? Id3v2Tag.ReadStackWithoutPictures (stream, audioStart, out stacked, out droppedPictures)
+				: Id3v2Tag.ReadStack (StreamBytes.ReadAtMost (stream, (int)audioStart), new InflateBudget (), out stacked);
 			if (tag.IsSuccess && tag.Tag is not null) {
 				file.Id3v2Tag = tag.Tag;
 				file.Id3v2Size = tag.BytesConsumed;
+				if (stacked > 1)
+					file._stackAsRead = tag.Tag.RenderAsRead ();
+				// A tag empty only for the pictures left out is not one the file holds empty (#269).
+				file._heldEmptyId3v2 = droppedPictures ? null : EmptiedId3.HeldEmpty (tag.Tag);
 			}
 		}
 
@@ -259,6 +286,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			? AacTail.Locate (new AacTailSource (bytes.Span), audioStart, readTags: true, options.SkipPictures)
 			: AacTail.Locate (new AacTailSource (stream), audioStart, readTags: true, options.SkipPictures);
 		file.TakeTags (tail);
+		if (tail.Id3v1Tag is { } run && tail.Id3v1Start < length - Id3v1Tag.TagSize)
+			file._runAsRead = run.Render ();
 		var audioEnd = tail.AudioEnd;
 		if (!AacStream.TryRead (stream, audioStart, audioEnd, out var properties)) {
 			file.Dispose ();
@@ -276,6 +305,25 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		_readApeTag = tail.ApeTag;
 		_readApeHeader = null;
 		Id3v1Tag = tail.Id3v1Tag;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (tail.Id3v1Tag);
+	}
+
+	// The empty tags the file the object describes holds as they were read; a save writes no other empty tag (#269).
+	Id3v2Tag? _heldEmptyId3v2;
+	Id3v1Tag? _heldBlankId3v1;
+
+	// After a save over the file it describes, the object holds the tags that file holds, as a fresh read of it does: a
+	// tag the save dropped is no longer the file's. The ID3v2 tag stays for a caller who holds it, as a view creates one
+	// (ResetToNew); the ID3v1 tag goes, so the view writes no ID3v1 tag the file does not hold (#269).
+	void AdoptId3 (Written written)
+	{
+		var wroteId3v2 = written.Id3v2.Length > 0 || written.KeptHead > 0;
+		if (!wroteId3v2 && Id3v2Tag is not null)
+			Id3v2Tag.ResetToNew ();
+		if (written.Id3v1.Length == 0)
+			Id3v1Tag = null;
+		_heldEmptyId3v2 = wroteId3v2 ? EmptiedId3.HeldEmpty (Id3v2Tag) : null;
+		_heldBlankId3v1 = EmptiedId3.HeldEmpty (Id3v1Tag);
 	}
 
 	/// <summary>
@@ -388,7 +436,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		stream.Position = 0;
 		var header = Id3v2Header.Read (StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize));
-		var start = header.IsSuccess ? (int)Math.Min (header.Header.TotalSizeIn (stream, 0), int.MaxValue) : 0;
+		var start = header.IsSuccess
+			? (int)Math.Min (Id3v2Tag.StackEnd (stream, header.Header.TotalSizeIn (stream, 0), stream.Length), int.MaxValue)
+			: 0;
 		return AacStream.FindStart (stream, start, SearchBytes (start), -1, out _) >= 0;
 	}
 
@@ -396,13 +446,16 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	// AacFile.Read allows. Without a tag only offset 0 counts; the .aac extension covers the rest.
 	static int SearchBytes (int start) => start > 0 ? AacStream.FirstFrameSearchBytes : 1;
 
-	// The byte after a leading ID3v2 tag (header, body, and a v2.4 footer that is there), or 0 without one.
+	// The byte after a leading ID3v2 tag (header, body, and a v2.4 footer that is there) and every tag stacked behind it
+	// (#195), or 0 without one.
 	static int StreamStart (ReadOnlySpan<byte> data)
 	{
 		var header = Id3v2Header.Read (data);
 		if (!header.IsSuccess)
 			return 0;
-		var total = header.Header.TotalSizeIn (data);
+		var total = (long)header.Header.TotalSizeIn (data);
+		if (total < data.Length)
+			total = Id3v2Tag.StackEnd (data, total);
 		return total > int.MaxValue ? int.MaxValue : (int)total;
 	}
 
@@ -423,10 +476,12 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	/// <exception cref="InvalidOperationException">The ID3v1 tag holds text Latin-1 cannot hold that no other tag of the file holds.</exception>
 	public BinaryData Render (ReadOnlySpan<byte> originalData)
 	{
-		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		if (Id3v1Refusal () is string refusal)
 			throw new InvalidOperationException (refusal);
-		return Assemble (originalData, Plan (new AacTailSource (originalData)));
+		var rendered = Assemble (originalData, Plan (new AacTailSource (originalData)));
+		if (!rendered.IsEmpty)
+			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
+		return rendered;
 	}
 
 	static BinaryData Assemble (ReadOnlySpan<byte> originalData, Written written)
@@ -450,62 +505,85 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		bool ApeHeader,
 		long LyricsStart,
 		long LyricsLength,
-		BinaryData Id3v1)
+		BinaryData Id3v1,
+		long KeptHead = 0,
+		bool KeptRun = false)
 	{
 		public long Length => Id3v2.Length + AudioLength + Ape.Length + LyricsLength + Id3v1.Length;
 	}
 
-	// The read's tail rule against the read's audio start, so a save keeps every frame the read counted.
+	// The read's tail rule against the read's audio start, so a save keeps every frame the read counted. A stack of ID3v2
+	// tags or a run of ID3v1 tags whose merged tag renders as it did when read is kept as it is, copied with the audio or
+	// from the file, so a save with no edit writes the file as it is; any edit writes one tag in its place (#195).
 	Written Plan (AacTailSource source)
 	{
 		var fileLength = source.Length;
-		var audioStart = Math.Min ((long)Id3v2Size, fileLength);
+		// An edit that empties a tag drops it (#269).
+		var id3v2 = EmptiedId3.Written (Id3v2Tag, _heldEmptyId3v2)?.Render () ?? BinaryData.Empty;
+		var keptHead = _stackAsRead is { } stack && stack.Span.SequenceEqual (id3v2.Span) ? Math.Min ((long)Id3v2Size, fileLength) : 0;
+		var audioStart = keptHead > 0 ? 0 : Math.Min ((long)Id3v2Size, fileLength);
 		var tail = AacTail.Locate (source, Math.Min (_audioStart, fileLength), readTags: false);
 		var audioEnd = Math.Max (tail.AudioEnd, audioStart);
 
 		// Lyrics3 belongs in front of ID3v1 and goes when that tag goes.
-		var keepsLyrics = Id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
+		var id3v1Tag = EmptiedId3.Written (Id3v1Tag, _heldBlankId3v1);
+		var keepsLyrics = id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
 		// An APE tag that holds nothing is not written (#258).
 		var ape = ApeTag is { StoresNothing: false } ? ApeTag : null;
 		var apeHeader = ape is not null && ApeTag.HeaderForSave (ape, _readApeTag, _readApeHeader, defaultHeader: true);
+		var id3v1 = id3v1Tag?.Render () ?? BinaryData.Empty;
+		var keptRun = _runAsRead is { } run && run.Span.SequenceEqual (id3v1.Span) && tail.Id3v1Start >= 0;
+		if (keptRun)
+			id3v1 = new BinaryData (source.Read (tail.Id3v1Start, (int)(fileLength - tail.Id3v1Start)));
 		return new Written (
-			Id3v2Tag?.Render () ?? BinaryData.Empty,
+			keptHead > 0 ? BinaryData.Empty : id3v2,
 			audioStart,
 			audioEnd - audioStart,
 			ape?.RenderWithOptions (apeHeader) ?? BinaryData.Empty,
 			apeHeader,
 			keepsLyrics ? tail.LyricsStart : 0,
 			keepsLyrics ? tail.Id3v1Start - tail.LyricsStart : 0,
-			Id3v1Tag?.Render () ?? BinaryData.Empty);
+			id3v1,
+			keptHead,
+			keptRun);
 	}
 
 	// A save that rewrote the source leaves the object describing the file it wrote (#179), as a read of it would: the
 	// audio starts after the ID3v2 tag written (at the start when none was), the tail is found from there, and the
 	// APEv2 tag written is the tag read, with the layout it was written with: the file's, not the one it was parsed with.
-	FileWriteResult Adopt (FileWriteResult result, Written written, IFileSystem? fileSystem)
+	FileWriteResult Adopt (FileWriteResult result, Written written, string? source, IFileSystem? fileSystem)
 	{
+		if (!result.IsSuccess)
+			return result;
+		_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 		var length = written.Length;
-		if (!result.IsSuccess
-			|| !SavedOverSource.Holds (SourcePath, fileSystem, length,
+		if (!SavedOverSource.Holds (source, fileSystem, length,
 				new WrittenBytes (0, written.Id3v2.Memory),
 				new WrittenBytes (written.Id3v2.Length + written.AudioLength, written.Ape.Memory),
 				new WrittenBytes (length - written.Id3v1.Length, written.Id3v1.Memory)))
 			return result;
 
-		_audioStart = written.Id3v2.Length;
-		Id3v2Size = written.Id3v2.Length;
+		_audioStart = written.Id3v2.Length + written.KeptHead;
+		Id3v2Size = (int)(written.Id3v2.Length + written.KeptHead);
+		// A stack or run the save replaced is one tag now.
+		if (written.KeptHead == 0)
+			_stackAsRead = null;
+		if (!written.KeptRun)
+			_runAsRead = null;
 		// No empty APE tag was written (#258), so the file holds none: the tag the object holds, kept for a caller who
 		// holds it (review 2 B1), is then not a tag the file read, and a value set next is written with the layout of a
 		// tag this file did not read, as a fresh read's view writes it. A save elsewhere does not get here (round 3, R1).
 		_apeGone = _apeTag is { StoresNothing: true };
 		_readApeTag = _apeGone ? null : _apeTag;
 		_readApeHeader = written.ApeHeader;
+		AdoptId3 (written);
+		_creation?.Written ();
 		Source.Rewrote (length);
 		return result;
 	}
 
-	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, IFileSystem? fileSystem) =>
-		Adopt (await save.ConfigureAwait (false), written, fileSystem);
+	async Task<FileWriteResult> Adopt (Task<FileWriteResult> save, Written written, string? source, IFileSystem? fileSystem) =>
+		Adopt (await save.ConfigureAwait (false), written, source, fileSystem);
 
 	/// <summary>
 	/// Saves the file to the specified path using atomic write.
@@ -520,7 +598,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -535,7 +612,8 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				return FileWriteResult.Failure ("Failed to render AAC file");
 
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+			return Adopt (AtomicFileWriter.Write (path, rendered.Span, fileSystem), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -559,7 +637,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -573,8 +650,12 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 			if (rendered.IsEmpty)
 				return Task.FromResult (FileWriteResult.Failure ("Failed to render AAC file"));
 
+			if (cancellationToken.IsCancellationRequested)
+				return Task.FromResult (FileWriteResult.Failure ("Operation was cancelled"));
+
 			fileSystem ??= _sourceFileSystem;
-			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, fileSystem);
+			var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+			return Adopt (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), written, source, fileSystem);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
@@ -594,7 +675,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -617,7 +697,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return denied;
 			if (Id3v1Refusal () is string refusal)
@@ -649,7 +728,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)
@@ -693,7 +771,9 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 				StreamCopy.Write (output, written.Id3v1.Span, copyBuffer);
 			});
 			source = null;
-			return Adopt (saved, written, fileSystem);
+			return Adopt (saved, written, SourcePath, fileSystem);
+		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
+			return PathSave.ReadFailure (ex);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -723,7 +803,6 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 	{
 		// A tag a save renders that is too large for its size field fails the save, never throws (#275).
 		try {
-			_creation?.Settle ([Id3v2Tag, ApeTag, Id3v1Tag]);
 			if (PictureSkip.Refuse (this, Id3v2Tag) is { } denied)
 				return Task.FromResult (denied);
 			if (Id3v1Refusal () is string refusal)

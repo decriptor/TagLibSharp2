@@ -1,0 +1,330 @@
+// Copyright (c) 2025-2026 Stephen Shaw and contributors
+// Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+using System.Buffers.Binary;
+using TagLibSharp2.Core;
+using TagLibSharp2.Ogg;
+using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
+using TagLibSharp2.Xiph;
+
+namespace TagLibSharp2.Tests.Ogg;
+
+/// <summary>
+/// #309: Chained Ogg files compute duration as the sum of every link's duration (each from its own last granule
+/// position, minus pre-skip for Opus) and bitrate from total audio bytes over total duration, without reading audio
+/// payloads on stream reads. Single-link files stay on the fast tail-window path.
+/// </summary>
+[TestClass]
+[TestCategory ("Unit")]
+[TestCategory ("Ogg")]
+public sealed class OggChainedPropertiesTests
+{
+	static byte[] BuildOpusLink (uint serial, ushort preSkip, ulong lastGranule, int audioPayloadBytes, string title)
+	{
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: preSkip);
+		var comment = new VorbisComment { Title = title };
+		var tags = TestBuilders.Opus.CreateOpusTagsPacket (comment);
+
+		var p0 = OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0);
+		var p1 = OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1);
+		var p2 = OggPageHelper.BuildOggPage ([new byte[audioPayloadBytes]], OggPageFlags.EndOfStream, lastGranule, serial, 2);
+		return [.. p0, .. p1, .. p2];
+	}
+
+	static byte[] BuildVorbisLink (uint serial, uint sampleRate, int bitrateNominal, ulong lastGranule, int audioPayloadBytes, string title)
+	{
+		var ident = CreateVorbisIdent (channels: 2, sampleRate: sampleRate, bitrateNominal: bitrateNominal);
+		var commentData = new VorbisComment { Title = title }.Render ().ToArray ();
+		byte[] comment = [0x03, .. "vorbis"u8, .. commentData, 0x01];
+		var setup = TestBuilders.Ogg.CreateSetupPacket ();
+
+		var p0 = OggPageHelper.BuildOggPage ([ident], OggPageFlags.BeginOfStream, 0, serial, 0);
+		var p1 = OggPageHelper.BuildOggPage ([comment, setup], OggPageFlags.None, 0, serial, 1);
+		var p2 = OggPageHelper.BuildOggPage ([new byte[audioPayloadBytes]], OggPageFlags.EndOfStream, lastGranule, serial, 2);
+		return [.. p0, .. p1, .. p2];
+	}
+
+	static byte[] CreateVorbisIdent (byte channels, uint sampleRate, int bitrateNominal)
+	{
+		var packet = new byte[30];
+		packet[0] = 0x01;
+		"vorbis"u8.CopyTo (packet.AsSpan (1));
+		packet[11] = channels;
+		BinaryPrimitives.WriteUInt32LittleEndian (packet.AsSpan (12), sampleRate);
+		BinaryPrimitives.WriteInt32LittleEndian (packet.AsSpan (20), bitrateNominal);
+		packet[28] = 0xB8;
+		packet[29] = 0x01;
+		return packet;
+	}
+
+	static byte[] BuildOggFlacLink (uint serial, int sampleRate, ulong streamInfoSamples, ulong lastGranule, int audioPayloadBytes, string title)
+	{
+		var mapping = CreateOggFlacMapping (sampleRate, channels: 2, bitsPerSample: 16, totalSamples: streamInfoSamples, headerPackets: 1);
+		var comment = new VorbisComment { Title = title }.Render ().ToArray ();
+		var commentBlock = new byte[4 + comment.Length];
+		commentBlock[0] = 0x84; // last-metadata-block + VORBIS_COMMENT (4)
+		commentBlock[1] = (byte)((comment.Length >> 16) & 0xFF);
+		commentBlock[2] = (byte)((comment.Length >> 8) & 0xFF);
+		commentBlock[3] = (byte)(comment.Length & 0xFF);
+		comment.CopyTo (commentBlock, 4);
+
+		var audioPacket = new byte[Math.Max (2, audioPayloadBytes)];
+		audioPacket[0] = 0xFF;
+		audioPacket[1] = 0xF8;
+
+		var p0 = OggPageHelper.BuildOggPage ([mapping], OggPageFlags.BeginOfStream, 0, serial, 0);
+		var p1 = OggPageHelper.BuildOggPage ([commentBlock], OggPageFlags.None, 0, serial, 1);
+		var p2 = OggPageHelper.BuildOggPage ([audioPacket], OggPageFlags.EndOfStream, lastGranule, serial, 2);
+		return [.. p0, .. p1, .. p2];
+	}
+
+	static byte[] CreateOggFlacMapping (int sampleRate, int channels, int bitsPerSample, ulong totalSamples, ushort headerPackets)
+	{
+		var packet = new byte[51];
+		packet[0] = 0x7F;
+		"FLAC"u8.CopyTo (packet.AsSpan (1));
+		packet[5] = 1; // major
+		packet[6] = 0; // minor
+		BinaryPrimitives.WriteUInt16BigEndian (packet.AsSpan (7), headerPackets);
+		"fLaC"u8.CopyTo (packet.AsSpan (9));
+		packet[13] = 0x00; // STREAMINFO
+		packet[16] = 34;   // length 34
+		ulong packed = ((ulong)(sampleRate & 0xFFFFF) << 44)
+			| ((ulong)((channels - 1) & 0x7) << 41)
+			| ((ulong)((bitsPerSample - 1) & 0x1F) << 36)
+			| (totalSamples & 0xFFFFFFFFF);
+		BinaryPrimitives.WriteUInt64BigEndian (packet.AsSpan (27), packed);
+		return packet;
+	}
+
+	[TestMethod]
+	public void ChainedOpus_SumsLinkDurationsAndAudioBytes_AcrossAllReadEntries ()
+	{
+		// 3 links: 2 s (preSkip 312), 3 s (preSkip 400), 5 s (preSkip 312) => 10 s total.
+		var link1 = BuildOpusLink (0x1001, 312, (48000 * 2) + 312, 16000, "Link 1");
+		var link2 = BuildOpusLink (0x1002, 400, (48000 * 3) + 400, 24000, "Link 2");
+		var link3 = BuildOpusLink (0x1003, 312, (48000 * 5) + 312, 40000, "Link 3");
+		byte[] chain = [.. link1, .. link2, .. link3];
+
+		// Audio page sizes exclude OpusHead + OpusTags pages of all 3 links.
+		var audioPage1 = OggPageHelper.BuildOggPage ([new byte[16000]], OggPageFlags.EndOfStream, (48000 * 2) + 312, 0x1001, 2).Length;
+		var audioPage2 = OggPageHelper.BuildOggPage ([new byte[24000]], OggPageFlags.EndOfStream, (48000 * 3) + 400, 0x1002, 2).Length;
+		var audioPage3 = OggPageHelper.BuildOggPage ([new byte[40000]], OggPageFlags.EndOfStream, (48000 * 5) + 312, 0x1003, 2).Length;
+		var expectedBitrate = (int)Math.Round ((audioPage1 + audioPage2 + audioPage3) * 8.0 / 10.0 / 1000.0);
+
+		var fromSpan = OggOpusFile.Read (chain).File!;
+		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
+
+		// Seekable stream, non-seekable stream, path, and SkipPictures all agree.
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/chain.opus", chain);
+		using var streamRead = (OggOpusFile)MediaFile.Read (new MemoryStream (chain, writable: false), "/chain.opus").File!;
+		using var noSeekRead = (OggOpusFile)MediaFile.Read (new NonSeekableStream (chain), "/chain.opus").File!;
+		using var pathRead = (OggOpusFile)MediaFile.Read ("/chain.opus", fs).File!;
+		using var skipRead = (OggOpusFile)MediaFile.Read ("/chain.opus", new MediaReadOptions { SkipPictures = true }, fs).File!;
+
+		foreach (var opus in new[] { streamRead, noSeekRead, pathRead, skipRead }) {
+			Assert.AreEqual (fromSpan.Properties.Duration, opus.Properties.Duration);
+			Assert.AreEqual (fromSpan.Properties.Bitrate, opus.Properties.Bitrate);
+		}
+	}
+
+	[TestMethod]
+	public void ChainedOpus_HeaderOnlyWalk_SkipsAudioPayloadsOnStream ()
+	{
+		// Build a ~400 KB 2-link chained Opus file (8 audio pages of 50 KB each).
+		byte[] BuildLargeLink (uint serial, ulong totalSamples)
+		{
+			var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312);
+			var tags = TestBuilders.Opus.CreateOpusTagsPacket (new VorbisComment { Title = "Large" });
+			var pages = new List<byte> ();
+			pages.AddRange (OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0));
+			pages.AddRange (OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1));
+			for (uint i = 0; i < 4; i++) {
+				var flags = i == 3 ? OggPageFlags.EndOfStream : OggPageFlags.None;
+				var granule = ((i + 1) * totalSamples / 4) + 312;
+				pages.AddRange (OggPageHelper.BuildOggPage ([new byte[50_000]], flags, granule, serial, i + 2));
+			}
+			return [.. pages];
+		}
+
+		byte[] chain = [.. BuildLargeLink (0x4001, 48000 * 4), .. BuildLargeLink (0x4002, 48000 * 6)];
+
+		using var walkCounting = new CountingStream (new MemoryStream (chain, writable: false));
+		var totals = OggWindow.TryReadChainTotals (walkCounting, OggHeaderKind.Opus);
+		Assert.IsNotNull (totals);
+		Assert.AreEqual (10.0, totals.Value.Duration.TotalSeconds, 0.001);
+		Assert.IsLessThan (4096L, walkCounting.BytesRead, $"header-only walk read {walkCounting.BytesRead} of {chain.Length}");
+
+		using var fullCounting = new CountingStream (new MemoryStream (chain, writable: false));
+		using var read = (OggOpusFile)MediaFile.Read (fullCounting, "/large-chain.opus").File!;
+		Assert.AreEqual (10.0, read.Properties.Duration.TotalSeconds, 0.001);
+		Assert.IsLessThan (chain.Length / 2, fullCounting.BytesRead, $"stream read {fullCounting.BytesRead} of {chain.Length}");
+	}
+
+	[TestMethod]
+	public void ChainedVorbis_SumsLinkDurationsAcrossSampleRates_AndEntriesAgree ()
+	{
+		// Link 1: 44100 Hz, 2 s; Link 2: 48000 Hz, 3 s; Link 3: 44100 Hz, 5 s => 10 s total.
+		var link1 = BuildVorbisLink (0x2001, 44100, 128000, 44100 * 2, 4000, "V1");
+		var link2 = BuildVorbisLink (0x2002, 48000, 160000, 48000 * 3, 6000, "V2");
+		var link3 = BuildVorbisLink (0x2003, 44100, 128000, 44100 * 5, 10000, "V3");
+		byte[] chain = [.. link1, .. link2, .. link3];
+
+		var fromSpan = OggVorbisFile.Read (chain).File!;
+		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (128, fromSpan.Properties.Bitrate);
+
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/chain.ogg", chain);
+		using var streamRead = (OggVorbisFile)MediaFile.Read (new MemoryStream (chain), "/chain.ogg").File!;
+		using var noSeekRead = (OggVorbisFile)MediaFile.Read (new NonSeekableStream (chain), "/chain.ogg").File!;
+		using var pathRead = (OggVorbisFile)MediaFile.Read ("/chain.ogg", fs).File!;
+		using var skipRead = (OggVorbisFile)MediaFile.Read ("/chain.ogg", new MediaReadOptions { SkipPictures = true }, fs).File!;
+		foreach (var vorbis in new[] { streamRead, noSeekRead, pathRead, skipRead }) {
+			Assert.AreEqual (fromSpan.Properties.Duration, vorbis.Properties.Duration);
+			Assert.AreEqual (fromSpan.Properties.Bitrate, vorbis.Properties.Bitrate);
+		}
+	}
+
+	[TestMethod]
+	public void ChainedOggFlac_SumsStreamInfoAndGranuleDurationsAndAudioBytes ()
+	{
+		// Link 1 has STREAMINFO totalSamples (2 s at 44100 Hz); Link 2 has totalSamples=0 and uses granule (3 s at 48000 Hz).
+		var link1 = BuildOggFlacLink (0x3001, 44100, 44100 * 2, 44100 * 2, 20000, "F1");
+		var link2 = BuildOggFlacLink (0x3002, 48000, 0, 48000 * 3, 30000, "F2");
+		byte[] chain = [.. link1, .. link2];
+
+		var audioPacket1 = new byte[20000];
+		audioPacket1[0] = 0xFF;
+		audioPacket1[1] = 0xF8;
+		var audioPacket2 = new byte[30000];
+		audioPacket2[0] = 0xFF;
+		audioPacket2[1] = 0xF8;
+		var audioBytes = OggPageHelper.BuildOggPage ([audioPacket1], OggPageFlags.EndOfStream, 44100 * 2, 0x3001, 2).Length
+			+ OggPageHelper.BuildOggPage ([audioPacket2], OggPageFlags.EndOfStream, 48000 * 3, 0x3002, 2).Length;
+		var expectedBitrate = (int)Math.Round (audioBytes * 8.0 / 5.0 / 1000.0);
+
+		var fromSpan = OggFlacFile.Read (chain).File!;
+		Assert.AreEqual (5.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
+
+		var fs = new MockFileSystem ();
+		fs.AddFile ("/chain.oga", chain);
+		using var streamRead = (OggFlacFile)MediaFile.Read (new MemoryStream (chain), "/chain.oga").File!;
+		using var noSeekRead = (OggFlacFile)MediaFile.Read (new NonSeekableStream (chain), "/chain.oga").File!;
+		using var pathRead = (OggFlacFile)MediaFile.Read ("/chain.oga", fs).File!;
+		using var skipRead = (OggFlacFile)MediaFile.Read ("/chain.oga", new MediaReadOptions { SkipPictures = true }, fs).File!;
+		foreach (var flac in new[] { streamRead, noSeekRead, pathRead, skipRead }) {
+			Assert.AreEqual (fromSpan.Properties.Duration, flac.Properties.Duration);
+			Assert.AreEqual (fromSpan.Properties.Bitrate, flac.Properties.Bitrate);
+		}
+	}
+
+	[TestMethod]
+	public void MultiplexedOpusWithTrailingNonAudioStream_KeepsAudioDuration ()
+	{
+		// Multiplexed: Opus BOS (serial 1), Skeleton BOS (serial 2), Opus tags + audio (2 s), trailing Skeleton EOS (granule 0).
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312);
+		var tags = TestBuilders.Opus.CreateOpusTagsPacket (new VorbisComment { Title = "Mux" });
+		var skelBos = OggPageHelper.BuildOggPage (["fishead\0"u8.ToArray ()], OggPageFlags.BeginOfStream, 0, 0x9999, 0);
+		var skelEos = OggPageHelper.BuildOggPage ([[]], OggPageFlags.EndOfStream, 0, 0x9999, 1);
+
+		var p0 = OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, 0x1111, 0);
+		var p1 = OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, 0x1111, 1);
+		var p2 = OggPageHelper.BuildOggPage ([new byte[16000]], OggPageFlags.EndOfStream, (48000 * 2) + 312, 0x1111, 2);
+		byte[] mux = [.. p0, .. skelBos, .. p1, .. p2, .. skelEos];
+
+		var fromSpan = OggOpusFile.Read (mux).File!;
+		Assert.AreEqual (2.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
+		Assert.IsGreaterThan (50, fromSpan.Properties.Bitrate);
+
+		using var streamRead = (OggOpusFile)MediaFile.Read (new MemoryStream (mux), "/mux.opus").File!;
+		Assert.AreEqual (fromSpan.Properties.Duration, streamRead.Properties.Duration);
+		Assert.AreEqual (fromSpan.Properties.Bitrate, streamRead.Properties.Bitrate);
+	}
+
+	[TestMethod]
+	public void MultiplexedTwoConcurrentOpusStreams_TakesMaxDurationNotSum ()
+	{
+		// Two parallel Opus tracks in one multiplexed segment (2 s and 3 s): duration is max(2, 3) = 3 s, not 5 s.
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312);
+		var tags = TestBuilders.Opus.CreateOpusTagsPacket (new VorbisComment { Title = "Dual" });
+
+		var bos1 = OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, 0xA001, 0);
+		var bos2 = OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, 0xA002, 0);
+		var tags1 = OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, 0xA001, 1);
+		var tags2 = OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, 0xA002, 1);
+		var audio1 = OggPageHelper.BuildOggPage ([new byte[16000]], OggPageFlags.EndOfStream, (48000 * 2) + 312, 0xA001, 2);
+		var audio2 = OggPageHelper.BuildOggPage ([new byte[24000]], OggPageFlags.EndOfStream, (48000 * 3) + 312, 0xA002, 2);
+		byte[] mux = [.. bos1, .. bos2, .. tags1, .. tags2, .. audio1, .. audio2];
+
+		var fromSpan = OggOpusFile.Read (mux).File!;
+		Assert.AreEqual (3.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
+
+		using var streamRead = (OggOpusFile)MediaFile.Read (new MemoryStream (mux), "/dual.opus").File!;
+		Assert.AreEqual (fromSpan.Properties.Duration, streamRead.Properties.Duration);
+		Assert.AreEqual (fromSpan.Properties.Bitrate, streamRead.Properties.Bitrate);
+	}
+
+	[TestMethod]
+	public void EndedOpusLinkFollowedByNonMatchingBosWithSameSerial_DoesNotCorruptDuration ()
+	{
+		// Link 1 (Opus, serial 0x5555, 2 s, EOS) followed by a non-Opus BOS reusing serial 0x5555 with a huge granule.
+		var link1 = BuildOpusLink (0x5555, 312, (48000 * 2) + 312, 16000, "Opus");
+		var foreignBos = OggPageHelper.BuildOggPage (["fishead\0"u8.ToArray ()], OggPageFlags.BeginOfStream, 0, 0x5555, 0);
+		var foreignData = OggPageHelper.BuildOggPage ([new byte[8000]], OggPageFlags.EndOfStream, 48000 * 99, 0x5555, 1);
+		byte[] bytes = [.. link1, .. foreignBos, .. foreignData];
+
+		var totals = OggWindow.TryReadChainTotals (bytes, OggHeaderKind.Opus);
+		Assert.IsNotNull (totals);
+		Assert.AreEqual (2.0, totals.Value.Duration.TotalSeconds, 0.001);
+	}
+
+	[TestMethod]
+	public void ChainedOggFlac_ExtraMetadataPastDeclaredCount_ExcludesMetadataFromAudioBytes ()
+	{
+		// Link 1 declares headerPackets=1 but carries an extra 20 KB PADDING metadata block before the 0xFF audio frame.
+		var mapping1 = CreateOggFlacMapping (44100, channels: 2, bitsPerSample: 16, totalSamples: 44100 * 2, headerPackets: 1);
+		var comment = new VorbisComment { Title = "F1" }.Render ().ToArray ();
+		var commentBlock = new byte[4 + comment.Length];
+		commentBlock[0] = 0x04; // VORBIS_COMMENT (not last)
+		commentBlock[1] = (byte)((comment.Length >> 16) & 0xFF);
+		commentBlock[2] = (byte)((comment.Length >> 8) & 0xFF);
+		commentBlock[3] = (byte)(comment.Length & 0xFF);
+		comment.CopyTo (commentBlock, 4);
+
+		var paddingLen = 20_000;
+		var paddingBlock = new byte[4 + paddingLen];
+		paddingBlock[0] = 0x81; // last-metadata-block + PADDING (1)
+		paddingBlock[1] = (byte)((paddingLen >> 16) & 0xFF);
+		paddingBlock[2] = (byte)((paddingLen >> 8) & 0xFF);
+		paddingBlock[3] = (byte)(paddingLen & 0xFF);
+
+		var audioPacket1 = new byte[10_000];
+		audioPacket1[0] = 0xFF;
+		audioPacket1[1] = 0xF8;
+		var audioPage1 = OggPageHelper.BuildOggPage ([audioPacket1], OggPageFlags.EndOfStream, 44100 * 2, 0x3101, 3);
+		byte[] link1 = [
+			.. OggPageHelper.BuildOggPage ([mapping1], OggPageFlags.BeginOfStream, 0, 0x3101, 0),
+			.. OggPageHelper.BuildOggPage ([commentBlock], OggPageFlags.None, 0, 0x3101, 1),
+			.. OggPageHelper.BuildOggPage ([paddingBlock], OggPageFlags.None, 0, 0x3101, 2),
+			.. audioPage1,
+		];
+
+		var link2 = BuildOggFlacLink (0x3102, 44100, 44100 * 3, 44100 * 3, 15_000, "F2");
+		var audioPacket2 = new byte[15_000];
+		audioPacket2[0] = 0xFF;
+		audioPacket2[1] = 0xF8;
+		var audioPage2 = OggPageHelper.BuildOggPage ([audioPacket2], OggPageFlags.EndOfStream, 44100 * 3, 0x3102, 2);
+
+		byte[] chain = [.. link1, .. link2];
+		var expectedAudioBytes = (long)audioPage1.Length + audioPage2.Length;
+		var totals = OggWindow.TryReadChainTotals (chain, OggHeaderKind.Flac);
+		Assert.IsNotNull (totals);
+		Assert.AreEqual (5.0, totals.Value.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (expectedAudioBytes, totals.Value.AudioBytes);
+	}
+}

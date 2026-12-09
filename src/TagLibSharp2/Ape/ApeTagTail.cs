@@ -31,6 +31,14 @@ internal static class ApeTagTail
 		return TryReadEndingAt (stream, tagEnd, skipPictures, out tag, out offset);
 	}
 
+	/// <summary>
+	/// Where the audio of the stream ends, given what <see cref="TryRead(Stream, bool, out byte[], out long)"/> returned:
+	/// the start of the APE tag it found, else in front of any Lyrics3 or ID3v1 block. The tags after the audio are no
+	/// audio, whatever their size, so a bitrate over the audio does not move with them (#285).
+	/// </summary>
+	public static long AudioEnd (Stream stream, bool found, long tagOffset) =>
+		found ? tagOffset : ApeTagLocation.AudioEndWithoutApeTag (stream);
+
 	static bool TryReadEndingAt (Stream stream, long end, bool skipPictures, out byte[] tag, out long offset)
 	{
 		tag = [];

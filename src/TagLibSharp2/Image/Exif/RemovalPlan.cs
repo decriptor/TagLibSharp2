@@ -37,7 +37,7 @@ sealed class RemovalPlan
 	public CountedList<(long Start, long End, int Tag)> Kept { get; } = new ();
 
 	/// <summary>For each table that loses an entry, which of its entries go.</summary>
-	public Dictionary<long, CountedList<bool>> Removing { get; } = new ();
+	public SortedDictionary<long, CountedList<bool>> Removing { get; } = new ();
 
 	/// <summary>
 	/// The offset and length arrays name more values, across every table, than half the bytes of the block. The
@@ -51,7 +51,7 @@ sealed class RemovalPlan
 	// Each distinct SHORT or LONG array once. Keyed as a pointer array is: where it starts, how many values, and
 	// how wide each value is. A plain edit names each array once; the cache still keeps a skipped check from
 	// reading one array twice.
-	readonly Dictionary<ValueArray, long[]> _values = new ();
+	readonly SortedDictionary<ValueArray, long[]> _values = new ();
 	long _valuesRead;
 
 	// The maker-note block and the values its entries name. Apply skips these bytes. They are not protected:
@@ -70,7 +70,7 @@ sealed class RemovalPlan
 	bool NoteBudgetSpent => _noteEntriesRead >= _noteBudget;
 
 	// The outside targets of a blob already walked, or null when that walk did not locate the IFD.
-	readonly Dictionary<(long Start, long End), CountedList<(long Start, long End)>?> _noteScans = new ();
+	readonly SortedDictionary<(long Start, long End), CountedList<(long Start, long End)>?> _noteScans = new ();
 
 	public static RemovalPlan Mark (TiffReader tiff, IfdGraph graph, HashSet<int> tags)
 	{

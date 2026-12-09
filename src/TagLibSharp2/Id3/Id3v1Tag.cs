@@ -56,31 +56,31 @@ public sealed class Id3v1Tag : Tag
 	/// <inheritdoc/>
 	public override string? Title {
 		get => _title;
-		set => _title = value;
+		set => _title = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Artist {
 		get => _artist;
-		set => _artist = value;
+		set => _artist = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Album {
 		get => _album;
-		set => _album = value;
+		set => _album = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Year {
 		get => _year;
-		set => _year = value;
+		set => _year = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
 	public override string? Comment {
 		get => _comment;
-		set => _comment = value;
+		set => _comment = NullIfEmpty (value);
 	}
 
 	/// <inheritdoc/>
@@ -237,9 +237,81 @@ public sealed class Id3v1Tag : Tag
 	}
 
 	/// <summary>
-	/// Reads a null-padded Latin-1 field and trims trailing nulls and spaces.
+	/// The most ID3v1 tags a run holds (#195): a file one tagger appended an ID3v1 tag to without finding another's holds
+	/// two or three, and more is not a run any tagger writes. Blocks before the last <see cref="MaxRun"/> tags are not the
+	/// run's, on every carrier, so a crafted file of many "TAG" blocks costs at most this many steps and 2 KB to read, and
+	/// the blocks past it stay audio.
 	/// </summary>
-	static string ReadField (ReadOnlySpan<byte> data, int offset, int size)
+	internal const int MaxRun = 16;
+
+	/// <summary>
+	/// How many ID3v1 tags end <paramref name="data"/> back to back (#195), at most <see cref="MaxRun"/>: the last 128
+	/// bytes when they start with "TAG", and each 128 bytes before them that also start with "TAG", down to
+	/// <paramref name="floor"/>, the first byte that can be a trailing tag. Each step reads three bytes.
+	/// </summary>
+	internal static int RunLength (ReadOnlySpan<byte> data, long floor)
+	{
+		var count = 0;
+		var lowest = Math.Max (floor, 0);
+		for (var at = (long)data.Length - TagSize; count < MaxRun && at >= lowest && IsMagic (data.Slice ((int)at, 3)); at -= TagSize)
+			count++;
+		return count;
+	}
+
+	/// <summary>
+	/// The first byte of the ID3v1 run whose last tag starts at <paramref name="lastTag"/>, no earlier than
+	/// <paramref name="floor"/>, found by <paramref name="magicAt"/> (whether the 128 bytes at an offset start with
+	/// "TAG"): <see cref="RunLength"/>'s rule on a source that is not in memory. Nothing is parsed or copied.
+	/// </summary>
+	internal static long RunStart (long lastTag, long floor, Func<long, bool> magicAt)
+	{
+		var start = lastTag;
+		var lowest = Math.Max (floor, 0);
+		for (var count = 1; count < MaxRun && start - TagSize >= lowest && magicAt (start - TagSize); count++)
+			start -= TagSize;
+		return start;
+	}
+
+	/// <summary>Whether <paramref name="data"/> starts with "TAG".</summary>
+	internal static bool IsMagic (ReadOnlySpan<byte> data) => data.Length >= 3 && data[0] == 'T' && data[1] == 'A' && data[2] == 'G';
+
+	/// <summary>
+	/// Reads a run of ID3v1 tags (<see cref="RunLength"/>) as one tag: the last tag, the one every reader reads, with
+	/// each field it leaves empty taken from the nearest tag before it that holds one, so a field two tags hold reads the
+	/// last one's value, and every value of the run is visible. <paramref name="run"/> is the run's bytes, a whole number
+	/// of tags, at most <see cref="MaxRun"/>.
+	/// </summary>
+	internal static TagReadResult<Id3v1Tag> ReadRun (ReadOnlySpan<byte> run)
+	{
+		if (run.Length < TagSize)
+			return TagReadResult<Id3v1Tag>.NotFound ();
+		var last = Read (run.Slice (run.Length - TagSize));
+		if (!last.IsSuccess || last.Tag is not { } tag)
+			return last;
+
+		for (var at = run.Length - 2 * TagSize; at >= 0; at -= TagSize) {
+			if (Read (run.Slice (at, TagSize)).Tag is not { } inner)
+				break;
+			tag._title ??= inner._title;
+			tag._artist ??= inner._artist;
+			tag._album ??= inner._album;
+			tag._year ??= inner._year;
+			tag._comment ??= inner._comment;
+			tag._track ??= inner._track;
+			if (tag._genreIndex == 255)
+				tag._genreIndex = inner._genreIndex;
+		}
+
+		return TagReadResult<Id3v1Tag>.Success (tag, run.Length);
+	}
+
+	// A field with no text is null, as in every other tag type (#211, #268).
+	static string? NullIfEmpty (string? value) => string.IsNullOrEmpty (value) ? null : value;
+
+	/// <summary>
+	/// Reads a null-padded Latin-1 field and trims trailing nulls and spaces. A field with no text reads null.
+	/// </summary>
+	static string? ReadField (ReadOnlySpan<byte> data, int offset, int size)
 	{
 		var field = data.Slice (offset, size);
 
@@ -249,7 +321,7 @@ public sealed class Id3v1Tag : Tag
 			end--;
 
 		if (end == 0)
-			return string.Empty;
+			return null;
 
 		return new BinaryData (field[..end]).ToStringLatin1 ();
 	}

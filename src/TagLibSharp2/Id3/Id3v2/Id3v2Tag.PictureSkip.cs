@@ -33,8 +33,16 @@ public sealed partial class Id3v2Tag
 	/// read would be given (a chunk end, or the end of the tag region), so both reads see the same tag.
 	/// </summary>
 	/// <returns>The tag with <see cref="Pictures"/> empty, and the bytes a full read consumes.</returns>
-	internal static TagReadResult<Id3v2Tag> ReadWithoutPictures (Stream stream, long limit = long.MaxValue)
+	internal static TagReadResult<Id3v2Tag> ReadWithoutPictures (Stream stream, long limit = long.MaxValue) =>
+		ReadWithoutPictures (stream, limit, out _);
+
+	/// <inheritdoc cref="ReadWithoutPictures(Stream, long)"/>
+	/// <param name="stream">A stream positioned at the tag header.</param>
+	/// <param name="limit">The end of the bytes a full read would be given.</param>
+	/// <param name="droppedPictures">Whether the copy left out a picture frame, so a full read reads a picture.</param>
+	internal static TagReadResult<Id3v2Tag> ReadWithoutPictures (Stream stream, long limit, out bool droppedPictures)
 	{
+		droppedPictures = false;
 		var start = stream.Position;
 		var headerBytes = StreamBytes.ReadAtMost (stream, Id3v2Header.HeaderSize);
 		stream.Position = start;
@@ -42,10 +50,11 @@ public sealed partial class Id3v2Tag
 			return Read (headerBytes);
 
 		var stripped = CopyWithoutPictures (stream, limit);
+		droppedPictures = stripped.DroppedPictures;
 		var parsed = Read (stripped.Bytes);
 		if (!parsed.IsSuccess || parsed.Tag is null)
 			return parsed;
-		parsed.Tag._pictures.Clear ();
+		parsed.Tag.ClearPlaced (parsed.Tag._pictures);
 		return TagReadResult<Id3v2Tag>.Success (parsed.Tag, stripped.Consumed, parsed.HasDuplicateTag);
 	}
 
@@ -118,7 +127,7 @@ public sealed partial class Id3v2Tag
 		}
 
 		// A footer counts only when its "3DI" is there, within the bytes a full read would be given (#202).
-		var totalSize = start + header.FooterOffset <= end ? header.TotalSizeIn (stream, start) : header.FooterOffset;
+		var totalSize = header.TotalSizeIn (stream, start, end);
 		stream.Position = Math.Min (start + totalSize, end);
 		return new StrippedId3v2Tag (Finish (kept, unsync), Consumed (totalSize, available, consumed, unsync ? stopAt - bodyStart : consumed), dropped);
 	}

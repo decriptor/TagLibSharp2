@@ -868,7 +868,7 @@ public sealed class ApeTag : Tag
 			// Every "Cover Art" item goes, text and locator items too, but a picture whose key was there takes that
 			// item's place, so writing back the pictures read moves nothing (#238).
 			var pictures = new List<(string Key, ApeTagItem Item)> ();
-			var kept = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
+			var kept = new SortedSet<string> (StringComparer.OrdinalIgnoreCase);
 			foreach (var pic in value ?? []) {
 				var apePic = ApePicture.FromPicture (pic);
 				var key = apePic.GetKey ();
@@ -1135,9 +1135,8 @@ public sealed class ApeTag : Tag
 		if (ItemBudgetError (footer.ItemCount, itemsSize) is { } budget)
 			return ApeTagParseResult.Failure (budget);
 
-		// Do not size the dictionary from ItemCount. A count that fits the 11-byte minimum
-		// can still allocate more than a megabyte; 0xFF payloads fail in the item parser either way.
-		var items = new OrderedMap<ApeTagItem> (StringComparer.OrdinalIgnoreCase, (int)Math.Min (footer.ItemCount, 256u));
+		// OrderedMap is tree-backed and allocates per parsed item, so an inflated ItemCount does not pre-allocate.
+		var items = new OrderedMap<ApeTagItem> (StringComparer.OrdinalIgnoreCase);
 
 		var itemsData = data.Slice (itemsStart, itemsSize);
 		var offset = 0;

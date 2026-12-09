@@ -51,8 +51,11 @@ public sealed class ContractKitTests
 		Assert.IsFalse (new KnownFailureAttribute (1, "a", "b").Matches (["a"]));
 
 	[TestMethod]
-	public void KnownFailure_DoesNotMatchAnEmptyArgumentList () =>
-		Assert.IsFalse (new KnownFailureAttribute (1) { Listed = "TwoValues.263.271" }.Matches ([]));
+	public void KnownFailure_DoesNotMatchAnEmptyArgumentList ()
+	{
+		using var _ = KnownFailureRows.WithTemporary ("Test.Empty", "aac Id3v2Tag.v3");
+		Assert.IsFalse (new KnownFailureAttribute (1) { Listed = "Test.Empty" }.Matches ([]));
+	}
 
 	[TestMethod]
 	public void KnownFailure_AnEmptyAlternativeExplainsNothing ()
@@ -133,7 +136,7 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void ReadBack_ASetValueThatReadsEmpty_IsNotTheClearedId3v1Failure ()
 	{
-		var entry = Entries (nameof (ReadBackContract.EverySetValue_ReadsBackAsTheObjectReportsIt)).First (known => known.Issue == 268);
+		var entry = new KnownFailureAttribute (268, "*", "Id3v1Tag|Id3v1Tag.new") { Expect = "the saved file reads \"\", on the cleared step" };
 
 		Assert.IsFalse (entry.Explains ("set Title: the object reported \"v-Title\", the saved file reads \"\""));
 		Assert.IsFalse (entry.Explains ("set Title: the object reported <null>, the saved file reads \"\""));
@@ -143,7 +146,7 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void ReadBack_ARefusedFirstSave_IsNotTheClearedSpanRefusal ()
 	{
-		var entry = Entries (nameof (ReadBackContract.EverySetValue_ReadsBackAsTheObjectReportsIt)).First (known => known.Issue == 280);
+		var entry = new KnownFailureAttribute (280, "*", "*", "span|span-async", "stream") { Expect = "cleared: the save failed: " + ContractRows.Refused };
 
 		Assert.IsFalse (entry.Explains ("set: the save failed: " + ContractRows.Refused));
 		Assert.IsTrue (entry.Explains ("cleared: the save failed: " + ContractRows.Refused));
@@ -152,7 +155,9 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void MemberCapability_AnEmptiedOrInventedList_IsNotTheFirstValueFailure ()
 	{
-		var entry = Entries (nameof (MemberCapabilityContract.EveryMember_HoldsItsValue_UnlessItsTagDropsIt)).First (known => known.Issue == 283);
+		var entry = new KnownFailureAttribute (283, "m4a|m4a.*", "*") {
+			Expect = "the tag keeps [Performers1]|the tag keeps [AlbumArtists1]|the tag keeps [Composers1]|the tag keeps [Genres1]",
+		};
 
 		Assert.IsFalse (entry.Explains ("Performers (ascii): set to [Performers1,Performers2], the tag keeps []"));
 		Assert.IsFalse (entry.Explains ("Conductor (ascii): set to [Conductor1,Conductor2], the tag keeps [Conductor1]"));
@@ -162,22 +167,22 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void SaveAfterSave_AnId3ByteMismatch_IsTheEmptiedTag ()
 	{
-		var matched = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["mp3.bare", "custom", "clear", "path", "format-async-path"])).ToList ();
+		var entry = new KnownFailureAttribute (269, "mp3.bare", "*", "*", "*", "*") { Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer" };
 
-		Assert.IsNotEmpty (matched);
-		Assert.IsTrue (matched.Any (entry => entry.Entry.Explains ("1 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("1 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is shorter: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("the first save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (matched.Any (entry => entry.Entry.Explains ("set Title: the object reported")));
-		Assert.IsTrue (matched.Any (entry => entry.Entry.Explains ("the tag holds no frame")));
+		Assert.IsTrue (entry.Explains ("1 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB"));
+		Assert.IsFalse (entry.Explains ("the second save, a fresh read is longer: AA vs BB"));
+		Assert.IsFalse (entry.Explains ("1 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is shorter: AA vs BB"));
+		Assert.IsFalse (entry.Explains ("the first save, a fresh read is longer: AA vs BB"));
+		Assert.IsFalse (entry.Explains ("set Title: the object reported"));
+		Assert.IsTrue (entry.Explains ("the tag holds no frame"));
 	}
 
 	[TestMethod]
 	public void FailedSave_AnInjectedFaultFromAnotherMethod_IsNotTheSourceRead ()
 	{
-		var entry = Entries (nameof (FailedSaveContract.FailedSave_LeavesTheFilesAndTheObjectAsTheyWere)).First (known => known.Issue == 270);
+		var entry = new KnownFailureAttribute (270, "aac|aac.*", "*", "*") {
+			Expect = "threw IOException from AacTailSource.Read|threw IOException from AacTail.Locate|threw IOException from AsfFile.SaveFromSource",
+		};
 
 		Assert.IsFalse (entry.Explains ("fault at 1: threw IOException from Mp4File.SaveToFile: injected fault"));
 		Assert.IsFalse (entry.Explains ("fault at 1: threw NullReferenceException from AsfFile.SaveFromSource: Object reference not set"));
@@ -185,39 +190,21 @@ public sealed class ContractKitTests
 		Assert.IsTrue (entry.Explains ("fault at 1: threw IOException from AacTail.Locate: injected fault"));
 	}
 
-	static IEnumerable<KnownFailureAttribute> Entries (string method) =>
-		typeof (ReadBackContract).Assembly.GetTypes ().SelectMany (type => type.GetMethods ()).First (candidate => candidate.Name == method)
-			.GetCustomAttributes<KnownFailureAttribute> ();
-
 	[TestMethod]
 	public void SaveAfterSave_ACorpusByteMismatch_IsNotExplainedByTheEmptiedTag ()
 	{
-		var nonEmptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.mp3", "title", "artist", "path", "data"])).ToList ();
-		var emptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.mp3", "title", "clear", "path", "data"])).ToList ();
+		var nonEmptying = new KnownFailureAttribute (269, KnownIssues.CorpusId3v2Bare, "*", "*", "*", "*") { Expect = KnownIssues.Frameless };
+		var emptying = new KnownFailureAttribute (269, KnownIssues.CorpusId3v2Bare, "*", "clear|title-null", "*", "*") { Expect = KnownIssues.Frameless + "|the second save, a fresh read is longer" };
 
-		Assert.IsNotEmpty (nonEmptying);
-		Assert.IsFalse (nonEmptying.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsFalse (nonEmptying.Any (entry => entry.Entry.Explains ("2 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsTrue (nonEmptying.Any (entry => entry.Entry.Explains ("the tag holds no frame")));
+		Assert.IsTrue (nonEmptying.Matches (["corpus:album/t.mp3", "title", "artist", "path", "data"]));
+		Assert.IsFalse (nonEmptying.Explains ("the second save, a fresh read is longer: AA vs BB"));
+		Assert.IsFalse (nonEmptying.Explains ("2 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB"));
+		Assert.IsTrue (nonEmptying.Explains ("the tag holds no frame"));
 
-		Assert.IsNotEmpty (emptying);
-		Assert.IsFalse (emptying.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsTrue (emptying.Any (entry => entry.Entry.Explains ("2 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB")));
-	}
-
-	[TestMethod]
-	public void SaveAfterSave_ACorpusFlacEmptiedTag_ExplainsOnlyAnEmptyingSecondEdit ()
-	{
-		var emptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.flac", "title", "clear", "path", "path"])).ToList ();
-		var nonEmptying = KnownFailureEntries ().Where (entry => entry.Entry.Issue == 269
-			&& entry.Entry.Matches (["corpus:album/t.flac", "title", "artist", "path", "path"])).ToList ();
-
-		Assert.IsNotEmpty (emptying);
-		Assert.IsTrue (emptying.Any (entry => entry.Entry.Explains ("the second save, a fresh read is longer: AA vs BB")));
-		Assert.IsEmpty (nonEmptying);
+		Assert.IsTrue (emptying.Matches (["corpus:album/t.mp3", "title", "clear", "path", "data"]));
+		Assert.IsFalse (emptying.Matches (["corpus:album/t.mp3", "title", "artist", "path", "data"]));
+		Assert.IsFalse (emptying.Explains ("the second save, a fresh read is longer: AA vs BB"));
+		Assert.IsTrue (emptying.Explains ("2 problem(s)\n  the tag holds no frame\n  the second save, a fresh read is longer: AA vs BB"));
 	}
 
 	static readonly KnownFailureAttribute Wrote = new (1, "*") { Expect = "the second save wrote", Why = "w" };
@@ -314,12 +301,13 @@ public sealed class ContractKitTests
 	[TestMethod]
 	public void KnownFailure_Listed_CoversOnlyTheListedBuiltRows_AndCorpusRowsByPattern ()
 	{
-		var entry = new KnownFailureAttribute (282, "wma|wma.bare|corpus:*.wma", "*", "*", "*", "format-path") { Listed = "SaveAfterSave.282" };
-		var listed = KnownFailureRows.Rows ("SaveAfterSave.282").First ().Split (' ');
+		using var _ = KnownFailureRows.WithTemporary ("Test.Listed", "aac Id3v2Tag.v3");
+		var entry = new KnownFailureAttribute (263, "aac|aac.*|corpus:*.aac", "*") { Listed = "Test.Listed" };
+		var listed = KnownFailureRows.Rows ("Test.Listed").First ().Split (' ');
 
 		Assert.IsTrue (entry.Matches (listed));
-		Assert.IsFalse (entry.Matches (["wma", "none", "none", "path", "format-path"]));
-		Assert.IsTrue (entry.Matches (["corpus:x.wma", "none", "none", "path", "format-path"]));
+		Assert.IsFalse (entry.Matches (["aac", "view"]));
+		Assert.IsTrue (entry.Matches (["corpus:x.aac", "view"]));
 	}
 
 	// The rows a data-driven test method runs, but those of corpus files, which only some machines have.

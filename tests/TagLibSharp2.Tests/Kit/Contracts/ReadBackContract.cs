@@ -49,17 +49,8 @@ public sealed class ReadBackContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (268, "*", "Id3v1Tag|Id3v1Tag.new", Expect = "the saved file reads \"\", on the cleared step", Why = "an ID3v1 field cleared to null reads back as \"\"")]
-	[KnownFailure (280, "aa|aa.bare|aac|aac.ape|aac.bare|flac|flac.bare|flac.picture|mp3.bare|mp3.v1|mp3.v23|mp3.v24|mp3.v24+v1|mpg|mpg.bare|" + KnownIssues.CorpusRefusedSpan, "*", "span|span-async", "async-stream|data|noseek|stream",
-		Listed = "ReadBack.280", Expect = "cleared: the save failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
-	[KnownFailure (263, KnownIssues.Id3v2Carriers + "|" + KnownIssues.CorpusId3v2, "Id3v2Tag|Id3v2Tag.v3|view",
-		Listed = "ReadBack.263.271", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
-	[KnownFailure (271, KnownIssues.Id3v2Carriers + "|" + KnownIssues.CorpusId3v2, "Id3v2Tag|Id3v2Tag.v3|view",
-		Listed = "ReadBack.263.271", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
-	[KnownFailure (298, KnownIssues.Chained, Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
 	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
 		Expect = "has a character Latin-1 cannot hold", Why = "an MP3 with only an ID3v1 tag refuses a save of a value ID3v1 cannot hold")]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
@@ -99,20 +90,6 @@ public sealed class ReadBackContract
 	/// </summary>
 	[ContractTestMethod]
 	[DynamicData (nameof (ClearRows))]
-	[KnownFailure (280, "aa.bare|aac.ape|flac|flac.bare|flac.picture|mp3.v24|mp3.v24+v1|mpg|mpg.bare", "span|span-async", "async-stream|data|noseek|stream",
-		Expect = "the save after Clear failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
-	[KnownFailure (280, "mp3.v23", "span|span-async", "async-stream|noseek",
-		Listed = "Clear.280.v23", Expect = "the save after Clear failed: " + ContractRows.Refused, Why = ContractRows.RefusedWhy)]
-	[KnownFailure (269, "aac|dff|dsf|mp3.v23|mp3.v24|mp3.v24+v1|mpg", "*", "async-path|async-stream|data|format-async-path|format-path|path|stream",
-		Listed = "Clear.269", Expect = KnownIssues.Frameless, Why = KnownIssues.FramelessWhy)]
-	[KnownFailure (263, "mp3.v23|wav.id3v23", Expect = KnownIssues.PerformerRoleFrames, Why = KnownIssues.PerformerRoleFramesWhy)]
-	[KnownFailure (271, "mp3.v23|wav.id3v23", Expect = KnownIssues.V24Frames, Why = KnownIssues.V24FramesWhy)]
-	[KnownFailure (298, "opus.chained", Expect = KnownIssues.ChainMerged, Why = KnownIssues.ChainMergedWhy)]
-	[KnownFailure (308, "m4a.bare", "inplace|inplace-async|path|path-async|span|span-async", Expect = ClearLeftBytes,
-		Why = "after a save over the source, a Clear leaves an empty udta, meta and hdlr in moov (53 bytes)")]
-	[KnownFailure (308, "wma.bare", "path|path-async|span|span-async", "path|async-path|format-async-path", Expect = ClearLeftBytes,
-		Why = "after a save over the source that wrote a picture, a Clear leaves a Header Extension holding an empty Metadata Library Object")]
-	[KnownFailure (299, KnownIssues.HeaderOnlyOgg, Expect = KnownIssues.EosLost, Why = KnownIssues.EosLostWhy)]
 	public void Clear_LeavesNothingToReadBack (string fixtureName, string saveName, string readName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);

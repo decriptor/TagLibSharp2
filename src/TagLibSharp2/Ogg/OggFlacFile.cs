@@ -84,7 +84,7 @@ public readonly struct OggFlacFileReadResult : IEquatable<OggFlacFileReadResult>
 /// <summary>
 /// Represents an Ogg FLAC (.oga/.ogg) file.
 /// </summary>
-public sealed class OggFlacFile : IMediaFile, IPictureSkippable
+public sealed class OggFlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 {
 	/// <summary>
 	/// Gets whether picture bytes were loaded. False after a read with
@@ -98,8 +98,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	{
 		PicturesLoaded = false;
 		PictureSkip.Forget (Tag);
-		// PICTURE blocks (type 6, RFC 9639 §8.8) are kept as raw blocks, not in Tag.Pictures; a read that holds
-		// them already (bytes in memory) drops them here, so its render leaves them out as the stream walk does.
+		// A PICTURE packet that does not parse as a picture is held as a raw block; the stream walk left it out, so a
+		// read that holds the bytes drops it too, and both render what a full read with its pictures cleared renders.
 		_metadataBlocks.RemoveAll (block => block.Type == PictureBlockType);
 	}
 
@@ -109,6 +109,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	internal SourceLength Source { get; } = new ();
 
 	private const int MinHeaderSize = 27; // Minimum Ogg page header
+
+	// The mapping's first packet: 0x7F "FLAC", the major and minor version, the 2-byte header packet count, "fLaC", and
+	// the STREAMINFO block (a 4-byte block header and 34 bytes; Ogg FLAC mapping, RFC 9639 §8.2).
+	private const int MappingHeaderSize = 13 + 4 + 34;
 
 	// RFC 9639 section 8.1: the length after the 4-byte header is 24 bits. Do not wrap it.
 	private const int MaxFlacBlockDataLength = 0xFFFFFF;
@@ -120,8 +124,13 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	private byte[] _originalData = Array.Empty<byte> ();
 	private long _fileLength;
 
+	// Where the audio pages start. The metadata packets, the VORBIS_COMMENT and PICTURE blocks among them, are in front
+	// of them and are not audio: the bitrate is the audio pages' bytes over the duration (#285).
+	private long _audioStart;
+
 	// The last granule position: the stream's samples when STREAMINFO does not give them.
 	private ulong _granuleSamples;
+	private OggChainTotals? _chainTotals;
 	private PacketWalkResult? _cachedWalk;
 
 	// Counts packet walks. A cache hit does not increment. Test hook only.
@@ -130,6 +139,12 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	private string? _sourcePath;
 	private IFileSystem? _sourceFileSystem;
 	private readonly List<FlacMetadataBlock> _metadataBlocks = new ();
+
+	// The PICTURE packets that parse as pictures (RFC 9639 §8.8), the file's pictures as a native FLAC file's PICTURE
+	// blocks are (#284). _readPictures maps each picture read to the block bytes it was read from, which a save writes
+	// back as they were; _metadataBlocks holds a slot where the first of them was, and the pictures are written there.
+	private readonly List<FlacPicture> _pictures = new ();
+	private readonly Dictionary<FlacPicture, byte[]> _readPictures = new (ByReference<FlacPicture>.Instance);
 	private bool _disposed;
 
 	private OggFlacFile () { }
@@ -152,9 +167,25 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	/// <summary>Vorbis Comment metadata (null if not present)</summary>
 	public VorbisComment? VorbisComment { get; private set; }
 
+	VorbisComment? IFlacMetadataHost.VorbisComment {
+		get => VorbisComment;
+		set => VorbisComment = value;
+	}
+
+	IReadOnlyList<FlacPicture> IFlacMetadataHost.Pictures => _pictures;
+
+	void IFlacMetadataHost.AddPicture (FlacPicture picture) => _pictures.Add (picture);
+
+	// Every PICTURE packet goes, one that does not parse as a picture too: a set or a clear leaves no other cover.
+	void IFlacMetadataHost.RemoveAllPictures ()
+	{
+		_pictures.Clear ();
+		_metadataBlocks.RemoveAll (block => block.Type == PictureBlockType && block.Picture is null);
+	}
+
 	/// <summary>
 	/// Returns the payload of the first preserved metadata block of <paramref name="type"/>,
-	/// excluding the block header. Pictures are type 6.
+	/// excluding the block header. Pictures are type 6; a PICTURE packet read as a picture gives the bytes it was read from.
 	/// </summary>
 	internal bool TryGetMetadataBlock (byte type, out byte[] data)
 	{
@@ -191,14 +222,15 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 
 	/// <inheritdoc />
 	/// <remarks>
-	/// The Vorbis comment. A file without one (it was removed) has a view whose first write creates one, and a write
-	/// that leaves that comment empty removes it again, as on a FLAC file. Reading the view creates nothing. Null after
-	/// Dispose.
+	/// A view over the Vorbis comment and the PICTURE packets, as <see cref="FlacFile.Tag"/> is over a FLAC file's
+	/// blocks: <see cref="Tag.Pictures"/> holds the PICTURE packets and the comment's METADATA_BLOCK_PICTURE fields, and
+	/// a set writes PICTURE packets (#284). A file without a comment (it was removed) has a view whose first write
+	/// creates one, and a write that leaves that comment empty removes it again, as on a FLAC file. Reading the view
+	/// creates nothing. Null after Dispose.
 	/// </remarks>
-	public Tag? Tag => _disposed ? null : CombinedTag.SingleOrView (VorbisComment, () => VorbisComment,
-		_creation ??= new TagCreation (NewComment, tag => VorbisComment = (VorbisComment?)tag));
+	public Tag? Tag => _disposed ? null : _tag ??= new FlacTag (this, NewComment);
 
-	TagCreation? _creation;
+	FlacTag? _tag;
 
 	static VorbisComment NewComment () => new ();
 
@@ -226,7 +258,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
 	// granulePage: the page a stream read found the duration in; null when data is the whole file.
-	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data, byte[]? granulePage = null)
+	static OggFlacFileReadResult Parse (ReadOnlySpan<byte> data, byte[]? granulePage = null, OggChainTotals? chain = null)
 	{
 		if (data.Length < MinHeaderSize)
 			return OggFlacFileReadResult.Failure ("Invalid Ogg FLAC file: data too short for header");
@@ -260,7 +292,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		// [9-12] "fLaC" (native FLAC marker)
 		// [13+] STREAMINFO block
 
-		if (firstPacket.Length < 13 + 4 + 34) // 13 + block header + STREAMINFO
+		if (firstPacket.Length < MappingHeaderSize)
 			return OggFlacFileReadResult.Failure ("FLAC header too short for STREAMINFO");
 
 		// Verify native FLAC marker
@@ -290,12 +322,15 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 
 		// Parse Vorbis Comment from subsequent Ogg pages
 		var headerBytes = file.ParseVorbisComment (data);
+		file._audioStart = headerBytes;
 
-		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
-		// point (#175, #185).
-		file._granuleSamples = granulePage is null
-			? OggWindow.DurationGranule (data, headerBytes)
-			: OggWindow.DurationGranule (data, headerBytes, granulePage);
+		// Chained files sum every link's duration and audio bytes (#309); single-link files stay on the tail-page path (#175, #185).
+		var tailPage = granulePage is null ? OggWindow.GranulePage (data) : granulePage.AsSpan ();
+		if (granulePage is null && chain is null && OggWindow.IsChained (data, tailPage))
+			chain = OggWindow.TryReadChainTotals (data, OggHeaderKind.Flac);
+
+		file._chainTotals = chain;
+		file._granuleSamples = OggWindow.DurationGranule (data, headerBytes, tailPage);
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -318,14 +353,18 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 			return WithSource (copied, sourcePath, fileSystem, sourcePath is null ? null : stream.CanSeek ? stream.Length : null);
 		}
 
-		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures);
-		var result = SourceLength.Recorded (Parse (headers, OggWindow.ReadGranulePage (stream)), stream.Length);
+		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Flac, options.SkipPictures, out var headerEnd);
+		var granulePage = OggWindow.ReadGranulePage (stream);
+		var chain = OggWindow.IsChained (headers, granulePage)
+			? OggWindow.TryReadChainTotals (stream, OggHeaderKind.Flac)
+			: null;
+		var result = SourceLength.Recorded (Parse (headers, granulePage, chain), stream.Length);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
-		return WithSource (result, sourcePath, fileSystem, stream.Length);
+		return WithSource (result, sourcePath, fileSystem, stream.Length, headerEnd);
 	}
 
-	static OggFlacFileReadResult WithSource (OggFlacFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength)
+	static OggFlacFileReadResult WithSource (OggFlacFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength, long? headerEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -335,6 +374,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		file._sourceFileSystem = fileSystem;
 		if (fileLength is long length) {
 			file._fileLength = length;
+			// A windowed read parsed the header pages alone (a skip read, rebuilt ones): where the audio starts is the
+			// file's.
+			if (headerEnd is long audioStart)
+				file._audioStart = audioStart;
 			file._originalData = [];
 			file._cachedWalk = null;
 			file.CalculateProperties ();
@@ -427,14 +470,29 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 			return;
 		}
 
+		if (_chainTotals is { } totals) {
+			var chainBitrate = totals.AudioBytes > 0 && totals.Duration > TimeSpan.Zero
+				? Rates.Kbps (totals.AudioBytes * 8 / totals.Duration.TotalSeconds)
+				: 0;
+			Properties = new AudioProperties (
+				totals.Duration,
+				chainBitrate,
+				SampleRate,
+				BitsPerSample,
+				Channels,
+				"FLAC"
+			);
+			return;
+		}
+
 		var samples = TotalSamples > 0 ? TotalSamples : _granuleSamples;
 		var durationSeconds = (double)samples / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
 		var bitrate = 0;
 		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && duration > TimeSpan.Zero)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		if (length > _audioStart && duration > TimeSpan.Zero)
+			bitrate = Rates.Kbps ((length - _audioStart) * 8 / durationSeconds);
 
 		Properties = new AudioProperties (
 			duration,
@@ -456,7 +514,22 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		// A walk that fails before any of them finishes leaves the comment unset.
 		if (walk.Comment is not null)
 			VorbisComment = walk.Comment;
-		_metadataBlocks.AddRange (walk.Blocks);
+		_pictures.Clear ();
+		_readPictures.Clear ();
+		foreach (var block in walk.Blocks) {
+			// A PICTURE packet whose fields fill it exactly is a picture; any other is kept as it is, as FlacFile keeps
+			// what it cannot parse from being rewritten.
+			if (block.Type == PictureBlockType && FlacPicture.Read (block.Data) is { IsSuccess: true } read
+				&& read.BytesConsumed == block.Data.Length) {
+				_pictures.Add (read.Picture!);
+				_readPictures[read.Picture!] = block.Data;
+				_metadataBlocks.Add (new FlacMetadataBlock (block.Type, block.Data, read.Picture));
+				continue;
+			}
+
+			_metadataBlocks.Add (block);
+		}
+
 		return walk.AudioDataStart;
 	}
 
@@ -513,11 +586,11 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 	/// The rendered file, or an empty array when packets cannot be reassembled or a metadata
 	/// block is longer than the 24-bit length field.
 	/// </returns>
-	public byte[] Render (ReadOnlySpan<byte> originalData)
-	{
-		// A comment the tag view created and that holds nothing is not written (TagCreation).
-		_creation?.Settle ([VorbisComment]);
+	public byte[] Render (ReadOnlySpan<byte> originalData) =>
+		RenderCore (originalData, checkEndOfStream: true);
 
+	byte[] RenderCore (ReadOnlySpan<byte> originalData, bool checkEndOfStream)
+	{
 		// Do not splice metadata in front of a continuation we failed to reassemble.
 		var headerInfo = ExtractHeaderInfo (originalData);
 		if (!headerInfo.IsSuccess)
@@ -527,25 +600,44 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		// SaveToFile treats an empty render as failure.
 		var blocksToWrite = new List<(byte type, byte[] data)> ();
 
-		if (VorbisComment is not null) {
-			var commentData = VorbisComment.Render ();
-			if (commentData.Length > MaxFlacBlockDataLength)
-				return Array.Empty<byte> ();
-			blocksToWrite.Add ((4, commentData.ToArray ()));
+		// Ogg FLAC mapping: "The first packet is followed by one or more header packets. [...] The first of these must be
+		// a VORBIS_COMMENT block." A file without a comment (removed, or read without one) is written with an empty one,
+		// which the render does not store.
+		var commentData = (VorbisComment ?? NewComment ()).Render ();
+		if (commentData.Length > MaxFlacBlockDataLength)
+			return Array.Empty<byte> ();
+		blocksToWrite.Add ((4, commentData.ToArray ()));
+
+		// Preserved blocks (CUESHEET, SEEKTABLE, etc.) and the pictures use the same 24-bit length. The pictures go where
+		// the first PICTURE packet read was, or after the comment when the file had none; a picture read is written as
+		// the bytes it was read from.
+		var pictures = new List<(byte type, byte[] data)> (_pictures.Count);
+		foreach (var picture in _pictures)
+			pictures.Add ((PictureBlockType, _readPictures.TryGetValue (picture, out var read) ? read : picture.RenderContent ().ToArray ()));
+		var picturesPlaced = !_metadataBlocks.Exists (block => block.Picture is not null);
+		if (picturesPlaced)
+			blocksToWrite.AddRange (pictures);
+		foreach (var block in _metadataBlocks) {
+			if (block.Picture is not null) {
+				if (!picturesPlaced)
+					blocksToWrite.AddRange (pictures);
+				picturesPlaced = true;
+				continue;
+			}
+
+			blocksToWrite.Add ((block.Type, block.Data));
 		}
 
-		// Preserved blocks (PICTURE, CUESHEET, SEEKTABLE, etc.) use the same 24-bit length.
-		foreach (var block in _metadataBlocks) {
-			if (block.Data.Length > MaxFlacBlockDataLength)
+		foreach (var (_, data) in blocksToWrite) {
+			if (data.Length > MaxFlacBlockDataLength)
 				return Array.Empty<byte> ();
-			blocksToWrite.Add ((block.Type, block.Data));
 		}
 
 		using var builder = new MemoryStream ();
 
 		// Page 1: FLAC header packet (BOS)
 		var page1 = OggPageHelper.BuildOggPage (
-			new[] { headerInfo.HeaderPacket! },
+			new[] { CountedHeaderPacket (headerInfo.HeaderPacket!, headerInfo.MetadataPackets, blocksToWrite.Count) },
 			OggPageFlags.BeginOfStream,
 			0,
 			headerInfo.SerialNumber,
@@ -553,6 +645,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		builder.Write (page1, 0, page1.Length);
 
 		uint nextSequence = 1;
+		var lastPage = (At: 0, Length: page1.Length);
 
 		// Write each metadata block as a separate Ogg page.
 		// Length bytes come from FlacMetadataBlockHeader, which refuses a value above 24 bits.
@@ -573,10 +666,17 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 				0,
 				headerInfo.SerialNumber,
 				nextSequence);
-			foreach (var page in pages)
+			foreach (var page in pages) {
+				lastPage = ((int)builder.Length, page.Length);
 				builder.Write (page, 0, page.Length);
+			}
+
 			nextSequence = next;
 		}
+
+		// A stream or first link with no audio page ends on its last header page (#298, #299).
+		if (checkEndOfStream && OggPageHelper.EndsStreamAt (originalData, headerInfo.AudioDataStart))
+			OggPageHelper.EndStream (builder.GetBuffer ().AsSpan (lastPage.At, lastPage.Length));
 
 		// Remaining pages: Audio data (renumbered)
 		// The audio pages, carried across whole or not at all (#199).
@@ -588,13 +688,33 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		return builder.ToArray ();
 	}
 
+	/// <summary>
+	/// The mapping's first packet with its count of the header packets after it (bytes 7 and 8, big-endian; 0 means the
+	/// count is not given) kept true: a save that writes another number of metadata packets than it read writes the
+	/// number it writes. One that writes as many keeps the field as it was, so a save with no edit changes no byte.
+	/// </summary>
+	static byte[] CountedHeaderPacket (byte[] headerPacket, int packetsRead, int packetsWritten)
+	{
+		// The walk takes only a whole mapping header as the first packet (IsMappingHeader); the length is checked again
+		// here, before the fixed offsets are read.
+		if (headerPacket.Length < MappingHeaderSize)
+			return headerPacket;
+		var declared = BinaryPrimitives.ReadUInt16BigEndian (headerPacket.AsSpan (7, 2));
+		if (declared == 0 || packetsRead == packetsWritten || packetsWritten > ushort.MaxValue)
+			return headerPacket;
+
+		var counted = (byte[])headerPacket.Clone ();
+		BinaryPrimitives.WriteUInt16BigEndian (counted.AsSpan (7, 2), (ushort)packetsWritten);
+		return counted;
+	}
+
 	private OggFlacHeaderInfo ExtractHeaderInfo (ReadOnlySpan<byte> data)
 	{
 		var walk = GetWalk (data);
 		if (!walk.IsSuccess || walk.HeaderPacket is null)
 			return OggFlacHeaderInfo.Failure (walk.Error ?? "Failed to reassemble Ogg FLAC packets");
 
-		return OggFlacHeaderInfo.Success (walk.HeaderPacket, walk.SerialNumber, walk.AudioDataStart);
+		return OggFlacHeaderInfo.Success (walk.HeaderPacket, walk.SerialNumber, walk.AudioDataStart, walk.MetadataPackets);
 	}
 
 	/// <summary>
@@ -635,7 +755,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		VorbisComment? comment = null;
 		string? error = scan.IsSuccess ? null : scan.Error;
 
+		var metadataPackets = 0;
 		foreach (var packet in scan.Packets) {
+			if (headerPacket is not null && packet.Length > 0)
+				metadataPackets++;
 			if (!ClosePacket (packet, blocks, ref headerPacket, ref comment, out var closeError)) {
 				error = closeError;
 				break;
@@ -648,7 +771,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (headerPacket is null)
 			return PacketWalkResult.Failure ("Missing Ogg FLAC header packet");
 
-		return PacketWalkResult.Success (headerPacket, scan.SerialNumber, scan.BytesConsumed, comment, blocks);
+		return PacketWalkResult.Success (headerPacket, scan.SerialNumber, scan.BytesConsumed, comment, blocks, metadataPackets);
 	}
 
 	private static bool ClosePacket (
@@ -663,6 +786,12 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (headerPacket is null) {
 			if (packet.Length == 0) {
 				error = "Empty Ogg FLAC header packet";
+				return false;
+			}
+
+			// A save walks the bytes it is given, not the bytes read, so the first packet is checked here too.
+			if (!IsMappingHeader (packet)) {
+				error = "Invalid Ogg FLAC header packet: not a FLAC mapping header with STREAMINFO";
 				return false;
 			}
 
@@ -698,28 +827,37 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		return true;
 	}
 
+	// 0x7F "FLAC" at the start, "fLaC" after the version and count, and room for the STREAMINFO block.
+	static bool IsMappingHeader (byte[] packet) =>
+		packet.Length >= MappingHeaderSize
+		&& packet[0] == 0x7F
+		&& packet.AsSpan (1, 4).SequenceEqual (FlacMagic)
+		&& packet.AsSpan (9, 4).SequenceEqual ("fLaC"u8);
+
 	private readonly struct OggFlacHeaderInfo
 	{
 		public bool IsSuccess { get; }
 		public byte[]? HeaderPacket { get; }
 		public uint SerialNumber { get; }
 		public int AudioDataStart { get; }
+		public int MetadataPackets { get; }
 		public string? Error { get; }
 
-		private OggFlacHeaderInfo (bool success, byte[]? headerPacket, uint serialNumber, int audioStart, string? error)
+		private OggFlacHeaderInfo (bool success, byte[]? headerPacket, uint serialNumber, int audioStart, int metadataPackets, string? error)
 		{
 			IsSuccess = success;
 			HeaderPacket = headerPacket;
 			SerialNumber = serialNumber;
 			AudioDataStart = audioStart;
+			MetadataPackets = metadataPackets;
 			Error = error;
 		}
 
-		public static OggFlacHeaderInfo Success (byte[] headerPacket, uint serialNumber, int audioStart)
-			=> new (true, headerPacket, serialNumber, audioStart, null);
+		public static OggFlacHeaderInfo Success (byte[] headerPacket, uint serialNumber, int audioStart, int metadataPackets)
+			=> new (true, headerPacket, serialNumber, audioStart, metadataPackets, null);
 
 		public static OggFlacHeaderInfo Failure (string error)
-			=> new (false, null, 0, 0, error);
+			=> new (false, null, 0, 0, 0, error);
 	}
 
 	private readonly struct PacketWalkResult
@@ -732,7 +870,10 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		public VorbisComment? Comment { get; }
 		public List<FlacMetadataBlock> Blocks { get; }
 
-		private PacketWalkResult (bool success, string? error, byte[]? headerPacket, uint serialNumber, int audioStart, VorbisComment? comment, List<FlacMetadataBlock> blocks)
+		// The metadata packets after the first, empty ones left out: what the first packet's header count counts.
+		public int MetadataPackets { get; }
+
+		private PacketWalkResult (bool success, string? error, byte[]? headerPacket, uint serialNumber, int audioStart, VorbisComment? comment, List<FlacMetadataBlock> blocks, int metadataPackets)
 		{
 			IsSuccess = success;
 			Error = error;
@@ -741,13 +882,14 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 			AudioDataStart = audioStart;
 			Comment = comment;
 			Blocks = blocks;
+			MetadataPackets = metadataPackets;
 		}
 
-		public static PacketWalkResult Success (byte[] headerPacket, uint serialNumber, int audioStart, VorbisComment? comment, List<FlacMetadataBlock> blocks)
-			=> new (true, null, headerPacket, serialNumber, audioStart, comment, blocks);
+		public static PacketWalkResult Success (byte[] headerPacket, uint serialNumber, int audioStart, VorbisComment? comment, List<FlacMetadataBlock> blocks, int metadataPackets)
+			=> new (true, null, headerPacket, serialNumber, audioStart, comment, blocks, metadataPackets);
 
 		public static PacketWalkResult Failure (string error, VorbisComment? comment = null, List<FlacMetadataBlock>? blocks = null)
-			=> new (false, error, null, 0, 0, comment, blocks ?? new List<FlacMetadataBlock> ());
+			=> new (false, error, null, 0, 0, comment, blocks ?? new List<FlacMetadataBlock> (), 0);
 	}
 
 	// ===== File I/O =====
@@ -812,7 +954,16 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return Source.Saved (AtomicFileWriter.Write (path, rendered, fs));
+		var source = SavedOverSource.SourceFor (_sourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source);
+	}
+
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	{
+		if (result.IsSuccess && _tag?.HasCreated == true
+			&& SavedOverSource.WroteOver (_sourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
+			_tag.Written ();
+		return Source.Saved (result);
 	}
 
 	/// <summary>
@@ -827,7 +978,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (_originalData.Length > 0)
 			return SaveToFile (path, _originalData, fs);
 
-		return Source.Saved (SaveStreaming (path, fs, default));
+		return Saved (SaveStreaming (path, fs, default), path, fs, _sourcePath);
 	}
 
 	FileWriteResult SaveStreaming (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
@@ -841,7 +992,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 			fileSystem,
 			OggHeaderKind.Flac,
 			headers => {
-				var rendered = Render (headers);
+				var rendered = RenderCore (headers, checkEndOfStream: false);
 				return rendered.Length == 0 ? null : rendered;
 			},
 			"Failed to render Ogg FLAC file",
@@ -887,7 +1038,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (rendered.Length == 0)
 			return FileWriteResult.Failure ("Failed to render Ogg FLAC file");
 
-		return Source.Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false));
+		var source = SavedOverSource.SourceFor (_sourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source);
 	}
 
 	/// <summary>
@@ -904,7 +1056,7 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		if (_originalData.Length > 0)
 			return SaveToFileAsync (path, _originalData, fs, cancellationToken);
 
-		return Task.FromResult (Source.Saved (SaveStreaming (path, fs, cancellationToken)));
+		return Task.FromResult (Saved (SaveStreaming (path, fs, cancellationToken), path, fs, _sourcePath));
 	}
 
 	/// <summary>
@@ -954,6 +1106,8 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		_sourcePath = null;
 		_sourceFileSystem = null;
 		_metadataBlocks.Clear ();
+		_pictures.Clear ();
+		_readPictures.Clear ();
 		_disposed = true;
 	}
 
@@ -965,10 +1119,14 @@ public sealed class OggFlacFile : IMediaFile, IPictureSkippable
 		/// <summary>Raw block data (without the 4-byte header)</summary>
 		public byte[] Data { get; }
 
-		public FlacMetadataBlock (byte type, byte[] data)
+		/// <summary>The picture a PICTURE block was read as: the block marks where the file's pictures are written.</summary>
+		public FlacPicture? Picture { get; }
+
+		public FlacMetadataBlock (byte type, byte[] data, FlacPicture? picture = null)
 		{
 			Type = type;
 			Data = data;
+			Picture = picture;
 		}
 	}
 }

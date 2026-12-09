@@ -574,7 +574,8 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure (error);
 
 		fileSystem ??= _sourceFileSystem;
-		return AdoptWritten (AtomicFileWriter.Write (path, rewritten, fileSystem), rewritten, fileSystem);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return AdoptWritten (AtomicFileWriter.Write (path, rewritten, fileSystem), rewritten, source, fileSystem);
 	}
 
 	/// <summary>Saves tags into <paramref name="path"/>, copying the container from <see cref="SourcePath"/>.</summary>
@@ -614,16 +615,18 @@ public sealed class MatroskaFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure (error));
 
 		fileSystem ??= _sourceFileSystem;
-		return AdoptWrittenAsync (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem, cancellationToken), rewritten, fileSystem);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return AdoptWrittenAsync (AtomicFileWriter.WriteAsync (path, rewritten, fileSystem, cancellationToken), rewritten, source, fileSystem);
 	}
 
-	async Task<FileWriteResult> AdoptWrittenAsync (Task<FileWriteResult> save, byte[] rewritten, IFileSystem? fileSystem) =>
-		AdoptWritten (await save.ConfigureAwait (false), rewritten, fileSystem);
+	async Task<FileWriteResult> AdoptWrittenAsync (Task<FileWriteResult> save, byte[] rewritten, string? source, IFileSystem? fileSystem) =>
+		AdoptWritten (await save.ConfigureAwait (false), rewritten, source, fileSystem);
 
-	// A span save that rewrote the source: the object takes what it wrote (MatroskaRewrite.Adopt).
-	FileWriteResult AdoptWritten (FileWriteResult result, byte[] rewritten, IFileSystem? fileSystem)
+	// A span save that rewrote the source: the object takes what it wrote (MatroskaRewrite.Adopt). After a read with no
+	// source, the source is the file the save wrote over when it held the bytes the object describes (#280).
+	FileWriteResult AdoptWritten (FileWriteResult result, byte[] rewritten, string? source, IFileSystem? fileSystem)
 	{
-		if (result.IsSuccess && SavedOverSource.Holds (SourcePath, fileSystem, rewritten.Length, new WrittenBytes (0, rewritten)))
+		if (result.IsSuccess && SavedOverSource.Holds (source, fileSystem, rewritten.Length, new WrittenBytes (0, rewritten)))
 			MatroskaRewrite.Adopt (rewritten, Tag, Chapters);
 		return result;
 	}

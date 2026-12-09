@@ -19,7 +19,7 @@ namespace TagLibSharp2.Mp4;
 /// - Duration: moov → mvhd (movie header) or moov → trak → mdia → mdhd (media header)
 /// - Sample rate: moov → trak → mdia → minf → stbl → stsd → mp4a/alac → codec-specific box
 /// - Channels: AudioSampleEntry or codec-specific configuration
-/// - Bitrate: esds (AAC), alac magic cookie, or calculated from sample table
+/// - Bitrate: the sample bytes (stsz) over the duration; esds (AAC) or the alac magic cookie when there is no sample table
 /// </para>
 /// <para>
 /// Reference: ISO/IEC 14496-12 (ISO Base Media File Format), ISO/IEC 14496-14 (MP4 File Format)
@@ -52,15 +52,20 @@ public static class Mp4AudioPropertiesParser
 			return AudioProperties.Empty;
 
 		// Parse media header for more accurate duration and timescale
+		var mediaDuration = TimeSpan.Zero;
+		var mediaTimescale = 0u;
 		var mdiaBox = FindBox (audioTrack, "mdia");
 		if (!mdiaBox.IsEmpty) {
 			var mdhdBox = FindBox (mdiaBox, "mdhd");
 			if (!mdhdBox.IsEmpty) {
-				var trackDuration = ParseMdhdDuration (mdhdBox);
-				if (trackDuration > TimeSpan.Zero)
-					duration = trackDuration;
+				mediaDuration = ParseMdhdDuration (mdhdBox);
+				mediaTimescale = MdhdTimescale (mdhdBox);
 			}
 		}
+
+		// One duration for the property and the bitrate: mdhd, else mvhd, else the movie fragments' sample durations (#307).
+		var fragments = FragmentSamples (data, moovBox, audioTrack);
+		duration = Mp4SampleTable.Duration (mediaDuration, duration, fragments, mediaTimescale);
 
 		// Navigate to sample description
 		var minfBox = FindBox (mdiaBox, "minf");
@@ -71,7 +76,45 @@ public static class Mp4AudioPropertiesParser
 			return new AudioProperties (duration, 0, 0, 0, 0, null);
 
 		// Parse sample description to get codec and properties
-		return ParseSampleDescription (stsdBox, duration);
+		var properties = ParseSampleDescription (stsdBox, duration);
+
+		// The bitrate is the sample bytes over the duration; the codec's declared value is the fallback
+		properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), fragments, data.Length, duration, properties.Bitrate * 1000L) };
+
+		return properties;
+	}
+
+	/// <summary>The media timescale of an mdhd box body, or 0 when the box is too short.</summary>
+	internal static uint MdhdTimescale (ReadOnlySpan<byte> mdhd) => mdhd.Length switch {
+		>= 16 when mdhd[0] == 0 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (12, 4)),
+		>= 24 when mdhd[0] == 1 => BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (20, 4)),
+		_ => 0
+	};
+
+	/// <summary>
+	/// The sample bytes and durations of <paramref name="audioTrack"/> in the file's movie fragments, or null: the
+	/// same walk as <c>Mp4File</c> (<see cref="Mp4SampleTable.FragmentSamples"/>), over the top-level moof boxes.
+	/// </summary>
+	static Mp4SampleTable.FragmentTotals? FragmentSamples (ReadOnlySpan<byte> data, ReadOnlySpan<byte> moov, ReadOnlySpan<byte> audioTrack)
+	{
+		var mvex = FindBox (moov, "mvex");
+		if (mvex.IsEmpty || Mp4SampleTable.TrackId (FindBox (audioTrack, "tkhd")) is not uint trackId)
+			return null;
+
+		uint defaultDuration = 0;
+		uint defaultSize = 0;
+		for (var at = 0; TryReadBoxHeader (mvex, at, out var headerSize, out var size); at += size) {
+			if (mvex.Slice (at + 4, 4).SequenceEqual ("trex"u8))
+				Mp4SampleTable.ApplyTrex (mvex.Slice (at + headerSize, size - headerSize), trackId, ref defaultDuration, ref defaultSize);
+		}
+
+		var moofs = new List<Mp4Box> ();
+		for (var at = 0; TryReadBoxHeader (data, at, out _, out var size); at += size) {
+			if (data.Slice (at + 4, 4).SequenceEqual ("moof"u8) && Mp4BoxParser.ParseBox (data.Slice (at, size)) is { IsSuccess: true, Box: { } moof })
+				moofs.Add (moof);
+		}
+
+		return moofs.Count == 0 ? null : Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, data.Length);
 	}
 
 	/// <summary>
@@ -80,7 +123,7 @@ public static class Mp4AudioPropertiesParser
 	/// <param name="data">The parent box data to search within.</param>
 	/// <param name="fourCC">The 4-character box code (e.g., "moov", "trak").</param>
 	/// <returns>The box data (excluding header), or empty if not found.</returns>
-	private static ReadOnlySpan<byte> FindBox (ReadOnlySpan<byte> data, string fourCC)
+	internal static ReadOnlySpan<byte> FindBox (ReadOnlySpan<byte> data, string fourCC)
 	{
 		if (data.Length < 8 || fourCC.Length != 4)
 			return ReadOnlySpan<byte>.Empty;
@@ -88,41 +131,47 @@ public static class Mp4AudioPropertiesParser
 		var targetBytes = System.Text.Encoding.ASCII.GetBytes (fourCC);
 		var offset = 0;
 
-		while (offset + 8 <= data.Length) {
-			// Read box size (4 bytes, big-endian)
-			var boxSize = (int)BinaryPrimitives.ReadUInt32BigEndian (data.Slice (offset, 4));
-
-			// Read box type (4 bytes)
-			var boxType = data.Slice (offset + 4, 4);
-
-			// Check if this is the box we're looking for
-			if (boxType.SequenceEqual (targetBytes)) {
-				// Handle extended size
-				var headerSize = 8;
-				if (boxSize == 1) {
-					if (offset + 16 > data.Length)
-						return ReadOnlySpan<byte>.Empty;
-					boxSize = (int)BinaryPrimitives.ReadUInt64BigEndian (data.Slice (offset + 8, 8));
-					headerSize = 16;
-				}
-
-				// Return box content (after header)
-				var contentStart = offset + headerSize;
-				var contentSize = boxSize - headerSize;
-				if (contentStart + contentSize > data.Length)
-					return ReadOnlySpan<byte>.Empty;
-
-				return data.Slice (contentStart, contentSize);
-			}
-
-			// Move to next box
-			if (boxSize <= 0 || boxSize < 8)
-				break;
+		while (TryReadBoxHeader (data, offset, out var headerSize, out var boxSize)) {
+			if (data.Slice (offset + 4, 4).SequenceEqual (targetBytes))
+				return data.Slice (offset + headerSize, boxSize - headerSize);
 
 			offset += boxSize;
 		}
 
 		return ReadOnlySpan<byte>.Empty;
+	}
+
+	/// <summary>
+	/// Reads the box header at <paramref name="offset"/>. A size of 0 runs to the end of <paramref name="data"/>
+	/// and a size of 1 is followed by a 64-bit size (ISO/IEC 14496-12 §4.2).
+	/// </summary>
+	/// <returns>
+	/// False when the header does not fit, or the box is smaller than its header or longer than what is left of
+	/// <paramref name="data"/>. <paramref name="boxSize"/> then must not be used.
+	/// </returns>
+	static bool TryReadBoxHeader (ReadOnlySpan<byte> data, int offset, out int headerSize, out int boxSize)
+	{
+		headerSize = 8;
+		boxSize = 0;
+		var remaining = (long)data.Length - offset;
+		if (offset < 0 || remaining < 8)
+			return false;
+
+		ulong size = BinaryPrimitives.ReadUInt32BigEndian (data.Slice (offset, 4));
+		if (size == 1) {
+			if (remaining < 16)
+				return false;
+			size = BinaryPrimitives.ReadUInt64BigEndian (data.Slice (offset + 8, 8));
+			headerSize = 16;
+		} else if (size == 0) {
+			size = (ulong)remaining;
+		}
+
+		if (size < (ulong)headerSize || size > (ulong)remaining)
+			return false;
+
+		boxSize = (int)size;
+		return true;
 	}
 
 	/// <summary>
@@ -135,23 +184,9 @@ public static class Mp4AudioPropertiesParser
 		var offset = 0;
 
 		// Iterate through all trak boxes
-		while (offset + 8 <= moovData.Length) {
-			var boxSize = (int)BinaryPrimitives.ReadUInt32BigEndian (moovData.Slice (offset, 4));
-			var boxType = moovData.Slice (offset + 4, 4);
-
-			if (boxSize <= 0 || boxSize < 8)
-				break;
-
+		while (TryReadBoxHeader (moovData, offset, out var headerSize, out var boxSize)) {
 			// Check if this is a trak box
-			if (boxType.SequenceEqual (System.Text.Encoding.ASCII.GetBytes ("trak"))) {
-				var headerSize = 8;
-				if (boxSize == 1) {
-					if (offset + 16 > moovData.Length)
-						break;
-					boxSize = (int)BinaryPrimitives.ReadUInt64BigEndian (moovData.Slice (offset + 8, 8));
-					headerSize = 16;
-				}
-
+			if (moovData.Slice (offset + 4, 4).SequenceEqual ("trak"u8)) {
 				var trakData = moovData.Slice (offset + headerSize, boxSize - headerSize);
 
 				// Check if this is an audio track by looking for hdlr with 'soun'
@@ -161,7 +196,7 @@ public static class Mp4AudioPropertiesParser
 					if (!hdlrBox.IsEmpty && hdlrBox.Length >= 12) {
 						// hdlr format: version(1) + flags(3) + pre_defined(4) + handler_type(4)
 						var handlerType = hdlrBox.Slice (8, 4);
-						if (handlerType.SequenceEqual (System.Text.Encoding.ASCII.GetBytes ("soun"))) {
+						if (handlerType.SequenceEqual ("soun"u8)) {
 							return trakData;
 						}
 					}
@@ -175,25 +210,31 @@ public static class Mp4AudioPropertiesParser
 	}
 
 	/// <summary>
-	/// Parses duration from mvhd (movie header) box.
+	/// Parses duration from an mvhd (movie header) box body (including the FullBox header).
 	/// </summary>
-	/// <param name="mvhdData">The mvhd box data (after FullBox header).</param>
+	/// <param name="mvhdData">The mvhd box body (including the FullBox header).</param>
 	/// <returns>The duration, or TimeSpan.Zero if parsing failed.</returns>
-	private static TimeSpan ParseMvhdDuration (ReadOnlySpan<byte> mvhdData)
+	private static TimeSpan ParseMvhdDuration (ReadOnlySpan<byte> mvhdData) =>
+		ParseHeaderDuration (mvhdData);
+
+	/// <summary>
+	/// Parses duration from an mvhd or mdhd box body (ISO/IEC 14496-12 §8.2.2 and §8.4.2 share the same v0/v1 layout).
+	/// </summary>
+	private static TimeSpan ParseHeaderDuration (ReadOnlySpan<byte> body)
 	{
-		if (mvhdData.Length < 4)
+		if (body.Length < 4)
 			return TimeSpan.Zero;
 
 		// FullBox: version(1) + flags(3)
-		var version = mvhdData[0];
+		var version = body[0];
 
 		if (version == 0) {
 			// Version 0: creation_time(4) + modification_time(4) + timescale(4) + duration(4)
-			if (mvhdData.Length < 20)
+			if (body.Length < 20)
 				return TimeSpan.Zero;
 
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (12, 4));
-			var duration = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (16, 4));
+			var timescale = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (12, 4));
+			var duration = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (16, 4));
 
 			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: false))
 				return TimeSpan.Zero;
@@ -201,11 +242,11 @@ public static class Mp4AudioPropertiesParser
 			return FromSeconds ((double)duration / timescale);
 		} else if (version == 1) {
 			// Version 1: creation_time(8) + modification_time(8) + timescale(4) + duration(8)
-			if (mvhdData.Length < 32)
+			if (body.Length < 32)
 				return TimeSpan.Zero;
 
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mvhdData.Slice (20, 4));
-			var duration = BinaryPrimitives.ReadUInt64BigEndian (mvhdData.Slice (24, 8));
+			var timescale = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (20, 4));
+			var duration = BinaryPrimitives.ReadUInt64BigEndian (body.Slice (24, 8));
 
 			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: true))
 				return TimeSpan.Zero;
@@ -231,43 +272,12 @@ public static class Mp4AudioPropertiesParser
 		duration == (sixtyFourBits ? ulong.MaxValue : uint.MaxValue);
 
 	/// <summary>
-	/// Parses duration from mdhd (media header) box.
+	/// Parses duration from an mdhd (media header) box body (including the FullBox header).
 	/// </summary>
-	/// <param name="mdhdData">The mdhd box data (after FullBox header).</param>
+	/// <param name="mdhdData">The mdhd box body (including the FullBox header).</param>
 	/// <returns>The duration, or TimeSpan.Zero if parsing failed.</returns>
-	private static TimeSpan ParseMdhdDuration (ReadOnlySpan<byte> mdhdData)
-	{
-		if (mdhdData.Length < 4)
-			return TimeSpan.Zero;
-
-		var version = mdhdData[0];
-
-		if (version == 0) {
-			if (mdhdData.Length < 24)
-				return TimeSpan.Zero;
-
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (12, 4));
-			var duration = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (16, 4));
-
-			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: false))
-				return TimeSpan.Zero;
-
-			return FromSeconds ((double)duration / timescale);
-		} else if (version == 1) {
-			if (mdhdData.Length < 36)
-				return TimeSpan.Zero;
-
-			var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhdData.Slice (20, 4));
-			var duration = BinaryPrimitives.ReadUInt64BigEndian (mdhdData.Slice (24, 8));
-
-			if (timescale == 0 || IsUnknownDuration (duration, sixtyFourBits: true))
-				return TimeSpan.Zero;
-
-			return FromSeconds ((double)duration / timescale);
-		}
-
-		return TimeSpan.Zero;
-	}
+	internal static TimeSpan ParseMdhdDuration (ReadOnlySpan<byte> mdhdData) =>
+		ParseHeaderDuration (mdhdData);
 
 	/// <summary>
 	/// Parses the sample description box to extract codec and audio properties.
@@ -291,11 +301,13 @@ public static class Mp4AudioPropertiesParser
 		if (offset + 8 > stsdData.Length)
 			return new AudioProperties (duration, 0, 0, 0, 0, null);
 
-		var entrySize = (int)BinaryPrimitives.ReadUInt32BigEndian (stsdData.Slice (offset, 4));
+		var entrySizeRaw = BinaryPrimitives.ReadUInt32BigEndian (stsdData.Slice (offset, 4));
 		var entryType = stsdData.Slice (offset + 4, 4);
 
-		if (offset + entrySize > stsdData.Length)
+		if (entrySizeRaw < 8 || entrySizeRaw > (uint)(stsdData.Length - offset))
 			return new AudioProperties (duration, 0, 0, 0, 0, null);
+
+		var entrySize = (int)entrySizeRaw;
 
 		var entryData = stsdData.Slice (offset + 8, entrySize - 8);
 
@@ -311,7 +323,8 @@ public static class Mp4AudioPropertiesParser
 
 		// Determine codec type and parse codec-specific configuration
 		var codec = System.Text.Encoding.ASCII.GetString (entryType);
-		var codecSpecificData = entryData.Slice (28);
+		var boxesOffset = AudioSampleEntryBoxesOffset (entryData);
+		var codecSpecificData = entryData.Length > boxesOffset ? entryData.Slice (boxesOffset) : ReadOnlySpan<byte>.Empty;
 
 		if (codec is "mp4a" or "aavd") {
 			// AAC - look for esds box
@@ -386,12 +399,8 @@ public static class Mp4AudioPropertiesParser
 		int sampleSizeFromEntry,
 		int sampleRateFromEntry)
 	{
-		// Find alac box within alac entry (yes, nested 'alac' boxes)
-		var alacBox = FindBox (data, "alac");
-		if (alacBox.IsEmpty)
-			return new AudioProperties (duration, 0, sampleRateFromEntry, sampleSizeFromEntry, channelsFromEntry, "ALAC");
-
-		var alacConfig = AlacMagicCookie.Parse (alacBox);
+		// The cookie is the body of an 'alac' box nested in the 'alac' entry (or in its QuickTime 'wave' box)
+		var alacConfig = AlacMagicCookie.ParseEntryBoxes (data);
 		if (alacConfig is null)
 			return new AudioProperties (duration, 0, sampleRateFromEntry, sampleSizeFromEntry, channelsFromEntry, "ALAC");
 
@@ -411,4 +420,16 @@ public static class Mp4AudioPropertiesParser
 			channels,
 			"ALAC");
 	}
+
+	/// <summary>
+	/// Offset within an AudioSampleEntry body (after its 8-byte box header) where child boxes start:
+	/// 28 bytes for ISO/IEC 14496-12 §12.2.3 v0, plus 16 bytes for QuickTime Sound Sample Description v1
+	/// or 36 bytes for v2 (version stored at bytes 8..9 of the entry body).
+	/// </summary>
+	internal static int AudioSampleEntryBoxesOffset (ReadOnlySpan<byte> entryBody) =>
+		(entryBody.Length >= 10 ? BinaryPrimitives.ReadUInt16BigEndian (entryBody.Slice (8, 2)) : 0) switch {
+			1 => 28 + 16,
+			2 => 28 + 36,
+			_ => 28
+		};
 }

@@ -67,43 +67,54 @@ public sealed class Mp4Tag : Tag
 	// ilst children that are not rebuilt from parsed fields, such as "orch".
 	// Indexed by 4-byte type so one edit does not scan every child.
 	List<PreservedBox?> _preservedAtoms = new ();
-	Dictionary<uint, List<int>> _preservedByType = new ();
+	SortedDictionary<uint, List<int>> _preservedByType = new ();
 
 	// Preserved freeform boxes that carry a mean and a name, so a set drops its twin directly.
-	Dictionary<(string Mean, string Name), List<int>> _preservedFreeformByKey = new ();
+	SortedDictionary<(string Mean, string Name), List<int>> _preservedFreeformByKey = new (FreeformKeyComparer.Instance);
 
 	// Set when the ilst belongs to a QuickTime meta whose handler is "mdta". Items are then typed
 	// by key index, so a field remembers the key it was read from and a new field gets a key.
 	Mp4QuickTimeKeys? _keys;
 	bool _cleared;
-	Dictionary<string, uint> _keyIndexByField = new (StringComparer.Ordinal);
+	SortedDictionary<string, uint> _keyIndexByField = new (StringComparer.Ordinal);
 
 	// Items a field was read from when they are kept byte for byte: every item of an "mdta" meta
 	// that names a field (keyed, iTunes-typed, or with a value the reader rejects), and the items
 	// of a second meta (moov/meta beside udta/meta). While a field's value comes from them, an
 	// unedited save writes them back as they were; setting the field drops all of them.
-	Dictionary<string, List<(bool Movie, int Index)>> _sources = new (StringComparer.Ordinal);
-	HashSet<string> _valueFromSources = new (StringComparer.Ordinal);
-	Dictionary<string, Mp4SourceRank> _valueRank = new (StringComparer.Ordinal);
-	Dictionary<string, int> _slotByField = new (StringComparer.Ordinal);
+	SortedDictionary<string, List<(bool Movie, int Index)>> _sources = new (StringComparer.Ordinal);
+	SortedSet<string> _valueFromSources = new (StringComparer.Ordinal);
+	SortedDictionary<string, Mp4SourceRank> _valueRank = new (StringComparer.Ordinal);
+	SortedDictionary<string, int> _slotByField = new (StringComparer.Ordinal);
 
 	// Items of a second meta (moov/meta beside udta/meta), in file order. Null marks one a set
 	// dropped. A field whose value came from it is written back there when set: QTFF gives
 	// metadata precedence over user data that declares the same information.
 	List<BinaryData?> _movieItems = new ();
-	HashSet<string> _movieFields = new (StringComparer.Ordinal);
-	Dictionary<string, int> _movieSlotByField = new (StringComparer.Ordinal);
-	Dictionary<string, uint> _movieKeyIndexByField = new (StringComparer.Ordinal);
+	SortedSet<string> _movieFields = new (StringComparer.Ordinal);
+	SortedDictionary<string, int> _movieSlotByField = new (StringComparer.Ordinal);
+	SortedDictionary<string, uint> _movieKeyIndexByField = new (StringComparer.Ordinal);
 	Mp4QuickTimeKeys? _movieKeys;
 	bool _hasMovieMeta;
+
+	sealed class FreeformKeyComparer : IComparer<(string Mean, string Name)>
+	{
+		public static readonly FreeformKeyComparer Instance = new ();
+
+		public int Compare ((string Mean, string Name) x, (string Mean, string Name) y)
+		{
+			var cmp = StringComparer.Ordinal.Compare (x.Mean, y.Mean);
+			return cmp != 0 ? cmp : StringComparer.Ordinal.Compare (x.Name, y.Name);
+		}
+	}
 
 	/// <summary>
 	/// Creates an empty tag.
 	/// </summary>
 	public Mp4Tag ()
 	{
-		_atoms = new OrderedMap<List<Mp4DataAtom>> (StringComparer.Ordinal, 0, _places);
-		_freeform = new OrderedMap<FreeformField> (StringComparer.Ordinal, 0, _places);
+		_atoms = new OrderedMap<List<Mp4DataAtom>> (StringComparer.Ordinal, _places);
+		_freeform = new OrderedMap<FreeformField> (StringComparer.Ordinal, _places);
 	}
 
 	/// <inheritdoc/>
@@ -165,11 +176,35 @@ public sealed class Mp4Tag : Tag
 			return GetGnreName ();
 		}
 		set {
+			if (IsWriteBack (value, Genre))
+				return;
 			SetText (Mp4AtomMapping.Genre, value);
 			// A leftover gnre would still be returned after ©gen is cleared.
 			RemoveAtom (Mp4AtomMapping.GenreId3);
 		}
 	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Each data atom of <c>©gen</c> is one genre, and each genre set is written as one (#283). With no <c>©gen</c>,
+	/// the numeric <c>gnre</c> genre is read; a list set replaces it.
+	/// </remarks>
+#pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
+	public override string[] Genres {
+		get {
+			var texts = GetTexts (Mp4AtomMapping.Genre);
+			if (texts.Length > 0)
+				return texts;
+			return GetGnreName () is { } name ? [name] : [];
+		}
+		set {
+			if (IsListWriteBack (value, Genres))
+				return;
+			SetTexts (Mp4AtomMapping.Genre, value);
+			RemoveAtom (Mp4AtomMapping.GenreId3);
+		}
+	}
+#pragma warning restore CA1819
 
 	/// <inheritdoc/>
 	public override uint? Track {
@@ -250,7 +285,7 @@ public sealed class Mp4Tag : Tag
 	/// <inheritdoc/>
 	public override uint? BeatsPerMinute {
 		get => GetInteger (Mp4AtomMapping.BeatsPerMinute);
-		set => SetInteger (Mp4AtomMapping.BeatsPerMinute, value);
+		set => SetUInt16 (Mp4AtomMapping.BeatsPerMinute, value);
 	}
 
 	/// <inheritdoc/>
@@ -264,6 +299,8 @@ public sealed class Mp4Tag : Tag
 			return GetText (Mp4AtomMapping.CopyrightAlias);
 		}
 		set {
+			if (IsWriteBack (value, Copyright))
+				return;
 			SetText (Mp4AtomMapping.Copyright, value);
 			// A leftover ©cpy would still be returned after cprt is cleared.
 			RemoveAtom (Mp4AtomMapping.CopyrightAlias);
@@ -383,6 +420,69 @@ public sealed class Mp4Tag : Tag
 	public override string? ComposerSort {
 		get => GetText (Mp4AtomMapping.ComposerSort);
 		set => SetText (Mp4AtomMapping.ComposerSort, value);
+	}
+
+#pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>©ART</c> is one performer, and each performer set is written as one (#283).</remarks>
+	public override string[] Performers {
+		get => GetTexts (Mp4AtomMapping.Artist);
+		set => SetList (Mp4AtomMapping.Artist, value, Performers);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>aART</c> is one album artist, and each album artist set is written as one (#283).</remarks>
+	public override string[] AlbumArtists {
+		get => GetTexts (Mp4AtomMapping.AlbumArtist);
+		set => SetList (Mp4AtomMapping.AlbumArtist, value, AlbumArtists);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Each data atom of <c>©wrt</c> is one composer, and each composer set is written as one (#283). With no
+	/// <c>©wrt</c>, QuickTime's <c>©com</c> is read; a list set replaces it, as <see cref="Composer"/> does.
+	/// </remarks>
+	public override string[] Composers {
+		get {
+			var texts = GetTexts (Mp4AtomMapping.Composer);
+			return texts.Length > 0 ? texts : GetTexts (Mp4AtomMapping.ComposerAlias);
+		}
+		set {
+			if (IsListWriteBack (value, Composers))
+				return;
+			SetTexts (Mp4AtomMapping.Composer, value);
+			RemoveAtom (Mp4AtomMapping.ComposerAlias);
+		}
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>soar</c> is one sort name (#283); null when there is none.</remarks>
+	public override string[]? PerformersSort {
+		get => NullIfNone (GetTexts (Mp4AtomMapping.ArtistSort));
+		set => SetList (Mp4AtomMapping.ArtistSort, value, PerformersSort ?? []);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>soaa</c> is one sort name (#283); null when there is none.</remarks>
+	public override string[]? AlbumArtistsSort {
+		get => NullIfNone (GetTexts (Mp4AtomMapping.AlbumArtistSort));
+		set => SetList (Mp4AtomMapping.AlbumArtistSort, value, AlbumArtistsSort ?? []);
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>Each data atom of <c>soco</c> is one sort name (#283); null when there is none.</remarks>
+	public override string[]? ComposersSort {
+		get => NullIfNone (GetTexts (Mp4AtomMapping.ComposerSort));
+		set => SetList (Mp4AtomMapping.ComposerSort, value, ComposersSort ?? []);
+	}
+#pragma warning restore CA1819
+
+	static string[]? NullIfNone (string[] values) => values.Length > 0 ? values : null;
+
+	void SetList (string atomId, string[]? values, string[] current)
+	{
+		if (!IsListWriteBack (values, current))
+			SetTexts (atomId, values);
 	}
 
 	/// <inheritdoc/>
@@ -569,6 +669,8 @@ public sealed class Mp4Tag : Tag
 	public override string? Subtitle {
 		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.Subtitle) ?? GetText (Mp4AtomMapping.SubtitleAlias);
 		set {
+			if (IsWriteBack (value, Subtitle))
+				return;
 			SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.Subtitle, value);
 			RemoveAtom (Mp4AtomMapping.SubtitleAlias);
 		}
@@ -802,27 +904,22 @@ public sealed class Mp4Tag : Tag
 		if (!_atoms.TryGetValue (atomId, out var dataAtoms) || dataAtoms.Count == 0)
 			return null;
 
-		// If there's only one value, return it directly
 		if (dataAtoms.Count == 1)
 			return dataAtoms[0].ToUtf8String ();
 
-		// Multiple values: join with separator (common for multiple artists, genres, etc.)
-		var values = new List<string> (dataAtoms.Count);
-		for (var i = 0; i < dataAtoms.Count; i++) {
-			var text = dataAtoms[i].ToUtf8String ();
-			if (!string.IsNullOrEmpty (text))
-				values.Add (text!);
-		}
-		return values.Count > 0 ? string.Join ("; ", values) : null;
+		// Each data atom is one value (#283), so a field that holds one value reads the first, as the other tag types do.
+		var texts = GetTexts (atomId);
+		return texts.Length > 0 ? texts[0] : null;
 	}
 
 	/// <summary>
-	/// Gets all text values for an atom (for multi-value fields).
+	/// The values of an item: one per data atom, as ffprobe, ExifTool, MediaInfo and mutagen read an item that holds
+	/// several (#283). An empty data atom is no value.
 	/// </summary>
-	IReadOnlyList<string> GetTexts (string atomId)
+	string[] GetTexts (string atomId)
 	{
 		if (!_atoms.TryGetValue (atomId, out var dataAtoms) || dataAtoms.Count == 0)
-			return Array.Empty<string> ();
+			return [];
 
 		var values = new List<string> (dataAtoms.Count);
 		for (var i = 0; i < dataAtoms.Count; i++) {
@@ -830,18 +927,56 @@ public sealed class Mp4Tag : Tag
 			if (!string.IsNullOrEmpty (text))
 				values.Add (text!);
 		}
-		return values;
+		return [.. values];
+	}
+
+	/// <summary>
+	/// Writes <paramref name="values"/> as one UTF-8 data atom each, so every value is kept and every reader lists them
+	/// (#283). Empty values are not written; none left removes the item.
+	/// </summary>
+	void SetTexts (string atomId, string[]? values)
+	{
+		var dataAtoms = new List<Mp4DataAtom> (values?.Length ?? 0);
+		foreach (var value in values ?? []) {
+			if (!string.IsNullOrEmpty (value))
+				dataAtoms.Add (new Mp4DataAtom (Mp4AtomMapping.TypeUtf8, BinaryData.FromStringUtf8 (value)));
+		}
+		SetAtoms (atomId, dataAtoms);
+	}
+
+	/// <summary>
+	/// True when a list setter is handed the values its getter reads, empty entries aside: it then leaves the item as
+	/// it is, so its bytes stay. Null always clears, and a copy always writes (<see cref="Tag.IsWriteBack(string?, string?)"/>).
+	/// </summary>
+	static bool IsListWriteBack (string[]? values, string[] current)
+	{
+		if (IsCopying || values is null)
+			return false;
+		var at = 0;
+		foreach (var value in values) {
+			if (string.IsNullOrEmpty (value))
+				continue;
+			if (at >= current.Length || !string.Equals (value, current[at], StringComparison.Ordinal))
+				return false;
+			at++;
+		}
+		return at == current.Length;
 	}
 
 	// The setter removes every atom the getter reads, so readers that list them all see one value.
 	void SetTextDroppingAlias (string atomId, string alias, string? value)
 	{
+		if (IsWriteBack (value, GetText (atomId) ?? GetText (alias)))
+			return;
 		SetText (atomId, value);
 		RemoveAtom (alias);
 	}
 
 	void SetText (string atomId, string? value)
 	{
+		// Writing back the value read keeps the item, with any further values it holds (#283).
+		if (IsWriteBack (value, GetText (atomId)))
+			return;
 		if (string.IsNullOrEmpty (value)) {
 			RemoveAtom (atomId);
 			return;
@@ -867,6 +1002,22 @@ public sealed class Mp4Tag : Tag
 		}
 
 		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeInteger, BinaryData.FromUInt32BE (value.Value));
+		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+	}
+
+	void SetUInt16 (string atomId, uint? value)
+	{
+		if (!value.HasValue) {
+			RemoveAtom (atomId);
+			return;
+		}
+
+		// iTunes tmpo holds a 2-byte big-endian integer when it fits in 16 bits (#288);
+		// keep 4 bytes only when the caller passed a value past ushort.MaxValue so nothing truncates.
+		var data = value.Value <= ushort.MaxValue
+			? BinaryData.FromUInt16BE ((ushort)value.Value)
+			: BinaryData.FromUInt32BE (value.Value);
+		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeInteger, data);
 		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
 	}
 
@@ -902,14 +1053,20 @@ public sealed class Mp4Tag : Tag
 
 	void SetTrackDisc (string atomId, uint number, uint total)
 	{
-		var data = new byte[8];
+		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeBinary, EncodeTrackDisc (atomId, number, total));
+		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+	}
+
+	// trkn has 8 value bytes (2 reserved, track u16, total u16, 2 reserved);
+	// disk has 6 value bytes (2 reserved, disc u16, total u16) (#288).
+	static BinaryData EncodeTrackDisc (string atomId, uint number, uint total)
+	{
+		var data = new byte[atomId == Mp4AtomMapping.DiscNumber ? 6 : 8];
 		data[2] = (byte)((number >> 8) & 0xFF);
 		data[3] = (byte)(number & 0xFF);
 		data[4] = (byte)((total >> 8) & 0xFF);
 		data[5] = (byte)(total & 0xFF);
-
-		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeBinary, new BinaryData (data));
-		SetAtoms (atomId, new List<Mp4DataAtom> { dataAtom });
+		return new BinaryData (data);
 	}
 
 	internal string? GetFreeform (string mean, string name)
@@ -918,11 +1075,20 @@ public sealed class Mp4Tag : Tag
 		if (field is null || field.Atoms.Count == 0)
 			return null;
 
-		return field.Atoms[0].ToUtf8String ();
+		foreach (var atom in field.Atoms) {
+			var text = atom.ToUtf8String ();
+			if (!string.IsNullOrEmpty (text))
+				return text;
+		}
+
+		return null;
 	}
 
 	internal void SetFreeform (string mean, string name, string? value)
 	{
+		// Writing back the value read keeps the item, with any further values it holds (#283).
+		if (IsWriteBack (value, GetFreeform (mean, name)))
+			return;
 		if (string.IsNullOrEmpty (value)) {
 			SetFreeformAtoms (mean, name, new List<Mp4DataAtom> ());
 			return;
@@ -1170,7 +1336,7 @@ public sealed class Mp4Tag : Tag
 	public override BinaryData Render ()
 	{
 		if (_keys is not null)
-			return RenderKeyed (_keys);
+			return RenderKeyedIlst (_keys.Clone ());
 
 		// Every item in its place (#252). A field whose value still comes from kept items is not written here. A field
 		// set after it was read from a second meta is written both there and here, so every reader shows it.
@@ -1226,9 +1392,22 @@ public sealed class Mp4Tag : Tag
 	}
 
 	/// <summary>
-	/// The second meta's keys, including any a render added, or null when it has no keys atom.
+	/// Renders the ilst and, when keyed, the keys payload from an independent copy of the key table
+	/// so neither a plain render nor a save to another path mutates the tag (#278).
 	/// </summary>
-	internal BinaryData? RenderMovieKeys () => _movieKeys?.Render ();
+	internal (BinaryData Ilst, BinaryData? Keys) RenderWithKeys (Mp4QuickTimeKeys? fallbackKeys = null)
+	{
+		var sourceKeys = _keys ?? fallbackKeys;
+		if (sourceKeys is null)
+			return (Render (), null);
+
+		var workingKeys = sourceKeys.Clone ();
+		var ilst = RenderKeyedIlst (workingKeys);
+		return (ilst, workingKeys.Render ());
+	}
+
+	BinaryData RenderKeyedIlst (Mp4QuickTimeKeys workingKeys) =>
+		RenderOrdered (_preservedAtoms.ConvertAll (preserved => preserved?.Box), workingKeys, _slotByField, _keyIndexByField, movie: false);
 
 	/// <summary>
 	/// A copy holding this tag's values and its kept iTunes atoms, without where they were read
@@ -1379,11 +1558,16 @@ public sealed class Mp4Tag : Tag
 	}
 
 	/// <summary>
-	/// Renders the second meta's ilst: its items as they were, less those a set dropped, and the
-	/// fields that live there and were set, where their first item was.
+	/// Renders the second meta's ilst and keys from an independent copy of its key table: its items
+	/// as they were, less those a set dropped, and the fields that live there and were set, where
+	/// their first item was (#278).
 	/// </summary>
-	internal BinaryData RenderMovieIlst () =>
-		RenderOrdered (_movieItems, _movieKeys, _movieSlotByField, _movieKeyIndexByField, movie: true);
+	internal (BinaryData Ilst, BinaryData? Keys) RenderMovie ()
+	{
+		var workingKeys = _movieKeys?.Clone ();
+		var ilst = RenderOrdered (_movieItems, workingKeys, _movieSlotByField, _movieKeyIndexByField, movie: true);
+		return (ilst, workingKeys?.Render ());
+	}
 
 	// Every field that has a value, with its place, its iTunes form and its keyed form, in place order (#252).
 	List<ValuedField> ValuedFields ()
@@ -1436,14 +1620,11 @@ public sealed class Mp4Tag : Tag
 
 	static string FreeformId (string mean, string name) => Mp4AtomMapping.FreeformAtom + "\n" + mean + "\n" + name;
 
-	BinaryData RenderKeyed (Mp4QuickTimeKeys keys) =>
-		RenderOrdered (_preservedAtoms.ConvertAll (preserved => preserved?.Box), keys, _slotByField, _keyIndexByField, movie: false);
-
 	// Every item is written in file order. A kept item goes back as it was; a field that was set
 	// is written where its first item was, and in a keyed meta as an item typed by its key index,
 	// never as an iTunes atom: "The atom type for each metadata item atom should be set equal to the
 	// index of the key" (https://developer.apple.com/documentation/quicktime-file-format/metadata_item_atom).
-	BinaryData RenderOrdered (List<BinaryData?> kept, Mp4QuickTimeKeys? keys, Dictionary<string, int> slots, Dictionary<string, uint> keyIndexes, bool movie)
+	BinaryData RenderOrdered (List<BinaryData?> kept, Mp4QuickTimeKeys? keys, SortedDictionary<string, int> slots, SortedDictionary<string, uint> keyIndexes, bool movie)
 	{
 		var items = new List<(long Order, BinaryData Box)> ();
 		var appended = 0L;
@@ -1455,10 +1636,8 @@ public sealed class Mp4Tag : Tag
 			if (keys is null) {
 				box = field.Itunes ();
 			} else {
-				if (!keyIndexes.TryGetValue (field.Id, out var index)) {
+				if (!keyIndexes.TryGetValue (field.Id, out var index))
 					index = keys.IndexFor (field.Field);
-					keyIndexes[field.Id] = index;
-				}
 
 				var atoms = field.Field.Kind == Mp4KeyedKind.Atom && keys.IsTextKey (index) ? ToKeyedText (field.Id, field.Atoms) : field.Atoms;
 				box = RenderItem (index, atoms);
@@ -1514,12 +1693,7 @@ public sealed class Mp4Tag : Tag
 				return [];
 			ushort.TryParse (totalText, NumberStyles.None, CultureInfo.InvariantCulture, out var total);
 
-			var data = new byte[8];
-			data[2] = (byte)(number >> 8);
-			data[3] = (byte)number;
-			data[4] = (byte)(total >> 8);
-			data[5] = (byte)total;
-			return [new Mp4DataAtom (Mp4AtomMapping.TypeBinary, new BinaryData (data), locale)];
+			return [new Mp4DataAtom (Mp4AtomMapping.TypeBinary, EncodeTrackDisc (atomId, number, total), locale)];
 		}
 
 		if (!byte.TryParse (text, NumberStyles.None, CultureInfo.InvariantCulture, out var value))

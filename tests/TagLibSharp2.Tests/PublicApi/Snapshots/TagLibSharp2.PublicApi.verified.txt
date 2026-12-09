@@ -1636,7 +1636,14 @@ namespace TagLibSharp2.Dsf
         Stereo = 2,
         ThreeChannels = 3,
         Quad = 4,
+        ThreePointOne = 5,
+        FivePointZero = 6,
+        FivePointOne = 7,
+        [System.Obsolete("Value 5 is four channels (front left, front right, center, LFE) in the DSF specif" +
+            "ication. Use ThreePointOne.")]
         Surround50 = 5,
+        [System.Obsolete("Value 6 is 5.0 surround (5 channels) in the DSF specification. Use FivePointZero," +
+            " or FivePointOne for 5.1 (value 7).")]
         Surround51 = 6,
     }
     public sealed class DsfDataChunk
@@ -2866,6 +2873,8 @@ namespace TagLibSharp2.Mp4
         public override string? Album { get; set; }
         public override string? AlbumArtist { get; set; }
         public override string? AlbumArtistSort { get; set; }
+        public override string[] AlbumArtists { get; set; }
+        public override string[]? AlbumArtistsSort { get; set; }
         public override string? AlbumSort { get; set; }
         public override string? AmazonId { get; set; }
         public override string? Artist { get; set; }
@@ -2876,6 +2885,8 @@ namespace TagLibSharp2.Mp4
         public override string? Comment { get; set; }
         public override string? Composer { get; set; }
         public override string? ComposerSort { get; set; }
+        public override string[] Composers { get; set; }
+        public override string[]? ComposersSort { get; set; }
         public override string? Conductor { get; set; }
         public TagLibSharp2.Mp4.Mp4ContentRating ContentRating { get; set; }
         public override string? Copyright { get; set; }
@@ -2886,6 +2897,7 @@ namespace TagLibSharp2.Mp4
         public override string? EncoderSettings { get; set; }
         public string? GaplessInfo { get; set; }
         public override string? Genre { get; set; }
+        public override string[] Genres { get; set; }
         public override string? Grouping { get; set; }
         public override string? InitialKey { get; set; }
         public override bool IsCompilation { get; set; }
@@ -2915,6 +2927,8 @@ namespace TagLibSharp2.Mp4
         public string? ParentProductId { get; set; }
         public string? ParentShortTitle { get; set; }
         public string? ParentTitle { get; set; }
+        public override string[] Performers { get; set; }
+        public override string[]? PerformersSort { get; set; }
         public override TagLibSharp2.Core.IPicture[] Pictures { get; set; }
         public string? PodcastCategory { get; set; }
         public string? PodcastEpisodeGuid { get; set; }

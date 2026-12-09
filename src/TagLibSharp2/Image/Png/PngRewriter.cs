@@ -86,7 +86,7 @@ static class PngRewriter
 		foreach (var field in TextFields) {
 			if ((onlyChanged && !tag.Changed (field)) || tag.Field (field) is not string value)
 				continue;
-			PngText.Add (builder, PngKeywords.Keyword (field), value);
+			_ = PngText.Add (builder, PngKeywords.Keyword (field), value); // the predefined keywords always fit
 		}
 	}
 

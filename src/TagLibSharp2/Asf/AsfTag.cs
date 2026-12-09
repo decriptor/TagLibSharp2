@@ -530,18 +530,21 @@ public sealed class AsfTag : Tag
 			return [.. pictures];
 		}
 		set {
-			// Remove existing pictures
+			// Remember the first existing picture's slot so edits keep picture position (#287).
+			var at = _descriptors.FindIndex (d => AsfPicture.IsPictureName (d.Name));
 			for (int i = _descriptors.Count - 1; i >= 0; i--) {
 				if (AsfPicture.IsPictureName (_descriptors[i].Name))
 					_descriptors.RemoveAt (i);
 			}
 
 			// Add new pictures
-			if (value is not null) {
+			if (value is { Length: > 0 }) {
+				var added = new List<AsfDescriptor> (value.Length);
 				foreach (var pic in value) {
 					var asfPic = AsfPicture.FromPicture (pic);
-					_descriptors.Add (AsfDescriptor.CreateBinary (AsfPicture.AttributeName, asfPic.Render ()));
+					added.Add (AsfDescriptor.CreateBinary (AsfPicture.AttributeName, asfPic.Render ()));
 				}
+				_descriptors.InsertRange (at < 0 ? _descriptors.Count : at, added);
 			}
 		}
 	}
@@ -691,10 +694,7 @@ public sealed class AsfTag : Tag
 		if (TryGetContentDescriptionField (name, out _)) {
 			ReplaceContentDescriptionField (name, kept.Count == 0 ? "" : kept[0]);
 		} else {
-			var at = _descriptors.FindIndex (d => string.Equals (d.Name, name, StringComparison.OrdinalIgnoreCase));
-			RemoveDescriptor (name);
-			if (kept.Count > 0)
-				_descriptors.Insert (at < 0 ? _descriptors.Count : at, AsfDescriptor.CreateString (name, kept[0]));
+			ReplaceDescriptor (name, kept.Count > 0 ? AsfDescriptor.CreateString (name, kept[0]) : null);
 		}
 
 		if (kept.Count > 1) {
@@ -1043,6 +1043,14 @@ public sealed class AsfTag : Tag
 		return null;
 	}
 
+	void ReplaceDescriptor (string name, AsfDescriptor? replacement)
+	{
+		var at = _descriptors.FindIndex (d => string.Equals (d.Name, name, StringComparison.OrdinalIgnoreCase));
+		RemoveDescriptor (name);
+		if (replacement is not null)
+			_descriptors.Insert (at < 0 ? _descriptors.Count : at, replacement);
+	}
+
 	/// <summary>
 	/// Writes a mapped string attribute. Writing back the value the property read is a no-op, so the attribute's
 	/// other values, in the Extended Content Description or the Metadata Library, stay; null always clears.
@@ -1051,22 +1059,14 @@ public sealed class AsfTag : Tag
 	{
 		if (IsStringWriteBack (value, GetString (name), name))
 			return;
-		RemoveDescriptor (name);
-		if (!string.IsNullOrEmpty (value))
-			_descriptors.Add (AsfDescriptor.CreateString (name, value!));
+		ReplaceDescriptor (name, string.IsNullOrEmpty (value) ? null : AsfDescriptor.CreateString (name, value!));
 	}
 
-	void SetDword (string name, uint value)
-	{
-		RemoveDescriptor (name);
-		_descriptors.Add (AsfDescriptor.CreateDword (name, value));
-	}
+	void SetDword (string name, uint value) =>
+		ReplaceDescriptor (name, AsfDescriptor.CreateDword (name, value));
 
-	void SetBool (string name, bool value)
-	{
-		RemoveDescriptor (name);
-		_descriptors.Add (AsfDescriptor.CreateBool (name, value));
-	}
+	void SetBool (string name, bool value) =>
+		ReplaceDescriptor (name, AsfDescriptor.CreateBool (name, value));
 
 	/// <summary>
 	/// Removes every value of an attribute: its Extended Content Description descriptors and its file-level

@@ -80,6 +80,29 @@ public sealed class InvolvedPeopleFrame
 	}
 
 	/// <summary>
+	/// The same pairs under <paramref name="frameId"/>: ID3v2.3's IPLS and ID3v2.4's TIPL and TMCL hold the same list
+	/// (id3v2.4.0-changes, "IPLS ... replaced by TMCL and TIPL"), for a frame moved into a tag of the other version (#195).
+	/// </summary>
+	internal InvolvedPeopleFrame WithId (string frameId)
+	{
+		var copy = new InvolvedPeopleFrame (frameId) { Encoding = Encoding };
+		copy._pairs.AddRange (_pairs);
+		return copy;
+	}
+
+	/// <summary>
+	/// One frame of <paramref name="frameId"/> holding every pair of <paramref name="frames"/>, in order, in the first
+	/// frame's encoding: the one involved-people list ID3v2.3 has (IPLS, https://id3.org/id3v2.3.0 §4.4).
+	/// </summary>
+	internal static InvolvedPeopleFrame Merge (string frameId, IReadOnlyList<InvolvedPeopleFrame> frames)
+	{
+		var merged = new InvolvedPeopleFrame (frameId) { Encoding = frames[0].Encoding };
+		foreach (var frame in frames)
+			merged._pairs.AddRange (frame._pairs);
+		return merged;
+	}
+
+	/// <summary>
 	/// Adds a role/person pair. Multiple people can have the same role.
 	/// </summary>
 	/// <param name="role">The role or instrument. Cannot be null or empty.</param>
@@ -162,7 +185,7 @@ public sealed class InvolvedPeopleFrame
 	/// <returns>A list of unique roles (case-sensitive, preserving first occurrence).</returns>
 	public IReadOnlyList<string> GetRoles ()
 	{
-		var seen = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
+		var seen = new SortedSet<string> (StringComparer.OrdinalIgnoreCase);
 		var result = new List<string> ();
 		for (var i = 0; i < _pairs.Count; i++) {
 			if (seen.Add (_pairs[i].Role))

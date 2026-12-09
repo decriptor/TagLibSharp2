@@ -116,7 +116,18 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	private const int SamplesPerFrameSV7 = 1152;
 
 	private byte[] _originalData = [];
-	private long _fileLength;
+
+	// The audio: SV7's frames after its 24-byte header, or SV8's audio packets (AP), which end where the seek table (ST)
+	// and the stream end (SE) packets begin. The trailing tags (APEv2, Lyrics3, ID3v1) are not audio. Neither stream
+	// version has a bitrate field, so the bitrate is these bytes over the duration (#285).
+	private long _audioStart;
+	private long _audioEnd;
+
+	private const int SV7HeaderSize = 24;
+
+	// A stream read stops at the first audio packet; a file with more header packets than this is read whole.
+	private const int MaxHeaderPackets = 64;
+	private const int MaxLaterHeaderPacketBytes = 1024;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -240,6 +251,8 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 
 		// Store original data
 		file._originalData = data.ToArray ();
+		file._audioStart = SV7HeaderSize;
+		file._audioEnd = ApeTagLocation.Locate (data).AudioEnd;
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -279,6 +292,9 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 				break;
 
 			offset = sizeResult.NewOffset;
+			// The size is a 63-bit number from the file: past the bytes left is no packet, and must not truncate to a small one.
+			if (sizeResult.Value > (ulong)(data.Length - offset) + 3)
+				break;
 			var packetSize = (int)sizeResult.Value;
 
 			// Validate packet size
@@ -306,6 +322,9 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 
 		// Store original data
 		file._originalData = data.ToArray ();
+		var tagsAt = ApeTagLocation.Locate (data).AudioEnd;
+		file._audioStart = FindAudioPackets (data, tagFloor > 0 ? tagFloor : data.Length, tagsAt, out var audioEnd);
+		file._audioEnd = audioEnd;
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -314,6 +333,41 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		file.ParseApeTag (data, tagFloor);
 
 		return MusepackFileReadResult.Success (file);
+	}
+
+	/// <summary>
+	/// Where the audio packets of an SV8 stream start and end. The packets before the first AP packet are walked: the
+	/// Seek Table Offset (SO) packet holds the offset of the Seek Table (ST) packet from its own start, and the audio
+	/// ends there when that is past the audio start. With no such packet the audio ends where the tags begin. Within
+	/// <paramref name="limit"/> bytes the walk ends at the first AP packet, or where the bytes run out, which is the
+	/// audio start of a read that holds the header packets alone.
+	/// </summary>
+	static long FindAudioPackets (ReadOnlySpan<byte> data, int limit, long tagsAt, out long audioEnd)
+	{
+		const int MaxPackets = 64;
+		limit = Math.Min (limit, data.Length);
+		long seekTableAt = -1;
+		var offset = 4;
+		for (var packets = 0; packets < MaxPackets && offset + 3 <= limit; packets++) {
+			var key = data.Slice (offset, 2);
+			if (key[0] == 'A' && key[1] == 'P')
+				break;
+
+			var size = ReadVarInt (data, offset + 2);
+			if (!size.Success || size.Value < 3 || size.Value > (ulong)(limit - offset))
+				break;
+
+			if (key[0] == 'S' && key[1] == 'O') {
+				var seek = ReadVarInt (data, size.NewOffset);
+				if (seek.Success && seek.NewOffset <= offset + (long)size.Value && seek.Value <= long.MaxValue / 2)
+					seekTableAt = offset + (long)seek.Value;
+			}
+
+			offset += (int)size.Value;
+		}
+
+		audioEnd = seekTableAt > offset && seekTableAt <= tagsAt ? seekTableAt : tagsAt;
+		return offset;
 	}
 
 	/// <summary>
@@ -329,38 +383,85 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		if (!stream.CanSeek)
 			return Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null);
 
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		stream.Position = 0;
 		var magic = StreamBytes.ReadAtMost (stream, 4);
 		using var kept = new MemoryStream ();
 		StreamBytes.Append (kept, magic);
+		long audioStartAt = -1;
+		long seekTableAt = -1;
 		if (magic.Length >= 3 && magic[0] == (byte)'M' && magic[1] == (byte)'P' && magic[2] == (byte)'+') {
 			var rest = StreamBytes.ReadAtMost (stream, 12);
 			StreamBytes.Append (kept, rest);
 		} else {
+			var headerPackets = 0;
+			var sawStreamHeader = false;
 			while (stream.Position + 3 <= stream.Length) {
+				var packetAt = stream.Position;
 				var key = StreamBytes.ReadAtMost (stream, 2);
-				if (key.Length < 2 || !TryReadVarInt (stream, out var packetSize, out var sizeBytes))
+				if (key.Length < 2 || !TryReadVarInt (stream, out var packetSize, out var sizeBytes)) {
+					if (sawStreamHeader)
+						audioStartAt = packetAt;
 					break;
+				}
+				// The audio packets start here: the header packets are all the read keeps. Past the stream header only
+				// the packets that stand in front of the audio are walked, and none that crosses into the tags.
+				if (key[0] == (byte)'A' && key[1] == (byte)'P') {
+					audioStartAt = packetAt;
+					break;
+				}
+
 				var payloadLen = (long)packetSize - 2 - sizeBytes.Length;
+				if (sawStreamHeader && (!IsHeaderPacketKey (key) || payloadLen < 0 || payloadLen > tagAt - stream.Position)) {
+					audioStartAt = packetAt;
+					break;
+				}
+
+				if (++headerPackets > MaxHeaderPackets) {
+					if (sawStreamHeader)
+						audioStartAt = packetAt;
+					break;
+				}
+				// A header packet past the stream header larger than a small one (a chapter packet) is stepped over: its
+				// size says where the next packet starts, and its bytes are not read.
+				if (sawStreamHeader && payloadLen > MaxLaterHeaderPacketBytes) {
+					stream.Position += payloadLen;
+					continue;
+				}
+
 				if (payloadLen < 0 || payloadLen > 1024 * 1024)
 					break;
+
 				var payload = StreamBytes.ReadAtMost (stream, (int)payloadLen);
 				StreamBytes.Append (kept, key);
 				StreamBytes.Append (kept, sizeBytes);
 				StreamBytes.Append (kept, payload);
-				if (key[0] == (byte)'S' && key[1] == (byte)'H')
-					break;
+				if (key[0] == (byte)'S' && key[1] == (byte)'O' && ReadVarInt (payload, 0) is { Success: true, Value: <= long.MaxValue / 2 } seek)
+					seekTableAt = packetAt + (long)seek.Value;
+				sawStreamHeader |= key[0] == (byte)'S' && key[1] == (byte)'H';
 			}
+
+			if (sawStreamHeader && audioStartAt < 0)
+				audioStartAt = stream.Position;
 		}
 
 		var header = kept.ToArray ();
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
-		if (tagAt < header.Length) {
+		if (tagAt < Math.Max (header.Length, audioStartAt)) {
 			stream.Position = 0;
 			return Mark (Finish (Read (StreamBytes.ReadToEnd (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 		}
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		// The walk stopped where the audio starts; the Seek Table Offset packet it passed says where the audio ends.
+		var tagsAt = ApeTagTail.AudioEnd (stream, found, tagAt);
+		long? audioStart = null;
+		var audioEnd = tagsAt;
+		if (audioStartAt >= 0) {
+			audioStart = audioStartAt;
+			if (seekTableAt > audioStartAt && seekTableAt <= tagsAt)
+				audioEnd = seekTableAt;
+		}
+
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioStart, audioEnd), options);
 	}
 
 	static MusepackFileReadResult Mark (MusepackFileReadResult parsed, MediaReadOptions options)
@@ -371,6 +472,17 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 
 		return parsed;
 	}
+
+	// The packets SV8 puts between the stream header and the audio: replay gain, encoder info, the seek table offset and
+	// table, and chapters.
+	static bool IsHeaderPacketKey (byte[] key) =>
+		key[0] switch {
+			(byte)'R' => key[1] == (byte)'G',
+			(byte)'E' => key[1] == (byte)'I',
+			(byte)'S' => key[1] is (byte)'O' or (byte)'T',
+			(byte)'C' => key[1] == (byte)'T',
+			_ => false,
+		};
 
 	static bool TryReadVarInt (Stream stream, out ulong value, out byte[] raw)
 	{
@@ -410,7 +522,8 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		string? sourcePath,
 		IFileSystem? fileSystem,
 		bool keepPayload,
-		long? fileLength = null)
+		long? audioStart = null,
+		long? audioEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -418,7 +531,10 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		result.File.SourcePath = sourcePath;
 		result.File._sourceFileSystem = fileSystem;
 		if (!keepPayload) {
-			result.File._fileLength = fileLength ?? 0;
+			if (audioStart is long start)
+				result.File._audioStart = start;
+			if (audioEnd is long end)
+				result.File._audioEnd = end;
 			result.File._originalData = [];
 			result.File.CalculateProperties ();
 		}
@@ -557,11 +673,11 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		var durationSeconds = (double)TotalSamples / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
-		// Calculate bitrate from file size
+		// The bitrate is the audio over the duration, never the file: tags and pictures are not audio (#285)
 		var bitrate = 0;
-		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && durationSeconds > 0)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		var audioBytes = _audioEnd - _audioStart;
+		if (audioBytes > 0 && durationSeconds > 0)
+			bitrate = Rates.Kbps (audioBytes * 8 / durationSeconds);
 
 		Properties = new AudioProperties (
 			duration,
@@ -590,11 +706,21 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	// next is written with the layout of a tag this file did not read (footer only), as a fresh read's view writes it.
 	// After a save elsewhere the object still describes its source, whose tag it emptied, and keeps the read layout
 	// (contract suite round 3, R1).
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280); the object then keeps the bytes it wrote in place of the ones it read.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[]? written = null)
 	{
-		if (result.IsSuccess && ApeTag is { StoresNothing: true } && _readApeTag is not null
-			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem ?? fileSystem, path, fileSystem))
-			_readApeTag = null;
+		if (!result.IsSuccess)
+			return Source.Saved (result);
+		_creation?.Settle ([ApeTag]);
+		if (SourcePath is null && source is not null && written is not null && _originalData.Length > 0)
+			_originalData = written;
+		if (((ApeTag is { StoresNothing: true } && _readApeTag is not null) || _creation?.Holds (ApeTag) == true)
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem ?? fileSystem, source, path, fileSystem)) {
+			if (ApeTag is { StoresNothing: true })
+				_readApeTag = null;
+			_creation?.Written ();
+		}
 
 		return Source.Saved (result);
 	}
@@ -621,7 +747,13 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
+		var rendered = RenderBytes (originalData);
 		_creation?.Settle ([ApeTag]);
+		return rendered;
+	}
+
+	byte[] RenderBytes (ReadOnlySpan<byte> originalData)
+	{
 		byte[] tagData = ApeTagBytes ();
 		var location = ApeTagLocation.Locate (originalData);
 		return ApeTagLocation.Rewrite (originalData, location, tagData);
@@ -678,7 +810,6 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -686,8 +817,9 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 			return mismatch;
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData);
-		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs);
+		var rendered = RenderBytes (originalData);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -699,7 +831,6 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -708,8 +839,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		var tag = ApeTagBytes ();
-		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag), path, fs);
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes), path, fs, SourcePath);
 	}
 
 	/// <summary>
@@ -717,7 +847,6 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -741,16 +870,18 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("Musepack", originalData.Length) is { } mismatch)
 			return mismatch;
+		if (cancellationToken.IsCancellationRequested)
+			return FileWriteResult.Failure ("Operation was cancelled");
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData.Span);
-		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs);
+		var rendered = RenderBytes (originalData.Span);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -766,7 +897,6 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -775,8 +905,7 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var tag = ApeTagBytes ();
-		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken), path, fs));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes, cancellationToken), path, fs, SourcePath));
 	}
 
 	/// <summary>
@@ -786,7 +915,6 @@ public sealed class MusepackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))

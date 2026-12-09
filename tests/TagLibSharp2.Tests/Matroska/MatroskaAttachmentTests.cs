@@ -45,9 +45,9 @@ public partial class MatroskaFileTests
 
 		// RFC 9559 section 6.7: an edited Attachments element SHOULD follow the last Cluster.
 		Assert.IsTrue (TrySegmentBody (bytes, out var body, out _));
-		var clusterAt = body.AsSpan ().IndexOf (cluster);
+		var clusterAt = IndexOf (body, cluster);
 		Assert.IsTrue (clusterAt > 0);
-		Assert.AreEqual (clusterAt, TrySegmentBody (original, out var before, out _) ? before.AsSpan ().IndexOf (cluster) : -1);
+		Assert.AreEqual (clusterAt, TrySegmentBody (original, out var before, out _) ? IndexOf (before, cluster) : -1);
 		Assert.IsTrue (OffsetOfChild (bytes, MatroskaIds.Attachments) > clusterAt);
 
 		// RFC 9559 section 6.3: the SeekHead references every Top-Level Element.
@@ -143,7 +143,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (2, files.Count);
 		Assert.AreEqual ("cover.jpg", files[0].Name);
 		CollectionAssert.AreEqual (font, files[1].Raw);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("cover.png"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, "cover.png"u8) < 0);
 		Assert.AreEqual (1, MatroskaFile.Read (bytes).File!.Tag.Pictures.Length);
 	}
 
@@ -393,10 +393,10 @@ public partial class MatroskaFileTests
 
 		var bytes = Save (file, original);
 
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("Cover title"u8) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x63C6, new byte[] { 5 })) < 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf ("Shared title"u8) >= 0);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Element (0x63C5, new byte[] { 1 })) >= 0);
+		Assert.IsTrue (IndexOf (bytes, "Cover title"u8) < 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x63C6, new byte[] { 5 })) < 0);
+		Assert.IsTrue (IndexOf (bytes, "Shared title"u8) >= 0);
+		Assert.IsTrue (IndexOf (bytes, Element (0x63C5, new byte[] { 1 })) >= 0);
 		Assert.AreEqual (1, CountOf (bytes, fontTag));
 		Assert.AreEqual ("Film", MatroskaFile.Read (bytes).File!.Tag.Title);
 	}
@@ -649,7 +649,7 @@ public partial class MatroskaFileTests
 		var bytes = Save (file, original);
 
 		Assert.AreEqual (1, MatroskaFile.Read (bytes).File!.Tag.Pictures.Length);
-		Assert.IsTrue (bytes.AsSpan ().IndexOf (Nesting.EbmlId (MatroskaIds.Attachments)) < bytes.AsSpan ().IndexOf (Nesting.EbmlId (MatroskaIds.Cluster)));
+		Assert.IsTrue (IndexOf (bytes, Nesting.EbmlId (MatroskaIds.Attachments)) < IndexOf (bytes, Nesting.EbmlId (MatroskaIds.Cluster)));
 	}
 
 	[TestMethod]

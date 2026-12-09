@@ -29,10 +29,11 @@ public class TaglessViewTests
 	const string Title = "新标题 Ünï 😀";
 	static readonly string[] Performers = ["Ä", "Б"];
 
-	// Formats that keep one artist, for a tagged file as well: the iTunes ©ART item, the AVI INFO IART chunk (ffprobe
-	// and ExifTool read INFO in AVI, not its ID3), and the Audible dictionary's author are one string each.
+	// Formats that keep one artist, for a tagged file as well: the AVI INFO IART chunk (ffprobe and ExifTool read INFO
+	// in AVI, not its ID3) and the Audible dictionary's author are one string each. An MP4 ©ART keeps one data atom per
+	// artist (#283).
 	static readonly string[] FirstPerformer = ["Ä"];
-	static readonly string[] OneArtist = ["m4a", "avi", "aa"];
+	static readonly string[] OneArtist = ["avi", "aa"];
 
 	// The MediaFile entry points, and the format's own read from bytes.
 	static readonly string[] Entries = [.. SkipPicturesFixtures.Entries, "own"];

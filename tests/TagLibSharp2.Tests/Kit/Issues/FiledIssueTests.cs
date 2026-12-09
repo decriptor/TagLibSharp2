@@ -20,7 +20,6 @@ public sealed class FiledIssueTests
 	// #291: Matroska's Tags list DATE_RELEASED and DATE (RFC 9559 5.1.8.1.2, the Matroska tag names); ffmpeg writes DATE.
 	[ContractTestMethod]
 	[DataRow ("DATE")]
-	[KnownFailure (291, "DATE", Expect = "Year reads null", Why = "Matroska Year reads DATE_RELEASED only, not the DATE ffmpeg writes")]
 	public void Matroska_Year_ReadsADateTag (string name)
 	{
 		var bytes = Matroska (TestBuilders.Matroska.TagElement (50, TestBuilders.Matroska.SimpleTag (name, "1999")));
@@ -34,7 +33,6 @@ public sealed class FiledIssueTests
 	// not another value.
 	[ContractTestMethod]
 	[DataRow ("fre")]
-	[KnownFailure (292, "fre", Expect = "Performers reads [Old, Vieux]", Why = "Matroska list getters return the values of every language")]
 	public void Matroska_Performers_ReadTheDefaultLanguageOnly (string language)
 	{
 		var translated = TestBuilders.Matroska.Master (0x67C8,
@@ -52,7 +50,6 @@ public sealed class FiledIssueTests
 	// duration (mdhd), as #285 set for every format; the esds bitrate is a codec's declared value.
 	[ContractTestMethod]
 	[DataRow ("aac")]
-	[KnownFailure (296, "aac", Expect = "Bitrate is 128", Why = "MP4 bitrate is the esds nominal value, not the measured rate")]
 	public void Mp4_Bitrate_IsTheMeasuredRate (string codec)
 	{
 		// Ten 1,000-byte samples over one second: 80 kbps measured; the esds declares 128 kbps.
@@ -68,7 +65,6 @@ public sealed class FiledIssueTests
 	[DataRow ("data")]
 	[DataRow ("stream")]
 	[DataRow ("noseek")]
-	[KnownFailure (297, "data|stream|noseek", Expect = "the read threw", Why = "a descriptor size with its high bit set casts to a negative int and makes the slice throw")]
 	public void MonkeysAudio_ADescriptorSizeWithItsHighBitSet_FailsTheRead (string read)
 	{
 		var bytes = TestBuilders.MonkeysAudio.CreateNewFormat ();

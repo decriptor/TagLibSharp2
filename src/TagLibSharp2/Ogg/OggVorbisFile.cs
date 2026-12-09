@@ -222,7 +222,7 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
 	// granulePage: the page a stream read found the duration in; null when data is the whole file.
-	static OggVorbisFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null)
+	static OggVorbisFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null, OggChainTotals? chain = null)
 	{
 		// Extract the first 2 header packets (identification and comment)
 		// We don't need setup header for metadata reading
@@ -254,14 +254,19 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 			}
 		}
 
-		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
-		// point (#175, #185).
-		var totalSamples = granulePage is null
-			? OggWindow.DurationGranule (data, packetsResult.BytesConsumed)
-			: OggWindow.DurationGranule (data, packetsResult.BytesConsumed, granulePage);
+		// Chained files sum every link's duration (#309); single-link files stay on the tail-page path (#175, #185).
+		var tailPage = granulePage is null ? OggWindow.GranulePage (data) : granulePage.AsSpan ();
+		if (granulePage is null && chain is null && OggWindow.IsChained (data, tailPage))
+			chain = OggWindow.TryReadChainTotals (data, OggHeaderKind.Vorbis);
 
-		// Create audio properties
-		var properties = AudioProperties.FromVorbis (totalSamples, sampleRate, channels, bitrateNominal);
+		AudioProperties properties;
+		if (chain is { } totals) {
+			var bitrate = bitrateNominal > 0 ? bitrateNominal / 1000 : 0;
+			properties = new AudioProperties (totals.Duration, bitrate, sampleRate, 0, channels, "Vorbis");
+		} else {
+			var totalSamples = OggWindow.DurationGranule (data, packetsResult.BytesConsumed, tailPage);
+			properties = AudioProperties.FromVorbis (totalSamples, sampleRate, channels, bitrateNominal);
+		}
 
 		// Create the file and set properties
 		var file = new OggVorbisFile (properties) {
@@ -288,7 +293,10 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 
 		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Vorbis, options.SkipPictures);
 		var granulePage = OggWindow.ReadGranulePage (stream);
-		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem);
+		var chain = OggWindow.IsChained (headers, granulePage)
+			? OggWindow.TryReadChainTotals (stream, OggHeaderKind.Vorbis)
+			: null;
+		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage, chain), stream.Length), sourcePath, fileSystem);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
@@ -479,7 +487,10 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 	/// <item>Audio data (unchanged)</item>
 	/// </list>
 	/// </remarks>
-	public BinaryData Render (ReadOnlySpan<byte> originalData)
+	public BinaryData Render (ReadOnlySpan<byte> originalData) =>
+		RenderCore (originalData, checkEndOfStream: true);
+
+	BinaryData RenderCore (ReadOnlySpan<byte> originalData, bool checkEndOfStream)
 	{
 		// Parse original to extract header packets and find where audio starts
 		var headerInfo = ExtractHeaderInfo (originalData);
@@ -487,7 +498,9 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 			return BinaryData.Empty;
 
 		// Build new comment packet
-		var commentData = EnsureVorbisComment ().Render ();
+		// A file with no comment is written with an empty one, which the stream needs; the object stays as it is, so a
+		// save that fails changes nothing (#281).
+		var commentData = (VorbisComment ?? NewComment ()).Render ();
 		var commentPacket = new byte[7 + commentData.Length + 1];
 		commentPacket[0] = 3; // Type 3 = comment
 		commentPacket[1] = (byte)'v';
@@ -517,6 +530,9 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 		var combinedSegments = CalculateSegmentsNeeded (commentPacket.Length) + CalculateSegmentsNeeded (headerInfo.SetupPacket.Length);
 		uint nextSequence;
 
+		// A stream or first link with no audio page ends on its last header page (#298, #299).
+		var endsStream = checkEndOfStream && OggPageHelper.EndsStreamAt (originalData, headerInfo.AudioDataStart);
+
 		if (combinedSegments <= 255) {
 			// Both packets fit on one page
 			var page2 = OggPageHelper.BuildOggPage (
@@ -525,6 +541,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 				0, // Granule position (header pages have 0)
 				headerInfo.SerialNumber,
 				1); // Sequence 1
+			if (endsStream)
+				OggPageHelper.EndStream (page2);
 			builder.Add (page2);
 			nextSequence = 2;
 		} else {
@@ -545,6 +563,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 				0,
 				headerInfo.SerialNumber,
 				seqAfterComment);
+			if (endsStream)
+				OggPageHelper.EndStream (setupPages[^1]);
 			foreach (var page in setupPages)
 				builder.Add (page);
 			nextSequence = seqAfterSetup;
@@ -581,8 +601,20 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure ("Failed to render Ogg Vorbis file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem));
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem), path, fileSystem, source);
 	}
+
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	{
+		if (result.IsSuccess && _creation?.Holds (VorbisComment) == true
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
+			_creation.Written ();
+		return Source.Saved (result);
+	}
+
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem, source);
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
@@ -610,7 +642,8 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render Ogg Vorbis file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken));
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), path, fileSystem, source);
 	}
 
 	/// <summary>
@@ -635,17 +668,18 @@ public sealed class OggVorbisFile : IMediaFile, IPictureSkippable
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return Source.Saved (OggStreamSave.Save (
+		var fs = fileSystem ?? _sourceFileSystem;
+		return Saved (OggStreamSave.Save (
 			SourcePath!,
 			path,
-			fileSystem ?? _sourceFileSystem,
+			fs,
 			OggHeaderKind.Vorbis,
 			headers => {
-				var rendered = Render (headers);
+				var rendered = RenderCore (headers, checkEndOfStream: false);
 				return rendered.IsEmpty ? null : rendered.ToArray ();
 			},
 			"Failed to render Ogg Vorbis file",
-			cancellationToken));
+			cancellationToken), path, fs, SourcePath);
 	}
 
 	/// <summary>

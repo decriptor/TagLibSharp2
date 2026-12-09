@@ -68,7 +68,7 @@ public class CombinedTag : Tag
 	internal static CombinedTag Over (Func<Tag?[]> stored, TagCreation creation)
 	{
 		var tags = stored ();
-		return Array.Exists (tags, tag => tag is not null) && !creation.Pending
+		return Array.Exists (tags, tag => tag is not null) && !creation.Holds (tags)
 			? new CombinedTag (tags)
 			: new CombinedTag (stored, creation);
 	}
@@ -78,7 +78,7 @@ public class CombinedTag : Tag
 	/// else a view over <paramref name="read"/> whose first write creates it (<see cref="TagCreation"/>).
 	/// </summary>
 	internal static Tag SingleOrView (Tag? stored, Func<Tag?> read, TagCreation creation) =>
-		stored is not null && !creation.Pending ? stored : new CombinedTag (() => [read ()], creation);
+		stored is not null && !creation.Holds (stored) ? stored : new CombinedTag (() => [read ()], creation);
 
 	/// <summary>
 	/// Gets the underlying tags in priority order. Null entries are preserved.
@@ -643,17 +643,43 @@ public class CombinedTag : Tag
 	}
 #pragma warning restore CA1819
 
+	[ThreadStatic]
+	static long t_pictureComparisons;
+
+	internal static long PictureComparisons {
+		get => t_pictureComparisons;
+		set => t_pictureComparisons = value;
+	}
+
+	readonly record struct SeenPictureKey (PictureType Type, string MimeType, BinaryData Data) : IComparable<SeenPictureKey>
+	{
+		public int CompareTo (SeenPictureKey other)
+		{
+			t_pictureComparisons++;
+			var cmp = ((int)Type).CompareTo ((int)other.Type);
+			if (cmp != 0)
+				return cmp;
+			cmp = Data.Length.CompareTo (other.Data.Length);
+			if (cmp != 0)
+				return cmp;
+			cmp = string.CompareOrdinal (MimeType, other.MimeType);
+			if (cmp != 0)
+				return cmp;
+			return Data.Span.SequenceCompareTo (other.Data.Span);
+		}
+	}
+
 	/// <inheritdoc/>
 #pragma warning disable CA1819 // Properties should not return arrays - Tag API contract
 	public override IPicture[] Pictures {
 		get {
 			var merged = new List<IPicture> ();
-			var seen = new HashSet<(PictureType, string, BinaryData)> ();
+			var seen = new SortedSet<SeenPictureKey> ();
 			foreach (var tag in Current) {
 				if (tag is null)
 					continue;
 				foreach (var p in tag.Pictures) {
-					if (seen.Add ((p.PictureType, p.MimeType, p.PictureData)))
+					if (seen.Add (new SeenPictureKey (p.PictureType, p.MimeType, p.PictureData)))
 						merged.Add (p);
 				}
 			}

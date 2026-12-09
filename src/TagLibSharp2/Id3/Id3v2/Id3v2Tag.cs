@@ -94,6 +94,11 @@ public sealed partial class Id3v2Tag : Tag
 	readonly List<ChapterFrame> _chapterFrames = new (8);
 	readonly List<TableOfContentsFrame> _tableOfContentsFrames = new (2);
 
+	// Order in which frames appeared in the tag or were added, so edits keep each frame in place and
+	// untouched frames of different kinds (COMM, WXXX, text, ...) stay in file order (#287).
+	readonly Dictionary<object, long> _framePlaces = new (ByReference<object>.Instance);
+	long _nextFramePlace;
+
 	// Cache for PerformersRole to avoid recalculating on each access
 	string[]? _performersRoleCache;
 	bool _performersRoleCacheValid;
@@ -146,14 +151,22 @@ public sealed partial class Id3v2Tag : Tag
 	public override IPicture[] Pictures {
 		get => [.. _pictures];
 		set {
+			var oldPlaces = new List<long> (_pictures.Count);
+			for (var i = 0; i < _pictures.Count; i++) {
+				if (_framePlaces.TryGetValue (_pictures[i], out var place)) {
+					oldPlaces.Add (place);
+					_framePlaces.Remove (_pictures[i]);
+				}
+			}
+			oldPlaces.Sort ();
 			_pictures.Clear ();
 			DropUnread ("APIC");
 			if (value is not null) {
-				foreach (var pic in value) {
-					if (pic is PictureFrame frame)
-						_pictures.Add (frame);
-					else
-						_pictures.Add (new PictureFrame (pic.MimeType, pic.PictureType, pic.Description, pic.PictureData));
+				for (var i = 0; i < value.Length; i++) {
+					var pic = value[i];
+					var frame = pic as PictureFrame ?? new PictureFrame (pic.MimeType, pic.PictureType, pic.Description, pic.PictureData);
+					_pictures.Add (frame);
+					_framePlaces[frame] = i < oldPlaces.Count ? oldPlaces[i] : _nextFramePlace++;
 				}
 			}
 		}
@@ -298,12 +311,12 @@ public sealed partial class Id3v2Tag : Tag
 		get => _popularimeterFrames.Count > 0 ? _popularimeterFrames[0].Rating : null;
 		set {
 			if (value is null) {
-				_popularimeterFrames.Clear ();
+				ClearPlaced (_popularimeterFrames);
 				DropUnread ("POPM");
 				return;
 			}
 			if (_popularimeterFrames.Count == 0)
-				_popularimeterFrames.Add (new PopularimeterFrame ("no@email", value.Value, 0));
+				AddPlaced (_popularimeterFrames, new PopularimeterFrame ("no@email", value.Value, 0));
 			else
 				_popularimeterFrames[0].Rating = value.Value;
 		}
@@ -325,7 +338,7 @@ public sealed partial class Id3v2Tag : Tag
 				return;
 			}
 			if (_popularimeterFrames.Count == 0)
-				_popularimeterFrames.Add (new PopularimeterFrame ("no@email", 0, value.Value));
+				AddPlaced (_popularimeterFrames, new PopularimeterFrame ("no@email", 0, value.Value));
 			else
 				_popularimeterFrames[0].PlayCount = value.Value;
 		}
@@ -360,7 +373,7 @@ public sealed partial class Id3v2Tag : Tag
 				return;
 			}
 		}
-		_popularimeterFrames.Add (new PopularimeterFrame (email, rating, playCount));
+		AddPlaced (_popularimeterFrames, new PopularimeterFrame (email, rating, playCount));
 	}
 
 	/// <summary>
@@ -436,15 +449,17 @@ public sealed partial class Id3v2Tag : Tag
 		DropUnread (frameId);
 		for (var i = 0; i < _urlFrames.Count; i++) {
 			if (_urlFrames[i].Id == frameId) {
-				if (string.IsNullOrEmpty (url))
+				if (string.IsNullOrEmpty (url)) {
+					_framePlaces.Remove (_urlFrames[i]);
 					_urlFrames.RemoveAt (i);
-				else
+				} else {
 					_urlFrames[i].Url = url!;
+				}
 				return;
 			}
 		}
 		if (!string.IsNullOrEmpty (url))
-			_urlFrames.Add (new UrlFrame (frameId, url!));
+			AddPlaced (_urlFrames, new UrlFrame (frameId, url!));
 	}
 
 	/// <summary>
@@ -476,15 +491,17 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		for (var i = 0; i < _userUrlFrames.Count; i++) {
 			if (string.Equals (_userUrlFrames[i].Description, description, StringComparison.OrdinalIgnoreCase)) {
-				if (url is null)
+				if (url is null) {
+					_framePlaces.Remove (_userUrlFrames[i]);
 					_userUrlFrames.RemoveAt (i);
-				else
+				} else {
 					_userUrlFrames[i].Url = url;
+				}
 				return;
 			}
 		}
 		if (url is not null)
-			_userUrlFrames.Add (new UserUrlFrame (url, description));
+			AddPlaced (_userUrlFrames, new UserUrlFrame (url, description));
 	}
 
 	/// <inheritdoc/>
@@ -655,8 +672,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? DiscSubtitle {
-		get => GetTextFrame ("TSST");
-		set => SetTextFrameProperty ("TSST", value, DiscSubtitle);
+		get => GetVersionedTextOrUserText ("TSST", "DISCSUBTITLE");
+		set => SetVersionedTextOrUserText ("TSST", "DISCSUBTITLE", value, DiscSubtitle);
 	}
 
 	/// <inheritdoc/>
@@ -673,8 +690,8 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? Mood {
-		get => GetTextFrame ("TMOO");
-		set => SetTextFrameProperty ("TMOO", value, Mood);
+		get => GetVersionedTextOrUserText ("TMOO", "MOOD");
+		set => SetVersionedTextOrUserText ("TMOO", "MOOD", value, Mood);
 	}
 
 	/// <inheritdoc/>
@@ -703,20 +720,20 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? AlbumSort {
-		get => GetTextFrame ("TSOA");
-		set => SetTextFrameProperty ("TSOA", value, AlbumSort);
+		get => GetVersionedTextFrame ("TSOA", "XSOA");
+		set => SetVersionedTextFrame ("TSOA", "XSOA", value, AlbumSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? ArtistSort {
-		get => GetTextFrame ("TSOP");
-		set => SetTextFrameProperty ("TSOP", value, ArtistSort);
+		get => GetVersionedTextFrame ("TSOP", "XSOP");
+		set => SetVersionedTextFrame ("TSOP", "XSOP", value, ArtistSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? TitleSort {
-		get => GetTextFrame ("TSOT");
-		set => SetTextFrameProperty ("TSOT", value, TitleSort);
+		get => GetVersionedTextFrame ("TSOT", "XSOT");
+		set => SetVersionedTextFrame ("TSOT", "XSOT", value, TitleSort);
 	}
 
 	/// <inheritdoc/>
@@ -727,22 +744,31 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TSOP (Performer sort order) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses TSOP in ID3v2.4 and XSOP in ID3v2.3 (falling back to the other on read). Multiple values are stored
+	/// with null separators.
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[]? PerformersSort {
 		get {
-			var values = GetTextFrameValues ("TSOP");
+			var primary = Version >= 4 ? "TSOP" : "XSOP";
+			var fallback = Version >= 4 ? "XSOP" : "TSOP";
+			var values = GetTextFrameValues (primary);
+			if (values.Count == 0)
+				values = GetTextFrameValues (fallback);
 			return values.Count > 0 ? [.. values] : null;
 		}
 		set {
+			var primary = Version >= 4 ? "TSOP" : "XSOP";
+			var fallback = Version >= 4 ? "XSOP" : "TSOP";
 			if (value is null || value.Length == 0) {
-				SetTextFrame ("TSOP", null);
+				SetTextFrame (primary, null);
+				SetTextFrame (fallback, null);
 				return;
 			}
-			// Join with null separator for ID3v2.4 multi-value support
-			SetTextFrame ("TSOP", string.Join ("\0", value));
+			var fallbackPlace = FirstPlace (_frames, f => f.Id == fallback);
+			SetTextFrame (fallback, null);
+			// Join with null separator for multi-value support
+			SetTextFrame (primary, string.Join ("\0", value), fallbackPlace);
 		}
 	}
 
@@ -956,11 +982,11 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TDTG (Tagging Time) frame which is ID3v2.4 only.
+	/// Uses TDTG in ID3v2.4 and TXXX:DATETAGGED in ID3v2.3 (falling back to the other on read) (#271).
 	/// </remarks>
 	public override string? DateTagged {
-		get => GetTextFrame ("TDTG");
-		set => SetTextFrameProperty ("TDTG", value, DateTagged);
+		get => GetVersionedTextOrUserText ("TDTG", "DATETAGGED");
+		set => SetVersionedTextOrUserText ("TDTG", "DATETAGGED", value, DateTagged);
 	}
 
 	/// <inheritdoc/>
@@ -1106,6 +1132,12 @@ public sealed partial class Id3v2Tag : Tag
 	/// The setter combines roles with the current Performers to create role-person pairs.
 	/// For full control over TMCL content, use <see cref="InvolvedPeopleFrames"/> directly.
 	/// </para>
+	/// <para>
+	/// ID3v2.3 has one involved-people list, IPLS, for musicians and technicians alike (https://id3.org/id3v2.3.0
+	/// §4.4), and a tag written as v2.3 puts every pair of its TIPL, TMCL and IPLS frames into it. So in a v2.2 or v2.3
+	/// tag the getter returns the roles of every involved-people frame, in order, which is what that IPLS reads back as,
+	/// and the setter replaces them all.
+	/// </para>
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[]? PerformersRole {
@@ -1114,7 +1146,9 @@ public sealed partial class Id3v2Tag : Tag
 			if (_performersRoleCacheValid)
 				return _performersRoleCache;
 
-			var tmcl = GetInvolvedPeopleFrame ("TMCL");
+			var tmcl = Version >= 4
+				? GetInvolvedPeopleFrame ("TMCL")
+				: WrittenInvolvedPeople (Id3v2Version.V23) is [var list] ? list : null;
 			if (tmcl is null || tmcl.Count == 0) {
 				_performersRoleCache = null;
 				_performersRoleCacheValid = true;
@@ -1131,26 +1165,37 @@ public sealed partial class Id3v2Tag : Tag
 			return roles;
 		}
 		set {
-			// Remove existing TMCL frames (this also invalidates cache)
-			RemoveInvolvedPeopleFrames ("TMCL");
-
-			if (value is null || value.Length == 0)
-				return;
-
-			// Create new TMCL frame combining roles with artists
-			var frame = new InvolvedPeopleFrame (InvolvedPeopleFrameType.MusicianCredits);
-			var artists = Performers;
-
-			for (var i = 0; i < value.Length; i++) {
-				// Pair each role with the corresponding artist (if available)
-				var person = (i < artists.Length) ? artists[i] : "";
-				frame.Add (value[i], person);
+			var match = Version >= 4 ? (Predicate<InvolvedPeopleFrame>)(f => f.Id == "TMCL") : (_ => true);
+			InvolvedPeopleFrame? frame = null;
+			if (value is { Length: > 0 }) {
+				// Validate and construct before mutating existing frames or unread entries.
+				frame = new InvolvedPeopleFrame (InvolvedPeopleFrameType.MusicianCredits);
+				var artists = Performers;
+				for (var i = 0; i < value.Length; i++) {
+					var person = (i < artists.Length) ? artists[i] : "";
+					frame.Add (value[i], person);
+				}
 			}
 
-			_involvedPeopleFrames.Add (frame);
+			RemoveAllPlaced (_unreadFrames, f => Version >= 4 ? f.Id == "TMCL" : f.Id is "TIPL" or "TMCL" or "IPLS");
+			InvalidatePerformersRoleCache ();
+			ReplacePlaced (_involvedPeopleFrames, match, frame);
 		}
 	}
 #pragma warning restore CA1819
+
+	/// <summary>
+	/// The involved-people frames a tag of <paramref name="version"/> writes. ID3v2.4 has TIPL and TMCL
+	/// (https://id3.org/id3v2.4.0-frames §4.2.2), and they are written as they are. ID3v2.3 has neither, only IPLS, and
+	/// "there may only be one 'IPLS' frame in each tag" (https://id3.org/id3v2.3.0 §4.4), so every pair goes into one
+	/// IPLS, in the first frame's encoding: an IPLS read from the file, alone, is written with the bytes it was read from.
+	/// </summary>
+	List<InvolvedPeopleFrame> WrittenInvolvedPeople (Id3v2Version version) =>
+		version == Id3v2Version.V24
+		|| _involvedPeopleFrames.Count == 0
+		|| (_involvedPeopleFrames.Count == 1 && _involvedPeopleFrames[0].Id == "IPLS")
+			? _involvedPeopleFrames
+			: [InvolvedPeopleFrame.Merge ("IPLS", _involvedPeopleFrames)];
 
 	/// <summary>
 	/// Gets the list of involved people frames (TIPL/TMCL) in this tag.
@@ -1183,7 +1228,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_involvedPeopleFrames.Add (frame);
+		AddPlaced (_involvedPeopleFrames, frame);
 		InvalidatePerformersRoleCache ();
 	}
 
@@ -1194,10 +1239,10 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveInvolvedPeopleFrames (string? frameId = null)
 	{
 		if (frameId is null)
-			_involvedPeopleFrames.Clear ();
+			ClearPlaced (_involvedPeopleFrames);
 		else
-			_involvedPeopleFrames.RemoveAll (f => f.Id == frameId);
-		_unreadFrames.RemoveAll (f => frameId is null ? f.Id is "TIPL" or "TMCL" or "IPLS" : f.Id == frameId);
+			RemoveAllPlaced (_involvedPeopleFrames, f => f.Id == frameId);
+		RemoveAllPlaced (_unreadFrames, f => frameId is null ? f.Id is "TIPL" or "TMCL" or "IPLS" : f.Id == frameId);
 		InvalidatePerformersRoleCache ();
 	}
 
@@ -1211,9 +1256,10 @@ public sealed partial class Id3v2Tag : Tag
 		set {
 			if (IsWriteBack (value, MusicBrainzRecordingId))
 				return;
-			RemoveUniqueFileIds (UniqueFileIdFrame.MusicBrainzOwner);
-			if (!string.IsNullOrEmpty (value))
-				_uniqueFileIdFrames.Add (new UniqueFileIdFrame (UniqueFileIdFrame.MusicBrainzOwner, value!));
+			ReplacePlaced (
+				_uniqueFileIdFrames,
+				f => string.Equals (f.Owner, UniqueFileIdFrame.MusicBrainzOwner, StringComparison.OrdinalIgnoreCase),
+				string.IsNullOrEmpty (value) ? null : new UniqueFileIdFrame (UniqueFileIdFrame.MusicBrainzOwner, value!));
 		}
 	}
 
@@ -1239,12 +1285,12 @@ public sealed partial class Id3v2Tag : Tag
 	bool ReadFrame (string frameId, ReadOnlySpan<byte> content, Id3v2Version version, InflateBudget budget)
 	{
 		// Handle text frames (T***) - exclude TXXX (user text) and TIPL/TMCL (involved people)
-		// Also handle Apple proprietary text frames: MVNM (movement name), MVIN (movement index/total)
+		// Also handle Apple proprietary text frames (MVNM, MVIN) and ID3v2.3 experimental sort frames (XSOA, XSOP, XSOT) (#271).
 		if ((frameId[0] == 'T' && frameId != "TXXX" && frameId != "TIPL" && frameId != "TMCL") ||
-			frameId == "MVNM" || frameId == "MVIN") {
+			frameId is "MVNM" or "MVIN" or "XSOA" or "XSOP" or "XSOT") {
 			var frameResult = TextFrame.Read (frameId, content, version);
 			if (frameResult.IsSuccess)
-				_frames.Add (frameResult.Frame!);
+				AddPlaced (_frames, frameResult.Frame!);
 			return frameResult.IsSuccess;
 		}
 
@@ -1252,7 +1298,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "APIC") {
 			var pictureResult = PictureFrame.Read (content, version);
 			if (pictureResult.IsSuccess)
-				_pictures.Add (pictureResult.Frame!);
+				AddPlaced (_pictures, pictureResult.Frame!);
 			return pictureResult.IsSuccess;
 		}
 
@@ -1260,7 +1306,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "COMM") {
 			var commentResult = CommentFrame.Read (content, version);
 			if (commentResult.IsSuccess)
-				_comments.Add (commentResult.Frame!);
+				AddPlaced (_comments, commentResult.Frame!);
 			return commentResult.IsSuccess;
 		}
 
@@ -1268,7 +1314,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "TXXX") {
 			var userTextResult = UserTextFrame.Read (content, version);
 			if (userTextResult.IsSuccess)
-				_userTextFrames.Add (userTextResult.Frame!);
+				AddPlaced (_userTextFrames, userTextResult.Frame!);
 			return userTextResult.IsSuccess;
 		}
 
@@ -1276,7 +1322,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "USLT") {
 			var lyricsResult = LyricsFrame.Read (content, version);
 			if (lyricsResult.IsSuccess)
-				_lyricsFrames.Add (lyricsResult.Frame!);
+				AddPlaced (_lyricsFrames, lyricsResult.Frame!);
 			return lyricsResult.IsSuccess;
 		}
 
@@ -1284,7 +1330,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "UFID") {
 			var ufidResult = UniqueFileIdFrame.Read (content, version);
 			if (ufidResult.IsSuccess)
-				_uniqueFileIdFrames.Add (ufidResult.Frame!);
+				AddPlaced (_uniqueFileIdFrames, ufidResult.Frame!);
 			return ufidResult.IsSuccess;
 		}
 
@@ -1292,7 +1338,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId is "TIPL" or "TMCL" or "IPLS") {
 			var involvedResult = InvolvedPeopleFrame.Read (frameId, content, version);
 			if (involvedResult.IsSuccess)
-				_involvedPeopleFrames.Add (involvedResult.Frame!);
+				AddPlaced (_involvedPeopleFrames, involvedResult.Frame!);
 			return involvedResult.IsSuccess;
 		}
 
@@ -1300,7 +1346,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "POPM") {
 			var popmResult = PopularimeterFrame.Read (content, version);
 			if (popmResult.IsSuccess)
-				_popularimeterFrames.Add (popmResult.Frame!);
+				AddPlaced (_popularimeterFrames, popmResult.Frame!);
 			return popmResult.IsSuccess;
 		}
 
@@ -1308,7 +1354,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "WXXX") {
 			var wxxxResult = UserUrlFrame.Read (content, version);
 			if (wxxxResult.IsSuccess)
-				_userUrlFrames.Add (wxxxResult.Frame!);
+				AddPlaced (_userUrlFrames, wxxxResult.Frame!);
 			return wxxxResult.IsSuccess;
 		}
 
@@ -1316,7 +1362,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (UrlFrame.IsUrlFrameId (frameId)) {
 			var urlResult = UrlFrame.Read (frameId, content, version);
 			if (urlResult.IsSuccess)
-				_urlFrames.Add (urlResult.Frame!);
+				AddPlaced (_urlFrames, urlResult.Frame!);
 			return urlResult.IsSuccess;
 		}
 
@@ -1324,7 +1370,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "SYLT") {
 			var syltResult = SyncLyricsFrame.Read (content, version);
 			if (syltResult.IsSuccess)
-				_syncLyricsFrames.Add (syltResult.Frame!);
+				AddPlaced (_syncLyricsFrames, syltResult.Frame!);
 			return syltResult.IsSuccess;
 		}
 
@@ -1332,7 +1378,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "GEOB") {
 			var geobResult = GeneralObjectFrame.Read (content, version);
 			if (geobResult.IsSuccess)
-				_generalObjectFrames.Add (geobResult.Frame!);
+				AddPlaced (_generalObjectFrames, geobResult.Frame!);
 			return geobResult.IsSuccess;
 		}
 
@@ -1340,7 +1386,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "PRIV") {
 			var privResult = PrivateFrame.Read (content, version);
 			if (privResult.IsSuccess)
-				_privateFrames.Add (privResult.Frame!);
+				AddPlaced (_privateFrames, privResult.Frame!);
 			return privResult.IsSuccess;
 		}
 
@@ -1348,7 +1394,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "CHAP") {
 			var chapResult = ChapterFrame.Read (content, version, budget);
 			if (chapResult.IsSuccess)
-				_chapterFrames.Add (chapResult.Frame!);
+				AddPlaced (_chapterFrames, chapResult.Frame!);
 			return chapResult.IsSuccess;
 		}
 
@@ -1356,7 +1402,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (frameId == "CTOC") {
 			var ctocResult = TableOfContentsFrame.Read (content, version, budget);
 			if (ctocResult.IsSuccess)
-				_tableOfContentsFrames.Add (ctocResult.Frame!);
+				AddPlaced (_tableOfContentsFrames, ctocResult.Frame!);
 			return ctocResult.IsSuccess;
 		}
 
@@ -1374,7 +1420,14 @@ public sealed partial class Id3v2Tag : Tag
 	/// Reads a tag, inflating its compressed frames within <paramref name="budget"/>, which a file read that parses more
 	/// than one tag shares among them (#275).
 	/// </summary>
-	internal static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget)
+	internal static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget) => Read (data, budget, into: null);
+
+	/// <summary>
+	/// <see cref="Read(ReadOnlySpan{byte}, InflateBudget)"/> into <paramref name="into"/> when it is given: a tag a stack
+	/// read reuses for each inner tag (#195), emptied of the frames the last one held, so a stack of many small tags does
+	/// not build a tag for each.
+	/// </summary>
+	static TagReadResult<Id3v2Tag> Read (ReadOnlySpan<byte> data, InflateBudget budget, Id3v2Tag? into)
 	{
 		var headerResult = Id3v2Header.Read (data);
 
@@ -1385,7 +1438,11 @@ public sealed partial class Id3v2Tag : Tag
 			return TagReadResult<Id3v2Tag>.Failure (headerResult.Error!);
 
 		var header = headerResult.Header;
-		var tag = new Id3v2Tag (header.MajorVersion);
+		var tag = into ?? new Id3v2Tag (header.MajorVersion);
+		if (into is not null) {
+			into.ClearFrames ();
+			into.Version = header.MajorVersion;
+		}
 
 		// Determine frame header size based on version
 		// v2.2: 6 bytes (3-byte ID + 3-byte size)
@@ -1430,7 +1487,7 @@ public sealed partial class Id3v2Tag : Tag
 				// A size of 0 is illegal, but the next frame starts after this header, and the frame is kept as
 				// stored, as a frame a branch rejects is. A v2.2 frame with no v2.3 ID is stepped over by its size.
 				if (step.Kind == FrameStepKind.Empty && step.Id.Length == 4)
-					tag._unreadFrames.Add (new UnreadFrame (step.Id, isV22 ? (byte)0 : frameData[8], isV22 ? (byte)0 : frameData[9], [], header.MajorVersion));
+					tag.AddPlaced (tag._unreadFrames, new UnreadFrame (step.Id, isV22 ? (byte)0 : frameData[8], isV22 ? (byte)0 : frameData[9], [], header.MajorVersion));
 				frameData = frameData.Slice (frameHeaderSize + step.Size);
 				remaining -= frameHeaderSize + step.Size;
 				continue;
@@ -1457,7 +1514,7 @@ public sealed partial class Id3v2Tag : Tag
 			// A frame whose flags leave no content (encrypted, not inflating, or past the inflation budget) is rejected by
 			// its branch, as every branch rejects empty content, and kept as stored.
 			if (!tag.ReadFrame (frameId, frameContent, (Id3v2Version)header.MajorVersion, budget)) {
-				tag._unreadFrames.Add (new UnreadFrame (frameId, isV22 ? (byte)0 : frameData[8], formatFlags,
+				tag.AddPlaced (tag._unreadFrames, new UnreadFrame (frameId, isV22 ? (byte)0 : frameData[8], formatFlags,
 					frameData.Slice (frameHeaderSize, frameSize).ToArray (), header.MajorVersion));
 			}
 
@@ -1490,7 +1547,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (bytesConsumed < Id3v2Header.HeaderSize)
 			bytesConsumed = Math.Min (Id3v2Header.HeaderSize, data.Length);
 
-		var hasDuplicateTag = HasDuplicateTagAfter (data, bytesConsumed);
+		var hasDuplicateTag = totalSize <= (uint)data.Length && HasDuplicateTagAfter (data, bytesConsumed);
 
 		return TagReadResult<Id3v2Tag>.Success (tag, bytesConsumed, hasDuplicateTag);
 	}
@@ -1622,7 +1679,10 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="frameId">The frame ID.</param>
 	/// <param name="values">The values to set.</param>
 	/// <remarks>
-	/// Values are joined with null characters for ID3v2.4 compatibility.
+	/// In ID3v2.4, values are joined with NUL per ID3v2.4.0 structure §4.
+	/// In ID3v2.3 (and v2.2 rendered as v2.3), the frames ID3v2.3.0 §4.2 defines as slash-separated
+	/// (<c>TPE1</c>, <c>TCOM</c>, <c>TEXT</c>, <c>TOLY</c>, <c>TOPE</c>) are joined with <c>"/"</c>
+	/// so strict v2.3 readers do not truncate after a NUL terminator (#286).
 	/// </remarks>
 	public void SetTextFrameValues (string frameId, IEnumerable<string>? values)
 	{
@@ -1642,15 +1702,21 @@ public sealed partial class Id3v2Tag : Tag
 			return;
 		}
 
-		// Join with null for ID3v2.4 multi-value support
-		var joined = string.Join ("\0", list);
+		var joined = string.Join (MultiValueSeparator (frameId), list);
 		SetTextFrame (frameId, joined);
 	}
 
+	// ID3v2.3.0 §4.2 separates multiple values with "/" in TPE1, TCOM, TEXT, TOLY and TOPE (#286).
+	static bool IsV23SlashFrame (string frameId) =>
+		frameId is "TPE1" or "TCOM" or "TEXT" or "TOLY" or "TOPE";
+
+	string MultiValueSeparator (string frameId) =>
+		Version <= 3 && IsV23SlashFrame (frameId) ? "/" : "\0";
+
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TPE1 (Lead performer) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TPE1 (Lead performer) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 per ID3v2.3.0 §4.2.
 	/// </remarks>
 #pragma warning disable CA1819 // Properties should not return arrays - TagLib# API compatibility
 	public override string[] Performers {
@@ -1658,13 +1724,7 @@ public sealed partial class Id3v2Tag : Tag
 			var values = GetTextFrameValues ("TPE1");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			if (value is null || value.Length == 0) {
-				SetTextFrame ("TPE1", null);
-				return;
-			}
-			SetTextFrame ("TPE1", string.Join ("\0", value));
-		}
+		set => SetTextFrameValues ("TPE1", value);
 	}
 
 	/// <inheritdoc/>
@@ -1688,21 +1748,15 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses the TCOM (Composer) frame. Multiple values are stored
-	/// with null separators per ID3v2.4 spec.
+	/// Uses the TCOM (Composer) frame. Multiple values are separated with NUL in ID3v2.4
+	/// and with <c>"/"</c> in ID3v2.3 per ID3v2.3.0 §4.2.
 	/// </remarks>
 	public override string[] Composers {
 		get {
 			var values = GetTextFrameValues ("TCOM");
 			return values.Count > 0 ? [.. values] : [];
 		}
-		set {
-			if (value is null || value.Length == 0) {
-				SetTextFrame ("TCOM", null);
-				return;
-			}
-			SetTextFrame ("TCOM", string.Join ("\0", value));
-		}
+		set => SetTextFrameValues ("TCOM", value);
 	}
 
 	/// <inheritdoc/>
@@ -1757,9 +1811,12 @@ public sealed partial class Id3v2Tag : Tag
 		if (normalized is null)
 			return;
 
-		if (alsoClear is not null)
+		long? fallbackPlace = null;
+		if (alsoClear is not null) {
+			fallbackPlace = FirstPlace (_frames, f => f.Id == alsoClear);
 			SetTextFrame (alsoClear, null);
-		SetTextFrame (frameId, normalized);
+		}
+		SetTextFrame (frameId, normalized, fallbackPlace);
 	}
 
 	/// <summary>
@@ -1772,6 +1829,49 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		if (!IsWriteBack (value, current))
 			SetTextFrame (frameId, value);
+	}
+
+	static string? FirstNonEmptyOrFallback (string? primary, string? fallback) =>
+		!string.IsNullOrEmpty (primary) ? primary : !string.IsNullOrEmpty (fallback) ? fallback : primary ?? fallback;
+
+	string? GetVersionedTextOrUserText (string v24FrameId, string v23UserTextDescription) =>
+		Version >= 4
+			? FirstNonEmptyOrFallback (GetTextFrame (v24FrameId), GetUserText (v23UserTextDescription))
+			: FirstNonEmptyOrFallback (GetUserText (v23UserTextDescription), GetTextFrame (v24FrameId));
+
+	void SetVersionedTextOrUserText (string v24FrameId, string v23UserTextDescription, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		if (Version >= 4) {
+			var fallbackPlace = FirstPlace (_userTextFrames, f => string.Equals (f.Description, v23UserTextDescription, StringComparison.OrdinalIgnoreCase));
+			SetUserText (v23UserTextDescription, null);
+			SetTextFrame (v24FrameId, value, fallbackPlace);
+		} else {
+			var fallbackPlace = FirstPlace (_frames, f => f.Id == v24FrameId);
+			SetTextFrame (v24FrameId, null);
+			SetUserTextCore (v23UserTextDescription, value, fallbackPlace);
+		}
+	}
+
+	string? GetVersionedTextFrame (string v24FrameId, string v23FrameId) =>
+		Version >= 4
+			? FirstNonEmptyOrFallback (GetTextFrame (v24FrameId), GetTextFrame (v23FrameId))
+			: FirstNonEmptyOrFallback (GetTextFrame (v23FrameId), GetTextFrame (v24FrameId));
+
+	void SetVersionedTextFrame (string v24FrameId, string v23FrameId, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		if (Version >= 4) {
+			var fallbackPlace = FirstPlace (_frames, f => f.Id == v23FrameId);
+			SetTextFrame (v23FrameId, null);
+			SetTextFrame (v24FrameId, value, fallbackPlace);
+		} else {
+			var fallbackPlace = FirstPlace (_frames, f => f.Id == v24FrameId);
+			SetTextFrame (v24FrameId, null);
+			SetTextFrame (v23FrameId, value, fallbackPlace);
+		}
 	}
 
 	/// <summary>
@@ -1788,15 +1888,96 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	/// <param name="frameId">The frame ID.</param>
 	/// <param name="value">The text value, or null to remove.</param>
-	void SetTextFrame (string frameId, string? value)
+	/// <param name="fallbackPlace">Optional render place inherited from a migrated frame (#271, #287).</param>
+	void SetTextFrame (string frameId, string? value, long? fallbackPlace = null)
 	{
-		// Remove existing frame
-		_frames.RemoveAll (f => f.Id == frameId);
 		DropUnread (frameId);
+		ReplacePlaced (
+			_frames,
+			f => f.Id == frameId,
+			string.IsNullOrEmpty (value) ? null : new TextFrame (frameId, value!, TextEncodingType.Utf8),
+			fallbackPlace);
+	}
 
-		// Add new frame if value is not empty
-		if (!string.IsNullOrEmpty (value))
-			_frames.Add (new TextFrame (frameId, value!, TextEncodingType.Utf8));
+	long? FirstPlace<T> (List<T> list, Predicate<T> match) where T : class
+	{
+		for (var i = 0; i < list.Count; i++) {
+			if (match (list[i]) && _framePlaces.TryGetValue (list[i], out var place))
+				return place;
+		}
+		return null;
+	}
+
+	void AddPlaced<T> (List<T> list, T frame) where T : class
+	{
+		list.Add (frame);
+		_framePlaces[frame] = _nextFramePlace++;
+	}
+
+	void ClearPlaced<T> (List<T> list) where T : class
+	{
+		for (var i = 0; i < list.Count; i++)
+			_framePlaces.Remove (list[i]);
+		list.Clear ();
+	}
+
+	int RemoveAllPlaced<T> (List<T> list, Predicate<T> match) where T : class =>
+		list.RemoveAll (item => {
+			if (!match (item))
+				return false;
+			_framePlaces.Remove (item);
+			return true;
+		});
+
+	/// <summary>
+	/// Replaces all frames matching <paramref name="match"/> in <paramref name="list"/> with
+	/// <paramref name="replacement"/> (if non-null), keeping the first matching frame's list index
+	/// and render order place (#287). A new frame with no prior match inherits <paramref name="fallbackPlace"/>
+	/// if provided, else is appended at the end.
+	/// </summary>
+	void ReplacePlaced<T> (List<T> list, Predicate<T> match, T? replacement, long? fallbackPlace = null) where T : class
+	{
+		var firstIndex = -1;
+		long? firstPlace = null;
+		var write = 0;
+		for (var read = 0; read < list.Count; read++) {
+			var item = list[read];
+			if (match (item)) {
+				if (firstIndex < 0) {
+					firstIndex = write;
+					if (_framePlaces.TryGetValue (item, out var place))
+						firstPlace = place;
+				}
+				_framePlaces.Remove (item);
+			} else {
+				list[write++] = item;
+			}
+		}
+
+		if (write < list.Count)
+			list.RemoveRange (write, list.Count - write);
+		if (replacement is null)
+			return;
+
+		var placeToUse = firstPlace ?? fallbackPlace;
+		if (firstIndex >= 0) {
+			list.Insert (firstIndex, replacement);
+			_framePlaces[replacement] = placeToUse ?? _nextFramePlace++;
+		} else {
+			list.Add (replacement);
+			_framePlaces[replacement] = placeToUse ?? _nextFramePlace++;
+		}
+	}
+
+	long PlaceOf (object frame) =>
+		_framePlaces.TryGetValue (frame, out var place) ? place : long.MaxValue;
+
+	readonly struct RenderedFrame (long place, int order, BinaryData header, BinaryData content)
+	{
+		public long Place { get; } = place;
+		public int Order { get; } = order;
+		public BinaryData Header { get; } = header;
+		public BinaryData Content { get; } = content;
 	}
 
 	/// <summary>
@@ -1804,7 +1985,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// For an ID a branch reads, those are the frames it rejected (<see cref="ReadFrame"/>): a set leaves the one frame
 	/// written, and a clear leaves none, where the rejected frame would still show in another reader.
 	/// </summary>
-	void DropUnread (string frameId) => _unreadFrames.RemoveAll (f => f.Id == frameId);
+	void DropUnread (string frameId) => RemoveAllPlaced (_unreadFrames, f => f.Id == frameId);
 
 	/// <summary>
 	/// Drops the TXXX frames kept as stored whose description is <paramref name="description"/> ignoring case, for a
@@ -1813,7 +1994,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// the encoding byte or an unknown encoding, which name no field either.)
 	/// </summary>
 	int DropUnreadDescribed (string frameId, string description) =>
-		_unreadFrames.RemoveAll (f => f.Id == frameId && string.Equals (UnreadDescription (f), description, StringComparison.OrdinalIgnoreCase));
+		RemoveAllPlaced (_unreadFrames, f => f.Id == frameId && string.Equals (UnreadDescription (f), description, StringComparison.OrdinalIgnoreCase));
 
 	// The TXXX reader rejects a frame only when it is too short, has an unknown encoding, or has no terminator after
 	// its description, so a rejected frame with a known encoding is all description.
@@ -1844,7 +2025,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (picture);
 #endif
-		_pictures.Add (picture);
+		AddPlaced (_pictures, picture);
 	}
 
 	/// <summary>
@@ -1853,7 +2034,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="pictureType">The picture type to remove.</param>
 	public void RemovePictures (Core.PictureType pictureType)
 	{
-		_pictures.RemoveAll (p => p.PictureType == pictureType);
+		RemoveAllPlaced (_pictures, p => p.PictureType == pictureType);
 	}
 
 	/// <summary>
@@ -1882,9 +2063,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// </remarks>
 	public void SetPicture (Core.PictureType pictureType, PictureFrame? picture)
 	{
-		RemovePictures (pictureType);
-		if (picture is not null)
-			_pictures.Add (picture);
+		ReplacePlaced (_pictures, p => p.PictureType == pictureType, picture);
 	}
 
 	/// <summary>
@@ -1892,7 +2071,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	public void RemoveAllPictures ()
 	{
-		_pictures.Clear ();
+		ClearPlaced (_pictures);
 		DropUnread ("APIC");
 	}
 
@@ -2016,142 +2195,119 @@ public sealed partial class Id3v2Tag : Tag
 		// One inflation budget for the embedded frames a render re-encodes (#275).
 		var budget = new InflateBudget (InflateBudget.PerSave);
 
-		// Render all frames and calculate size in single pass
-		var frameDataList = new List<BinaryData> ((_frames.Count + _pictures.Count + _comments.Count) * 2);
+		// Render all frames and calculate size in single pass, preserving file/edit order (#287).
+		var renderedFrames = new List<RenderedFrame> (_frames.Count + _pictures.Count + _comments.Count + _userTextFrames.Count);
 		long framesSize = 0;
+		var inOrder = true;
+		var lastPlace = long.MinValue;
+
+		void AddRendered (long place, BinaryData header, BinaryData content)
+		{
+			if (place < lastPlace)
+				inOrder = false;
+			else
+				lastPlace = place;
+			renderedFrames.Add (new RenderedFrame (place, renderedFrames.Count, header, content));
+			framesSize += header.Length + content.Length;
+		}
 
 		for (var i = 0; i < _frames.Count; i++) {
 			var content = _frames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader (_frames[i].Id, content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_frames[i]), RenderFrameHeader (_frames[i].Id, content.Length), content);
 		}
 
 		// Render picture frames
 		for (var i = 0; i < _pictures.Count; i++) {
 			var content = _pictures[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("APIC", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_pictures[i]), RenderFrameHeader ("APIC", content.Length), content);
 		}
 
 		// Render comment frames
 		for (var i = 0; i < _comments.Count; i++) {
 			var content = _comments[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("COMM", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_comments[i]), RenderFrameHeader ("COMM", content.Length), content);
 		}
 
 		// Render user-defined text frames (TXXX)
 		for (var i = 0; i < _userTextFrames.Count; i++) {
 			var content = _userTextFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("TXXX", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_userTextFrames[i]), RenderFrameHeader ("TXXX", content.Length), content);
 		}
 
 		// Render lyrics frames (USLT)
 		for (var i = 0; i < _lyricsFrames.Count; i++) {
 			var content = _lyricsFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("USLT", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_lyricsFrames[i]), RenderFrameHeader ("USLT", content.Length), content);
 		}
 
 		// Render unique file identifier frames (UFID)
 		for (var i = 0; i < _uniqueFileIdFrames.Count; i++) {
 			var content = _uniqueFileIdFrames[i].RenderContent ();
-			var frameHeader = RenderFrameHeader ("UFID", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_uniqueFileIdFrames[i]), RenderFrameHeader ("UFID", content.Length), content);
 		}
 
-		// Render involved people frames (TIPL, TMCL)
-		for (var i = 0; i < _involvedPeopleFrames.Count; i++) {
-			var content = _involvedPeopleFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader (_involvedPeopleFrames[i].Id, content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+		// Render involved people frames: TIPL and TMCL in v2.4, the one merged IPLS in v2.3 (#263).
+		var involvedPeople = WrittenInvolvedPeople (version);
+		long mergedInvolvedPlace = long.MaxValue;
+		if (version != Id3v2Version.V24 && _involvedPeopleFrames.Count > 0) {
+			for (var i = 0; i < _involvedPeopleFrames.Count; i++) {
+				var p = PlaceOf (_involvedPeopleFrames[i]);
+				if (p < mergedInvolvedPlace)
+					mergedInvolvedPlace = p;
+			}
+		}
+		for (var i = 0; i < involvedPeople.Count; i++) {
+			var content = involvedPeople[i].RenderContent (version);
+			var place = version == Id3v2Version.V24 ? PlaceOf (involvedPeople[i]) : mergedInvolvedPlace;
+			AddRendered (place, RenderFrameHeader (involvedPeople[i].Id, content.Length), content);
 		}
 
 		// Render popularimeter frames (POPM)
 		for (var i = 0; i < _popularimeterFrames.Count; i++) {
 			var content = _popularimeterFrames[i].RenderContent ();
-			var frameHeader = RenderFrameHeader ("POPM", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_popularimeterFrames[i]), RenderFrameHeader ("POPM", content.Length), content);
 		}
 
 		// Render URL frames (W*** except WXXX)
 		for (var i = 0; i < _urlFrames.Count; i++) {
 			var content = _urlFrames[i].RenderContent ();
-			var frameHeader = RenderFrameHeader (_urlFrames[i].Id, content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_urlFrames[i]), RenderFrameHeader (_urlFrames[i].Id, content.Length), content);
 		}
 
 		// Render user URL frames (WXXX)
 		for (var i = 0; i < _userUrlFrames.Count; i++) {
 			var content = _userUrlFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("WXXX", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_userUrlFrames[i]), RenderFrameHeader ("WXXX", content.Length), content);
 		}
 
 		// Render synchronized lyrics frames (SYLT)
 		for (var i = 0; i < _syncLyricsFrames.Count; i++) {
 			var content = _syncLyricsFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("SYLT", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_syncLyricsFrames[i]), RenderFrameHeader ("SYLT", content.Length), content);
 		}
 
 		// Render general encapsulated object frames (GEOB)
 		for (var i = 0; i < _generalObjectFrames.Count; i++) {
 			var content = _generalObjectFrames[i].RenderContent (version);
-			var frameHeader = RenderFrameHeader ("GEOB", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_generalObjectFrames[i]), RenderFrameHeader ("GEOB", content.Length), content);
 		}
 
 		// Render private frames (PRIV)
 		for (var i = 0; i < _privateFrames.Count; i++) {
 			var content = _privateFrames[i].RenderContent ();
-			var frameHeader = RenderFrameHeader ("PRIV", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_privateFrames[i]), RenderFrameHeader ("PRIV", content.Length), content);
 		}
 
 		// Render chapter frames (CHAP)
 		for (var i = 0; i < _chapterFrames.Count; i++) {
 			var content = _chapterFrames[i].RenderContent (version, budget);
-			var frameHeader = RenderFrameHeader ("CHAP", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_chapterFrames[i]), RenderFrameHeader ("CHAP", content.Length), content);
 		}
 
 		// Render table of contents frames (CTOC)
 		for (var i = 0; i < _tableOfContentsFrames.Count; i++) {
 			var content = _tableOfContentsFrames[i].RenderContent (version, budget);
-			var frameHeader = RenderFrameHeader ("CTOC", content.Length);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (content);
-			framesSize += frameHeader.Length + content.Length;
+			AddRendered (PlaceOf (_tableOfContentsFrames[i]), RenderFrameHeader ("CTOC", content.Length), content);
 		}
 
 		// Frames this library does not read, as they were stored (UnreadFrame.FitsVersion).
@@ -2159,11 +2315,20 @@ public sealed partial class Id3v2Tag : Tag
 			var unread = _unreadFrames[i];
 			if (!unread.FitsVersion (WrittenVersion))
 				continue;
+			// ID3v2.3 holds at most one involved-people list (IPLS, §4.4): writing the merged IPLS replaces
+			// any rejected TIPL, TMCL or IPLS frame (#267).
+			if (version != Id3v2Version.V24 && involvedPeople.Count > 0 && unread.Id is "TIPL" or "TMCL" or "IPLS")
+				continue;
 			var frameHeader = RenderFrameHeader (unread.Id, unread.Body.Length,
 				unread.Version == WrittenVersion ? unread.Status : (byte)0, unread.Version == WrittenVersion ? unread.Format : (byte)0);
-			frameDataList.Add (frameHeader);
-			frameDataList.Add (new BinaryData (unread.Body));
-			framesSize += frameHeader.Length + unread.Body.Length;
+			AddRendered (PlaceOf (unread), frameHeader, new BinaryData (unread.Body));
+		}
+
+		if (!inOrder) {
+			renderedFrames.Sort (static (a, b) => {
+				var cmp = a.Place.CompareTo (b.Place);
+				return cmp != 0 ? cmp : a.Order.CompareTo (b.Order);
+			});
 		}
 
 		var totalSize = framesSize + paddingSize;
@@ -2188,8 +2353,10 @@ public sealed partial class Id3v2Tag : Tag
 		using var builder = new BinaryDataBuilder ((int)outputSize);
 		builder.Add (header.Render ());
 
-		foreach (var frameData in frameDataList)
-			builder.Add (frameData);
+		for (var i = 0; i < renderedFrames.Count; i++) {
+			builder.Add (renderedFrames[i].Header);
+			builder.Add (renderedFrames[i].Content);
+		}
 
 		builder.AddZeros (paddingSize);
 
@@ -2236,6 +2403,8 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		foreach (var list in FrameLists)
 			list.Clear ();
+		_framePlaces.Clear ();
+		_nextFramePlace = 0;
 		InvalidatePerformersRoleCache ();
 	}
 
@@ -2290,12 +2459,11 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		// Remove existing comments with empty description, and a COMM frame that could not be read, whose
 		// description is unknown: the comment written, or cleared, is the one comment shown.
-		_comments.RemoveAll (c => string.IsNullOrEmpty (c.Description));
 		DropUnread ("COMM");
-
-		// Add new comment if value is not empty
-		if (!string.IsNullOrEmpty (value))
-			_comments.Add (new CommentFrame (value!));
+		ReplacePlaced (
+			_comments,
+			c => string.IsNullOrEmpty (c.Description),
+			string.IsNullOrEmpty (value) ? null : new CommentFrame (value!));
 	}
 
 	/// <summary>
@@ -2310,7 +2478,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (comment);
 #endif
-		_comments.Add (comment);
+		AddPlaced (_comments, comment);
 	}
 
 	/// <summary>
@@ -2320,7 +2488,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="description">The description to match (null matches any).</param>
 	public void RemoveComments (string? language = null, string? description = null)
 	{
-		_comments.RemoveAll (c =>
+		RemoveAllPlaced (_comments, c =>
 			(language is null || c.Language == language) &&
 			(description is null || c.Description == description));
 		if (language is null && description is null)
@@ -2366,16 +2534,17 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	/// <param name="description">The description (key) of the TXXX frame.</param>
 	/// <param name="value">The value to set, or null to remove the frame.</param>
-	public void SetUserText (string description, string? value)
-	{
-		// Remove existing frame with this description
-		_userTextFrames.RemoveAll (f =>
-			string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
-		DropUnreadDescribed ("TXXX", description);
+	public void SetUserText (string description, string? value) =>
+		SetUserTextCore (description, value, fallbackPlace: null);
 
-		// Add new frame if value is not empty
-		if (!string.IsNullOrEmpty (value))
-			_userTextFrames.Add (new UserTextFrame (description, value!, TextEncodingType.Utf8));
+	void SetUserTextCore (string description, string? value, long? fallbackPlace)
+	{
+		DropUnreadDescribed ("TXXX", description);
+		ReplacePlaced (
+			_userTextFrames,
+			f => string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase),
+			string.IsNullOrEmpty (value) ? null : new UserTextFrame (description, value!, TextEncodingType.Utf8),
+			fallbackPlace);
 	}
 
 	/// <summary>
@@ -2390,7 +2559,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_userTextFrames.Add (frame);
+		AddPlaced (_userTextFrames, frame);
 	}
 
 	/// <summary>
@@ -2399,7 +2568,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="description">The description to match (case-insensitive).</param>
 	public void RemoveUserTextFrames (string description)
 	{
-		_userTextFrames.RemoveAll (f =>
+		RemoveAllPlaced (_userTextFrames, f =>
 			string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
 		DropUnreadDescribed ("TXXX", description);
 	}
@@ -2448,15 +2617,12 @@ public sealed partial class Id3v2Tag : Tag
 		if (!CustomFieldValues.IsUsableName (name) || !CustomFieldValues.TryNormalize (values, out var kept))
 			return false;
 
-		var at = _userTextFrames.FindIndex (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase));
-		_userTextFrames.RemoveAll (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase));
 		DropUnreadDescribed ("TXXX", name);
-		if (kept.Count == 0)
-			return true;
-
 		// Written in an encoding the tag's version defines (Id3Text.WrittenEncoding).
-		var frame = new UserTextFrame (name, string.Join ("\0", kept));
-		_userTextFrames.Insert (at < 0 ? _userTextFrames.Count : at, frame);
+		ReplacePlaced (
+			_userTextFrames,
+			f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase),
+			kept.Count == 0 ? null : new UserTextFrame (name, string.Join ("\0", kept)));
 		return true;
 	}
 
@@ -2468,7 +2634,7 @@ public sealed partial class Id3v2Tag : Tag
 		if (!CustomFieldValues.IsUsableName (name))
 			return false;
 		var dropped = DropUnreadDescribed ("TXXX", name);
-		return _userTextFrames.RemoveAll (f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase)) + dropped > 0;
+		return RemoveAllPlaced (_userTextFrames, f => string.Equals (f.Description, name, StringComparison.OrdinalIgnoreCase)) + dropped > 0;
 	}
 
 	System.Collections.IList[]? _frameLists;
@@ -2512,12 +2678,11 @@ public sealed partial class Id3v2Tag : Tag
 	void SetLyrics (string? value)
 	{
 		// Remove existing lyrics with empty description, and a USLT frame that could not be read.
-		_lyricsFrames.RemoveAll (l => string.IsNullOrEmpty (l.Description));
 		DropUnread ("USLT");
-
-		// Add new lyrics if value is not empty
-		if (!string.IsNullOrEmpty (value))
-			_lyricsFrames.Add (new LyricsFrame (value!));
+		ReplacePlaced (
+			_lyricsFrames,
+			l => string.IsNullOrEmpty (l.Description),
+			string.IsNullOrEmpty (value) ? null : new LyricsFrame (value!));
 	}
 
 	/// <summary>
@@ -2532,7 +2697,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (lyrics);
 #endif
-		_lyricsFrames.Add (lyrics);
+		AddPlaced (_lyricsFrames, lyrics);
 	}
 
 	/// <summary>
@@ -2542,7 +2707,7 @@ public sealed partial class Id3v2Tag : Tag
 	/// <param name="description">The description to match (null matches any).</param>
 	public void RemoveLyrics (string? language = null, string? description = null)
 	{
-		_lyricsFrames.RemoveAll (l =>
+		RemoveAllPlaced (_lyricsFrames, l =>
 			(language is null || l.Language == language) &&
 			(description is null || l.Description == description));
 		if (language is null && description is null)
@@ -2578,7 +2743,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_uniqueFileIdFrames.Add (frame);
+		AddPlaced (_uniqueFileIdFrames, frame);
 	}
 
 	/// <summary>
@@ -2602,12 +2767,12 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveUniqueFileIds (string? owner = null)
 	{
 		if (owner is null) {
-			_uniqueFileIdFrames.Clear ();
+			ClearPlaced (_uniqueFileIdFrames);
 			DropUnread ("UFID");
 			return;
 		}
 
-		_uniqueFileIdFrames.RemoveAll (f =>
+		RemoveAllPlaced (_uniqueFileIdFrames, f =>
 			string.Equals (f.Owner, owner, StringComparison.OrdinalIgnoreCase));
 	}
 
@@ -2623,7 +2788,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_syncLyricsFrames.Add (frame);
+		AddPlaced (_syncLyricsFrames, frame);
 	}
 
 	/// <summary>
@@ -2651,12 +2816,12 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveSyncLyrics (string? language = null, string? description = null)
 	{
 		if (language is null && description is null) {
-			_syncLyricsFrames.Clear ();
+			ClearPlaced (_syncLyricsFrames);
 			DropUnread ("SYLT");
 			return;
 		}
 
-		_syncLyricsFrames.RemoveAll (f =>
+		RemoveAllPlaced (_syncLyricsFrames, f =>
 			(language is null || f.Language == language) &&
 			(description is null || f.Description == description));
 	}
@@ -2673,7 +2838,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_generalObjectFrames.Add (frame);
+		AddPlaced (_generalObjectFrames, frame);
 	}
 
 	/// <summary>
@@ -2698,12 +2863,12 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveGeneralObjects (string? description = null)
 	{
 		if (description is null) {
-			_generalObjectFrames.Clear ();
+			ClearPlaced (_generalObjectFrames);
 			DropUnread ("GEOB");
 			return;
 		}
 
-		_generalObjectFrames.RemoveAll (f =>
+		RemoveAllPlaced (_generalObjectFrames, f =>
 			string.Equals (f.Description, description, StringComparison.OrdinalIgnoreCase));
 	}
 
@@ -2719,7 +2884,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_privateFrames.Add (frame);
+		AddPlaced (_privateFrames, frame);
 	}
 
 	/// <summary>
@@ -2744,12 +2909,12 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemovePrivateFrames (string? ownerId = null)
 	{
 		if (ownerId is null) {
-			_privateFrames.Clear ();
+			ClearPlaced (_privateFrames);
 			DropUnread ("PRIV");
 			return;
 		}
 
-		_privateFrames.RemoveAll (f =>
+		RemoveAllPlaced (_privateFrames, f =>
 			string.Equals (f.OwnerId, ownerId, StringComparison.OrdinalIgnoreCase));
 	}
 
@@ -2765,7 +2930,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_chapterFrames.Add (frame);
+		AddPlaced (_chapterFrames, frame);
 	}
 
 	/// <summary>
@@ -2789,12 +2954,12 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveChapters (string? elementId = null)
 	{
 		if (elementId is null) {
-			_chapterFrames.Clear ();
+			ClearPlaced (_chapterFrames);
 			DropUnread ("CHAP");
 			return;
 		}
 
-		_chapterFrames.RemoveAll (f => f.ElementId == elementId);
+		RemoveAllPlaced (_chapterFrames, f => f.ElementId == elementId);
 	}
 
 	/// <summary>
@@ -2809,7 +2974,7 @@ public sealed partial class Id3v2Tag : Tag
 #else
 		ArgumentNullException.ThrowIfNull (frame);
 #endif
-		_tableOfContentsFrames.Add (frame);
+		AddPlaced (_tableOfContentsFrames, frame);
 	}
 
 	/// <summary>
@@ -2851,12 +3016,12 @@ public sealed partial class Id3v2Tag : Tag
 	public void RemoveTableOfContents (string? elementId = null)
 	{
 		if (elementId is null) {
-			_tableOfContentsFrames.Clear ();
+			ClearPlaced (_tableOfContentsFrames);
 			DropUnread ("CTOC");
 			return;
 		}
 
-		_tableOfContentsFrames.RemoveAll (f => f.ElementId == elementId);
+		RemoveAllPlaced (_tableOfContentsFrames, f => f.ElementId == elementId);
 	}
 
 	static string GetFrameId (ReadOnlySpan<byte> data)

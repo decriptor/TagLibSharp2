@@ -18,7 +18,7 @@ public sealed class DocSampleTests
 	// Every file whose blocks all fail today, and the blocks that fail in the three files where some compile. A block that
 	// compiles today is not listed, so an API change that breaks it fails its row instead of reading as #237.
 	const string Failing =
-		"CONTRIBUTING.md:*|docs/ARCHITECTURE.md:*|docs/BUILDING.md:*|docs/CORE-TYPES.md:*|docs/MIGRATION-FROM-TAGLIB.md:*|docs/MP4_COMPREHENSIVE_SPECIFICATION_ROADMAP.md:*|docs/NEW-FORMAT-CHECKLIST.md:*|examples/README.md:*|README.md:*|" +
+		"CONTRIBUTING.md:*|docs/ARCHITECTURE.md:*|docs/BUILDING.md:*|docs/CORE-TYPES.md:*|docs/MIGRATION-FROM-TAGLIB.md:*|docs/MP4_COMPREHENSIVE_SPECIFICATION_ROADMAP.md:*|docs/NEW-FORMAT-CHECKLIST.md:*|examples/README.md:*|" +
 		"docs/Cookbook.md:1007|docs/Cookbook.md:1029|docs/Cookbook.md:1060|docs/Cookbook.md:116|" +
 		"docs/Cookbook.md:137|docs/Cookbook.md:166|docs/Cookbook.md:180|docs/Cookbook.md:190|" +
 		"docs/Cookbook.md:211|docs/Cookbook.md:220|docs/Cookbook.md:238|docs/Cookbook.md:24|" +

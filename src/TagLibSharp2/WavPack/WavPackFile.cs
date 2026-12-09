@@ -132,7 +132,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	private const byte MetaIdChannelInfo = 0x0D; // Multi-channel info
 
 	private byte[] _originalData = Array.Empty<byte> ();
-	private long _fileLength;
+
+	// The audio: the blocks from the first block header to the trailing tags (APEv2, Lyrics3, ID3v1), which are not audio.
+	// The WavPack file format has no bitrate field, so the bitrate is these bytes over the duration (#285).
+	private long _audioStart;
+	private long _audioEnd;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -244,6 +248,8 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		// Store original data
 		file._originalData = data.ToArray ();
+		file._audioStart = blockOffset;
+		file._audioEnd = ApeTagLocation.Locate (data).AudioEnd;
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -317,11 +323,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 
 		var blockSize = BinaryPrimitives.ReadUInt32LittleEndian (header.AsSpan (4, 4));
 		var block = ReadFirstBlock (stream, header, blockSize);
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < block.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (block, tag), block.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioEnd: ApeTagTail.AudioEnd (stream, found, tagAt)), options);
 	}
 
 	static WavPackFileReadResult Mark (WavPackFileReadResult result, MediaReadOptions options)
@@ -400,7 +406,8 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		return combined;
 	}
 
-	static WavPackFileReadResult Finish (WavPackFileReadResult result, string? sourcePath, IFileSystem? fileSystem, bool keepPayload, long? fileLength = null)
+	// audioStart, audioEnd: where the audio is in the file, for a read that parsed a window of it (null: the parse's own).
+	static WavPackFileReadResult Finish (WavPackFileReadResult result, string? sourcePath, IFileSystem? fileSystem, bool keepPayload, long? audioStart = null, long? audioEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -408,7 +415,10 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		result.File.SourcePath = sourcePath;
 		result.File._sourceFileSystem = fileSystem;
 		if (!keepPayload) {
-			result.File._fileLength = fileLength ?? 0;
+			if (audioStart is long start)
+				result.File._audioStart = start;
+			if (audioEnd is long end)
+				result.File._audioEnd = end;
 			result.File._originalData = [];
 			result.File.CalculateProperties ();
 		}
@@ -449,22 +459,23 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	static WavPackFileReadResult ReadRiffWrapped (Stream stream, string? sourcePath, IFileSystem? fileSystem, MediaReadOptions options = default)
 	{
 		stream.Position = 0;
-		if (!TryCopyRiffWavPackHeader (stream, out var window))
+		if (!TryCopyRiffWavPackHeader (stream, out var window, out var dataStart))
 			return WavPackFileReadResult.Failure ("Invalid WavPack file: missing magic (expected 'wvpk')");
 
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < window.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (window, tag), window.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioStart: dataStart, audioEnd: ApeTagTail.AudioEnd (stream, found, tagAt)), options);
 	}
 
 	// Copies fmt and the wvpk header bytes that are present (at most 32). A declared
 	// data size of 0–31 is common on a pipe; the header still follows that field.
 	// The rest of the data chunk stays on disk.
-	static bool TryCopyRiffWavPackHeader (Stream stream, out byte[] window)
+	static bool TryCopyRiffWavPackHeader (Stream stream, out byte[] window, out long dataStart)
 	{
 		window = [];
+		dataStart = 0;
 		var header = StreamBytes.ReadAtMost (stream, 12);
 		if (!IsRiffWave (header))
 			return false;
@@ -482,6 +493,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 				if (available < 0)
 					available = 0;
 				var want = available > BlockHeaderSize ? BlockHeaderSize : (int)available;
+				dataStart = stream.Position;
 				var magic = StreamBytes.ReadAtMost (stream, want);
 				if (magic.Length < MagicSize || !magic.AsSpan (0, MagicSize).SequenceEqual (Magic))
 					return false;
@@ -642,11 +654,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		var durationSeconds = (double)TotalSamples / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
-		// Calculate bitrate from file size
+		// The bitrate is the audio over the duration, never the file: tags and pictures are not audio (#285)
 		var bitrate = 0;
-		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && durationSeconds > 0)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		var audioBytes = _audioEnd - _audioStart;
+		if (audioBytes > 0 && durationSeconds > 0)
+			bitrate = Rates.Kbps (audioBytes * 8 / durationSeconds);
 
 		Properties = new AudioProperties (
 			duration,
@@ -805,11 +817,21 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	// next is written with the layout of a tag this file did not read (footer only), as a fresh read's view writes it.
 	// After a save elsewhere the object still describes its source, whose tag it emptied, and keeps the read layout
 	// (contract suite round 3, R1).
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280); the object then keeps the bytes it wrote in place of the ones it read.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[]? written = null)
 	{
-		if (result.IsSuccess && ApeTag is { StoresNothing: true } && _readApeTag is not null
-			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem ?? fileSystem, path, fileSystem))
-			_readApeTag = null;
+		if (!result.IsSuccess)
+			return Source.Saved (result);
+		_creation?.Settle ([ApeTag]);
+		if (SourcePath is null && source is not null && written is not null && _originalData.Length > 0)
+			_originalData = written;
+		if (((ApeTag is { StoresNothing: true } && _readApeTag is not null) || _creation?.Holds (ApeTag) == true)
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem ?? fileSystem, source, path, fileSystem)) {
+			if (ApeTag is { StoresNothing: true })
+				_readApeTag = null;
+			_creation?.Written ();
+		}
 
 		return Source.Saved (result);
 	}
@@ -836,7 +858,13 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
+		var rendered = RenderBytes (originalData);
 		_creation?.Settle ([ApeTag]);
+		return rendered;
+	}
+
+	byte[] RenderBytes (ReadOnlySpan<byte> originalData)
+	{
 		byte[] tagData = ApeTagBytes ();
 		var location = ApeTagLocation.Locate (originalData);
 		return ApeTagLocation.Rewrite (originalData, location, tagData);
@@ -893,7 +921,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -901,8 +928,9 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 			return mismatch;
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData);
-		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs);
+		var rendered = RenderBytes (originalData);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -914,7 +942,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -923,8 +950,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		var tag = ApeTagBytes ();
-		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag), path, fs);
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes), path, fs, SourcePath);
 	}
 
 	/// <summary>
@@ -932,7 +958,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -956,16 +981,18 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("WavPack", originalData.Length) is { } mismatch)
 			return mismatch;
+		if (cancellationToken.IsCancellationRequested)
+			return FileWriteResult.Failure ("Operation was cancelled");
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData.Span);
-		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs);
+		var rendered = RenderBytes (originalData.Span);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -981,7 +1008,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -990,8 +1016,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var tag = ApeTagBytes ();
-		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken), path, fs));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes, cancellationToken), path, fs, SourcePath));
 	}
 
 	/// <summary>
@@ -1001,7 +1026,6 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))

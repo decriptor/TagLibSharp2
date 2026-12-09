@@ -186,7 +186,7 @@ public partial class MatroskaFileTests
 	// Counts the SimpleTags nested under the first TITLE SimpleTag by walking the bytes.
 	static int NestingBelowTitle (byte[] file)
 	{
-		var title = file.AsSpan ().IndexOf ("TITLE"u8);
+		var title = IndexOf (file, "TITLE"u8);
 		Assert.IsTrue (title >= 0);
 		var count = 0;
 		var span = file.AsSpan (title);

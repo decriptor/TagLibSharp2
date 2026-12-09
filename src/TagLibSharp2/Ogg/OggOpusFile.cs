@@ -60,6 +60,11 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	IFileSystem? _sourceFileSystem;
 	long _fileSize;
 
+	// Where the audio pages start: RFC 7845 §3 puts the OpusHead and OpusTags packets in front of them, and neither is
+	// audio. The bitrate is the audio pages' bytes over the duration, so a tag or a picture does not change it (#285).
+	long _headerLength;
+	bool _hasChainProperties;
+
 	/// <summary>
 	/// Gets or sets the Vorbis Comment block containing metadata tags.
 	/// </summary>
@@ -268,7 +273,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
 	// granulePage: the page a stream read found the duration in; null when data is the whole file.
-	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null)
+	static OggOpusFileReadResult Parse (ReadOnlySpan<byte> data, bool validateCrc, byte[]? granulePage = null, OggChainTotals? chain = null)
 	{
 		// Extract the first 2 header packets (OpusHead and OpusTags)
 		var packetsResult = OggPageHelper.ExtractHeaderPackets (data, maxPackets: 2, validateCrc);
@@ -304,14 +309,21 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			}
 		}
 
-		// The header pages and the last page with a granule that is not -1 give the granule position, on every entry
-		// point (#175, #185).
-		var granulePosition = granulePage is null
-			? OggWindow.DurationGranule (data, packetsResult.BytesConsumed)
-			: OggWindow.DurationGranule (data, packetsResult.BytesConsumed, granulePage);
+		// Chained files sum every link's duration and audio bytes (#309); single-link files stay on the tail-page path (#175, #185).
+		var tailPage = granulePage is null ? OggWindow.GranulePage (data) : granulePage.AsSpan ();
+		if (granulePage is null && chain is null && OggWindow.IsChained (data, tailPage))
+			chain = OggWindow.TryReadChainTotals (data, OggHeaderKind.Opus);
 
-		// Create audio properties (Opus always outputs at 48kHz)
-		var properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length);
+		AudioProperties properties;
+		if (chain is { } totals) {
+			var bitrate = totals.Duration.TotalSeconds > 0
+				? Rates.Kbps (totals.AudioBytes * 8 / totals.Duration.TotalSeconds)
+				: 0;
+			properties = new AudioProperties (totals.Duration, bitrate, 48000, 0, channels, "Opus");
+		} else {
+			var granulePosition = OggWindow.DurationGranule (data, packetsResult.BytesConsumed, tailPage);
+			properties = AudioProperties.FromOpus (granulePosition, preSkip, inputSampleRate, channels, data.Length - packetsResult.BytesConsumed);
+		}
 
 		// Create the file and set properties
 		var file = new OggOpusFile (properties) {
@@ -319,7 +331,9 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			PreSkip = preSkip,
 			InputSampleRate = inputSampleRate,
 			OutputGain = outputGain,
-			_fileSize = data.Length
+			_fileSize = data.Length,
+			_headerLength = packetsResult.BytesConsumed,
+			_hasChainProperties = chain is not null
 		};
 
 		return OggOpusFileReadResult.Success (file, data.Length);
@@ -340,33 +354,39 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return WithSource (copied, sourcePath, fileSystem, stream.CanSeek ? stream.Length : null);
 		}
 
-		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures);
+		var headers = OggWindow.ReadHeaders (stream, OggHeaderKind.Opus, options.SkipPictures, out var headerEnd);
 		var granulePage = OggWindow.ReadGranulePage (stream);
-		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage), stream.Length), sourcePath, fileSystem, stream.Length);
+		var chain = OggWindow.IsChained (headers, granulePage)
+			? OggWindow.TryReadChainTotals (stream, OggHeaderKind.Opus)
+			: null;
+		var result = WithSource (SourceLength.Recorded (Parse (headers, validateCrc, granulePage, chain), stream.Length), sourcePath, fileSystem, stream.Length, headerEnd);
 		if (options.SkipPictures && result.IsSuccess && result.File is not null)
 			result.File.MarkPicturesSkipped ();
 		return result;
 	}
 
-	static OggOpusFileReadResult WithSource (OggOpusFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength)
+	static OggOpusFileReadResult WithSource (OggOpusFileReadResult result, string? sourcePath, IFileSystem? fileSystem, long? fileLength, long? headerEnd = null)
 	{
 		if (result.IsSuccess && result.File is not null) {
 			result.File.SourcePath = sourcePath;
 			result.File._sourceFileSystem = fileSystem;
 			if (fileLength is long length && length > 0)
-				result.File.UseFileLength (length);
+				result.File.UseFileLength (length, headerEnd ?? result.File._headerLength);
 		}
 
 		return result;
 	}
 
-	void UseFileLength (long length)
+	// headerEnd: where the audio pages start in the file. A windowed read parsed only the header pages, so the length it
+	// parsed is no file's.
+	void UseFileLength (long length, long headerEnd)
 	{
 		_fileSize = length;
-		if (Properties.Duration.TotalSeconds <= 0)
+		_headerLength = headerEnd;
+		if (_hasChainProperties || Properties.Duration.TotalSeconds <= 0)
 			return;
 
-		var bitrate = Rates.Kbps (length * 8 / Properties.Duration.TotalSeconds);
+		var bitrate = Rates.Kbps (Math.Max (0, length - headerEnd) * 8 / Properties.Duration.TotalSeconds);
 		Properties = new AudioProperties (
 			Properties.Duration,
 			bitrate,
@@ -608,7 +628,10 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 	/// <item>Audio data (unchanged)</item>
 	/// </list>
 	/// </remarks>
-	public BinaryData Render (ReadOnlySpan<byte> originalData)
+	public BinaryData Render (ReadOnlySpan<byte> originalData) =>
+		RenderCore (originalData, checkEndOfStream: true);
+
+	BinaryData RenderCore (ReadOnlySpan<byte> originalData, bool checkEndOfStream)
 	{
 		// Parse original to extract header packets and find where audio starts
 		var headerInfo = ExtractHeaderInfo (originalData);
@@ -616,7 +639,9 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return BinaryData.Empty;
 
 		// Build new OpusTags packet (no framing bit!)
-		var commentData = EnsureVorbisComment ().Render ();
+		// A file with no comment is written with an empty one, which the stream needs; the object stays as it is, so a
+		// save that fails changes nothing (#281).
+		var commentData = (VorbisComment ?? NewComment ()).Render ();
 		var tagsPacket = new byte[8 + commentData.Length];
 		tagsPacket[0] = (byte)'O';
 		tagsPacket[1] = (byte)'p';
@@ -648,6 +673,9 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			0, // Granule position (header pages have 0)
 			headerInfo.SerialNumber,
 			1); // Start at sequence 1
+		// A stream or first link with no audio page ends on its last header page (#298, #299).
+		if (checkEndOfStream && OggPageHelper.EndsStreamAt (originalData, headerInfo.AudioDataStart))
+			OggPageHelper.EndStream (tagsPages[^1]);
 		foreach (var page in tagsPages)
 			builder.Add (page);
 
@@ -682,8 +710,20 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure ("Failed to render Ogg Opus file");
 
 		fileSystem ??= _sourceFileSystem;
-		return Source.Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem));
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered.Span, fileSystem), path, fileSystem, source);
 	}
+
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source)
+	{
+		if (result.IsSuccess && _creation?.Holds (VorbisComment) == true
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
+			_creation.Written ();
+		return Source.Saved (result);
+	}
+
+	async Task<FileWriteResult> Saved (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source) =>
+		Saved (await save.ConfigureAwait (false), path, fileSystem, source);
 
 	/// <summary>
 	/// Asynchronously saves the file to the specified path using atomic write.
@@ -711,7 +751,8 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 			return Task.FromResult (FileWriteResult.Failure ("Failed to render Ogg Opus file"));
 
 		fileSystem ??= _sourceFileSystem;
-		return Source.Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken));
+		var source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, originalData.Span);
+		return Saved (AtomicFileWriter.WriteAsync (path, rendered.Memory, fileSystem, cancellationToken), path, fileSystem, source);
 	}
 
 	/// <summary>
@@ -736,17 +777,18 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		if (string.IsNullOrEmpty (SourcePath))
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		return Source.Saved (OggStreamSave.Save (
+		var fs = fileSystem ?? _sourceFileSystem;
+		return Saved (OggStreamSave.Save (
 			SourcePath!,
 			path,
-			fileSystem ?? _sourceFileSystem,
+			fs,
 			OggHeaderKind.Opus,
 			headers => {
-				var rendered = Render (headers);
+				var rendered = RenderCore (headers, checkEndOfStream: false);
 				return rendered.IsEmpty ? null : rendered.ToArray ();
 			},
 			"Failed to render Ogg Opus file",
-			cancellationToken));
+			cancellationToken), path, fs, SourcePath);
 	}
 
 	/// <summary>

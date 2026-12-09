@@ -57,13 +57,30 @@ sealed class IfdGraph
 	{
 		public IfdGraph Graph { get; } = new ();
 		public Queue<(long At, int Role)> Queue { get; } = new ();
-		public Dictionary<long, int> Index { get; } = new ();
-		public HashSet<long> UnreadSeen { get; } = new ();
-		public HashSet<PointerValues> ArraysSeen { get; } = new ();
+		public SortedDictionary<long, int> Index { get; } = new ();
+		public SortedSet<long> UnreadSeen { get; } = new ();
+		public SortedSet<PointerValues> ArraysSeen { get; } = new (PointerValuesComparer.Instance);
 		public long EntryBound { get; } = entryBound;
 		public long Ifd0 { get; } = ifd0;
 		public long Offsets { get; set; }
 		long _entries;
+
+		sealed class PointerValuesComparer : IComparer<PointerValues>
+		{
+			public static readonly PointerValuesComparer Instance = new ();
+
+			public int Compare (PointerValues x, PointerValues y)
+			{
+				var cmp = x.From.CompareTo (y.From);
+				if (cmp != 0)
+					return cmp;
+				cmp = x.Count.CompareTo (y.Count);
+				if (cmp != 0)
+					return cmp;
+				cmp = x.Size.CompareTo (y.Size);
+				return cmp != 0 ? cmp : x.Signed.CompareTo (y.Signed);
+			}
+		}
 
 		// The table's index in the graph, added the first time; past the entry bound the walk is over budget, and
 		// its loop stops after this table.

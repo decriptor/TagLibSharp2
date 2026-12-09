@@ -257,7 +257,7 @@ internal readonly struct ApeTagLocation
 	/// <param name="sourcePath">File whose tail is located and whose front is copied.</param>
 	/// <param name="destinationPath">File replaced by the atomic write.</param>
 	/// <param name="fileSystem">File system for both paths.</param>
-	/// <param name="tag">Replacement APE tag, or empty when the tag is removed.</param>
+	/// <param name="tag">Replacement APE tag bytes, or empty when the tag is removed.</param>
 	/// <param name="cancellationToken">Checked after the source has been opened and the tail located, before the destination is replaced.</param>
 	/// <returns>The result of the atomic write.</returns>
 	internal static FileWriteResult WriteFromSource (
@@ -265,6 +265,18 @@ internal readonly struct ApeTagLocation
 		string destinationPath,
 		IFileSystem? fileSystem,
 		byte[] tag,
+		CancellationToken cancellationToken = default) =>
+		WriteFromSource (sourcePath, destinationPath, fileSystem, () => tag, cancellationToken);
+
+	/// <summary>
+	/// Writes the same bytes as <see cref="Rewrite"/> without reading the audio into one buffer, producing the tag bytes
+	/// only after the source is opened and verified.
+	/// </summary>
+	internal static FileWriteResult WriteFromSource (
+		string sourcePath,
+		string destinationPath,
+		IFileSystem? fileSystem,
+		Func<byte[]> renderTag,
 		CancellationToken cancellationToken = default)
 	{
 		OpenedFile? source = null;
@@ -283,10 +295,13 @@ internal readonly struct ApeTagLocation
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Failed to re-read source file: Operation was cancelled");
 
+			var tag = renderTag ();
 			var written = PathSave.Replace (destinationPath, opened, output =>
 				CopyRewrite (opened.Stream, output, suffix, suffixStart, tag, copyBuffer));
 			source = null;
 			return written;
+		} catch (Exception ex) when (PathSave.IsReadFailure (ex)) {
+			return PathSave.ReadFailure (ex);
 		} finally {
 			source?.Dispose ();
 			if (chunk is not null)
@@ -456,6 +471,19 @@ internal readonly struct ApeTagLocation
 	private static bool HasTrailingId3v1 (ReadOnlySpan<byte> data) =>
 		data.Length >= Id3v1Size &&
 		data.Slice (data.Length - Id3v1Size, 3).SequenceEqual ("TAG"u8);
+
+	/// <summary>
+	/// The end of the audio of a stream that holds no readable APE tag (<see cref="ApeTagTail.TryRead(Stream, bool, out byte[], out long)"/>
+	/// said so): in front of a Lyrics3 block or an ID3v1 tag, as <see cref="Locate"/> places <see cref="AudioEnd"/>, else
+	/// the end of the stream.
+	/// </summary>
+	internal static long AudioEndWithoutApeTag (Stream stream)
+	{
+		if (stream.Length < Id3v1Size || !HasTrailingId3 (stream))
+			return stream.Length;
+
+		return TryLyricsStart (stream, out var lyricsStart) ? lyricsStart : stream.Length - Id3v1Size;
+	}
 
 	static bool HasTrailingId3 (Stream stream)
 	{

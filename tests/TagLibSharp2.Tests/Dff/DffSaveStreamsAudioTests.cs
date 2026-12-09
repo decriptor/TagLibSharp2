@@ -53,11 +53,11 @@ public sealed class DffSaveStreamsAudioTests
 	}
 
 	/// <summary>
-	/// Saving with no path writes the source. A windowed file is copied, not read as one buffer.
+	/// Saving with no path writes the source. A windowed file is copied, not read as one buffer. A file that holds its
+	/// bytes was read from bytes, and has no source to save over.
 	/// </summary>
 	[TestMethod]
 	[DataRow (false)]
-	[DataRow (true)]
 	public async Task SaveToFileAsync_NoPath_CopiesSoundWithoutLoadingTheFile (bool heldBytes)
 	{
 		var built = Build ();
@@ -185,9 +185,8 @@ public sealed class DffSaveStreamsAudioTests
 			return (file, fs, expected);
 		}
 
-		var mock = new MockFileSystem ();
-		mock.AddFile ("/in.dff", source);
-		var stored = DffFile.ReadFromFile ("/in.dff", mock);
+		// A read from bytes holds them; a path read, DffFile.ReadFromFile included, leaves the sound on disk (#282).
+		var stored = DffFile.Read (source);
 		Assert.IsTrue (stored.IsSuccess, stored.Error);
 		var held = stored.File!;
 		held.EnsureId3v2Tag ().Title = "Changed";

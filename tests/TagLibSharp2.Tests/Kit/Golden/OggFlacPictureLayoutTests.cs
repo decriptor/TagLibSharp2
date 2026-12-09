@@ -16,7 +16,7 @@ namespace TagLibSharp2.Tests.Kit.Golden;
 /// byte (the last-block flag and type 6), a 24-bit big-endian length, then the picture type u32, the MIME type's length
 /// u32 and its ASCII bytes, the description's length u32 and its UTF-8 bytes, the width, height, colour depth and
 /// number of colours (u32 each), and the data's length u32 and its bytes, all big-endian. The expected bytes are
-/// written out here from that layout. The library writes a <c>METADATA_BLOCK_PICTURE</c> Vorbis comment instead (#284).
+/// written out here from that layout (#284).
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -29,12 +29,11 @@ public sealed class OggFlacPictureLayoutTests
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (284, "ascii|utf8", Expect = "differ from the FLAC PICTURE layout", Why = "Ogg FLAC pictures are written as a Vorbis comment, not a PICTURE packet")]
 	public void Picture_IsWrittenAsAPicturePacket (string name, string description)
 	{
 		var original = TestBuilders.OggFlac.CreateMinimal ();
 		var file = OggFlacFile.Read (original).File!;
-		file.EnsureVorbisComment ().Pictures = [new FlacPicture ("image/png", PictureType.FrontCover, description, new BinaryData (Image), 600, 400, 24, 0)];
+		file.Tag!.Pictures = [new FlacPicture ("image/png", PictureType.FrontCover, description, new BinaryData (Image), 600, 400, 24, 0)];
 		byte[] expected = Block (3, "image/png", description, 600, 400, 24, 0, Image);
 
 		var packets = Packets (file.Render (original));

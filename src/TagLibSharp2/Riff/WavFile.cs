@@ -69,6 +69,23 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public const string BextChunkId = "bext";
 
+	/// <summary>
+	/// FourCC for the RIFF CSET (character set) chunk.
+	/// </summary>
+	const string CsetChunkId = "CSET";
+
+	enum CsetState
+	{
+		Original,
+		Utf8,
+		Dropped
+	}
+
+	CsetState _csetState;
+	bool _originalCsetDropped;
+	bool _hadInfoList;
+	RiffInfoTag? _parsedInfoTag;
+
 	RiffFile _riff;
 
 	/// <summary>
@@ -228,13 +245,48 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 	bool _id3Reused;
 
-	FileWriteResult SettleEmptyTags (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280).
+	FileWriteResult SettleAfterSave (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, InfoCsetWrite csetWrite)
 	{
+		var needsCsetSettle = InfoTag is not null && !InfoTag.IsEmpty
+			? csetWrite != InfoCsetWrite.Keep
+			: _csetState != CsetState.Dropped && (_hadInfoList || _csetState != CsetState.Original);
+		var needsEmptySettle = _id3v2Tag is { IsEmpty: true } || _infoTag is { IsEmpty: true } || _id3Gone || _infoGone;
+		var hasCreated = _creation?.Holds (Id3v2Tag) == true;
 		if (!result.IsSuccess
-			|| (_id3v2Tag is not { IsEmpty: true } && _infoTag is not { IsEmpty: true } && !_id3Gone && !_infoGone)
-			|| !SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem, path, fileSystem ?? _sourceFileSystem))
+			|| (!needsCsetSettle && !needsEmptySettle && !hasCreated)
+			|| !SavedOverSource.WroteOver (SourcePath, _sourceFileSystem, source, path, fileSystem ?? _sourceFileSystem))
 			return result;
 
+		_creation?.Written ();
+
+		if (InfoTag is not null && !InfoTag.IsEmpty) {
+			if (csetWrite == InfoCsetWrite.Utf8) {
+				_csetState = CsetState.Utf8;
+				if (ReferenceEquals (InfoTag, _parsedInfoTag))
+					InfoTag.AdoptCharacterSet (InfoCharacterSet.Utf8);
+				else
+					_parsedInfoTag = null;
+			} else if (csetWrite == InfoCsetWrite.Drop) {
+				_csetState = CsetState.Dropped;
+				_originalCsetDropped = true;
+				if (ReferenceEquals (InfoTag, _parsedInfoTag))
+					InfoTag.AdoptCharacterSet (InfoCharacterSet.None);
+				else
+					_parsedInfoTag = null;
+			}
+		} else if (_hadInfoList || _csetState != CsetState.Original) {
+			_csetState = CsetState.Dropped;
+			_originalCsetDropped = true;
+			if (ReferenceEquals (_infoTag, _parsedInfoTag))
+				_infoTag?.AdoptCharacterSet (InfoCharacterSet.None);
+			else
+				_parsedInfoTag = null;
+		}
+
+		if (_id3v2Tag is not { IsEmpty: true } && _infoTag is not { IsEmpty: true } && !_id3Gone && !_infoGone)
+			return result;
 		_id3Gone = _id3v2Tag is { IsEmpty: true };
 		_infoGone = _infoTag is { IsEmpty: true };
 		// The empty tag replaced any id3 chunk the read could not parse; the file written holds none. The tag kept is now
@@ -246,8 +298,8 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	async Task<FileWriteResult> SettleEmptyTags (Task<FileWriteResult> save, string path, IFileSystem? fileSystem) =>
-		SettleEmptyTags (await save.ConfigureAwait (false), path, fileSystem);
+	async Task<FileWriteResult> SettleAfterSave (Task<FileWriteResult> save, string path, IFileSystem? fileSystem, string? source, InfoCsetWrite csetWrite) =>
+		SettleAfterSave (await save.ConfigureAwait (false), path, fileSystem, source, csetWrite);
 
 	TagCreation? _creation;
 
@@ -300,6 +352,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			return;
 
 		InfoTag = null;
+		_parsedInfoTag = null;
 		Id3v2Tag = null;
 		BextTag = null;
 		Properties = default;
@@ -379,11 +432,24 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <returns>A result containing the parsed file or error information.</returns>
 	public static WavFileReadResult Read (ReadOnlySpan<byte> data)
 	{
+		var result = ReadCore (data);
+		// A read with no source keeps what identifies the bytes it read, so a path save can tell whether it writes over
+		// them (#280).
+		if (result.IsSuccess)
+			result.File!._described = SourcelessFile.Of (data);
+		return result;
+	}
+
+	static WavFileReadResult ReadCore (ReadOnlySpan<byte> data)
+	{
 		if (!RiffFile.TryParse (new BinaryData (data.ToArray ()), Id3ChunkId, out var riff))
 			return WavFileReadResult.Failure ("Invalid WAV file: invalid RIFF structure");
 
 		return FromParsed (riff, null);
 	}
+
+	// The file an object read with no source describes; null after a read from a path or a stream that left samples on it.
+	SourcelessFile? _described;
 
 	/// <summary>
 	/// Reads a WAV file from a stream. Sample bytes in the data chunk are skipped.
@@ -439,6 +505,11 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			wav.ExtendedProperties = WavAudioPropertiesParser.ParseExtended (fmtChunk.Value.Data);
 		}
 
+		var csetChunk = riff.GetChunk (CsetChunkId);
+		var characterSet = csetChunk.HasValue
+			? AviChunks.CharacterSetFromBody (csetChunk.Value.Data.Span)
+			: InfoCharacterSet.None;
+
 		// Merge every LIST INFO into one tag. The first list wins; a later list
 		// fills only fields that list left empty. Other LIST types stay in the chunk list.
 		RiffInfoTag? info = null;
@@ -446,7 +517,8 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			if (!IsInfoList (listChunk))
 				continue;
 
-			var parsed = RiffInfoTag.Parse (listChunk.Data);
+			wav._hadInfoList = true;
+			var parsed = RiffInfoTag.Parse (listChunk.Data, characterSet);
 			if (parsed is null)
 				continue;
 
@@ -457,6 +529,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		}
 
 		wav.InfoTag = info;
+		wav._parsedInfoTag = info;
 
 		// Parse ID3v2 chunk
 		var id3Chunk = riff.GetChunk (Id3ChunkId);
@@ -538,7 +611,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		if (!readResult.IsSuccess)
 			return WavFileReadResult.Failure (readResult.Error!);
 
-		var result = Read (readResult.Data!.Value.Span);
+		var result = ReadCore (readResult.Data!.Value.Span);
 		if (result.IsSuccess) {
 			result.File!.SourcePath = path;
 			result.File._sourceFileSystem = fs;
@@ -565,7 +638,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		if (!readResult.IsSuccess)
 			return WavFileReadResult.Failure (readResult.Error!);
 
-		var result = Read (readResult.Data!.Value.Span);
+		var result = ReadCore (readResult.Data!.Value.Span);
 		if (result.IsSuccess) {
 			result.File!.SourcePath = path;
 			result.File._sourceFileSystem = fs;
@@ -590,7 +663,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <see cref="MediaFile.ReadFromData(ReadOnlyMemory{byte}, MediaReadOptions, string?)"/> with
 	/// <see cref="MediaReadOptions.SkipPictures"/>) and was not kept.
 	/// </exception>
-	public BinaryData Render ()
+	public BinaryData Render () => RenderCore (out _);
+
+	BinaryData RenderCore (out InfoCsetWrite csetWrite)
 	{
 		if (!IsValid)
 			throw new InvalidOperationException ("Cannot render invalid WAV file");
@@ -604,11 +679,15 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		// Start with a new RIFF structure
 		var riff = new RiffFile ();
 		var copyBext = ShouldCopyBextChunk ();
+		PlanInfoAndCset (out var infoData, out var dropOriginalCset, out var writtenCset, out csetWrite);
 
-		// Rewrite id3, bext, and every LIST INFO. Copy every other chunk,
+		// Rewrite id3, bext, and every LIST INFO (and CSET when updated or dropped). Copy every other chunk,
 		// including a second chunk with the same FourCC. One INFO list is written below.
 		foreach (var chunk in _riff.AllChunks) {
 			if (IsInfoList (chunk))
+				continue;
+
+			if (chunk.FourCC == CsetChunkId && dropOriginalCset)
 				continue;
 
 			if (chunk.FourCC == Id3ChunkId) {
@@ -633,16 +712,15 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				riff.SetChunk (new RiffChunk (BextChunkId, bextData));
 		}
 
+		// Add CSET immediately before LIST INFO when declaring UTF-8 (#300).
+		if (writtenCset is { } csetPayload)
+			riff.AddChunk (new RiffChunk (CsetChunkId, csetPayload));
+
 		// Add INFO tag if present
-		if (InfoTag is not null && !InfoTag.IsEmpty) {
-			var infoData = InfoTag.Render ();
-			if (infoData.Length > 0) {
-				// RiffInfoTag.Render() returns a complete LIST chunk, so skip that header.
-				// Append. SetChunk would replace a non-INFO LIST copied above.
-				if (infoData.Length > 8) {
-					riff.AddChunk (new RiffChunk (ListChunkId, infoData.Slice (8)));
-				}
-			}
+		if (infoData.Length > 8) {
+			// RiffInfoTag.RenderWithCset() returns a complete LIST chunk, so skip that header.
+			// Append. SetChunk would replace a non-INFO LIST copied above.
+			riff.AddChunk (new RiffChunk (ListChunkId, infoData.Slice (8)));
 		}
 
 		// Add ID3v2 tag if present
@@ -799,9 +877,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				return failure;
 
 			if (_skippedChunks.Count == 0)
-				return SettleEmptyTags (SaveLoaded (path, fileSystem), path, fileSystem);
+				return SettleAfterSave (SaveLoaded (path, fileSystem, out var source, out var csetWrite), path, fileSystem, source, csetWrite);
 
-			return SettleEmptyTags (SaveFromSource (path, fileSystem, default), path, fileSystem);
+			return SettleAfterSave (SaveFromSource (path, fileSystem, default, out var streamCset), path, fileSystem, SourcePath, streamCset);
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return FileWriteResult.Failure (tooLarge.Message);
 		}
@@ -829,34 +907,51 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				return Task.FromResult (failure);
 
 			if (_skippedChunks.Count == 0)
-				return SettleEmptyTags (SaveLoadedAsync (path, fileSystem, cancellationToken), path, fileSystem);
+				return SettleAfterSave (SaveLoadedAsync (path, fileSystem, cancellationToken, out var source, out var csetWrite), path, fileSystem, source, csetWrite);
 
 			// Length and "was not loaded" are decided before the token, matching the sync save.
-			return Task.FromResult (SettleEmptyTags (SaveFromSource (path, fileSystem, cancellationToken), path, fileSystem));
+			return Task.FromResult (SettleAfterSave (SaveFromSource (path, fileSystem, cancellationToken, out var streamCset), path, fileSystem, SourcePath, streamCset));
 		} catch (Id3v2TagTooLargeException tooLarge) {
 			return Task.FromResult (FileWriteResult.Failure (tooLarge.Message));
 		}
 	}
 
-	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem)
+	FileWriteResult SaveLoaded (string path, IFileSystem? fileSystem, out string? source, out InfoCsetWrite csetWrite)
 	{
+		source = null;
+		csetWrite = InfoCsetWrite.Keep;
 		if (!TryLoadSkippedSamples (out var skipped))
 			return FileWriteResult.Failure (skipped!);
 
-		var data = Render ();
+		var data = RenderCore (out csetWrite);
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.Write (path, data.Span, fileSystem);
+		source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, _described);
+		return Describe (AtomicFileWriter.Write (path, data.Span, fileSystem), source, data);
 	}
 
-	Task<FileWriteResult> SaveLoadedAsync (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
+	Task<FileWriteResult> SaveLoadedAsync (string path, IFileSystem? fileSystem, CancellationToken cancellationToken, out string? source, out InfoCsetWrite csetWrite)
 	{
+		source = null;
+		csetWrite = InfoCsetWrite.Keep;
 		if (!TryLoadSkippedSamples (out var skipped))
 			return Task.FromResult (FileWriteResult.Failure (skipped!));
 
-		var data = Render ();
+		var data = RenderCore (out csetWrite);
 		fileSystem ??= _sourceFileSystem;
-		return AtomicFileWriter.WriteAsync (path, data.Memory, fileSystem, cancellationToken);
+		source = SavedOverSource.SourceFor (SourcePath, path, fileSystem, _described);
+		return DescribeAsync (AtomicFileWriter.WriteAsync (path, data.Memory, fileSystem, cancellationToken), source, data);
 	}
+
+	// A save over the file an object read with no source describes leaves it describing the bytes it wrote (#280).
+	FileWriteResult Describe (FileWriteResult result, string? source, BinaryData written)
+	{
+		if (result.IsSuccess && SourcePath is null && source is not null)
+			_described?.Describe (written.Span);
+		return result;
+	}
+
+	async Task<FileWriteResult> DescribeAsync (Task<FileWriteResult> save, string? source, BinaryData written) =>
+		Describe (await save.ConfigureAwait (false), source, written);
 
 	const string TrailMissing = "Cannot save a WAV file whose bytes after its RIFF form are no longer in the source file.";
 
@@ -888,8 +983,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// Writes the same bytes as <see cref="Render"/> without loading skipped samples.
 	/// The read file system is the one from the stream read. <paramref name="fileSystem"/> is only the write target.
 	/// </summary>
-	FileWriteResult SaveFromSource (string path, IFileSystem? fileSystem, CancellationToken cancellationToken)
+	FileWriteResult SaveFromSource (string path, IFileSystem? fileSystem, CancellationToken cancellationToken, out InfoCsetWrite csetWrite)
 	{
+		csetWrite = InfoCsetWrite.Keep;
 		// A chunk of any size is copied from the source in pieces, as an AIFF save copies its sound (#197); only the
 		// RIFF's 32-bit size bounds the file (#203).
 		if (SourcePath is not { Length: > 0 } sourcePath)
@@ -910,7 +1006,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			if (cancellationToken.IsCancellationRequested)
 				return FileWriteResult.Failure ("Operation was cancelled");
 
-			if (!TryPlanPieces (open.Stream, out var pieces, out var planError))
+			if (!TryPlanPieces (open.Stream, out var pieces, out csetWrite, out var planError))
 				return planError;
 
 			long chunksSize = 0;
@@ -1003,17 +1099,73 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return true;
 	}
 
+	ReadOnlySpan<byte> OriginalCsetBody () =>
+		!_originalCsetDropped && _riff.GetChunk (CsetChunkId) is { } chunk
+			? chunk.Data.Span
+			: ReadOnlySpan<byte>.Empty;
+
+	InfoCharacterSet EffectiveCharacterSet () => _csetState switch {
+		CsetState.Utf8 => InfoCharacterSet.Utf8,
+		CsetState.Dropped => InfoCharacterSet.None,
+		_ => _riff.GetChunk (CsetChunkId) is { } chunk
+			? AviChunks.CharacterSetFromBody (chunk.Data.Span)
+			: InfoCharacterSet.None,
+	};
+
+	void PlanInfoAndCset (out BinaryData infoData, out bool dropOriginalCset, out BinaryData? writtenCset, out InfoCsetWrite csetWrite)
+	{
+		infoData = BinaryData.Empty;
+		dropOriginalCset = false;
+		writtenCset = null;
+		csetWrite = InfoCsetWrite.Keep;
+
+		if (InfoTag is not null && !InfoTag.IsEmpty) {
+			var rendered = ReferenceEquals (InfoTag, _parsedInfoTag)
+				? InfoTag.RenderWithCset (out csetWrite)
+				: InfoTag.RenderForCharacterSet (EffectiveCharacterSet (), keepStored: false, out csetWrite);
+			if (rendered.Length > 8)
+				infoData = rendered;
+
+			switch (csetWrite) {
+				case InfoCsetWrite.Utf8:
+					dropOriginalCset = true;
+					writtenCset = new BinaryData (AviChunks.Utf8CsetPayload (OriginalCsetBody ()));
+					break;
+				case InfoCsetWrite.Drop:
+					dropOriginalCset = true;
+					break;
+				default:
+					if (_csetState == CsetState.Utf8) {
+						dropOriginalCset = true;
+						writtenCset = new BinaryData (AviChunks.Utf8CsetPayload (OriginalCsetBody ()));
+					} else if (_csetState == CsetState.Dropped) {
+						dropOriginalCset = true;
+					}
+					break;
+			}
+			return;
+		}
+
+		// Drop any CSET that belonged to an INFO list when the list is cleared or removed (#300).
+		if (_hadInfoList || _csetState != CsetState.Original)
+			dropOriginalCset = true;
+	}
+
 	/// <summary>
 	/// Same chunk selection as <see cref="Render"/> after the skipped samples would have been loaded.
 	/// A skipped LIST is an INFO list when its payload starts with INFO, which the empty placeholder cannot show.
 	/// </summary>
-	bool TryPlanPieces (Stream stream, out List<WavSavePiece> pieces, out FileWriteResult error)
+	bool TryPlanPieces (Stream stream, out List<WavSavePiece> pieces, out InfoCsetWrite csetWrite, out FileWriteResult error)
 	{
-		pieces = new List<WavSavePiece> (_riff.AllChunks.Count + 3);
+		pieces = new List<WavSavePiece> (_riff.AllChunks.Count + 4);
 		var copyBext = ShouldCopyBextChunk ();
+		PlanInfoAndCset (out var infoData, out var dropOriginalCset, out var writtenCset, out csetWrite);
 		for (var index = 0; index < _riff.AllChunks.Count; index++) {
 			var chunk = _riff.AllChunks[index];
 			if (IsInfoList (chunk))
+				continue;
+
+			if (chunk.FourCC == CsetChunkId && dropOriginalCset)
 				continue;
 
 			if (chunk.FourCC == Id3ChunkId) {
@@ -1038,11 +1190,11 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				AddInline (pieces, new RiffChunk (BextChunkId, bextData), replace: true);
 		}
 
-		if (InfoTag is not null && !InfoTag.IsEmpty) {
-			var infoData = InfoTag.Render ();
-			if (infoData.Length > 8)
-				AddInline (pieces, new RiffChunk (ListChunkId, infoData.Slice (8)), replace: false);
-		}
+		if (writtenCset is { } csetPayload)
+			AddInline (pieces, new RiffChunk (CsetChunkId, csetPayload), replace: false);
+
+		if (infoData.Length > 8)
+			AddInline (pieces, new RiffChunk (ListChunkId, infoData.Slice (8)), replace: false);
 
 		if (Id3v2Tag is not null && !Id3v2Tag.IsEmpty) {
 			var id3Data = Id3v2Tag.Render ();

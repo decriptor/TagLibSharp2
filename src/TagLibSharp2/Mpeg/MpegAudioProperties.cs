@@ -135,13 +135,15 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// Bytes left out of <paramref name="data"/> before the audio (a skip read's picture frames). A Xing or VBRI byte
 	/// count is measured against the file as stored, so they are added back for that check.
 	/// </param>
+	/// <param name="trailerBytes">Trailing tag bytes after the audio (such as ID3v1) excluded from CBR duration estimation.</param>
 	internal static bool TryParse (
 		BinaryData data,
 		int audioOffset,
 		long fileLength,
 		out MpegAudioProperties? properties,
 		out bool needsEntireFile,
-		long removedBytes = 0)
+		long removedBytes = 0,
+		long trailerBytes = 0)
 	{
 		properties = null;
 		needsEntireFile = false;
@@ -180,7 +182,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 		bool isVbr;
 		uint? frameCount = null;
 
-		var audioDataSize = fileLength - audioOffset;
+		var audioDataSize = Math.Max (0, fileLength - audioOffset - trailerBytes);
 		var trustVbri = xingHeader is null && vbriHeader is not null
 			&& DeclaredSizeFits (vbriHeader.ByteCount > 0 ? vbriHeader.ByteCount : null, fileLength + removedBytes);
 

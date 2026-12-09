@@ -168,22 +168,22 @@ internal static class SpanSaveKit
 	}
 
 	/// <summary><c>SaveToFile (path, span)</c> when <paramref name="sync"/>, else <c>SaveToFileAsync (path, memory)</c>.</summary>
-	public static Task<FileWriteResult> SaveSpan (object file, string path, byte[] span, bool sync, MockFileSystem files) => file switch {
-		FlacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		OggVorbisFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		OggOpusFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		OggFlacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		Mp3File f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		AacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		MonkeysAudioFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		MusepackFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		WavPackFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		AviFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		AudibleFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		AsfFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		MpegPsFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		DsfFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
-		DffFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files),
+	public static Task<FileWriteResult> SaveSpan (object file, string path, byte[] span, bool sync, IFileSystem files, CancellationToken cancellationToken = default) => file switch {
+		FlacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		OggVorbisFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		OggOpusFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		OggFlacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		Mp3File f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		AacFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		MonkeysAudioFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		MusepackFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		WavPackFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		AviFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		AudibleFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		AsfFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		MpegPsFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		DsfFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
+		DffFile f => sync ? Task.FromResult (f.SaveToFile (path, span, files)) : f.SaveToFileAsync (path, span, files, cancellationToken),
 		_ => throw new ArgumentException ("no span save on " + file.GetType ().Name, nameof (file)),
 	};
 
@@ -198,11 +198,11 @@ internal static class SpanSaveKit
 			: file.GetType ().GetMethod ("SaveToFileAsync", [typeof (IFileSystem), typeof (CancellationToken)]) is not null;
 
 	/// <summary><c>SaveToFile (path)</c> or its async twin; with no path, the save over the source.</summary>
-	public static Task<FileWriteResult> SavePath (object file, string? path, bool sync, IFileSystem files)
+	public static Task<FileWriteResult> SavePath (object file, string? path, bool sync, IFileSystem files, CancellationToken cancellationToken = default)
 	{
 		dynamic target = file;
 		if (path is null)
-			return sync ? Task.FromResult ((FileWriteResult)target.SaveToFile (files)) : (Task<FileWriteResult>)target.SaveToFileAsync (files, CancellationToken.None);
-		return sync ? Task.FromResult ((FileWriteResult)target.SaveToFile (path, files)) : (Task<FileWriteResult>)target.SaveToFileAsync (path, files, CancellationToken.None);
+			return sync ? Task.FromResult ((FileWriteResult)target.SaveToFile (files)) : (Task<FileWriteResult>)target.SaveToFileAsync (files, cancellationToken);
+		return sync ? Task.FromResult ((FileWriteResult)target.SaveToFile (path, files)) : (Task<FileWriteResult>)target.SaveToFileAsync (path, files, cancellationToken);
 	}
 }

@@ -120,7 +120,12 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	private const int MinNewFormatSize = 4 + DescriptorSize + HeaderSize;
 
 	private byte[] _originalData = Array.Empty<byte> ();
-	private long _fileLength;
+
+	// The audio: the compressed frames, after the descriptor, header, seek table and WAV header data, up to the trailing
+	// tags (APEv2, Lyrics3, ID3v1), which are not audio. The bitrate is these bytes over the duration (#285).
+	private long _audioStart;
+	private long _audioEnd;
+	private long _terminatingBytes;
 
 	/// <summary>
 	/// Gets the source file path if the file was read from disk.
@@ -234,6 +239,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 		// Store original data for calculations and rendering
 		file._originalData = data.ToArray ();
+		file._audioEnd = ApeTagLocation.Locate (data).AudioEnd;
 
 		// Calculate audio properties
 		file.CalculateProperties ();
@@ -268,7 +274,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			if (prefix.Length < 16)
 				return MonkeysAudioFileReadResult.Failure ("Invalid Monkey's Audio file: truncated descriptor");
 			var descriptor = BinaryPrimitives.ReadUInt32LittleEndian (prefix.AsSpan (8, 4));
-			need = (int)descriptor + HeaderSize;
+			need = (int)Math.Min (DescriptorEnd (descriptor), int.MaxValue);
 			if (need < MinNewFormatSize)
 				need = MinNewFormatSize;
 		} else {
@@ -288,11 +294,11 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			rest.CopyTo (header, prefix.Length);
 		}
 
-		ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
+		var found = ApeTagTail.TryRead (stream, options.SkipPictures, out var tag, out var tagAt);
 		if (tagAt < header.Length)
 			return Mark (Finish (Read (ReadWhole (stream)), sourcePath, fileSystem, keepPayload: sourcePath is null), options);
 
-		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, fileLength: stream.Length), options);
+		return Mark (Finish (SourceLength.Recorded (Parse (Join (header, tag), header.Length), stream.Length), sourcePath, fileSystem, keepPayload: false, audioEnd: ApeTagTail.AudioEnd (stream, found, tagAt)), options);
 	}
 
 	static MonkeysAudioFileReadResult Mark (MonkeysAudioFileReadResult parsed, MediaReadOptions options)
@@ -325,7 +331,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		string? sourcePath,
 		IFileSystem? fileSystem,
 		bool keepPayload,
-		long? fileLength = null)
+		long? audioEnd = null)
 	{
 		if (!result.IsSuccess || result.File is null)
 			return result;
@@ -333,7 +339,8 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		result.File.SourcePath = sourcePath;
 		result.File._sourceFileSystem = fileSystem;
 		if (!keepPayload) {
-			result.File._fileLength = fileLength ?? 0;
+			if (audioEnd is long end)
+				result.File._audioEnd = end;
 			result.File._originalData = [];
 			result.File.CalculateProperties ();
 		}
@@ -378,6 +385,10 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		return data[0] == 'M' && data[1] == 'A' && data[2] == 'C' && data[3] == ' ';
 	}
 
+	// Where the APE header ends: the descriptor size, a uint from the file, and the header after it. Both reads take their
+	// bounds from this, as a long, so a size with its high bit set is past the data, never a negative offset (#297).
+	private static long DescriptorEnd (uint descriptorBytes) => (long)descriptorBytes + HeaderSize;
+
 	private static ParseResult ParseNewFormat (ReadOnlySpan<byte> data, MonkeysAudioFile file)
 	{
 		// Minimum size check for new format
@@ -401,7 +412,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		var descriptorBytes = BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (8, 4));
 
 		// Ensure we can read the header
-		if (data.Length < (int)descriptorBytes + HeaderSize)
+		if (data.Length < DescriptorEnd (descriptorBytes))
 			return ParseResult.Failure ("File too short for APE header");
 
 		// APE_HEADER starts at descriptorBytes offset (absolute from file start)
@@ -429,6 +440,14 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 
 		// [4] sample rate
 		file.SampleRate = Rates.SampleRate (BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (headerStart + 20, 4)));
+
+		// The frames follow the descriptor, the header, the seek table and the WAV header data, and the terminating
+		// data follows them.
+		file._audioStart = (long)descriptorBytes
+			+ BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (12, 4))
+			+ BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (16, 4))
+			+ BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (20, 4));
+		file._terminatingBytes = BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (32, 4));
 
 		return ParseResult.Success ();
 	}
@@ -460,7 +479,8 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		// [10-13] header bytes (skip)
 		offset += 4;
 
-		// [14-17] terminating bytes (skip)
+		// [14-17] terminating bytes
+		file._terminatingBytes = BinaryPrimitives.ReadUInt32LittleEndian (data.Slice (offset, 4));
 		offset += 4;
 
 		// [18-21] total frames
@@ -477,6 +497,10 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			file.BitsPerSample = 24;
 		else
 			file.BitsPerSample = 16; // Default
+
+		// The fixed header ends the fields read here. The optional peak level, seek table and WAV header data that follow
+		// are a few hundred bytes, left in the audio for these old versions.
+		file._audioStart = offset + 4;
 
 		// BlocksPerFrame calculated based on version and compression per APE spec
 		file.BlocksPerFrame = CalculateOldFormatBlocksPerFrame (file.Version, file.CompressionLevel);
@@ -509,11 +533,11 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		var durationSeconds = (double)totalBlocks / SampleRate;
 		var duration = Durations.FromSeconds (durationSeconds);
 
-		// Calculate bitrate from file size if we have original data
+		// The bitrate is the audio over the duration, never the file: tags and pictures are not audio (#285)
 		var bitrate = 0;
-		var length = _fileLength > 0 ? _fileLength : _originalData.Length;
-		if (length > 0 && durationSeconds > 0)
-			bitrate = Rates.Kbps (length * 8 / durationSeconds);
+		var audioBytes = _audioEnd - _terminatingBytes - _audioStart;
+		if (audioBytes > 0 && durationSeconds > 0)
+			bitrate = Rates.Kbps (audioBytes * 8 / durationSeconds);
 
 		// AudioProperties: duration, bitrate, sampleRate, bitsPerSample, channels, codec
 		Properties = new AudioProperties (
@@ -544,11 +568,21 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	// next is written with the layout of a tag this file did not read (footer only), as a fresh read's view writes it.
 	// After a save elsewhere the object still describes its source, whose tag it emptied, and keeps the read layout
 	// (contract suite round 3, R1).
-	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem)
+	// After a read with no source, the source is the file the save wrote over when it held the bytes the object
+	// describes (#280); the object then keeps the bytes it wrote in place of the ones it read.
+	FileWriteResult Saved (FileWriteResult result, string path, IFileSystem? fileSystem, string? source, byte[]? written = null)
 	{
-		if (result.IsSuccess && ApeTag is { StoresNothing: true } && _readApeTag is not null
-			&& SavedOverSource.HoldsFile (SourcePath, _sourceFileSystem ?? fileSystem, path, fileSystem))
-			_readApeTag = null;
+		if (!result.IsSuccess)
+			return Source.Saved (result);
+		_creation?.Settle ([ApeTag]);
+		if (SourcePath is null && source is not null && written is not null && _originalData.Length > 0)
+			_originalData = written;
+		if (((ApeTag is { StoresNothing: true } && _readApeTag is not null) || _creation?.Holds (ApeTag) == true)
+			&& SavedOverSource.WroteOver (SourcePath, _sourceFileSystem ?? fileSystem, source, path, fileSystem)) {
+			if (ApeTag is { StoresNothing: true })
+				_readApeTag = null;
+			_creation?.Written ();
+		}
 
 		return Source.Saved (result);
 	}
@@ -575,7 +609,13 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public byte[] Render (ReadOnlySpan<byte> originalData)
 	{
+		var rendered = RenderBytes (originalData);
 		_creation?.Settle ([ApeTag]);
+		return rendered;
+	}
+
+	byte[] RenderBytes (ReadOnlySpan<byte> originalData)
+	{
 		byte[] tagData = ApeTagBytes ();
 		var location = ApeTagLocation.Locate (originalData);
 		return ApeTagLocation.Rewrite (originalData, location, tagData);
@@ -632,7 +672,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// <returns>The result of the write operation.</returns>
 	public FileWriteResult SaveToFile (string path, ReadOnlySpan<byte> originalData, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
@@ -640,8 +679,9 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 			return mismatch;
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData);
-		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs);
+		var rendered = RenderBytes (originalData);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData);
+		return Saved (AtomicFileWriter.Write (path, rendered, fs), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -653,7 +693,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </remarks>
 	public FileWriteResult SaveToFile (string path, IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -662,8 +701,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return FileWriteResult.Failure ("No source path available. File was not read from disk.");
 
-		var tag = ApeTagBytes ();
-		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag), path, fs);
+		return Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes), path, fs, SourcePath);
 	}
 
 	/// <summary>
@@ -671,7 +709,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	public FileWriteResult SaveToFile (IFileSystem? fileSystem = null)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
@@ -695,16 +732,18 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 
 		if (Source.Refuse ("Monkey's Audio", originalData.Length) is { } mismatch)
 			return mismatch;
+		if (cancellationToken.IsCancellationRequested)
+			return FileWriteResult.Failure ("Operation was cancelled");
 
 		var fs = fileSystem ?? _sourceFileSystem ?? DefaultFileSystem.Instance;
-		var rendered = Render (originalData.Span);
-		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs);
+		var rendered = RenderBytes (originalData.Span);
+		var source = SavedOverSource.SourceFor (SourcePath, path, fs, originalData.Span);
+		return Saved (await AtomicFileWriter.WriteAsync (path, rendered, fs, cancellationToken).ConfigureAwait (false), path, fs, source, rendered);
 	}
 
 	/// <summary>
@@ -720,7 +759,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return Task.FromResult (denied);
 		var fs = fileSystem ?? _sourceFileSystem;
@@ -729,8 +767,7 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		if (SourcePath is not { Length: > 0 })
 			return Task.FromResult (FileWriteResult.Failure ("No source path available. File was not read from disk."));
 
-		var tag = ApeTagBytes ();
-		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, tag, cancellationToken), path, fs));
+		return Task.FromResult (Saved (ApeTagLocation.WriteFromSource (SourcePath, path, fs, ApeTagBytes, cancellationToken), path, fs, SourcePath));
 	}
 
 	/// <summary>
@@ -740,7 +777,6 @@ public sealed class MonkeysAudioFile : IMediaFile, IPictureSkippable
 		IFileSystem? fileSystem = null,
 		CancellationToken cancellationToken = default)
 	{
-		_creation?.Settle ([ApeTag]);
 		if (PictureSkip.Refuse (this) is { } denied)
 			return denied;
 		if (string.IsNullOrEmpty (SourcePath))
