@@ -15,7 +15,7 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 /// <remarks>
 /// A source that is itself malformed (a corpus file another writer damaged) is still held to any new structural problem
 /// the save introduces: only problems already present in the source are ignored, because what the save inherits is not
-/// its doing. The payload is found in the source, never asked of the library:
+/// its doing (<see cref="New"/>, which matches them by check, as their offsets move). The payload is found in the source, never asked of the library:
 /// <list type="bullet">
 /// <item>the longest run of <see cref="Core.SpanSaveKit.Sound"/>'s pattern (each byte 31 more than the one before) of at
 /// least <see cref="MinimumRun"/> bytes, which the built fixtures carry as their sound or pixels;</item>
@@ -46,9 +46,8 @@ public static class SavedOutput
 		else {
 			// A save whose input was already malformed still answers for a problem the input did not have. The second
 			// save of a contract reads the first save's bytes, and those must not hide the second save's own damage.
-			var inherited = Structural (source).ToHashSet (StringComparer.Ordinal);
-			foreach (var problem in Structural (written))
-				if (!inherited.Contains (problem) && (!problem.Contains ("where no stream starts", StringComparison.Ordinal) || StartsAStream (source)))
+			foreach (var problem in New (source, written))
+				if (!problem.Contains ("where no stream starts", StringComparison.Ordinal) || StartsAStream (source))
 					problems.Add (problem);
 		}
 		if (Payload (source) is { } payload) {
@@ -76,6 +75,28 @@ public static class SavedOutput
 			if (!TagKinds.Contains (kind))
 				return true;
 		return false;
+	}
+
+	/// <summary>
+	/// The structural problems of <paramref name="written"/> its source did not have: per check, those past the number of
+	/// that check's problems in the source. A message names offsets, which move when a save changes the length before
+	/// the damage, so a problem the output inherits is matched by its check, not its text; of a check with more problems
+	/// than the source, the messages the source does not have are reported (all of them when every one matches).
+	/// </summary>
+	public static List<string> New (byte[] source, byte[] written)
+	{
+		var before = ContainerSizes.Findings (source).Where (f => f.Message != "no structure this checks").ToList ();
+		var after = ContainerSizes.Findings (written).Where (f => f.Message != "no structure this checks").ToList ();
+		var problems = new List<string> ();
+		foreach (var check in after.GroupBy (f => f.Check)) {
+			var had = before.Where (f => f.Check == check.Key).Select (f => f.Message).ToList ();
+			if (check.Count () <= had.Count)
+				continue;
+			var unmatched = check.Select (f => f.Message).Where (m => !had.Contains (m)).ToList ();
+			problems.AddRange (unmatched.Count > 0 ? unmatched : check.Select (f => f.Message));
+		}
+
+		return problems;
 	}
 
 	/// <summary>The problems ContainerSizes finds in <paramref name="file"/>, but for a file with no structure it checks.</summary>
