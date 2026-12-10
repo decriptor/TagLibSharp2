@@ -393,6 +393,38 @@ public sealed class ContainerSizesTests
 		Assert.IsGreaterThanOrEqualTo (13, error.Message.Split ('\n').Count (line => line.StartsWith ("  ", StringComparison.Ordinal)));
 	}
 
+	// A source damaged by another writer (a page whose CRC is wrong) saved with a longer first page: the damaged page
+	// moves 4 bytes, so its message names another offset, but it is the same problem, inherited, not the save's.
+	[TestMethod]
+	public void SavedOutput_InheritedProblemThatMoves_IsNotNew ()
+	{
+		var source = OggPages (firstPayload: 4, damaged: [5]);
+		var written = OggPages (firstPayload: 8, damaged: [5]);
+
+		SavedOutput.Check (source, written);
+	}
+
+	// The save damaged a second page: one CRC problem more than the source had is the save's.
+	[TestMethod]
+	public void SavedOutput_OneMoreProblemOfAnInheritedCheck_IsNew ()
+	{
+		var source = OggPages (firstPayload: 4, damaged: [5]);
+		var written = OggPages (firstPayload: 8, damaged: [5, 9]);
+
+		var error = Assert.ThrowsExactly<SavedOutputException> (() => SavedOutput.Check (source, written));
+
+		Assert.Contains ("the page at 292", error.Message);
+	}
+
+	static byte[] OggPages (int firstPayload, int[] damaged) =>
+		Enumerable.Range (0, 13).SelectMany (i => {
+			var flags = i == 0 ? OggPageFlags.BeginOfStream : i == 12 ? OggPageFlags.EndOfStream : OggPageFlags.None;
+			var page = TestBuilders.Ogg.CreatePage (new byte[i == 0 ? firstPayload : 4], (uint)i, flags);
+			if (damaged.Contains (i))
+				page[22] ^= 1;
+			return page;
+		}).ToArray ();
+
 	[TestMethod]
 	public void Check_ADataObjectShorterThanItsHeader_IsTooShort ()
 	{
