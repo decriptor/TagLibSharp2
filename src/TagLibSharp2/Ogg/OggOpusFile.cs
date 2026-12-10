@@ -300,6 +300,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 
 		// Packet 1: OpusTags (Vorbis Comment)
 		VorbisComment? vorbisComment = null;
+		byte[] tagsTrailer = [];
 		if (packetsResult.Packets.Count >= 2) {
 			var opusTagsPacket = packetsResult.Packets[1];
 			if (IsOpusTags (opusTagsPacket)) {
@@ -307,6 +308,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 				if (!commentResult.IsSuccess)
 					return OggOpusFileReadResult.Failure (commentResult.Error ?? "Failed to parse OpusTags header");
 				vorbisComment = commentResult.Tag;
+				tagsTrailer = KeptTrailer (opusTagsPacket.AsSpan (8 + commentResult.BytesConsumed));
 			}
 		}
 
@@ -329,6 +331,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 
 		// Create the file and set properties
 		var file = new OggOpusFile (properties) {
+			_tagsTrailer = tagsTrailer,
 			VorbisComment = vorbisComment,
 			PreSkip = preSkip,
 			InputSampleRate = inputSampleRate,
@@ -573,6 +576,13 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		return OpusHeadResult.Success (channels, preSkip, inputSampleRate, outputGain);
 	}
 
+	// The data after an OpusTags comment list: RFC 7845 §5.2 has editors keep it when the first byte's low bit is 1, and
+	// lets them drop it as padding otherwise.
+	byte[] _tagsTrailer = [];
+
+	static byte[] KeptTrailer (ReadOnlySpan<byte> rest) =>
+		rest.Length > 0 && (rest[0] & 1) == 1 ? rest.ToArray () : [];
+
 	static VorbisCommentReadResult TryParseOpusTags (ReadOnlySpan<byte> packet)
 	{
 		if (!IsOpusTags (packet))
@@ -645,7 +655,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		// A file with no comment is written with an empty one, which the stream needs; the object stays as it is, so a
 		// save that fails changes nothing (#281).
 		var commentData = (VorbisComment ?? NewComment ()).Render ();
-		var tagsPacket = new byte[8 + commentData.Length];
+		var tagsPacket = new byte[8 + commentData.Length + _tagsTrailer.Length];
 		tagsPacket[0] = (byte)'O';
 		tagsPacket[1] = (byte)'p';
 		tagsPacket[2] = (byte)'u';
@@ -655,6 +665,7 @@ public sealed class OggOpusFile : IMediaFile, IPictureSkippable
 		tagsPacket[6] = (byte)'g';
 		tagsPacket[7] = (byte)'s';
 		commentData.Span.CopyTo (tagsPacket.AsSpan (8));
+		_tagsTrailer.CopyTo (tagsPacket, 8 + commentData.Length);
 		// Note: NO framing bit for Opus (unlike Vorbis)
 
 		// Build the output
