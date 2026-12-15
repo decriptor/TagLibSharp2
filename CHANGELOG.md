@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Change | What to do |
 |---|---|
 | `IMediaFile` has a new `PicturesLoaded` property (#157) | Add it to any type outside the library that implements `IMediaFile` |
-| `MediaFile.ReadAsync (path, default)` and `ReadAsync (stream, default)` are ambiguous (CS0121) now that an overload takes `MediaReadOptions` (#157) | Pass `null`, or name the argument |
+| `Mp3File.Tag` is a `CombinedTag` over the ID3v2 and ID3v1 tags and `FlacFile.Tag` a `FlacTag` view over the Vorbis comment and the pictures; on a WAV that holds both an ID3 tag and INFO, `IMediaFile.Tag` (and the new `WavFile.Tag`) is a `CombinedTag`. In 0.6.0 each returned the stored tag (#6). `as Id3v2Tag` and `as VorbisComment` give null and a cast throws `InvalidCastException`, `TagType` names every tag the view covers, and the view's `Render` throws `NotSupportedException` | Use `Mp3File.Id3v2Tag` and `Id3v1Tag`, `FlacFile.VorbisComment`, or `WavFile.Id3v2Tag` and `InfoTag` for the stored tag |
+| `MediaFile.ReadAsync (path, default)` is ambiguous (CS0121) now that an overload takes `MediaReadOptions` (#157); so is the new `ReadAsync (stream, default)` (#54) | Pass `null`, or name the argument |
 | `AiffFile.Tag` is a get-only `Tag?` view over the ID3 chunk and the native AIFF text chunks; it was a settable `Id3v2Tag?` | Use the new `AiffFile.Id3v2Tag` for the ID3 tag. `AiffFile.Tag.Render ()` throws; render the `AiffFile` |
 | `OggFlacFile.Tag` is a `FlacTag` view (`TagType` `Xiph \| FlacMetadata`), not the `VorbisComment`; its `Render` throws (#284) | Use `OggFlacFile.VorbisComment` for the comment itself |
 | `DsfChannelType.Surround50` and `Surround51` are `[Obsolete]`: they named the wrong DSF channel types (#260) | Use `ThreePointOne` (5), `FivePointZero` (6) and `FivePointOne` (7) |
+| `RiffChunk.TotalSize` and `AiffChunk.TotalSize` are `long`; they were `int`, which overflowed near `int.MaxValue` | Cast where you assign either to an `int`, and rebuild code compiled against 0.6.0 |
 
 #### Behaviour that changes what you read or write
 
@@ -39,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Matroska totals follow the tagging spec**: `TOTAL_PARTS` at 50 is the track total and at 60 the disc total. A TagLib-written file that holds both totals reads its disc total as `TotalTracks`.
 - **Movements follow Picard's mapping** in Vorbis and APE: the name is `MOVEMENTNAME` and the number `MOVEMENT`.
 - **WAV INFO text**: non-ASCII text is written as UTF-8 under a `CSET` chunk naming code page 65001, as AVI writes it (#300).
+- **An MPEG-2 or MPEG-2.5 Layer I or II stream's codec names its version**, `MPEG-2 Layer II` and so on, where 0.6.0 named every Layer I and II stream `MPEG-1 Layer I` or `MPEG-1 Layer II`. Layer III is still `MP3`.
 
 ### Security
 
@@ -52,6 +55,8 @@ Hardening against crafted files:
 
 ### Added
 
+- Matroska and WebM (`.mkv`, `.mka`, `.mks`, `.mk3d`, `.webm`): `MatroskaFile` and `MediaFormat.Matroska` (#53). The `Tags` values are read and written, `SORT_WITH` sort names included, with the duration and the audio and video properties of the main tracks
+- `MediaFile.Read (Stream)` and `ReadAsync (Stream)` (#54). A seekable stream is read by the ranges the format needs; one that cannot seek is copied once
 - `MediaReadOptions.SkipPictures` reads a file without its embedded pictures, in every format (#157)
 - `Tag.GetCustomField`, `SetCustomField`, `RemoveCustomField` and `SupportsCustomFields` on every tag (#112)
 - MP4 chapters (`Mp4File.Chapters`): the QuickTime chapter track and Nero `chpl` (#113)
@@ -61,8 +66,8 @@ Hardening against crafted files:
 - MP4 QuickTime metadata (`mdta` handler and `keys`) in `moov/udta/meta` and `moov/meta`, as ffmpeg and Apple devices write it
 - MP4 Audible atoms (`Narrator`, `ShortTitle`, `ParentTitle` and others), and `.aax` opens as MP4
 - New formats: AVI, including OpenDML (`AviFile`); raw AAC, ADTS and ADIF (`AacFile`); MPEG program streams and MPEG video elementary streams (`MpegPsFile`, #108); Audible `.aa` (`AudibleFile`)
-- Still images (JPEG, PNG, GIF, BMP, PCX, Netpbm, TIFF, DNG, SVG) open with their width and height. PNG, GIF and JPEG text fields are read and written, JPEG `Title` included, and `Clear` keeps only what a decoder needs (#163). EXIF, IPTC and XMP values are not read yet
-- `AsfFile.FileProperties` and `AsfFileProperties.IsBroadcast` (#249, #250)
+- Still images (JPEG, PNG, GIF, BMP, PCX, Netpbm, TIFF, DNG, SVG) open with their width and height. PNG, GIF and JPEG text fields are read and written, JPEG `Title` included (read from XMP `dc:title`, or Exif `XPTitle` when the XMP has none), and `Clear` keeps only what a decoder needs. Other EXIF, IPTC and XMP values are not read yet
+- `AsfFile.FileProperties` and `AsfFileProperties.IsBroadcast` (#250)
 - `WavFile.SaveToFile ()` and `AiffFile.SaveToFile ()` save back to the source (#235). `WavFile.Tag` and `AviFile.Tag` are public
 - `AiffFile.Id3v2Tag`, and `AiffFile.Title`, `Artist`, `Comment` and `Copyright`; native AIFF text chunks are read through `Tag` (#127)
 - MP4 `covr` pictures keep a role other than front cover
@@ -70,6 +75,8 @@ Hardening against crafted files:
 
 ### Changed
 
+- Path reads and reads of a seekable stream no longer keep the audio in memory, so scanning a library holds only each file's metadata (#20)
+- A save replaces an existing file with `File.Replace`, writes through a symlink to the file it points at (on Unix, with .NET 8 and later), and deletes `.taglib_*.tmp` files more than a day old that an interrupted save left in the destination folder
 - Path saves copy the audio, or the image pixels, in 64 KB pieces instead of loading the file (#20)
 - Edits keep fields in the order they were read, and new fields go at the end: ID3v2, Vorbis comments, ASF, APE, MP4 `ilst` and RIFF INFO (#238, #251, #252, #257, #287)
 - Writing back the value a getter read changes nothing, so the file's bytes stay as they were. `null` and `""` clear. `CopyTo` reads every source value before writing any
@@ -127,6 +134,7 @@ Hardening against crafted files:
 - Chained files read their duration and bitrate across every link (#309): sequential links sum and multiplexed streams take the longest. An Opus link starts where RFC 7845 §4.5 says. A link is read by its headers, its first audio page and a bisection for its last page, so a read of a 36 MB two-link Opus chain takes 1.2 MB of it
 - Links that share a serial number, as `cat a.opus b.opus` makes them, are found by seven probes over the audio and a walk of its first 64 audio pages (#309)
 - A chained save keeps each link its own logical stream (#298). Span and path saves agree on a truncated first audio page (#310)
+- A save keeps the data after the OpusTags comment list that RFC 7845 §5.2 asks editors to keep, with or without an edit (#362)
 - A save keeps the bytes after the last whole page (#215), carries every audio page across or fails (#199), and keeps a header-only stream's end-of-stream flag (#299)
 - The duration comes from the last page with a granule, not from a `-1` page (#185), an end-of-stream header page (#190) or a missing 27-byte last page (#189). ffmpeg's Ogg FLAC with no total samples reads its duration (#184)
 - Comment packets split across pages without the continuation flag keep their tags (#126). The Vorbis framing bit is read as the spec defines it
@@ -183,6 +191,7 @@ Hardening against crafted files:
 - Edited Audible `.aa` files are checked with ffprobe, ffmpeg and ExifTool, not with Audible's apps. Keep a copy of the original.
 - `Clear` on an MP4 also removes the iTunes gapless info (`iTunSMPB`).
 - An MP4 chapter end counts the first audio and the first video track, without their start or composition offsets: a later track that runs longer, or a video composed late, ends the presentation after the last chapter.
+- An image edit that changes length moves the bytes after the edited segment, as exiftool does, but does not rewrite a maker-note pointer to data after the image (Sony's preview tag 0x2001, for one) (#163).
 
 ## [0.6.0] - 2026-01-05
 
