@@ -101,6 +101,7 @@ Hardening against crafted files:
 - A save keeps ID3v2 frames this library does not read (#207) and every frame a `CHAP` or `CTOC` embeds (#265). An embedded v2.3 title of 128 bytes or more reads (#261)
 - Text an encoding cannot hold is written in one that holds it, instead of `?` (#255, #262). A URL frame percent-encodes characters outside ISO-8859-1 (#266)
 - An ID3v2.3 frame that is both compressed and grouped reads (#272). An ID3v2.4 footer counts only when its `3DI` is there (#202)
+- A compressed ID3v2 frame a save leaves alone is written as stored, with its flags and its compressed bytes, instead of inflated (#277)
 - UTF-16 text with a BOM on each string reads without stray U+FEFF characters
 - ID3v2.2 frames missing from the ID table no longer end the read, and `PIC` image formats read (#187)
 - `Mp3File.Id3v1Tag = null` and a save removes the ID3v1 tag

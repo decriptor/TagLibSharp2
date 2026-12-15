@@ -98,6 +98,17 @@ public sealed partial class Id3v2Tag : Tag
 	// untouched frames of different kinds (COMM, WXXX, text, ...) stay in file order (#287).
 	readonly Dictionary<object, long> _framePlaces = new (ByReference<object>.Instance);
 	long _nextFramePlace;
+	// The frame AddPlaced added last: every branch of the read adds the frame it reads with AddPlaced, so after a branch
+	// reads a frame this is the frame it became.
+	object? _lastPlaced;
+
+	// Each frame read from a compressed frame, as it was stored (#277), with a SHA-256 digest of the content the read
+	// inflated. Render writes the stored bytes back while the tag is written in the version they were read in and the
+	// frame is unchanged (StillAsStored), so a frame no edit touched stays compressed. Keyed by the frame object: an edit
+	// puts a new object in the frame's place, and a removal (Unplace) or a Clear drops the stored copy.
+	readonly Dictionary<object, StoredFrame> _storedFrames = new (ByReference<object>.Instance);
+
+	sealed record StoredFrame (string Id, byte Status, byte Format, byte[] Body, int Version, byte[] Inflated);
 
 	// Cache for PerformersRole to avoid recalculating on each access
 	string[]? _performersRoleCache;
@@ -152,10 +163,14 @@ public sealed partial class Id3v2Tag : Tag
 		get => [.. _pictures];
 		set {
 			var oldPlaces = new List<long> (_pictures.Count);
+			// A picture put back keeps its stored copy (#277).
+			var stored = new Dictionary<object, StoredFrame> (ByReference<object>.Instance);
 			for (var i = 0; i < _pictures.Count; i++) {
+				if (_storedFrames.TryGetValue (_pictures[i], out var copy))
+					stored[_pictures[i]] = copy;
 				if (_framePlaces.TryGetValue (_pictures[i], out var place)) {
 					oldPlaces.Add (place);
-					_framePlaces.Remove (_pictures[i]);
+					Unplace (_pictures[i]);
 				}
 			}
 			oldPlaces.Sort ();
@@ -167,6 +182,8 @@ public sealed partial class Id3v2Tag : Tag
 					var frame = pic as PictureFrame ?? new PictureFrame (pic.MimeType, pic.PictureType, pic.Description, pic.PictureData);
 					_pictures.Add (frame);
 					_framePlaces[frame] = i < oldPlaces.Count ? oldPlaces[i] : _nextFramePlace++;
+					if (stored.TryGetValue (frame, out var copy))
+						_storedFrames[frame] = copy;
 				}
 			}
 		}
@@ -450,7 +467,7 @@ public sealed partial class Id3v2Tag : Tag
 		for (var i = 0; i < _urlFrames.Count; i++) {
 			if (_urlFrames[i].Id == frameId) {
 				if (string.IsNullOrEmpty (url)) {
-					_framePlaces.Remove (_urlFrames[i]);
+					Unplace (_urlFrames[i]);
 					_urlFrames.RemoveAt (i);
 				} else {
 					_urlFrames[i].Url = url!;
@@ -492,7 +509,7 @@ public sealed partial class Id3v2Tag : Tag
 		for (var i = 0; i < _userUrlFrames.Count; i++) {
 			if (string.Equals (_userUrlFrames[i].Description, description, StringComparison.OrdinalIgnoreCase)) {
 				if (url is null) {
-					_framePlaces.Remove (_userUrlFrames[i]);
+					Unplace (_userUrlFrames[i]);
 					_userUrlFrames.RemoveAt (i);
 				} else {
 					_userUrlFrames[i].Url = url;
@@ -1519,9 +1536,17 @@ public sealed partial class Id3v2Tag : Tag
 			// back. A rejected frame goes when the tag writes or removes every frame of its ID (DropUnread).
 			// A frame whose flags leave no content (encrypted, not inflating, or past the inflation budget) is rejected by
 			// its branch, as every branch rejects empty content, and kept as stored.
+			tag._lastPlaced = null;
 			if (!tag.ReadFrame (frameId, frameContent, (Id3v2Version)header.MajorVersion, budget)) {
 				tag.AddPlaced (tag._unreadFrames, new UnreadFrame (frameId, isV22 ? (byte)0 : frameData[8], formatFlags,
 					frameData.Slice (frameHeaderSize, frameSize).ToArray (), header.MajorVersion));
+			} else if (IsCompressed (formatFlags, header.MajorVersion) && tag._lastPlaced is { } read
+				&& !InUndefinedEncoding (frameId, frameContent, (Id3v2Version)header.MajorVersion)
+				&& !EmbedsUndefinedEncoding (read, (Id3v2Version)header.MajorVersion)) {
+				// A compressed frame the read decoded is kept as stored too (#277), unless it holds text in an encoding its
+				// version does not define, itself or in a frame a CHAP or CTOC embeds, which a save writes again (#255).
+				tag._storedFrames[read] = new StoredFrame (frameId, frameData[8], formatFlags, frameData.Slice (frameHeaderSize, frameSize).ToArray (),
+					header.MajorVersion, Digest (frameContent));
 			}
 
 			// Move to next frame
@@ -1529,6 +1554,8 @@ public sealed partial class Id3v2Tag : Tag
 			frameData = frameData.Slice (totalFrameSize);
 			remaining -= totalFrameSize;
 		}
+
+		tag._lastPlaced = null;
 
 		// Check for duplicate ID3v2 tag following this one
 		// This can happen when multiple taggers write separate tags to the same file
@@ -1941,12 +1968,20 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		list.Add (frame);
 		_framePlaces[frame] = _nextFramePlace++;
+		_lastPlaced = frame;
+	}
+
+	// A frame leaves the tag: its place and any stored copy of it go.
+	void Unplace (object frame)
+	{
+		_framePlaces.Remove (frame);
+		_storedFrames.Remove (frame);
 	}
 
 	void ClearPlaced<T> (List<T> list) where T : class
 	{
 		for (var i = 0; i < list.Count; i++)
-			_framePlaces.Remove (list[i]);
+			Unplace (list[i]);
 		list.Clear ();
 	}
 
@@ -1954,7 +1989,7 @@ public sealed partial class Id3v2Tag : Tag
 		list.RemoveAll (item => {
 			if (!match (item))
 				return false;
-			_framePlaces.Remove (item);
+			Unplace (item);
 			return true;
 		});
 
@@ -1977,7 +2012,7 @@ public sealed partial class Id3v2Tag : Tag
 					if (_framePlaces.TryGetValue (item, out var place))
 						firstPlace = place;
 				}
-				_framePlaces.Remove (item);
+				Unplace (item);
 			} else {
 				list[write++] = item;
 			}
@@ -2193,6 +2228,9 @@ public sealed partial class Id3v2Tag : Tag
 			size += 2 * PerFrame + Text (f.ElementId) + Text (f.Title) + f.ChildElementIds.Sum (id => PerFrame + Text (id)) + 4 * f.EmbeddedStoredBytes;
 		foreach (var f in _unreadFrames)
 			size += PerFrame + f.Body.Length;
+		// A frame written as stored can be far larger than the content counted above: a zlib stream may hold empty blocks.
+		foreach (var f in _storedFrames.Values)
+			size += f.Body.Length;
 		return size;
 	}
 
@@ -2209,7 +2247,9 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	/// <remarks>
 	/// The header and frames are ID3v2.4 for a version 4 tag and ID3v2.3 otherwise, including a tag read as
-	/// ID3v2.2 (see <see cref="Version"/>). The tag is written with no unsynchronisation and no compression flag.
+	/// ID3v2.2 (see <see cref="Version"/>). The tag is written with no unsynchronisation. A frame is written with no
+	/// format flags, except one read compressed that renders the content the read inflated, in a tag written in the
+	/// version it was read in: it is written as stored, its flags and compressed bytes unchanged (#277).
 	/// </remarks>
 	/// <param name="paddingSize">The amount of padding to include.</param>
 	/// <param name="withFooter">If true and version is 2.4, includes a footer.</param>
@@ -2240,39 +2280,49 @@ public sealed partial class Id3v2Tag : Tag
 			framesSize += header.Length + content.Length;
 		}
 
+		// A frame read compressed that is unchanged is written as stored (#277); any other frame is written as rendered,
+		// with no format flags.
+		void AddFrame (object frame, long place, string id, BinaryData content)
+		{
+			if (_storedFrames.TryGetValue (frame, out var stored) && StillAsStored (stored, content, version, budget))
+				AddRendered (place, RenderFrameHeader (id, stored.Body.Length, stored.Status, stored.Format), new BinaryData (stored.Body));
+			else
+				AddRendered (place, RenderFrameHeader (id, content.Length), content);
+		}
+
 		for (var i = 0; i < _frames.Count; i++) {
-			var content = _frames[i].RenderContent (version);
-			AddRendered (PlaceOf (_frames[i]), RenderFrameHeader (_frames[i].Id, content.Length), content);
+			var content = RenderedContent (_frames[i], version, budget);
+			AddFrame (_frames[i], PlaceOf (_frames[i]), _frames[i].Id, content);
 		}
 
 		// Render picture frames
 		for (var i = 0; i < _pictures.Count; i++) {
-			var content = _pictures[i].RenderContent (version);
-			AddRendered (PlaceOf (_pictures[i]), RenderFrameHeader ("APIC", content.Length), content);
+			var content = RenderedContent (_pictures[i], version, budget);
+			AddFrame (_pictures[i], PlaceOf (_pictures[i]), "APIC", content);
 		}
 
 		// Render comment frames
 		for (var i = 0; i < _comments.Count; i++) {
-			var content = _comments[i].RenderContent (version);
-			AddRendered (PlaceOf (_comments[i]), RenderFrameHeader ("COMM", content.Length), content);
+			var content = RenderedContent (_comments[i], version, budget);
+			AddFrame (_comments[i], PlaceOf (_comments[i]), "COMM", content);
 		}
 
 		// Render user-defined text frames (TXXX)
 		for (var i = 0; i < _userTextFrames.Count; i++) {
-			var content = _userTextFrames[i].RenderContent (version);
-			AddRendered (PlaceOf (_userTextFrames[i]), RenderFrameHeader ("TXXX", content.Length), content);
+			var content = RenderedContent (_userTextFrames[i], version, budget);
+			AddFrame (_userTextFrames[i], PlaceOf (_userTextFrames[i]), "TXXX", content);
 		}
 
 		// Render lyrics frames (USLT)
 		for (var i = 0; i < _lyricsFrames.Count; i++) {
-			var content = _lyricsFrames[i].RenderContent (version);
-			AddRendered (PlaceOf (_lyricsFrames[i]), RenderFrameHeader ("USLT", content.Length), content);
+			var content = RenderedContent (_lyricsFrames[i], version, budget);
+			AddFrame (_lyricsFrames[i], PlaceOf (_lyricsFrames[i]), "USLT", content);
 		}
 
 		// Render unique file identifier frames (UFID)
 		for (var i = 0; i < _uniqueFileIdFrames.Count; i++) {
-			var content = _uniqueFileIdFrames[i].RenderContent ();
-			AddRendered (PlaceOf (_uniqueFileIdFrames[i]), RenderFrameHeader ("UFID", content.Length), content);
+			var content = RenderedContent (_uniqueFileIdFrames[i], version, budget);
+			AddFrame (_uniqueFileIdFrames[i], PlaceOf (_uniqueFileIdFrames[i]), "UFID", content);
 		}
 
 		// Render involved people frames: TIPL and TMCL in v2.4, the one merged IPLS in v2.3 (#263).
@@ -2286,57 +2336,57 @@ public sealed partial class Id3v2Tag : Tag
 			}
 		}
 		for (var i = 0; i < involvedPeople.Count; i++) {
-			var content = involvedPeople[i].RenderContent (version);
+			var content = RenderedContent (involvedPeople[i], version, budget);
 			var place = version == Id3v2Version.V24 ? PlaceOf (involvedPeople[i]) : mergedInvolvedPlace;
-			AddRendered (place, RenderFrameHeader (involvedPeople[i].Id, content.Length), content);
+			AddFrame (involvedPeople[i], place, involvedPeople[i].Id, content);
 		}
 
 		// Render popularimeter frames (POPM)
 		for (var i = 0; i < _popularimeterFrames.Count; i++) {
-			var content = _popularimeterFrames[i].RenderContent ();
-			AddRendered (PlaceOf (_popularimeterFrames[i]), RenderFrameHeader ("POPM", content.Length), content);
+			var content = RenderedContent (_popularimeterFrames[i], version, budget);
+			AddFrame (_popularimeterFrames[i], PlaceOf (_popularimeterFrames[i]), "POPM", content);
 		}
 
 		// Render URL frames (W*** except WXXX)
 		for (var i = 0; i < _urlFrames.Count; i++) {
-			var content = _urlFrames[i].RenderContent ();
-			AddRendered (PlaceOf (_urlFrames[i]), RenderFrameHeader (_urlFrames[i].Id, content.Length), content);
+			var content = RenderedContent (_urlFrames[i], version, budget);
+			AddFrame (_urlFrames[i], PlaceOf (_urlFrames[i]), _urlFrames[i].Id, content);
 		}
 
 		// Render user URL frames (WXXX)
 		for (var i = 0; i < _userUrlFrames.Count; i++) {
-			var content = _userUrlFrames[i].RenderContent (version);
-			AddRendered (PlaceOf (_userUrlFrames[i]), RenderFrameHeader ("WXXX", content.Length), content);
+			var content = RenderedContent (_userUrlFrames[i], version, budget);
+			AddFrame (_userUrlFrames[i], PlaceOf (_userUrlFrames[i]), "WXXX", content);
 		}
 
 		// Render synchronized lyrics frames (SYLT)
 		for (var i = 0; i < _syncLyricsFrames.Count; i++) {
-			var content = _syncLyricsFrames[i].RenderContent (version);
-			AddRendered (PlaceOf (_syncLyricsFrames[i]), RenderFrameHeader ("SYLT", content.Length), content);
+			var content = RenderedContent (_syncLyricsFrames[i], version, budget);
+			AddFrame (_syncLyricsFrames[i], PlaceOf (_syncLyricsFrames[i]), "SYLT", content);
 		}
 
 		// Render general encapsulated object frames (GEOB)
 		for (var i = 0; i < _generalObjectFrames.Count; i++) {
-			var content = _generalObjectFrames[i].RenderContent (version);
-			AddRendered (PlaceOf (_generalObjectFrames[i]), RenderFrameHeader ("GEOB", content.Length), content);
+			var content = RenderedContent (_generalObjectFrames[i], version, budget);
+			AddFrame (_generalObjectFrames[i], PlaceOf (_generalObjectFrames[i]), "GEOB", content);
 		}
 
 		// Render private frames (PRIV)
 		for (var i = 0; i < _privateFrames.Count; i++) {
-			var content = _privateFrames[i].RenderContent ();
-			AddRendered (PlaceOf (_privateFrames[i]), RenderFrameHeader ("PRIV", content.Length), content);
+			var content = RenderedContent (_privateFrames[i], version, budget);
+			AddFrame (_privateFrames[i], PlaceOf (_privateFrames[i]), "PRIV", content);
 		}
 
 		// Render chapter frames (CHAP)
 		for (var i = 0; i < _chapterFrames.Count; i++) {
-			var content = _chapterFrames[i].RenderContent (version, budget);
-			AddRendered (PlaceOf (_chapterFrames[i]), RenderFrameHeader ("CHAP", content.Length), content);
+			var content = RenderedContent (_chapterFrames[i], version, budget);
+			AddFrame (_chapterFrames[i], PlaceOf (_chapterFrames[i]), "CHAP", content);
 		}
 
 		// Render table of contents frames (CTOC)
 		for (var i = 0; i < _tableOfContentsFrames.Count; i++) {
-			var content = _tableOfContentsFrames[i].RenderContent (version, budget);
-			AddRendered (PlaceOf (_tableOfContentsFrames[i]), RenderFrameHeader ("CTOC", content.Length), content);
+			var content = RenderedContent (_tableOfContentsFrames[i], version, budget);
+			AddFrame (_tableOfContentsFrames[i], PlaceOf (_tableOfContentsFrames[i]), "CTOC", content);
 		}
 
 		// Frames this library does not read, as they were stored (UnreadFrame.FitsVersion).
@@ -2403,6 +2453,86 @@ public sealed partial class Id3v2Tag : Tag
 	/// </summary>
 	byte WrittenVersion => Version == 2 ? (byte)3 : (byte)Version;
 
+	/// <summary>
+	/// Whether a frame's format flags mark it compressed: 0x80 in ID3v2.3 (§3.3.1), 0x08 in ID3v2.4 (§4.1.2). ID3v2.2 frames
+	/// have no flags.
+	/// </summary>
+	static bool IsCompressed (byte formatFlags, int majorVersion) => majorVersion switch {
+		3 => (formatFlags & 0x80) != 0,
+		4 => (formatFlags & 0x08) != 0,
+		_ => false,
+	};
+
+	/// <summary>The content <paramref name="frame"/>, one of this tag's frames, renders in a tag written as <paramref name="version"/>.</summary>
+	static BinaryData RenderedContent (object frame, Id3v2Version version, InflateBudget budget) => frame switch {
+		TextFrame f => f.RenderContent (version),
+		PictureFrame f => f.RenderContent (version),
+		CommentFrame f => f.RenderContent (version),
+		UserTextFrame f => f.RenderContent (version),
+		LyricsFrame f => f.RenderContent (version),
+		UniqueFileIdFrame f => f.RenderContent (),
+		InvolvedPeopleFrame f => f.RenderContent (version),
+		PopularimeterFrame f => f.RenderContent (),
+		UrlFrame f => f.RenderContent (),
+		UserUrlFrame f => f.RenderContent (version),
+		SyncLyricsFrame f => f.RenderContent (version),
+		GeneralObjectFrame f => f.RenderContent (version),
+		PrivateFrame f => f.RenderContent (),
+		ChapterFrame f => f.RenderContent (version, budget),
+		TableOfContentsFrame f => f.RenderContent (version, budget),
+		_ => throw new ArgumentException ("Not a frame this tag renders", nameof (frame)),
+	};
+
+	// SHA-256 of a frame's content: what a stored copy keeps instead of a second copy of the inflated content.
+	static byte[] Digest (ReadOnlySpan<byte> content)
+	{
+#if NET5_0_OR_GREATER
+		return System.Security.Cryptography.SHA256.HashData (content);
+#else
+		using var sha = System.Security.Cryptography.SHA256.Create ();
+		return sha.ComputeHash (content.ToArray ());
+#endif
+	}
+
+	// A v2.3 CHAP or CTOC that embeds a frame in an encoding v2.3 does not define, which a render writes again (#255).
+	static bool EmbedsUndefinedEncoding (object frame, Id3v2Version version)
+	{
+		var embedded = frame switch {
+			ChapterFrame f => f.Embedded,
+			TableOfContentsFrame f => f.Embedded,
+			_ => null,
+		};
+		if (embedded is null || version == Id3v2Version.V24)
+			return false;
+		foreach (var sub in embedded.Frames) {
+			if (sub.FitsVersion ((int)version) && InUndefinedEncoding (sub, version, InflateBudget.Charged))
+				return true;
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// Whether the frame that renders <paramref name="content"/> in a tag written as <paramref name="version"/> is still
+	/// the frame the read made of <paramref name="stored"/>, so the stored bytes can be
+	/// written in its place (#277). It is when it renders the content the read inflated; failing that, when it renders what
+	/// the stored bytes inflated and read again render, the same frame in a shape this library writes otherwise (a
+	/// terminated string, a big-endian BOM). The stored frame inflates again within its own declared size, which the read
+	/// already took from its budget.
+	/// </summary>
+	static bool StillAsStored (StoredFrame stored, BinaryData content, Id3v2Version version, InflateBudget budget)
+	{
+		if (stored.Version != (int)version)
+			return false;
+		var rendered = Digest (content.Span);
+		if (rendered.AsSpan ().SequenceEqual (stored.Inflated))
+			return true;
+		var inflated = ProcessFrameFlags (stored.Body, stored.Format, stored.Version, InflateBudget.Charged);
+		var again = new Id3v2Tag (version);
+		if (!again.ReadFrame (stored.Id, inflated, version, budget) || again._lastPlaced is not { } frame)
+			return false;
+		return Digest (RenderedContent (frame, version, budget).Span).AsSpan ().SequenceEqual (rendered);
+	}
+
 	BinaryData RenderFrameHeader (string frameId, int contentSize, byte status = 0, byte format = 0)
 	{
 		// Always render in v2.3/v2.4 format (10-byte headers). Flags: status, then format (zero for every frame this
@@ -2442,6 +2572,7 @@ public sealed partial class Id3v2Tag : Tag
 		foreach (var list in FrameLists)
 			list.Clear ();
 		_framePlaces.Clear ();
+		_storedFrames.Clear ();
 		_nextFramePlace = 0;
 		_performerNames = null;
 		InvalidatePerformersRoleCache ();
