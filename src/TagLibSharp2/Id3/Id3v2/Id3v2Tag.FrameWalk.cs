@@ -196,7 +196,7 @@ public sealed partial class Id3v2Tag
 	/// <summary>
 	/// Adds an embedded frame that cannot be written as stored: one read from a tag of another version than
 	/// <paramref name="version"/>, or one whose text encoding <paramref name="version"/> does not define
-	/// (<see cref="InUndefinedEncoding"/>). A frame this library reads is written as a tag of <paramref name="version"/>
+	/// (<see cref="InUndefinedEncoding(UnreadFrame, Id3v2Version, InflateBudget)"/>). A frame this library reads is written as a tag of <paramref name="version"/>
 	/// writes it, in an encoding that version defines; one re-encoded in its own version keeps its status flags and group
 	/// byte, but not its compression, encryption or data length indicator. Any other frame is written with no format flags and its content
 	/// as its flags give it: decompressed, re-synchronised, and without a group byte. An encrypted frame, or one that
@@ -265,12 +265,24 @@ public sealed partial class Id3v2Tag
 	/// </summary>
 	static bool InUndefinedEncoding (UnreadFrame frame, Id3v2Version version, InflateBudget budget)
 	{
-		if (version == Id3v2Version.V24 || !(frame.Id[0] == 'T' || frame.Id is "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "IPLS"))
+		if (!HasEncodingByte (frame.Id, version))
 			return false;
 		// The encoding byte is the first: a compressed frame is inflated that far only.
-		var content = ProcessFrameFlags (frame.Body, frame.Format, frame.Version, budget, inflateAtMost: 1);
-		return !content.IsEmpty && content[0] is 2 or 3;
+		return InUndefinedEncoding (frame.Id, ProcessFrameFlags (frame.Body, frame.Format, frame.Version, budget, inflateAtMost: 1), version);
 	}
+
+	/// <summary>
+	/// True when a frame's <paramref name="content"/>, as its flags give it, starts with a text encoding byte that a tag of
+	/// <paramref name="version"/> does not define, as <see cref="InUndefinedEncoding(UnreadFrame, Id3v2Version, InflateBudget)"/> says.
+	/// </summary>
+	static bool InUndefinedEncoding (string frameId, ReadOnlySpan<byte> content, Id3v2Version version) =>
+		HasEncodingByte (frameId, version) && !content.IsEmpty && content[0] is 2 or 3;
+
+	// A frame of ID3v2.3, which defines only encodings 0 and 1, whose content starts with a text encoding byte: every
+	// frame ReadFrame reads as text (T***, and MVNM, MVIN and the XSO* sort frames), and the others with an encoding.
+	static bool HasEncodingByte (string frameId, Id3v2Version version) =>
+		version != Id3v2Version.V24 && (frameId[0] == 'T' || frameId is "MVNM" or "MVIN" or "XSOA" or "XSOP" or "XSOT"
+			or "COMM" or "USLT" or "APIC" or "WXXX" or "GEOB" or "SYLT" or "IPLS");
 
 	/// <summary>
 	/// Adds a 10-byte frame header for a tag written as <paramref name="version"/>: a syncsafe size in ID3v2.4

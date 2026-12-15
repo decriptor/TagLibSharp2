@@ -284,6 +284,8 @@ public sealed partial class Id3v2Tag
 		readonly InflateBudget _budget;
 		readonly SortedSet<string> _keys = new (StringComparer.Ordinal);
 		readonly List<string> _added = [];
+		// The tag whose frames Each is moving, so a frame kept as stored brings its stored copy (#277).
+		Id3v2Tag? _from;
 
 		public StackMerge (Id3v2Tag first, InflateBudget budget)
 		{
@@ -308,6 +310,7 @@ public sealed partial class Id3v2Tag
 		// whose keys is held is moved into into, its keys holding for the tags after this one.
 		void Each (Id3v2Tag from, Id3v2Tag? into)
 		{
+			_from = from;
 			Step (from._frames, into?._frames, f => Single (f.Id));
 			Step (from._pictures, into?._pictures, PictureKeys);
 			Step (from._comments, into?._comments, CommKeys);
@@ -345,6 +348,8 @@ public sealed partial class Id3v2Tag
 				if (held)
 					continue;
 				_tag.AddPlaced (into, frame);
+				if (_from!._storedFrames.TryGetValue (frame, out var stored) && stored.Version == _tag.WrittenVersion)
+					_tag._storedFrames[frame] = stored;
 				_added.AddRange (frameKeys);
 			}
 
@@ -558,7 +563,7 @@ public sealed partial class Id3v2Tag
 
 		var joined = new TextFrame (frame.Id, string.Join ("/", values), frame.Encoding) { Utf16Layout = frame.Utf16Layout };
 		if (tag._framePlaces.TryGetValue (frame, out var place)) {
-			tag._framePlaces.Remove (frame);
+			tag.Unplace (frame);
 			tag._framePlaces[joined] = place;
 		}
 
@@ -766,6 +771,7 @@ public sealed partial class Id3v2Tag
 		_chapterFrames.Clear ();
 		_tableOfContentsFrames.Clear ();
 		_framePlaces.Clear ();
+		_storedFrames.Clear ();
 		_nextFramePlace = 0;
 		_performersRoleCacheValid = false;
 	}

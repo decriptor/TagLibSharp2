@@ -10,7 +10,7 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// <summary>
 /// No save throws on an ID3v2 size (#275). Some saves render the tag as it was read to see whether the caller changed it
 /// (MPEG-PS, AVI, WAV and AIFF), and a tag as read can render larger than it is stored: v2.3 text in UTF-8 is written in
-/// UTF-16, and a compressed frame is written inflated. With the size limit lowered below that re-render, and the
+/// UTF-16, and a compressed frame it re-encodes is written inflated. With the size limit lowered below that re-render, and the
 /// caller's tag made small, every save of every carrier returns a result and never throws: a save whose own tag fits
 /// succeeds, one whose tag does not fails and writes nothing.
 /// </summary>
@@ -30,7 +30,7 @@ public class Id3v2SaveSizeGuardTests
 			"utf8-title" => ((byte)3, TestBuilders.Id3v2.CreateFrame ("TIT2", [3, .. utf8], 3)),
 			"utf8-comment" => ((byte)3, TestBuilders.Id3v2.CreateFrame ("COMM", [3, .. "eng"u8, 0, .. utf8], 3)),
 			"embedded-utf8-subtitle" => ((byte)3, TestBuilders.Id3v2.CreateFrame ("CHAP", TestBuilders.Id3v2.CreateChapterBody ("ch1", 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, TestBuilders.Id3v2.CreateFrame ("TIT3", [3, .. utf8], 3)), 3)),
-			_ => ((byte)4, CompressedTitle ()),
+			_ => ((byte)3, CompressedUtf8Title ()),
 		};
 		return [.. TestBuilders.Id3v2.CreateHeader (version, (uint)frames.Length), .. frames];
 	}
@@ -42,7 +42,18 @@ public class Id3v2SaveSizeGuardTests
 		return TestBuilders.Id3v2.CreateCompressedFrame ("TIT2", TestBuilders.Id3v2.CompressZlib (content), content.Length, 4);
 	}
 
-	static readonly string[] Kinds = ["utf8-title", "utf8-comment", "embedded-utf8-subtitle", "compressed-v24-title"];
+	/// <summary>
+	/// A v2.3 TIT2 of 3000 bytes in UTF-8, compressed (§3.3.1: flag 0x80, then the decompressed size as 4 bytes). ID3v2.3
+	/// does not define UTF-8, so a render writes the frame again, inflated and in UTF-16 (#255). An unchanged compressed
+	/// frame it can write as stored would not re-render larger (#277).
+	/// </summary>
+	static byte[] CompressedUtf8Title ()
+	{
+		byte[] content = [3, .. System.Text.Encoding.ASCII.GetBytes (new string ('a', 2999))];
+		return TestBuilders.Id3v2.CreateCompressedFrame ("TIT2", TestBuilders.Id3v2.CompressZlib (content), content.Length, 3);
+	}
+
+	static readonly string[] Kinds = ["utf8-title", "utf8-comment", "embedded-utf8-subtitle", "compressed-v23-utf8-title"];
 	static readonly string[] Edits = ["title", "clear", "assign"];
 
 	static readonly bool[] NoTrail = [false];
@@ -71,7 +82,6 @@ public class Id3v2SaveSizeGuardTests
 	public async Task Save_TagAsReadRendersPastTheLimit_ReturnsAResultAndNeverThrows (string format, string extension, bool trailing, string kind, string edit, string save)
 	{
 		var tag = OriginalTag (kind);
-		// The compressed v2.4 TIT2 declares 3000 bytes (syncsafe 0x17 0x38): 1 + 2999.
 		var reRendered = Id3v2Tag.Read (tag).Tag!.Render (0).Length;
 		var original = Id3v22CarrierBuilder.Build (format, tag);
 		if (trailing)

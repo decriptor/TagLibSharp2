@@ -66,6 +66,9 @@ public sealed class TableOfContentsFrame
 	// The frames embedded when this frame was read, written back by a save (#265); null for a frame built here.
 	EmbeddedFrames? _embedded;
 
+	// The frames this one embeds as the read found them, or null for a frame built or edited since.
+	internal EmbeddedFrames? Embedded => _embedded;
+
 	/// <summary>The bytes of the embedded frames read, headers included, as stored (<see cref="Id3v2Tag.SizeRefusal"/>).</summary>
 	internal long EmbeddedStoredBytes => _embedded?.Frames.Sum (f => 10L + f.Body.Length) ?? 0;
 

@@ -315,6 +315,12 @@ public class Id3v2EmbeddedFrameTests
 		("GEOB", new GeneralObjectFrame ("x/y", "f\u00E9", "d", new TagLibSharp2.Core.BinaryData ([1]), TextEncodingType.Utf8).RenderContent ().ToArray ()),
 		("SYLT", SyltBody ()),
 		("IPLS", IplsBody ()),
+		// The text frames ReadFrame reads besides T***: Apple's movement frames and the v2.3 sort frames (#271).
+		("MVNM", [3, .. System.Text.Encoding.UTF8.GetBytes ("\u00E9t\u00E9")]),
+		("MVIN", [3, .. System.Text.Encoding.UTF8.GetBytes ("\u00E9t\u00E9")]),
+		("XSOA", [3, .. System.Text.Encoding.UTF8.GetBytes ("\u00E9t\u00E9")]),
+		("XSOP", [3, .. System.Text.Encoding.UTF8.GetBytes ("\u00E9t\u00E9")]),
+		("XSOT", [3, .. System.Text.Encoding.UTF8.GetBytes ("\u00E9t\u00E9")]),
 	}.Select (r => new object[] { r.Id, r.Body });
 
 	static byte[] SyltBody ()
