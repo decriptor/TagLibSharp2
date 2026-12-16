@@ -183,9 +183,10 @@ public sealed class AsfTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The same attribute as <see cref="MusicBrainzRecordingId"/>, "MusicBrainz/Track Id" (#364).</remarks>
 	public override string? MusicBrainzTrackId {
-		get => GetString ("MusicBrainz/Track Id");
-		set => SetString ("MusicBrainz/Track Id", value);
+		get => MusicBrainzRecordingId;
+		set => MusicBrainzRecordingId = value;
 	}
 
 	/// <inheritdoc/>
@@ -365,9 +366,14 @@ public sealed class AsfTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// "MusicBrainz/Track Id", where Picard stores the recording ID (Picard documentation, "Tag Mapping"). A
+	/// "MusicBrainz/Recording Id", which this library wrote before 0.8.0, is read when there is none and is replaced on
+	/// a set (#364).
+	/// </remarks>
 	public override string? MusicBrainzRecordingId {
-		get => GetString ("MusicBrainz/Recording Id");
-		set => SetString ("MusicBrainz/Recording Id", value);
+		get => GetPicardString ("MusicBrainz/Track Id", "MusicBrainz/Recording Id");
+		set => SetPicardString ("MusicBrainz/Track Id", "MusicBrainz/Recording Id", value);
 	}
 
 	/// <inheritdoc/>
@@ -1062,6 +1068,42 @@ public sealed class AsfTag : Tag
 		if (IsStringWriteBack (value, GetString (name), name))
 			return;
 		ReplaceDescriptor (name, string.IsNullOrEmpty (value) ? null : AsfDescriptor.CreateString (name, value!));
+	}
+
+	/// <summary>
+	/// A string attribute under the name MusicBrainz Picard uses, else the name this library wrote before 0.8.0 (#364).
+	/// </summary>
+	string? GetPicardString (string name, string legacyName)
+	{
+		var text = GetString (name);
+		return string.IsNullOrEmpty (text) ? GetString (legacyName) ?? text : text;
+	}
+
+	/// <summary>
+	/// Writes a string attribute under Picard's name, in the place of the first descriptor of that name, else of the
+	/// legacy name, and removes every value of both names (#364). Writing back the value read is a no-op, as in
+	/// <see cref="SetString"/>.
+	/// </summary>
+	void SetPicardString (string name, string legacyName, string? value)
+	{
+		if (IsStringWriteBack (value, GetPicardString (name, legacyName), name) && (value!.Length > 0 || GetCustomField (legacyName).Count == 0))
+			return;
+		var at = _descriptors.FindIndex (d => string.Equals (d.Name, name, StringComparison.OrdinalIgnoreCase));
+		if (at < 0)
+			at = _descriptors.FindIndex (d => string.Equals (d.Name, legacyName, StringComparison.OrdinalIgnoreCase));
+		var before = 0;
+		for (var i = 0; i < at; i++) {
+			if (IsEither (_descriptors[i].Name))
+				before++;
+		}
+		RemoveDescriptor (name);
+		RemoveDescriptor (legacyName);
+		if (!string.IsNullOrEmpty (value))
+			_descriptors.Insert (at < 0 ? _descriptors.Count : at - before, AsfDescriptor.CreateString (name, value!));
+
+		bool IsEither (string descriptorName) =>
+			string.Equals (descriptorName, name, StringComparison.OrdinalIgnoreCase) ||
+			string.Equals (descriptorName, legacyName, StringComparison.OrdinalIgnoreCase);
 	}
 
 	void SetDword (string name, uint value) =>

@@ -7,10 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+#### Behaviour that changes what you read or write
+
+- **MusicBrainz and AcoustID IDs use the names MusicBrainz Picard uses** ([Picard tag mapping](https://picard-docs.musicbrainz.org/en/appendices/tag_mapping.html)), so the IDs in files Picard tagged no longer read null, and Picard reads the IDs the library writes (#324, #364):
+  - ID3v2: TXXX `MusicBrainz Album Id`, `MusicBrainz Artist Id`, `MusicBrainz Album Artist Id`, `MusicBrainz Release Group Id`, `Acoustid Id` and `Acoustid Fingerprint`, where 0.7.0 wrote `MUSICBRAINZ_ALBUMID` and so on.
+  - MP4: every MusicBrainz ID in a `----` item under the `com.apple.iTunes` mean, where 0.7.0 wrote `org.musicbrainz`.
+  - `MusicBrainzTrackId` and `MusicBrainzRecordingId` are one field, the recording ID, in every format that has either: the UFID frame owned by `http://musicbrainz.org` in ID3v2, `MusicBrainz Track Id` in MP4, `MusicBrainz/Track Id` in ASF, and `MUSICBRAINZ_TRACKID` in APEv2, Vorbis comments and Matroska. 0.7.0 kept them apart: ID3v2 `MusicBrainzTrackId` was TXXX `MUSICBRAINZ_TRACKID`, and `MusicBrainzRecordingId` was `MusicBrainz Recording Id`, `MusicBrainz/Recording Id` or `MUSICBRAINZ_RECORDINGID`, and null in Matroska.
+
+  The names 0.7.0 wrote are still read when Picard's is absent, and a set writes Picard's item in their place and removes them. When a file holds both, Picard's item is read: a 0.7.0 ID3v2 `MusicBrainzTrackId` in TXXX `MUSICBRAINZ_TRACKID` is no longer read when the file has a UFID, and the next set of the field removes it. 0.7.0 reads null for these IDs in a file 0.8.0 writes.
+
 ## [0.7.0] - 2026-12-15
 
 > [!IMPORTANT]
-> **This release has breaking changes.** Read [Breaking changes](#breaking-changes) before upgrading: some code no longer compiles, `Tag` is no longer null on untagged files, and ID3v2 lists, durations and bitrates read differently.
+> **This release has breaking changes.** Read [Breaking changes](#breaking-changes-1) before upgrading: some code no longer compiles, `Tag` is no longer null on untagged files, and ID3v2 lists, durations and bitrates read differently.
 
 ### Breaking changes
 

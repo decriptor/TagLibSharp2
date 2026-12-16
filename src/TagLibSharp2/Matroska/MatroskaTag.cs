@@ -731,6 +731,13 @@ public sealed class MatroskaTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The same tag as <see cref="MusicBrainzTrackId"/>, MUSICBRAINZ_TRACKID, as in Vorbis comments (#364).</remarks>
+	public override string? MusicBrainzRecordingId {
+		get => MusicBrainzTrackId;
+		set => MusicBrainzTrackId = value;
+	}
+
+	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseId {
 		get => First ("MUSICBRAINZ_ALBUMID");
 		set => SetItem ("MUSICBRAINZ_ALBUMID", value);

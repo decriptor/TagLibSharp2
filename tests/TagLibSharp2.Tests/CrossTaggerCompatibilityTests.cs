@@ -41,35 +41,6 @@ namespace TagLibSharp2.Tests;
 public sealed class CrossTaggerCompatibilityTests
 {
 	/// <summary>
-	/// Tests that MusicBrainz IDs use the field names that Picard expects.
-	/// Picard uses uppercase field names for TXXX descriptions.
-	/// </summary>
-	[TestMethod]
-	public void Id3v2_MusicBrainzFields_UsePicardCompatibleNames ()
-	{
-		var tag = new Id3v2Tag ();
-		tag.MusicBrainzTrackId = "f4e7c9d8-1234-5678-9abc-def012345678";
-		tag.MusicBrainzReleaseId = "a1b2c3d4-5678-90ab-cdef-123456789012";
-		tag.MusicBrainzArtistId = "12345678-90ab-cdef-1234-567890abcdef";
-		tag.MusicBrainzReleaseGroupId = "abcdef12-3456-7890-abcd-ef1234567890";
-		tag.MusicBrainzAlbumArtistId = "fedcba98-7654-3210-fedc-ba9876543210";
-
-		var rendered = tag.Render ();
-		var parsed = Id3v2Tag.Read (rendered.Span);
-
-		Assert.IsTrue (parsed.IsSuccess);
-
-		// Verify TXXX descriptions match Picard expectations
-		var userTextFrames = parsed.Tag!.UserTextFrames;
-
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "MUSICBRAINZ_TRACKID"));
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "MUSICBRAINZ_ALBUMID"));
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "MUSICBRAINZ_ARTISTID"));
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "MUSICBRAINZ_RELEASEGROUPID"));
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "MUSICBRAINZ_ALBUMARTISTID"));
-	}
-
-	/// <summary>
 	/// Tests that Vorbis Comment MusicBrainz fields use standard names.
 	/// </summary>
 	[TestMethod]
@@ -194,27 +165,6 @@ public sealed class CrossTaggerCompatibilityTests
 		// Our Movement getter should find MOVEMENTNAME as fallback
 		Assert.AreEqual ("Adagio", comment.Movement);
 		Assert.AreEqual (4u, comment.MovementTotal);
-	}
-
-	/// <summary>
-	/// Tests that AcoustID fields use the correct TXXX descriptions.
-	/// </summary>
-	[TestMethod]
-	public void Id3v2_AcoustId_UsesCorrectNames ()
-	{
-		var tag = new Id3v2Tag ();
-		tag.AcoustIdId = "abc123-def456-ghi789";
-		tag.AcoustIdFingerprint = "AQAA...fingerprint...";
-
-		var rendered = tag.Render ();
-		var parsed = Id3v2Tag.Read (rendered.Span);
-
-		Assert.IsTrue (parsed.IsSuccess);
-
-		var userTextFrames = parsed.Tag!.UserTextFrames;
-
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "ACOUSTID_ID"));
-		Assert.IsTrue (HasUserTextFrame (userTextFrames, "ACOUSTID_FINGERPRINT"));
 	}
 
 	/// <summary>

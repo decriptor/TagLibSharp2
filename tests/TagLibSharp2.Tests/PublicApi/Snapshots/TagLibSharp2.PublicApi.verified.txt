@@ -2623,6 +2623,7 @@ namespace TagLibSharp2.Matroska
         public override string? MusicBrainzAlbumArtistId { get; set; }
         public override string? MusicBrainzArtistId { get; set; }
         public override string? MusicBrainzDiscId { get; set; }
+        public override string? MusicBrainzRecordingId { get; set; }
         public override string? MusicBrainzReleaseGroupId { get; set; }
         public override string? MusicBrainzReleaseId { get; set; }
         public override string? MusicBrainzTrackId { get; set; }

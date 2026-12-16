@@ -1894,6 +1894,7 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Theme", tag.Subtitle);
 		Assert.AreEqual (96u, tag.BeatsPerMinute);
 		Assert.AreEqual ("abc", tag.MusicBrainzTrackId);
+		Assert.AreEqual ("abc", tag.MusicBrainzRecordingId, "MUSICBRAINZ_TRACKID holds the recording ID, as in Vorbis comments (#364)");
 		Assert.AreEqual ("lime", tag.TitleSort);
 	}
 

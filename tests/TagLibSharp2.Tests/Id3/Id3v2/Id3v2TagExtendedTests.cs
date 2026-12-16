@@ -91,78 +91,6 @@ public sealed class Id3v2TagExtendedTests
 
 
 	[TestMethod]
-	public void MusicBrainzTrackId_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var trackId = "f4e7c9d8-1234-5678-9abc-def012345678";
-
-		tag.MusicBrainzTrackId = trackId;
-
-		Assert.AreEqual (trackId, tag.MusicBrainzTrackId);
-		Assert.AreEqual (trackId, tag.GetUserText ("MUSICBRAINZ_TRACKID"));
-	}
-
-	[TestMethod]
-	public void MusicBrainzReleaseId_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var releaseId = "a1b2c3d4-5678-90ab-cdef-1234567890ab";
-
-		tag.MusicBrainzReleaseId = releaseId;
-
-		Assert.AreEqual (releaseId, tag.MusicBrainzReleaseId);
-		Assert.AreEqual (releaseId, tag.GetUserText ("MUSICBRAINZ_ALBUMID"));
-	}
-
-	[TestMethod]
-	public void MusicBrainzArtistId_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var artistId = "12345678-90ab-cdef-1234-567890abcdef";
-
-		tag.MusicBrainzArtistId = artistId;
-
-		Assert.AreEqual (artistId, tag.MusicBrainzArtistId);
-		Assert.AreEqual (artistId, tag.GetUserText ("MUSICBRAINZ_ARTISTID"));
-	}
-
-	[TestMethod]
-	public void MusicBrainzReleaseGroupId_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var releaseGroupId = "abcdef12-3456-7890-abcd-ef1234567890";
-
-		tag.MusicBrainzReleaseGroupId = releaseGroupId;
-
-		Assert.AreEqual (releaseGroupId, tag.MusicBrainzReleaseGroupId);
-		Assert.AreEqual (releaseGroupId, tag.GetUserText ("MUSICBRAINZ_RELEASEGROUPID"));
-	}
-
-	[TestMethod]
-	public void MusicBrainzAlbumArtistId_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var albumArtistId = "fedcba98-7654-3210-fedc-ba9876543210";
-
-		tag.MusicBrainzAlbumArtistId = albumArtistId;
-
-		Assert.AreEqual (albumArtistId, tag.MusicBrainzAlbumArtistId);
-		Assert.AreEqual (albumArtistId, tag.GetUserText ("MUSICBRAINZ_ALBUMARTISTID"));
-	}
-
-	[TestMethod]
-	public void MusicBrainz_SetNull_RemovesField ()
-	{
-		var tag = new Id3v2Tag ();
-		tag.MusicBrainzTrackId = "f4e7c9d8-1234-5678-9abc-def012345678";
-
-		tag.MusicBrainzTrackId = null;
-
-		Assert.IsNull (tag.MusicBrainzTrackId);
-		Assert.IsNull (tag.GetUserText ("MUSICBRAINZ_TRACKID"));
-	}
-
-	[TestMethod]
 	public void MusicBrainz_AllFields_RenderAndReadBack ()
 	{
 		var tag = new Id3v2Tag ();
@@ -225,42 +153,6 @@ public sealed class Id3v2TagExtendedTests
 	}
 
 
-
-	[TestMethod]
-	public void AcoustIdId_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var acoustId = "f4e7c9d8-1234-5678-9abc-def012345678";
-
-		tag.AcoustIdId = acoustId;
-
-		Assert.AreEqual (acoustId, tag.AcoustIdId);
-		Assert.AreEqual (acoustId, tag.GetUserText ("ACOUSTID_ID"));
-	}
-
-	[TestMethod]
-	public void AcoustIdFingerprint_GetSet_RoundTrips ()
-	{
-		var tag = new Id3v2Tag ();
-		var fingerprint = "AQADtNQyRUkSRZEGAAAAAA";
-
-		tag.AcoustIdFingerprint = fingerprint;
-
-		Assert.AreEqual (fingerprint, tag.AcoustIdFingerprint);
-		Assert.AreEqual (fingerprint, tag.GetUserText ("ACOUSTID_FINGERPRINT"));
-	}
-
-	[TestMethod]
-	public void AcoustId_SetNull_RemovesField ()
-	{
-		var tag = new Id3v2Tag ();
-		tag.AcoustIdId = "f4e7c9d8-1234-5678-9abc-def012345678";
-
-		tag.AcoustIdId = null;
-
-		Assert.IsNull (tag.AcoustIdId);
-		Assert.IsNull (tag.GetUserText ("ACOUSTID_ID"));
-	}
 
 	[TestMethod]
 	public void AcoustId_AllFields_RenderAndReadBack ()

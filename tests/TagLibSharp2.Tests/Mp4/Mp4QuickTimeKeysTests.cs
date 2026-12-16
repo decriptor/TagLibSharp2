@@ -70,7 +70,6 @@ public class Mp4QuickTimeKeysTests
 	[DataRow ("MusicBrainz Album Artist Id", "MusicBrainzAlbumArtistId")]
 	[DataRow ("MusicBrainz Release Group Id", "MusicBrainzReleaseGroupId")]
 	[DataRow ("MusicBrainz Work Id", "MusicBrainzWorkId")]
-	[DataRow ("MusicBrainz Recording Id", "MusicBrainzRecordingId")]
 	[DataRow ("MusicBrainz Disc Id", "MusicBrainzDiscId")]
 	[DataRow ("MusicBrainz Album Status", "MusicBrainzReleaseStatus")]
 	[DataRow ("MusicBrainz Album Type", "MusicBrainzReleaseType")]
@@ -118,6 +117,28 @@ public class Mp4QuickTimeKeysTests
 		Assert.AreEqual (-1, cleared.AsSpan ().IndexOf ("New"u8));
 		Assert.AreEqual (1, Count (cleared, Other));
 		Assert.IsNull (Get (Mp4File.Read (cleared).File!.Tag!, property));
+	}
+
+	// A MusicBrainz key under the org.musicbrainz mean, which this library wrote before 0.8.0, is read and replaced by
+	// the bare name, whose mean is com.apple.iTunes, where Picard writes it (#364).
+	[TestMethod]
+	[DataRow ("org.musicbrainz:MusicBrainz Album Id", "MusicBrainzReleaseId", "MusicBrainz Album Id")]
+	[DataRow ("org.musicbrainz:MusicBrainz Track Id", "MusicBrainzTrackId", "MusicBrainz Track Id")]
+	[DataRow ("org.musicbrainz:MusicBrainz Recording Id", "MusicBrainzRecordingId", "MusicBrainz Track Id")]
+	[DataRow ("MusicBrainz Recording Id", "MusicBrainzRecordingId", "MusicBrainz Track Id")]
+	public void LegacyMusicBrainzKey_IsReadAndReplacedByPicardsName (string key, string property, string picardKey)
+	{
+		var data = Keyed ([key, "com.apple.quicktime.location.ISO6709"],
+			TestBuilders.Mp4.CreateMdtaItem (1, "Old-value"), Other);
+
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("Old-value", Get (file.Tag!, property));
+
+		Set (file.Tag!, property, "New");
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (-1, rendered.AsSpan ().IndexOf ("Old-"u8), "the legacy item was kept");
+		Assert.AreEqual (1, Count (rendered, Other));
+		Assert.AreEqual ("New", Mp4File.Read (rendered).File!.GetFreeformTag (Mp4AtomMapping.AppleNamespace, picardKey));
 	}
 
 	[TestMethod]
@@ -699,8 +720,7 @@ public class Mp4QuickTimeKeysTests
 		var reread = Mp4File.Read (rendered).File!;
 		Assert.AreEqual ("hello", reread.GetFreeformTag (mean, name));
 		Assert.AreEqual ("T", reread.Title);
-		if (mean != Mp4AtomMapping.MusicBrainzNamespace)
-			Assert.IsNull (reread.Tag!.MusicBrainzTrackId);
+		Assert.IsNull (reread.Tag!.MusicBrainzTrackId);
 	}
 
 	// The documented limit: a mean without a dot (or with a space) cannot be told apart from the
