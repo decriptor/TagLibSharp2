@@ -37,7 +37,7 @@ public sealed class UserTextFrame
 	/// Common descriptions include:
 	/// - REPLAYGAIN_TRACK_GAIN, REPLAYGAIN_TRACK_PEAK
 	/// - REPLAYGAIN_ALBUM_GAIN, REPLAYGAIN_ALBUM_PEAK
-	/// - MUSICBRAINZ_TRACKID, MUSICBRAINZ_ALBUMID, MUSICBRAINZ_ARTISTID
+	/// - MusicBrainz Album Id, MusicBrainz Artist Id, Acoustid Id (as MusicBrainz Picard writes them)
 	/// </remarks>
 	public string Description { get; set; }
 

@@ -67,7 +67,7 @@ public sealed class MemberCapabilityContract
 		["MatroskaTag"] = Line.Drops (
 			[.. new[] {
 				"AcoustIdFingerprint", "AcoustIdId", "AlbumArtistsSort", "AmazonId", "ComposersSort", "DiscSubtitle", "IsCompilation",
-				"Language", "MediaType", "Movement", "MovementNumber", "MovementTotal", "MusicBrainzRecordingId",
+				"Language", "MediaType", "Movement", "MovementNumber", "MovementTotal",
 				"MusicBrainzReleaseCountry", "MusicBrainzReleaseStatus", "MusicBrainzReleaseType", "PerformersSort", "PodcastFeedUrl",
 				"R128AlbumGain", "R128AlbumGainDb", "R128TrackGain", "R128TrackGainDb", "Work",
 			}.Select (member => (member, MatroskaUnmapped)), ("PerformersRole", NoRole)]),

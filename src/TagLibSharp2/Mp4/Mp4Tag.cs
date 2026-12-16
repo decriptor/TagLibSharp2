@@ -520,39 +520,40 @@ public sealed class Mp4Tag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The same field as <see cref="MusicBrainzRecordingId"/>, "MusicBrainz Track Id" (#364).</remarks>
 	public override string? MusicBrainzTrackId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzTrackId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzTrackId, value);
+		get => MusicBrainzRecordingId;
+		set => MusicBrainzRecordingId = value;
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzAlbumId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzAlbumId, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzAlbumId);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzAlbumId, value, MusicBrainzReleaseId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzArtistId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzArtistId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzArtistId, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzArtistId);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzArtistId, value, MusicBrainzArtistId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzAlbumArtistId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzAlbumArtistId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzAlbumArtistId, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzAlbumArtistId);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzAlbumArtistId, value, MusicBrainzAlbumArtistId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseGroupId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseGroupId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseGroupId, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseGroupId);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseGroupId, value, MusicBrainzReleaseGroupId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzWorkId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzWorkId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzWorkId, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzWorkId);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzWorkId, value, MusicBrainzWorkId);
 	}
 
 	/// <inheritdoc/>
@@ -626,33 +627,40 @@ public sealed class Mp4Tag : Tag
 	// Extended MusicBrainz properties
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// "----:com.apple.iTunes:MusicBrainz Track Id", where Picard stores the recording ID (Picard documentation, "Tag
+	/// Mapping"). "MusicBrainz Recording Id", which this library wrote before 0.8.0, is read when there is none and is
+	/// replaced on a set (#364).
+	/// </remarks>
 	public override string? MusicBrainzRecordingId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzRecordingId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzRecordingId, value);
+		get => FirstNonEmptyOrFallback (
+			GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzTrackId),
+			GetMusicBrainzFreeform (Mp4AtomMapping.LegacyMusicBrainzRecordingId));
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzTrackId, value, MusicBrainzRecordingId, Mp4AtomMapping.LegacyMusicBrainzRecordingId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzDiscId {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzDiscId);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzDiscId, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzDiscId);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzDiscId, value, MusicBrainzDiscId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseStatus {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseStatus);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseStatus, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseStatus);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseStatus, value, MusicBrainzReleaseStatus);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseType {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseType);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseType, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseType);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseType, value, MusicBrainzReleaseType);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseCountry {
-		get => GetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseCountry);
-		set => SetFreeform (Mp4AtomMapping.MusicBrainzNamespace, Mp4AtomMapping.MusicBrainzReleaseCountry, value);
+		get => GetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseCountry);
+		set => SetMusicBrainzFreeform (Mp4AtomMapping.MusicBrainzReleaseCountry, value, MusicBrainzReleaseCountry);
 	}
 
 	// DJ and remix properties
@@ -1110,6 +1118,72 @@ public sealed class Mp4Tag : Tag
 
 		var dataAtom = new Mp4DataAtom (Mp4AtomMapping.TypeUtf8, BinaryData.FromStringUtf8 (value!));
 		SetFreeformAtoms (mean, name, new List<Mp4DataAtom> { dataAtom });
+	}
+
+	static string? FirstNonEmptyOrFallback (string? primary, string? fallback) =>
+		!string.IsNullOrEmpty (primary) ? primary : !string.IsNullOrEmpty (fallback) ? fallback : primary ?? fallback;
+
+	/// <summary>
+	/// A MusicBrainz field as Picard stores it, under the com.apple.iTunes mean (Picard documentation, "Tag Mapping"),
+	/// else under the org.musicbrainz mean this library wrote before 0.8.0 (#364).
+	/// </summary>
+	string? GetMusicBrainzFreeform (string name) =>
+		FirstNonEmptyOrFallback (
+			GetFreeform (Mp4AtomMapping.AppleNamespace, name),
+			GetFreeform (Mp4AtomMapping.LegacyMusicBrainzNamespace, name));
+
+	/// <summary>
+	/// Writes a MusicBrainz field under the com.apple.iTunes mean, in the place of the field read under the legacy mean,
+	/// or under <paramref name="legacyName"/>, when there is none under the new key yet, and drops those (#364).
+	/// </summary>
+	void SetMusicBrainzFreeform (string name, string? value, string? current, string? legacyName = null)
+	{
+		if (IsWriteBack (value, current))
+			return;
+
+		var id = FreeformId (Mp4AtomMapping.AppleNamespace, name);
+		var legacyKeys = legacyName is null
+			? new[] { (Mp4AtomMapping.LegacyMusicBrainzNamespace, name) }
+			: new[] {
+				(Mp4AtomMapping.LegacyMusicBrainzNamespace, name),
+				(Mp4AtomMapping.AppleNamespace, legacyName),
+				(Mp4AtomMapping.LegacyMusicBrainzNamespace, legacyName),
+			};
+		var alias = FirstPresent (legacyKeys);
+		foreach (var (mean, legacy) in legacyKeys) {
+			DropPreservedFreeform (mean, legacy);
+			DropFreeformTwins (mean, legacy);
+			var legacyId = FreeformId (mean, legacy);
+			if (legacyId != alias)
+				_freeform.Remove (legacyId);
+		}
+
+		DropPreservedFreeform (Mp4AtomMapping.AppleNamespace, name);
+		DropFreeformTwins (Mp4AtomMapping.AppleNamespace, name);
+		if (string.IsNullOrEmpty (value)) {
+			_freeform.Remove (id);
+			if (alias is not null)
+				_freeform.Remove (alias);
+			return;
+		}
+
+		var field = new FreeformField (Mp4AtomMapping.AppleNamespace, name,
+			new List<Mp4DataAtom> { new (Mp4AtomMapping.TypeUtf8, BinaryData.FromStringUtf8 (value!)) });
+		if (alias is null)
+			_freeform.Set (id, field);
+		else
+			_freeform.Set (id, field, alias);
+	}
+
+	// The id of the first of these freeform fields the tag holds, or null.
+	string? FirstPresent ((string Mean, string Name)[] keys)
+	{
+		foreach (var (mean, name) in keys) {
+			var id = FreeformId (mean, name);
+			if (_freeform.ContainsKey (id))
+				return id;
+		}
+		return null;
 	}
 
 	internal void SetFreeformAtoms (string mean, string name, List<Mp4DataAtom> dataAtoms)

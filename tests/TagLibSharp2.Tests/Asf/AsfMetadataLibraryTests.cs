@@ -58,6 +58,24 @@ public class AsfMetadataLibraryTests
 	static void AssertValues (IReadOnlyList<string> actual, params string[] expected) =>
 		CollectionAssert.AreEqual (expected, actual.ToArray ());
 
+	// A recording ID 0.7.0 wrote as "MusicBrainz/Recording Id", here only in the Metadata Library, is read, and a set
+	// writes Picard's "MusicBrainz/Track Id" and removes the library record (#364).
+	[TestMethod]
+	public void LegacyRecordingIdInTheLibrary_IsReadAndRemovedOnASet ()
+	{
+		var original = Wma (AsfTestBuilder.CreateHeaderExtensionObject (AsfTestBuilder.CreateMetadataObject (),
+			AsfTestBuilder.CreateMetadataLibraryObject (AsfTestBuilder.CreateMetadataRecord ("MusicBrainz/Recording Id", "old-id"))));
+		var file = Read (original);
+		Assert.AreEqual ("old-id", file.Tag.MusicBrainzRecordingId);
+
+		file.Tag.MusicBrainzRecordingId = "new-id";
+		var saved = file.Render (original);
+
+		Assert.IsFalse (Holds (saved, "old-id"));
+		Assert.IsFalse (Holds (saved, "MusicBrainz/Recording Id"));
+		AssertValues (Read (saved).Tag.GetCustomField ("MusicBrainz/Track Id"), "new-id");
+	}
+
 	[TestMethod]
 	public void GetCustomField_ReadsTheValuesInTheMetadataLibrary ()
 	{

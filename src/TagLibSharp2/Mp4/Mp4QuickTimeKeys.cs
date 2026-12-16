@@ -162,9 +162,6 @@ internal sealed class Mp4QuickTimeKeys
 		["rating"] = Mp4AtomMapping.ContentRating,
 	};
 
-	// Freeform fields are keyed by their name alone; the mean is the one the property uses.
-	static readonly Dictionary<string, string> FreeformMeans = BuildFreeformMeans ();
-
 	static readonly Dictionary<string, string> AppleKeyByAtom = Invert (AppleKeys);
 	static readonly Dictionary<string, string> PlainKeyByAtom = Invert (PlainKeys);
 
@@ -395,8 +392,7 @@ internal sealed class Mp4QuickTimeKeys
 	}
 
 	// Any other "mdta" name is a freeform field. ffmpeg names a freeform field by its name alone;
-	// that name's own mean is org.musicbrainz for the MusicBrainz names and com.apple.iTunes for
-	// the rest. Another mean is written as "mean:name". A mean is told apart from a name by its
+	// that name's own mean is com.apple.iTunes, where Picard writes the MusicBrainz names too (#364). Another mean is written as "mean:name". A mean is told apart from a name by its
 	// reverse-DNS form (dots, no spaces), so a mean without a dot is read back as part of the name.
 	static Mp4KeyedField FreeformField (string key)
 	{
@@ -404,7 +400,7 @@ internal sealed class Mp4QuickTimeKeys
 		if (colon > 0 && IsReverseDns (key.Substring (0, colon)))
 			return Mp4KeyedField.Freeform (key.Substring (0, colon), key.Substring (colon + 1));
 
-		return Mp4KeyedField.Freeform (FreeformMeans.TryGetValue (key, out var mean) ? mean : Mp4AtomMapping.AppleNamespace, key);
+		return Mp4KeyedField.Freeform (Mp4AtomMapping.AppleNamespace, key);
 	}
 
 	static string FreeformKey (string mean, string name)
@@ -436,27 +432,5 @@ internal sealed class Mp4QuickTimeKeys
 		}
 
 		return inverted;
-	}
-
-	static Dictionary<string, string> BuildFreeformMeans ()
-	{
-		var means = new Dictionary<string, string> (StringComparer.Ordinal);
-		foreach (var name in new[] {
-			Mp4AtomMapping.MusicBrainzTrackId, Mp4AtomMapping.MusicBrainzAlbumId, Mp4AtomMapping.MusicBrainzArtistId,
-			Mp4AtomMapping.MusicBrainzAlbumArtistId, Mp4AtomMapping.MusicBrainzReleaseGroupId, Mp4AtomMapping.MusicBrainzWorkId,
-			Mp4AtomMapping.MusicBrainzRecordingId, Mp4AtomMapping.MusicBrainzDiscId, Mp4AtomMapping.MusicBrainzReleaseStatus,
-			Mp4AtomMapping.MusicBrainzReleaseType, Mp4AtomMapping.MusicBrainzReleaseCountry })
-			means.Add (name, Mp4AtomMapping.MusicBrainzNamespace);
-
-		foreach (var name in new[] {
-			Mp4AtomMapping.AcoustIdId, Mp4AtomMapping.AcoustIdFingerprint, Mp4AtomMapping.Isrc, Mp4AtomMapping.Conductor,
-			Mp4AtomMapping.OriginalYear, Mp4AtomMapping.GaplessInfo, Mp4AtomMapping.InitialKey, Mp4AtomMapping.Remixer,
-			Mp4AtomMapping.Mood, Mp4AtomMapping.Subtitle, Mp4AtomMapping.Barcode, Mp4AtomMapping.CatalogNumber,
-			Mp4AtomMapping.AmazonId, Mp4AtomMapping.DateTagged, Mp4AtomMapping.Language, Mp4AtomMapping.MediaType,
-			Mp4AtomMapping.ReplayGainTrackGain, Mp4AtomMapping.ReplayGainTrackPeak, Mp4AtomMapping.ReplayGainAlbumGain,
-			Mp4AtomMapping.ReplayGainAlbumPeak, Mp4AtomMapping.R128TrackGain, Mp4AtomMapping.R128AlbumGain })
-			means.Add (name, Mp4AtomMapping.AppleNamespace);
-
-		return means;
 	}
 }

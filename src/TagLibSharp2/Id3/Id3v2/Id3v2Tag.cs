@@ -938,33 +938,37 @@ public sealed partial class Id3v2Tag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The same field as <see cref="MusicBrainzRecordingId"/>: the UFID frame owned by "http://musicbrainz.org", where
+	/// Picard stores the recording ID (#364).
+	/// </remarks>
 	public override string? MusicBrainzTrackId {
-		get => GetUserText ("MUSICBRAINZ_TRACKID");
-		set => SetUserTextProperty ("MUSICBRAINZ_TRACKID", value, MusicBrainzTrackId);
+		get => MusicBrainzRecordingId;
+		set => MusicBrainzRecordingId = value;
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseId {
-		get => GetUserText ("MUSICBRAINZ_ALBUMID");
-		set => SetUserTextProperty ("MUSICBRAINZ_ALBUMID", value, MusicBrainzReleaseId);
+		get => GetPicardUserText ("MusicBrainz Album Id", "MUSICBRAINZ_ALBUMID");
+		set => SetPicardUserText ("MusicBrainz Album Id", "MUSICBRAINZ_ALBUMID", value, MusicBrainzReleaseId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzArtistId {
-		get => GetUserText ("MUSICBRAINZ_ARTISTID");
-		set => SetUserTextProperty ("MUSICBRAINZ_ARTISTID", value, MusicBrainzArtistId);
+		get => GetPicardUserText ("MusicBrainz Artist Id", "MUSICBRAINZ_ARTISTID");
+		set => SetPicardUserText ("MusicBrainz Artist Id", "MUSICBRAINZ_ARTISTID", value, MusicBrainzArtistId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzReleaseGroupId {
-		get => GetUserText ("MUSICBRAINZ_RELEASEGROUPID");
-		set => SetUserTextProperty ("MUSICBRAINZ_RELEASEGROUPID", value, MusicBrainzReleaseGroupId);
+		get => GetPicardUserText ("MusicBrainz Release Group Id", "MUSICBRAINZ_RELEASEGROUPID");
+		set => SetPicardUserText ("MusicBrainz Release Group Id", "MUSICBRAINZ_RELEASEGROUPID", value, MusicBrainzReleaseGroupId);
 	}
 
 	/// <inheritdoc/>
 	public override string? MusicBrainzAlbumArtistId {
-		get => GetUserText ("MUSICBRAINZ_ALBUMARTISTID");
-		set => SetUserTextProperty ("MUSICBRAINZ_ALBUMARTISTID", value, MusicBrainzAlbumArtistId);
+		get => GetPicardUserText ("MusicBrainz Album Artist Id", "MUSICBRAINZ_ALBUMARTISTID");
+		set => SetPicardUserText ("MusicBrainz Album Artist Id", "MUSICBRAINZ_ALBUMARTISTID", value, MusicBrainzAlbumArtistId);
 	}
 
 	/// <inheritdoc/>
@@ -1026,14 +1030,14 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? AcoustIdId {
-		get => GetUserText ("ACOUSTID_ID");
-		set => SetUserTextProperty ("ACOUSTID_ID", value, AcoustIdId);
+		get => GetPicardUserText ("Acoustid Id", "ACOUSTID_ID");
+		set => SetPicardUserText ("Acoustid Id", "ACOUSTID_ID", value, AcoustIdId);
 	}
 
 	/// <inheritdoc/>
 	public override string? AcoustIdFingerprint {
-		get => GetUserText ("ACOUSTID_FINGERPRINT");
-		set => SetUserTextProperty ("ACOUSTID_FINGERPRINT", value, AcoustIdFingerprint);
+		get => GetPicardUserText ("Acoustid Fingerprint", "ACOUSTID_FINGERPRINT");
+		set => SetPicardUserText ("Acoustid Fingerprint", "ACOUSTID_FINGERPRINT", value, AcoustIdFingerprint);
 	}
 
 	/// <inheritdoc/>
@@ -1271,20 +1275,27 @@ public sealed partial class Id3v2Tag : Tag
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Uses a UFID frame with owner "http://musicbrainz.org".
-	/// This is the canonical way to store a MusicBrainz recording ID in ID3v2.
+	/// Uses a UFID frame with owner "http://musicbrainz.org", where Picard stores the recording ID. A TXXX
+	/// "MUSICBRAINZ_TRACKID", which this library wrote before 0.8.0, is read when there is no UFID and is replaced by
+	/// the UFID on a set (#364).
 	/// </remarks>
 	public override string? MusicBrainzRecordingId {
-		get => GetUniqueFileId (UniqueFileIdFrame.MusicBrainzOwner)?.IdentifierString;
+		get => FirstNonEmptyOrFallback (GetUniqueFileId (UniqueFileIdFrame.MusicBrainzOwner)?.IdentifierString, GetUserText (LegacyMusicBrainzTrackId));
 		set {
 			if (IsWriteBack (value, MusicBrainzRecordingId))
 				return;
+			var fallbackPlace = FirstPlace (_userTextFrames, f => string.Equals (f.Description, LegacyMusicBrainzTrackId, StringComparison.OrdinalIgnoreCase));
+			SetUserText (LegacyMusicBrainzTrackId, null);
 			ReplacePlaced (
 				_uniqueFileIdFrames,
 				f => string.Equals (f.Owner, UniqueFileIdFrame.MusicBrainzOwner, StringComparison.OrdinalIgnoreCase),
-				string.IsNullOrEmpty (value) ? null : new UniqueFileIdFrame (UniqueFileIdFrame.MusicBrainzOwner, value!));
+				string.IsNullOrEmpty (value) ? null : new UniqueFileIdFrame (UniqueFileIdFrame.MusicBrainzOwner, value!),
+				fallbackPlace);
 		}
 	}
+
+	// The TXXX description this library wrote the MusicBrainz recording ID under before 0.8.0 (#364).
+	const string LegacyMusicBrainzTrackId = "MUSICBRAINZ_TRACKID";
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="Id3v2Tag"/> class.
@@ -1937,6 +1948,25 @@ public sealed partial class Id3v2Tag : Tag
 	{
 		if (!IsWriteBack (value, current))
 			SetUserText (description, value);
+	}
+
+	/// <summary>
+	/// A TXXX value under the description MusicBrainz Picard uses, else the description this library wrote before 0.8.0
+	/// (#324). Picard's tag mapping (Picard documentation, "Tag Mapping") names "MusicBrainz Album Id", "Acoustid Id"
+	/// and so on; ffprobe and exiftool show any description.
+	/// </summary>
+	string? GetPicardUserText (string description, string legacyDescription) =>
+		FirstNonEmptyOrFallback (GetUserText (description), GetUserText (legacyDescription));
+
+	// Writes the TXXX under Picard's description, in the place of a legacy one when there is no Picard one yet, and drops
+	// the legacy one (#324).
+	void SetPicardUserText (string description, string legacyDescription, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+		var fallbackPlace = FirstPlace (_userTextFrames, f => string.Equals (f.Description, legacyDescription, StringComparison.OrdinalIgnoreCase));
+		SetUserText (legacyDescription, null);
+		SetUserTextCore (description, value, fallbackPlace);
 	}
 
 	/// <summary>

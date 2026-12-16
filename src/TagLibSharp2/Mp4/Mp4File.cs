@@ -738,8 +738,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// <param name="value">The value to set, or null to remove.</param>
 	/// <remarks>
 	/// In a QuickTime "mdta" meta the field is a key named by <paramref name="name"/>, or
-	/// "mean:name" for a mean other than the name's own (com.apple.iTunes, or org.musicbrainz for
-	/// the MusicBrainz names). Such a mean reads back only if it is made of letters, digits, '.',
+	/// "mean:name" for a mean other than com.apple.iTunes. Such a mean reads back only if it is made of letters, digits, '.',
 	/// '-' and '_' with at least one dot (such as "org.example"); any other mean comes back as part
 	/// of the name.
 	/// </remarks>

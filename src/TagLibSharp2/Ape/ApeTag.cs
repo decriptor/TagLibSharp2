@@ -144,7 +144,8 @@ public sealed class ApeTag : Tag
 		public const string Description = "Description";
 		public const string DateTagged = "DateTagged";
 		public const string AmazonId = "ASIN";
-		public const string MusicBrainzRecordingId = "MUSICBRAINZ_RECORDINGID";
+		// The key this library wrote the recording ID under before 0.8.0 (#364).
+		public const string LegacyMusicBrainzRecordingId = "MUSICBRAINZ_RECORDINGID";
 		public const string MusicBrainzReleaseStatus = "MUSICBRAINZ_ALBUMSTATUS";
 		public const string MusicBrainzReleaseType = "MUSICBRAINZ_ALBUMTYPE";
 		public const string MusicBrainzReleaseCountry = "RELEASECOUNTRY";
@@ -404,9 +405,10 @@ public sealed class ApeTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>The same item as <see cref="MusicBrainzRecordingId"/>, "MUSICBRAINZ_TRACKID" (#364).</remarks>
 	public override string? MusicBrainzTrackId {
-		get => GetValue (Keys.MusicBrainzTrackId);
-		set => SetOrRemoveProperty (Keys.MusicBrainzTrackId, value, MusicBrainzTrackId);
+		get => MusicBrainzRecordingId;
+		set => MusicBrainzRecordingId = value;
 	}
 
 	/// <inheritdoc/>
@@ -628,9 +630,17 @@ public sealed class ApeTag : Tag
 	// ═══════════════════════════════════════════════════════════════
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// "MUSICBRAINZ_TRACKID", where Picard stores the recording ID (Picard documentation, "Tag Mapping"). A
+	/// "MUSICBRAINZ_RECORDINGID", which this library wrote before 0.8.0, is read when there is none and is replaced on
+	/// a set (#364).
+	/// </remarks>
 	public override string? MusicBrainzRecordingId {
-		get => GetValue (Keys.MusicBrainzRecordingId);
-		set => SetOrRemoveProperty (Keys.MusicBrainzRecordingId, value, MusicBrainzRecordingId);
+		get {
+			var value = GetValue (Keys.MusicBrainzTrackId);
+			return string.IsNullOrEmpty (value) ? GetValue (Keys.LegacyMusicBrainzRecordingId) ?? value : value;
+		}
+		set => SetOrRemoveProperty (Keys.MusicBrainzTrackId, value, MusicBrainzRecordingId, Keys.LegacyMusicBrainzRecordingId);
 	}
 
 	/// <inheritdoc/>

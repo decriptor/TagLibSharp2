@@ -109,7 +109,7 @@ Or through the format's own API:
 ```csharp
 // ID3v2 - User-defined text (TXXX frames)
 var id3v2 = mp3.Id3v2Tag!;
-var acoustId = id3v2.GetUserText("ACOUSTID_ID");
+var acoustId = id3v2.GetUserText("Acoustid Id"); // Picard's TXXX name; id3v2.AcoustIdId reads it too
 var customField = id3v2.GetUserText("MY_APP_DATA");
 
 // Vorbis Comment - Any field

@@ -125,16 +125,19 @@ internal static class Mp4AtomMapping
 
 	// Common freeform namespaces
 	public const string AppleNamespace = "com.apple.iTunes";
-	public const string MusicBrainzNamespace = "org.musicbrainz";
+	// The mean this library wrote the MusicBrainz fields under before 0.8.0; Picard writes them under com.apple.iTunes
+	// (#364). Read as a fallback.
+	public const string LegacyMusicBrainzNamespace = "org.musicbrainz";
 
-	// MusicBrainz freeform tag names (stored in ---- atoms with org.musicbrainz namespace)
+	// MusicBrainz freeform tag names (stored in ---- atoms with the com.apple.iTunes mean, as Picard writes them)
 	public const string MusicBrainzTrackId = "MusicBrainz Track Id";
 	public const string MusicBrainzAlbumId = "MusicBrainz Album Id";
 	public const string MusicBrainzArtistId = "MusicBrainz Artist Id";
 	public const string MusicBrainzAlbumArtistId = "MusicBrainz Album Artist Id";
 	public const string MusicBrainzReleaseGroupId = "MusicBrainz Release Group Id";
 	public const string MusicBrainzWorkId = "MusicBrainz Work Id";
-	public const string MusicBrainzRecordingId = "MusicBrainz Recording Id";
+	// The name this library wrote the recording ID under before 0.8.0; Picard stores it as "MusicBrainz Track Id" (#364).
+	public const string LegacyMusicBrainzRecordingId = "MusicBrainz Recording Id";
 	public const string MusicBrainzDiscId = "MusicBrainz Disc Id";
 	public const string MusicBrainzReleaseStatus = "MusicBrainz Album Status";
 	public const string MusicBrainzReleaseType = "MusicBrainz Album Type";
