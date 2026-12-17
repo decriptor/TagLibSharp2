@@ -11,7 +11,7 @@
     <PackageVersion Include="IndexRange" Version="1.1.1" />
     <PackageVersion Include="Nullable" Version="1.3.1" />
     <!-- Testing -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <PackageVersion Include="MSTest" Version="4.5.3" />
     <PackageVersion Include="Verify.MSTest" Version="33.9.0" />
     <!-- Transitive pin: Microsoft.Testing.Extensions.CodeCoverage (tests) brings System.Text.Json 10.0.10 and
