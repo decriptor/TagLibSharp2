@@ -13,7 +13,7 @@
     <!-- Testing -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <PackageVersion Include="MSTest" Version="4.5.3" />
-    <PackageVersion Include="Verify.MSTest" Version="33.9.3" />
+    <PackageVersion Include="Verify.MSTest" Version="33.9.4" />
     <!-- Transitive pin: Microsoft.Testing.Extensions.CodeCoverage (tests) brings System.Text.Json 10.0.10 and
          BenchmarkDotNet 10.0.11, both under GHSA-jhxf-6qff-p2jg (high; NU1903 fails restore). 10.0.16 is the patched
          release that still supports net8.0; 11.0.1 drops net8.0. The library itself does not use System.Text.Json. -->
