@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MusicBrainzTrackId` and `MusicBrainzRecordingId` are one field, the recording ID, in every format that has either: the UFID frame owned by `http://musicbrainz.org` in ID3v2, `MusicBrainz Track Id` in MP4, `MusicBrainz/Track Id` in ASF, and `MUSICBRAINZ_TRACKID` in APEv2, Vorbis comments and Matroska. 0.7.0 kept them apart: ID3v2 `MusicBrainzTrackId` was TXXX `MUSICBRAINZ_TRACKID`, and `MusicBrainzRecordingId` was `MusicBrainz Recording Id`, `MusicBrainz/Recording Id` or `MUSICBRAINZ_RECORDINGID`, and null in Matroska.
 
   The names 0.7.0 wrote are still read when Picard's is absent, and a set writes Picard's item in their place and removes them. When a file holds both, Picard's item is read: a 0.7.0 ID3v2 `MusicBrainzTrackId` in TXXX `MUSICBRAINZ_TRACKID` is no longer read when the file has a UFID, and the next set of the field removes it. 0.7.0 reads null for these IDs in a file 0.8.0 writes.
+- **`ValidationResult.IsValid` counts errors and warnings only** (#333): a result whose only issues are informational is valid. 0.7.0 returned false after an Info message.
 
 ## [0.7.0] - 2026-12-15
 

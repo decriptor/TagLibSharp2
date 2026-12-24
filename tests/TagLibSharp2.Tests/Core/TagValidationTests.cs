@@ -53,7 +53,7 @@ public class TagValidationTests
 
 		result.AddInfo ("Field", "Info message");
 
-		Assert.IsFalse (result.IsValid); // Any issue makes it invalid
+		Assert.IsTrue (result.IsValid);
 		Assert.IsFalse (result.HasErrors);
 		Assert.IsFalse (result.HasWarnings);
 		Assert.HasCount (1, result.AllIssues);

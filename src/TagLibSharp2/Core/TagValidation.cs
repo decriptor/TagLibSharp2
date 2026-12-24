@@ -89,7 +89,7 @@ public sealed class ValidationResult
 	/// <summary>
 	/// Gets a value indicating whether the tag is valid (no errors or warnings).
 	/// </summary>
-	public bool IsValid => _issues.Count == 0;
+	public bool IsValid => !HasErrors && !HasWarnings;
 
 	/// <summary>
 	/// Gets a value indicating whether the tag has any errors.
