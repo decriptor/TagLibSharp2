@@ -49,6 +49,8 @@ public sealed class Mp3InfoBitrateTests
 	static byte[] TenOf (bool padding = false, int layer = 3, int kbps = 128, int sampleRate = 48000) =>
 		[.. Enumerable.Range (0, 10).SelectMany (_ => TestBuilders.Mpeg.CreateAudioFrame (layer: layer, bitrateKbps: kbps, sampleRate: sampleRate, padding: padding))];
 
+	static byte[] Padded48 () => TestBuilders.Mpeg.CreateAudioFrame (sampleRate: 48000, padding: true);
+
 	// Ten stated frames. The byte count is the size of the frames built, unless offBy moves it.
 	static Answer Ten48 (byte[] audio, int kbps, int offBy = 0, bool info = true)
 	{
@@ -71,6 +73,9 @@ public sealed class Mp3InfoBitrateTests
 		// Ten frames of 128 kbps take from 3,840 to 3,850 bytes. Outside that the average stands.
 		["all unpadded"] = () => Ten48 (TenOf (), 128),
 		["all padded"] = () => Ten48 (TenOf (padding: true), 128),
+		// Whether the first of them is padded moves neither bound.
+		["only the first padded"] = () => Ten48 ([.. Padded48 (), .. Frames48 (9)], 128),
+		["only the first unpadded"] = () => Ten48 ([.. Frames48 (1), .. TenOf (padding: true)[385..]], 128),
 		["a byte too few"] = () => Ten48 (TenOf (), 140, offBy: -1),
 		["a byte too many"] = () => Ten48 (TenOf (padding: true), 141, offBy: 1),
 
