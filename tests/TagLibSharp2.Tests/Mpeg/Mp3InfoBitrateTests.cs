@@ -58,6 +58,17 @@ public sealed class Mp3InfoBitrateTests
 		return new ([.. Own48 (10, (uint)bytes, info), .. audio, .. new byte[Math.Max (offBy, 0)]], kbps, 10, 0.24, !info);
 	}
 
+	// A stream of another layer whose counts fit its frames exactly. The rule is for Layer III alone.
+	static Answer OtherLayer (int layer, int samples, int kbps)
+	{
+		var own = TestBuilders.Mpeg.CreateAudioFrame (layer: layer, sampleRate: 48000);
+		var audio = TenOf (layer: layer);
+		var bytes = own.Length + audio.Length;
+		TestBuilders.Mpeg.CreateXingHeader (10, (uint)bytes, info: true).CopyTo (own, 36);
+		var seconds = 10.0 * samples / 48000;
+		return new ([.. own, .. audio], kbps, 10, seconds);
+	}
+
 	static readonly Dictionary<string, Func<Answer>> Cases = new (StringComparer.Ordinal) {
 		// 100 frames of 128 kbps or more are past the 32 KB a stream read takes of the audio.
 		["128"] = () => Cbr (100, 128, 128),
@@ -89,6 +100,8 @@ public sealed class Mp3InfoBitrateTests
 		// 96 kbps at 44100 Hz is 313 bytes a frame, and 128 kbps of layer II at 48000 Hz is 384.
 		["frames of another rate"] = () => Ten48 (TenOf (kbps: 96, sampleRate: 44100), 117),
 		["frames of another layer"] = () => Ten48 (TenOf (layer: 2), 140),
+		["whole stream of layer I"] = () => OtherLayer (1, 384, 140),
+		["whole stream of layer II"] = () => OtherLayer (2, 1152, 140),
 		// A free-format frame has no length the header gives. A byte count of the header's frame alone would fit frames of none.
 		["free format after the header"] = () => new ([.. Own48 (10, 384), .. TestBuilders.Mpeg.CreateFrameHeader (bitrateKbps: 0, sampleRate: 48000), .. new byte[100]], 12, 10, 0.24),
 		["no frames stated"] = () => new ([.. Own48 (0, 384), .. Frames48 (2, 64)], 128, 0, 0),

@@ -26,8 +26,8 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// Gets the bitrate in kbps.
 	/// </summary>
 	/// <remarks>
-	/// For VBR files, this is the average bitrate. For a CBR file whose Info header's counts agree with the frame
-	/// after it, it is the bitrate that frame states.
+	/// For VBR files, this is the average bitrate. For a CBR Layer III file whose Info header's counts agree with
+	/// the frame after it, it is the bitrate that frame states.
 	/// </remarks>
 	public int Bitrate { get; }
 
@@ -197,7 +197,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 			isVbr = xingHeader.IsVbr;
 
 			// Only the header's own counts decide, so every read of the same bytes agrees, whatever tags follow.
-			var constantBitrate = !isVbr && xingFrames > 0 && xingHeader.ByteCount is uint statedBytes
+			var constantBitrate = !isVbr && frame.Layer == MpegLayer.Layer3 && xingHeader.ByteCount is uint statedBytes
 				? ConstantBitrate (data.Span[frameOffset..], frame, xingFrames, statedBytes)
 				: 0;
 
@@ -299,7 +299,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 	}
 
 	/// <summary>
-	/// The bitrate of a CBR stream behind an Info header, or 0 when the header's counts do not establish one (#325).
+	/// The bitrate of a CBR Layer III stream behind an Info header, or 0 when the header's counts do not establish one (#325).
 	/// It is the bitrate the frame after the header's states: the header's own frame can be of a higher one, so that
 	/// the header fits (ffmpeg stores it in a 56 kbps frame in a 32 kbps stream). The counts establish it when the
 	/// header's byte count, less the header's own frame and that next frame, is what the other frames can take at that bitrate.
