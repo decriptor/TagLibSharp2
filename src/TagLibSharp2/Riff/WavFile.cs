@@ -523,17 +523,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			// those bytes is not the audio that was parsed. A stream read passes
 			// the skipped count, because those bytes exist and were not copied.
 			var held = sampleBytes ?? (dataChunk is { } present ? (uint)present.Data.Length : 0u);
-			// One rule says whether the fact count times the stream (WavAudioPropertiesParser.FactCountStands), from the
-			// bytes held and the size the data chunk declares.
 			long declared = dataChunk?.DataSize ?? 0;
-			var stated = FirstSampleCount (riff);
-			wav.Properties = WavAudioPropertiesParser.Parse (fmtChunk.Value.Data, held, declared, stated) ?? default;
-
-			// A save writes the data chunk at the size held. The same rule, asked of that size, says whether the count
-			// would then time the saved file: where it does not time this one, it is written as 0, which states none,
-			// so the saved file reads as this one does. Everywhere else the fact chunk keeps its bytes.
-			wav._factOutlivesData = !WavAudioPropertiesParser.FactCountStands (fmtChunk.Value.Data, held, declared, stated)
-				&& WavAudioPropertiesParser.FactCountStands (fmtChunk.Value.Data, held, held, stated);
+			wav.Properties = WavAudioPropertiesParser.Parse (fmtChunk.Value.Data, held, declared, FirstSampleCount (riff)) ?? default;
+			wav._clearedFactsEnd = ClearedFactsEnd (riff, fmtChunk.Value.Data, held, wav.Properties);
 
 			// Parse WAVEFORMATEXTENSIBLE if present
 			wav.ExtendedProperties = WavAudioPropertiesParser.ParseExtended (fmtChunk.Value.Data);
@@ -681,12 +673,39 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	// Whether the fact count, which does not time this file, would time the file a save writes.
-	bool _factOutlivesData;
+	// The index past the last fact chunk whose count a save writes as 0; 0 when every fact chunk keeps its bytes.
+	int _clearedFactsEnd;
 
-	RiffChunk AsSaved (RiffChunk chunk)
+	/// <summary>
+	/// The index past the last fact chunk whose count a save writes as 0, so that a read of the saved file reports the
+	/// duration and bit rate <paramref name="reported"/>, those this object reports.
+	/// </summary>
+	/// <remarks>
+	/// A save writes the data chunk at the size <paramref name="held"/>, with no byte missing. The reader's own function,
+	/// given that size, says what each count would report there. A read takes the first count that is not 0, so counts
+	/// are cleared from the first on until one reports the same, which is kept with every fact chunk after it. With none
+	/// left the bytes time the saved file, which is <paramref name="reported"/> then: a count that times this file
+	/// (<see cref="WavAudioPropertiesParser.FactCountStands"/>) stands at the size held too, reports the same and is
+	/// kept, so a count is cleared only where the bytes already time this one.
+	/// </remarks>
+	static int ClearedFactsEnd (RiffFile riff, BinaryData fmtData, uint held, AudioProperties reported)
 	{
-		if (!_factOutlivesData || chunk.FourCC != FactChunkId || chunk.Data.Length < 4)
+		var end = 0;
+		for (var index = 0; index < riff.AllChunks.Count; index++) {
+			if (SampleCount (riff.AllChunks[index]) is not (> 0 and var count))
+				continue;
+			if ((WavAudioPropertiesParser.Parse (fmtData, held, held, count) ?? default) == reported)
+				break;
+			end = index + 1;
+		}
+
+		return end;
+	}
+
+	// A chunk of the file read, by its index, as a save writes it.
+	RiffChunk AsSaved (int index, RiffChunk chunk)
+	{
+		if (index >= _clearedFactsEnd || SampleCount (chunk) == 0)
 			return chunk;
 
 		var data = chunk.Data.ToArray ();
@@ -694,11 +713,15 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return new RiffChunk (FactChunkId, new BinaryData (data));
 	}
 
-	// The first fact chunk that states a count; one of 0, or too short to hold one, states none (ffprobe reads the same).
+	// The sample count a fact chunk states, or 0 when it is too short to hold one or the chunk is another.
+	static uint SampleCount (RiffChunk chunk) =>
+		chunk.FourCC == FactChunkId && chunk.Data.Length >= 4 ? chunk.Data.ToUInt32LE (0) : 0;
+
+	// The first fact chunk that states a count; one of 0 states none (ffprobe reads the same).
 	static uint FirstSampleCount (RiffFile riff)
 	{
-		foreach (var chunk in riff.GetChunks (FactChunkId)) {
-			if (chunk.Data.Length >= 4 && chunk.Data.ToUInt32LE (0) is var count and > 0)
+		foreach (var chunk in riff.AllChunks) {
+			if (SampleCount (chunk) is > 0 and var count)
 				return count;
 		}
 
@@ -742,7 +765,8 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 		// Rewrite id3, bext, and every LIST INFO (and CSET when updated or dropped). Copy every other chunk,
 		// including a second chunk with the same FourCC. One INFO list is written below.
-		foreach (var chunk in _riff.AllChunks) {
+		for (var index = 0; index < _riff.AllChunks.Count; index++) {
+			var chunk = _riff.AllChunks[index];
 			if (IsInfoList (chunk))
 				continue;
 
@@ -761,7 +785,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				continue;
 			}
 
-			riff.AddChunk (AsSaved (chunk));
+			riff.AddChunk (AsSaved (index, chunk));
 		}
 
 		// Add bext tag if present. An unmodified parsed bext is copied above.
@@ -1250,7 +1274,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 				continue;
 			}
 
-			if (!TryAddChunk (pieces, stream, index, AsSaved (chunk), out error))
+			if (!TryAddChunk (pieces, stream, index, AsSaved (index, chunk), out error))
 				return false;
 		}
 

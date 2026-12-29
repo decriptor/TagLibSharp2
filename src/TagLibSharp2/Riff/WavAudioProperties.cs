@@ -257,7 +257,8 @@ public static class WavAudioPropertiesParser
 
 	/// <summary>
 	/// Whether a fact chunk's sample count is the length of the stream in <paramref name="dataBytes"/> bytes of a data
-	/// chunk whose header declares <paramref name="declaredBytes"/>.
+	/// chunk whose header declares <paramref name="declaredBytes"/>. The fmt chunk has its 16 bytes and a channel:
+	/// <see cref="Parse(BinaryData, long, long, uint)"/> asks this only once it has checked them.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -287,10 +288,7 @@ public static class WavAudioPropertiesParser
 	/// </remarks>
 	internal static bool FactCountStands (BinaryData fmtData, long dataBytes, long declaredBytes, uint factSamples)
 	{
-		if (fmtData.Length < 16 || dataBytes <= 0 || factSamples == 0)
-			return false;
-		// With no channels there are no properties for a count to time, and nothing to divide a block among.
-		if (fmtData.ToUInt16LE (2) == 0)
+		if (dataBytes <= 0 || factSamples == 0)
 			return false;
 
 		var tag = FormatTag (fmtData);

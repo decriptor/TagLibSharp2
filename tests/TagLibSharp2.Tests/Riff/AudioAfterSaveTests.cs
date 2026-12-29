@@ -179,40 +179,41 @@ public sealed class AudioAfterSaveTests
 		};
 	}
 
-	// Whether the count times the file, stated here apart from the library. With a block layout: when it is past the
-	// blocks before the last one there and within the blocks there (the part blocks of these rows, one stray byte,
-	// hold nothing); the size field plays no part. With none: when it is not 0 and no declared byte is missing.
-	static bool Stands (Codec codec, Sizes sizes, uint count)
+	// Whether the count times that many bytes under that size field (null where it states no length), stated here apart
+	// from the library. With a block layout: when the blocks there hold it and less than a block's samples more (the part
+	// blocks of these rows, one stray byte, hold nothing); the size field plays no part. With none: when it is not 0
+	// and no declared byte is missing.
+	static bool Stands (Codec codec, long held, long? declared, uint count)
 	{
-		var held = sizes.Held (codec);
 		if (codec.BlockSamples == 0)
-			return count > 0 && (sizes.Declared (codec) ?? held) <= held;
+			return count > 0 && (declared ?? held) <= held;
 
-		long blocks = held / codec.BlockAlign;
-		return count > (blocks - 1) * codec.BlockSamples && count <= blocks * codec.BlockSamples;
+		var spare = held / codec.BlockAlign * codec.BlockSamples - count;
+		return spare >= 0 && spare < codec.BlockSamples;
 	}
 
-	// The duration and bit rate: the count over the sample rate, and the header's byte rate, which every count that
-	// stands in these rows is within a block of; with no byte rate (MP3), the bytes over the count's time. Without a
-	// count, the bytes over the byte rate, or nothing.
-	static string Timing (Codec codec, Sizes sizes, uint count)
+	// The duration and bit rate: the count over the sample rate, and the header's byte rate, which is the blocks' own in
+	// these rows; with no byte rate (MP3), the bytes over the count's time. Without a count, the bytes over the byte
+	// rate, or nothing.
+	static string Timing (Codec codec, long held, long? declared, uint count)
 	{
-		var held = sizes.Held (codec);
-		if (!Stands (codec, sizes, count))
+		if (!Stands (codec, held, declared, count))
 			return Describe (codec.ByteRate == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds ((double)held / codec.ByteRate), codec.HeaderKbps);
 
 		var seconds = (double)count / Codec.Rate;
 		return Describe (TimeSpan.FromSeconds (seconds), codec.ByteRate == 0 ? (int)Math.Truncate (held * 8 / seconds / 1000) : codec.HeaderKbps);
 	}
 
+	static string Timing (Codec codec, Sizes sizes, uint count) =>
+		Timing (codec, sizes.Held (codec), sizes.Declared (codec), count);
+
 	// To the microsecond: the library's duration is the same quotient, rounded by its own rule.
 	static string Describe (TimeSpan duration, int kbps) => $"{duration.TotalSeconds:F6} s, {kbps} kbps";
 
-	// The count the saved file states. A save writes the data chunk at the size held. Where the count did not time the
-	// file read and would time the saved one, it is written as 0: only with no block layout, a count, and declared
-	// bytes missing. Everywhere else the chunk keeps its bytes.
+	// The count the saved file states. A save writes the data chunk at the size held. The count keeps its bytes where the
+	// file then has the duration and bit rate the file read had, and is written as 0 where it would not.
 	static uint Saved (Codec codec, Sizes sizes, uint count) =>
-		codec.BlockSamples == 0 && !Stands (codec, sizes, count) ? 0 : count;
+		Timing (codec, sizes.Held (codec), sizes.Held (codec), count) == Timing (codec, sizes, count) ? count : 0;
 
 	static (Codec Codec, Sizes Sizes, uint Count) Case (string codecName, string sizesName, string countName)
 	{
@@ -257,7 +258,7 @@ public sealed class AudioAfterSaveTests
 
 	[TestMethod]
 	[DynamicData (nameof (FactSaveRows))]
-	public void Save_CompressedWav_KeepsTheCountUnlessItWouldNewlyTimeTheFile (string codecName, string sizesName, string countName, string saveName, string readName)
+	public void Save_CompressedWav_KeepsTheCountUnlessThatWouldChangeTheTiming (string codecName, string sizesName, string countName, string saveName, string readName)
 	{
 		var (codec, sizes, count) = Case (codecName, sizesName, countName);
 		var fixture = new ContractFixture ("fact", ".wav", () => sizes.Build (codec, Fact (count)));
@@ -307,5 +308,153 @@ public sealed class AudioAfterSaveTests
 		var (reread, _) = new ContractFixture ("saved", ".wav", () => saved).Open (ReadEntry.PathRead);
 		using (reread)
 			Assert.AreEqual (0.01, reread.AudioProperties!.Duration.TotalSeconds, 0.0000001);
+	}
+
+	// The formats of the space below: small blocks with a layout, and MP3 and G.722, which have none. The samples to a
+	// block are the layouts': IMA (16 - 4) x 2 + 1 and, in stereo, one word each, 8 + 1; MS ADPCM (12 - 7) x 2 + 2. The
+	// byte rates are the true ones, except MP3's of 0, as ffmpeg writes it, and a G.722 one of four times the true one.
+	static readonly Codec[] SmallCodecs = [
+		new ("ima", 0x11, 1, 5120, 16, 4, 25, 40),
+		new ("ima stereo", 0x11, 2, 14222, 16, 4, 9, 113),
+		new ("ms adpcm", 2, 1, 8000, 12, 4, 12, 64),
+		new ("gsm", 0x31, 1, 1625, 65, 0, 320, 13),
+		new ("mp3", 0x55, 1, 16000, 8, 0, 0, 128),
+		new ("mp3, no byte rate", 0x55, 1, 0, 8, 0, 0, 0),
+		new ("g722", 0x28F, 1, 4000, 1, 4, 0, 32),
+		new ("g722, byte rate of four times", 0x28F, 1, 16000, 1, 4, 0, 128),
+	];
+
+	public static IEnumerable<object[]> SmallCodecRows () => SmallCodecs.Select (codec => new object[] { codec.Name });
+
+	static string Exact (IMediaFile file) => $"{file.AudioProperties!.Duration.Ticks} ticks, {file.AudioProperties.Bitrate} kbps";
+
+	static string ExactRead (byte[] bytes, ReadEntry entry)
+	{
+		var (file, _) = new ContractFixture ("small", ".wav", () => bytes).Open (entry);
+		using (file)
+			return Exact (file);
+	}
+
+	static readonly uint[] SmallCounts = [
+		0, 1, 8, 9, 12, 24, 25, 26, 36, 50, 51, 75, 80, 319, 320, 321, 640, 641, 0x7FFFFFF0, uint.MaxValue];
+
+	// Every small file: the bytes there around one and two blocks, size fields that agree, are 1, 2 or a block too large
+	// or state no length, and counts around the blocks' and around the byte rate's time. For each, on both kinds of
+	// object and every save entry: a read of the saved file on any entry reports the duration and bit rate the object
+	// reported, to the tick; and the fact chunk keeps its bytes wherever the file with that count and a true size field
+	// reports the same, which a read of just such a file says, not the save's own code.
+	[TestMethod]
+	[DynamicData (nameof (SmallCodecRows))]
+	public void Save_SmallCompressedWavs_TimingIsKeptAndTheCountWhereverItCanBe (string codecName)
+	{
+		var codec = SmallCodecs.Single (candidate => candidate.Name == codecName);
+		var align = codec.BlockAlign;
+		int kept = 0, cleared = 0;
+		var lengths = new[] { align / 2, align - 1, align, align + 1, align + 6, 2 * align - 1, 2 * align, 2 * align + 1 };
+		foreach (var held in lengths.Where (length => length > 0).Distinct ()) {
+			var byRate = codec.ByteRate == 0 ? 0 : (uint)((long)held * Codec.Rate / codec.ByteRate);
+			foreach (var count in SmallCounts.Concat ([byRate, byRate + 1]).Distinct ()) {
+				byte[] File (uint? declared, byte? pad) => Wave (codec.Fmt, Fact (count), Data (held, declared, pad));
+
+				var trueSize = ExactRead (File (null, 0), ReadEntry.PathRead);
+				foreach (var declared in new[] { (uint)held, (uint)held + 1, (uint)held + 2, (uint)(held + align), uint.MaxValue }.Distinct ()) {
+					var bytes = File (declared, null);
+					var name = $"{held} bytes, declared {declared}, count {count}";
+					var before = ExactRead (bytes, ReadEntry.PathRead);
+					var expectedFact = trueSize == before ? count : 0;
+					_ = expectedFact == count ? kept++ : cleared++;
+					var read = new HashSet<string> ();
+					foreach (var readName in Reads) {
+						foreach (var save in SaveEntry.All.Where (save => save.IsOn (typeof (TagLibSharp2.Riff.WavFile)))) {
+							var fixture = new ContractFixture ("small", ".wav", () => bytes);
+							var (file, files) = fixture.Open (ReadEntry.Named (readName));
+							using (file) {
+								Assert.AreEqual (before, Exact (file), $"{name}, {readName}");
+								file.Tag!.Title = "A title";
+								var result = save.Save (file, fixture.SourcePath, files);
+								Assert.IsTrue (result is { IsSuccess: true }, $"{name}, {readName}, {save.Name}: {result?.Error}");
+								Assert.AreEqual (before, Exact (file), $"{name}, {readName}, {save.Name}: the object after the save");
+							}
+
+							var saved = files.ReadAllBytes (save.Destination (fixture.SourcePath));
+							// The entries mostly write the same bytes: read each file once.
+							if (!read.Add (Convert.ToBase64String (saved)))
+								continue;
+							Assert.AreEqual (1, Bytes.Count (saved, Fact (expectedFact)), $"{name}, {readName}, {save.Name}: a fact of {expectedFact}");
+							foreach (var entry in ReadEntry.All)
+								Assert.AreEqual (before, ExactRead (saved, entry), $"{name}, {readName}, {save.Name}: a {entry.Name} read of the saved file");
+						}
+					}
+				}
+			}
+		}
+
+		Assert.IsTrue (kept > 0, "counts kept");
+		// The size field changes no timing where the blocks give it, so there no count is ever cleared.
+		Assert.AreEqual (codec.BlockSamples == 0, cleared > 0, $"{cleared} counts cleared");
+	}
+
+	static byte[] Mp3At32k (byte[][] facts) => Wave (
+		[Fmt (0x55, 1, 32000, 16000, 1, 0), .. facts, Data (5760, 5761, pad: null)]);
+
+	// MP3 at 32 kHz and 16000 bytes a second, 5760 bytes there of 5761 declared. The byte rate gives 5760 / 16000 =
+	// 0.36 s at 128 kbps, and a count of 11520 gives 11520 / 32000 = 0.36 s, which 5760 bytes are 128 kbps of: the
+	// count agrees with the timing, so a save leaves it. A count that does not is written as 0. A read takes the first
+	// count that is not 0, so counts are cleared up to one that agrees, and no further. -1 is a chunk of 2 bytes.
+	[TestMethod]
+	[DataRow (new[] { 11520 }, new[] { 11520 })]
+	[DataRow (new[] { 11521 }, new[] { 0 })]
+	[DataRow (new[] { 11520, 9 }, new[] { 11520, 9 })]
+	[DataRow (new[] { 9, 11520 }, new[] { 0, 11520 })]
+	[DataRow (new[] { 9, 11520, 9 }, new[] { 0, 11520, 9 })]
+	[DataRow (new[] { 0, 9, -1, 10 }, new[] { 0, 0, -1, 0 })]
+	[DataRow (new[] { -1, 11520 }, new[] { -1, 11520 })]
+	public void Save_Mp3WithADeclaredByteMissing_ClearsOnlyCountsThatWouldChangeTheTiming (int[] counts, int[] expected)
+	{
+		static byte[][] Facts (int[] counts) =>
+			[.. counts.Select (count => count < 0 ? TestBuilders.Riff.Chunk ("fact", [1, 2]) : Fact ((uint)count))];
+
+		foreach (var readName in Reads) {
+			foreach (var save in SaveEntry.All.Where (save => save.IsOn (typeof (TagLibSharp2.Riff.WavFile)))) {
+				var fixture = new ContractFixture ("mp3", ".wav", () => Mp3At32k (Facts (counts)));
+				var (file, files) = fixture.Open (ReadEntry.Named (readName));
+				using (file) {
+					Assert.AreEqual ("3600000 ticks, 128 kbps", Exact (file));
+					file.Tag!.Title = "A title";
+					var result = save.Save (file, fixture.SourcePath, files);
+					Assert.IsTrue (result is { IsSuccess: true }, result?.Error);
+				}
+
+				var saved = files.ReadAllBytes (save.Destination (fixture.SourcePath));
+				Assert.AreEqual (1, Bytes.Count (saved, Facts (expected).SelectMany (chunk => chunk).ToArray ()), $"{readName}, {save.Name}");
+				Assert.AreEqual (counts.Length, Bytes.Count (saved, "fact"u8.ToArray ()));
+				foreach (var entry in ReadEntry.All)
+					Assert.AreEqual ("3600000 ticks, 128 kbps", ExactRead (saved, entry), $"{readName}, {save.Name}, {entry.Name}");
+			}
+		}
+	}
+
+	// One byte of two declared, at 24000 bytes a second and 47999 Hz with no block align, and a count of 2. The byte
+	// gives 1 / 24000 s, 416.67 ticks, and the count 2 / 47999 s, 416.68: the same duration. The count's bit rate would
+	// be 8 x 47999 / 2 = 191996 bits a second, 191 kbps where the header says 192, so the count is cleared.
+	[TestMethod]
+	public void Save_CountOfTheSameDurationAndAnotherBitrate_IsCleared ()
+	{
+		var fixture = new ContractFixture ("mp3", ".wav", () => Wave (Fmt (0x55, 1, 47999, 24000, 0, 0), Fact (2), Data (1, 2, pad: null)));
+		Assert.AreEqual ("416 ticks, 191 kbps", ExactRead (Wave (Fmt (0x55, 1, 47999, 24000, 0, 0), Fact (2), Data (1)), ReadEntry.PathRead));
+
+		foreach (var readName in Reads) {
+			var (file, files) = fixture.Open (ReadEntry.Named (readName));
+			using (file) {
+				Assert.AreEqual ("416 ticks, 192 kbps", Exact (file));
+				file.Tag!.Title = "A title";
+				var result = SaveEntry.PathOther.Save (file, fixture.SourcePath, files);
+				Assert.IsTrue (result is { IsSuccess: true }, result?.Error);
+			}
+
+			var saved = files.ReadAllBytes (SaveEntry.PathOther.Destination (fixture.SourcePath));
+			Assert.AreEqual (1, Bytes.Count (saved, Fact (0)), readName);
+			Assert.AreEqual ("416 ticks, 192 kbps", ExactRead (saved, ReadEntry.PathRead), readName);
+		}
 	}
 }

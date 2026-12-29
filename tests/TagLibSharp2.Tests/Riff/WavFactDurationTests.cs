@@ -188,7 +188,7 @@ public sealed class WavFactDurationTests
 		// document's formula, (1012 x 8) / (4 x 3) + 1 = 675, counts the first channel's odd word for all three.
 		new ("three channels", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20190, 20190d / 44100, 528),
 		new ("three channels, one past", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20191, 30720d / 66000, 528),
-		// GSM's count is the stated one, where cbSize says it is there.
+		// Nor is GSM's stated count read: a packet is 320 samples.
 		GsmRow with { Name = "gsm, nothing stated", SamplesPerBlock = 0 },
 		GsmRow with { Name = "gsm, nothing stated, fact past the capacity", SamplesPerBlock = 0, Fact = 80000, Seconds = 2145d / 1625 },
 		GsmRow with { Name = "gsm, stated 1", SamplesPerBlock = 1 },
