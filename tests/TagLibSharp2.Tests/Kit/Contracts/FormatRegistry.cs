@@ -123,8 +123,10 @@ public static class FormatRegistry
 		// A compressed WAV timed by its fact chunk (#331): IMA ADPCM, then MP3 as ffmpeg writes it, with no byte rate.
 		new ("wav.fact", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x11, 1, 44100, 22125, 1024, 4, 2041), 60417, 30720), "data")),
 		new ("wav.fact.nobyterate", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x55, 2, 44100, 0, 1152, 0), 44100, 8192), "data")),
-		// AIFF-C ima4, whose COMM counts packets (#332).
+		// AIFF-C ima4, whose COMM counts packets (#332): the chunks ffmpeg's adpcm_ima_qt writes, in its order, with the
+		// FVER chunk an AIFF-C form must have.
 		new ("aifc.ima4", ".aif", () => PlantChunk (TestBuilders.Aiff.Form ("AIFC",
+			TestBuilders.Aiff.FormatVersionChunk (),
 			TestBuilders.Aiff.AifcCommChunk (2, 64, 4, 44100, "ima4", ""), TestBuilders.Aiff.SsndChunk (64 * 34 * 2)), "SSND", bigEndian: true)),
 	];
 
