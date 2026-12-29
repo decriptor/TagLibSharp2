@@ -1160,7 +1160,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		// codec declares (esds avgBitrate, the ALAC cookie's avgBitRate) is often nominal, and absent for codecs
 		// without such a field, so it is the fallback for a missing sample table or a zero duration.
 		var bitrate = Mp4SampleTable.Kbps (
-			sizeBox is null ? default : sizeBox.Data.Span,
+			sizeBox is null ? default : sizeBox.Content,
 			Mp4SampleTable.IsCompact (sizeBox),
 			fragments,
 			fileLength,

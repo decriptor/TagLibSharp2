@@ -43,10 +43,13 @@ internal static class Mp4SampleTable
 	/// <param name="fallbackBitsPerSecond">The codec's declared bitrate, or 0.</param>
 	public static int Kbps (ReadOnlySpan<byte> sizeBox, bool compact, FragmentTotals? fragments, long limit, TimeSpan duration, long fallbackBitsPerSecond)
 	{
+		var fallback = Rates.Kbps (fallbackBitsPerSecond);
+		if (duration <= TimeSpan.Zero)
+			return fallback;
+
 		// Sample sizes that claim more bytes than the file holds, in the table or with the fragments, are no measure of
 		// the audio, and neither are the fragments alone when the table declares samples it does not hold: the header's
 		// duration may cover those samples too. The declared bitrate is the answer then.
-		var fallback = Rates.Kbps (fallbackBitsPerSecond);
 		long bytes = 0;
 		if (TryTotalSampleSize (sizeBox, compact, limit, out var tableBytes))
 			bytes = tableBytes;
@@ -59,7 +62,7 @@ internal static class Mp4SampleTable
 			bytes += totals.Bytes;
 		}
 
-		return bytes > 0 && duration > TimeSpan.Zero ? Rates.Kbps (bytes * 8 / duration.TotalSeconds) : fallback;
+		return bytes > 0 ? Rates.Kbps (bytes * 8 / duration.TotalSeconds) : fallback;
 	}
 
 	/// <summary>
@@ -151,7 +154,7 @@ internal static class Mp4SampleTable
 	/// than its count, lists nothing that can be read (<see cref="Mp4SampleSizes"/>).
 	/// </summary>
 	public static bool ListsSamples (Mp4Box? sizeBox) =>
-		sizeBox is not null && Mp4SampleSizes.TryRead (sizeBox.Data.Span, IsCompact (sizeBox), out var sizes) && sizes.Count > 0;
+		sizeBox is not null && Mp4SampleSizes.TryRead (sizeBox.Content, IsCompact (sizeBox), out var sizes) && sizes.Count > 0;
 
 	/// <summary>
 	/// Whether an stsz or stz2 box body declares at least one sample: sample_count is the third 32-bit word of both
@@ -322,7 +325,7 @@ internal readonly ref struct Mp4SampleSizes
 	{
 		var box = Mp4SampleTable.SizeBox (stbl);
 		if (box is not null)
-			return TryRead (box.Data.Span, Mp4SampleTable.IsCompact (box), out sizes);
+			return TryRead (box.Content, Mp4SampleTable.IsCompact (box), out sizes);
 
 		sizes = default;
 		return false;

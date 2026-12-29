@@ -250,7 +250,7 @@ internal static class Mp4ChapterCodec
 		if (sizeBox is null || stsc is null || (stco is null && co64 is null))
 			return true;
 
-		var sizes = Mp4SampleTable.IsCompact (sizeBox) ? ReadCompactSampleSizes (sizeBox.Data.Span) : ReadSampleSizes (sizeBox.Data.Span);
+		var sizes = Mp4SampleTable.IsCompact (sizeBox) ? ReadCompactSampleSizes (sizeBox.Content) : ReadSampleSizes (sizeBox.Content);
 		var chunks = co64 is not null ? ReadChunkOffsets (co64.Data.Span, 8) : ReadChunkOffsets (stco!.Data.Span, 4);
 		var rows = ReadStscRows (stsc.Data.Span);
 		var deltas = stts is null ? new List<SttsEntry> () : ReadTimeToSample (stts.Data.Span);

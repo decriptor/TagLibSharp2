@@ -196,6 +196,28 @@ public class Mp4CompactSampleSizeTests
 			Assert.AreEqual (Declared, Read (file, entry).Bitrate, entry);
 	}
 
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Read_FragmentedOfTimescaleZero_LastsTheMovie (bool compact)
+	{
+		// With an mdhd timescale of 0 the fragment's ticks and mdhd's are no time: mvhd's 1 s stands, samples in moov or
+		// not. 5 * 250 bytes in moov and 5 * 200 in the fragment are 2250 bytes = 18,000 bits over it.
+		uint[] sizes = [250, 250, 250, 250, 250];
+		var sizeBox = compact ? TestBuilders.Mp4.CreateCompactSampleSizeBox (8, sizes) : TestBuilders.Mp4.CreateSampleSizeBox (0, sizes);
+		var file = Mp4LayoutBuilder.Movie (1000, 1000, [
+			Mp4LayoutBuilder.Track (1, "soun", 0, 3000, 1000,
+				TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, TestBuilders.Mp4.CreateAacEsds ()),
+				[TestBuilders.Mp4.CreateTimeToSampleBox ((5, 200)), sizeBox, .. Mp4LayoutBuilder.NoChunks ()]),
+		], 2250, Mp4LayoutBuilder.Mvex (1), [Mp4LayoutBuilder.Fragment (1, 1, 5, 200, 200)]);
+
+		foreach (var entry in Entries) {
+			var properties = Read (file, entry);
+			Assert.AreEqual (TimeSpan.FromSeconds (1), properties.Duration, entry);
+			Assert.AreEqual (18, properties.Bitrate, entry);
+		}
+	}
+
 	// moov "holds samples" when its sample size box reads and lists one, not when the box merely declares a count.
 	// mdhd is 0, mvhd says 1 s and one fragment adds 1 s: with samples in moov the file is a hybrid and lasts
 	// 1 + 1 = 2 s; without, the fragment is the whole of it and mvhd's 1 s stands.
@@ -295,13 +317,67 @@ public class Mp4CompactSampleSizeTests
 		}
 	}
 
+	// The track, whether its mdhd names a timescale and whether movie fragments follow: every way a read asks a sample
+	// size box something. A progressive track has no use for the hybrid question, nor has a timescale of 0, and video
+	// has no measured bitrate.
+	static readonly (string What, string Handler, uint Timescale, bool Fragmented)[] Layouts = [
+		("progressive video", "vide", 1000, false),
+		("hybrid video", "vide", 1000, true),
+		("fragmented video of timescale 0", "vide", 0, true),
+		("progressive audio", "soun", 1000, false),
+		("hybrid audio", "soun", 1000, true),
+		("fragmented audio of timescale 0", "soun", 0, true),
+	];
+
+	// 40,000 samples of 1 byte: an stsz table of 160,000 bytes, or an stz2 of 20,000, 40,000 or 80,000.
+	const int ManySamples = 40_000;
+	static readonly int[] FieldSizes = [32, 4, 8, 16];
+
+	static byte[] ManySamplesFile (int layout, int bits)
+	{
+		var (_, handler, timescale, fragmented) = Layouts[layout];
+		var sizes = new uint[ManySamples];
+		Array.Fill (sizes, 1u);
+		var sizeBox = bits == 32 ? TestBuilders.Mp4.CreateSampleSizeBox (0, sizes) : TestBuilders.Mp4.CreateCompactSampleSizeBox ((byte)bits, sizes);
+		var entry = handler == "vide"
+			? TestBuilders.Mp4.CreateVisualSampleEntry ("avc1", 160, 120, [])
+			: TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, TestBuilders.Mp4.CreateAacEsds ());
+		return Mp4LayoutBuilder.Movie (1000, 10_000, [
+			Mp4LayoutBuilder.Track (1, handler, timescale, 10_000, 10_000, entry,
+				[TestBuilders.Mp4.CreateTimeToSampleBox (), sizeBox, .. Mp4LayoutBuilder.NoChunks ()]),
+		], ManySamples, fragmented ? Mp4LayoutBuilder.Mvex (1) : null, fragmented ? [Mp4LayoutBuilder.Fragment (1, 1, 5, 200, 10)] : null);
+	}
+
+	public static IEnumerable<object[]> LayoutsByFieldSize =>
+		from layout in Enumerable.Range (0, Layouts.Length)
+		from bits in FieldSizes
+		select new object[] { Layouts[layout].What, layout, bits };
+
 	[TestMethod]
+	[DoNotParallelize] // compares two allocations: see Bounds.LeastAllocated
+	[DynamicData (nameof (LayoutsByFieldSize))]
+	public void Read_LargeSampleSizeTable_IsNotCopied (string what, int layout, int bits)
+	{
+		// The same file with the box renamed to a type nobody reads costs what the read costs without its sizes. A copy
+		// of the table is its whole length more; an eighth of the smallest table leaves room for noise.
+		var file = ManySamplesFile (layout, bits);
+		var unread = file.ToArray ();
+		"zzzz"u8.CopyTo (unread.AsSpan (unread.AsSpan ().IndexOf (bits == 32 ? "stsz"u8 : "stz2"u8)));
+
+		foreach (var entry in Entries) {
+			var baseline = Bounds.LeastAllocated (() => _ = Read (unread, entry));
+			var least = Bounds.LeastAllocated (() => _ = Read (file, entry));
+			Assert.IsLessThanOrEqualTo (baseline + ManySamples / 16, least, $"{what}, {bits} bits, {entry}: {least} bytes against {baseline}");
+		}
+	}
+
+	[TestMethod]
+	[DoNotParallelize] // compares two allocations: see Bounds.LeastAllocated
 	public void Read_Stz2OfManySamples_KeepsNoListOfSizes ()
 	{
-		// 4,000,000 8-bit entries: the sizes are summed in place. The read copies the file's boxes (the stz2 among them)
-		// a fixed number of times, so the bound is a few times the 4 MB box, not the 16 MB a list of sizes would take
-		// on top of that.
-		var sizes = new uint[4_000_000];
+		// 1,000,000 8-bit entries: the sizes are summed in place. The read of a span copies the moov once, the 1 MB box in
+		// it, so half a box more leaves no room for a second copy, nor for the 4 MB a list of sizes would take.
+		var sizes = new uint[1_000_000];
 		Array.Fill (sizes, 1u);
 		var file = Sound (TestBuilders.Mp4.CreateCompactSampleSizeBox (8, sizes), 1000, sizes.Length);
 		var small = Sound (TestBuilders.Mp4.CreateCompactSampleSizeBox (8, 1, 1, 1, 1, 1), 1000, sizes.Length);
@@ -309,17 +385,21 @@ public class Mp4CompactSampleSizeTests
 		var large = Bounds.LeastAllocated (() => Mp4File.Read (file));
 		var baseline = Bounds.LeastAllocated (() => Mp4File.Read (small));
 
-		Assert.IsLessThan (3L * sizes.Length, large - baseline, $"{large} bytes against {baseline}");
-		Assert.AreEqual (32000, Mp4File.Read (file).File!.Properties.Bitrate); // 4,000,000 bytes over 1 s
+		Assert.IsLessThan (sizes.Length * 3L / 2, large - baseline, $"{large} bytes against {baseline}");
+		Assert.AreEqual (8000, Mp4File.Read (file).File!.Properties.Bitrate); // 1,000,000 bytes over 1 s
 	}
 
 	[TestMethod]
-	public void Read_ChapterTrackWithStz2OfManySamples_KeepsNoSizePerSample ()
+	[DoNotParallelize] // compares two allocations: see Bounds.LeastAllocated
+	[DataRow (4)]
+	[DataRow (32)]
+	public void Read_ChapterTrackOfManySamples_CopiesNoTableAndKeepsNoSizePerSample (int bits)
 	{
-		// A chapter text track of 4,000,000 4-bit sizes (a 2 MB stz2) against one of 65,536. A chapter list holds at
-		// most 65,535 samples, so both reads keep as many sizes and samples: the larger costs the copies of its 2 MB
-		// box, where a size per sample is 16 MB more (and twice that while the list grows).
-		static byte[] Build (int samples) =>
+		// A chapter text track of 1,000,000 sizes, in an stz2 of 4 bits or an stsz of 32, against one of 65,536. A chapter
+		// list holds at most 65,535 samples, so both reads keep as many sizes and samples, and the larger costs only
+		// the one copy of the moov its longer table is in. Half that table more leaves no room for a second copy, nor
+		// for a size per sample, 4 bytes each.
+		byte[] Build (int samples) =>
 			Mp4LayoutBuilder.Movie (1000, 1000, [
 				Mp4LayoutBuilder.Track (1, "soun", 1000, 1000, 1000,
 					TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, TestBuilders.Mp4.CreateAacEsds ()),
@@ -330,20 +410,17 @@ public class Mp4CompactSampleSizeTests
 					[
 						TestBuilders.Mp4.CreateTimeToSampleBox (((uint)samples, 1)),
 						TestBuilders.Mp4.CreateSampleToChunkRunsBox ((1, (uint)samples, 1)),
-						TestBuilders.Mp4.CreateCompactSampleSizeBox (4, new uint[samples]),
+						bits == 32 ? TestBuilders.Mp4.CreateSampleSizeBox (0, new uint[samples]) : TestBuilders.Mp4.CreateCompactSampleSizeBox ((byte)bits, new uint[samples]),
 						TestBuilders.Mp4.CreateChunkOffsetBox (40),
 					]),
 			], 16);
 
-		var large = Build (4_000_000);
+		var large = Build (1_000_000);
 		var small = Build (65_536);
 
 		var most = Bounds.LeastAllocated (() => Mp4File.Read (large));
 		var baseline = Bounds.LeastAllocated (() => Mp4File.Read (small));
 
-		// A size per sample is 16 MB in the final list and as much again in the lists it outgrew. The 2 MB box is
-		// copied a few times on the way in (once per box it nests in), which is what the 12 MB leave room for; the
-		// measure is the least of three runs each, so another test's allocations do not count.
-		Assert.IsLessThan (12_000_000L, most - baseline, $"{most} bytes against {baseline}");
+		Assert.IsLessThan ((large.Length - small.Length) * 3L / 2, most - baseline, $"{most} bytes against {baseline}");
 	}
 }
