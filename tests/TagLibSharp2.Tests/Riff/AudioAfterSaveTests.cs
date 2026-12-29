@@ -31,6 +31,7 @@ public sealed class AudioAfterSaveTests
 	static byte[] Ima => Fmt (0x11, 1, 44100, 22125, 1024, 4, 2041);
 
 	static byte[] Aifc (string compression, uint frames, int present, uint? declared = null) => TestBuilders.Aiff.Form ("AIFC",
+		TestBuilders.Aiff.FormatVersionChunk (),
 		TestBuilders.Aiff.AifcCommChunk (2, frames, compression == "ima4" ? 4 : 16, 44100, compression, ""),
 		TestBuilders.Aiff.Chunk ("SSND", new byte[present], declared, padByte: null));
 
@@ -432,6 +433,54 @@ public sealed class AudioAfterSaveTests
 					Assert.AreEqual ("3600000 ticks, 128 kbps", ExactRead (saved, entry), $"{readName}, {save.Name}, {entry.Name}");
 			}
 		}
+	}
+
+	// An AIFF-C form must hold one FVER chunk (AIFF-C draft 08/26/91). The shapes above are wrong in their sound's size
+	// or padding and in nothing else, so each AIFF-C one opens with that chunk.
+	[TestMethod]
+	public void Shapes_EveryAifcForm_OpensWithItsFormatVersion ()
+	{
+		var forms = Shapes.Select (shape => (shape.Name, Bytes: shape.Build ()))
+			.Where (shape => shape.Bytes.AsSpan (8, 4).SequenceEqual ("AIFC"u8)).ToList ();
+
+		Assert.IsNotEmpty (forms);
+		foreach (var (name, bytes) in forms)
+			CollectionAssert.AreEqual (TestBuilders.Aiff.FormatVersionChunk (), bytes[12..24], name);
+	}
+
+	// Clearing the count of a long fact chunk costs one copy of the chunk, on the save that copies in pieces and on the
+	// one that renders: what a save that clears allocates over the same save that keeps the count. The copy is the
+	// save's own, so a second save of the object writes the same bytes.
+	[TestMethod]
+	[DataRow ("path")]
+	[DataRow ("format-path")]
+	public void Save_ClearingTheCountOfALongFactChunk_CopiesItOnce (string readName)
+	{
+		const int Length = 1 << 20;
+		byte[] Body (uint count)
+		{
+			var body = new byte[Length];
+			body.AsSpan ().Fill (0x5A);
+			TestBuilders.Wav.FactPayload (count).CopyTo (body, 0);
+			return TestBuilders.Riff.Chunk ("fact", body);
+		}
+
+		long Allocated (uint count, uint expected)
+		{
+			var bytes = Mp3At32k ([Body (count)]);
+			var fixture = new ContractFixture ("mp3", ".wav", () => bytes);
+			var (file, files) = fixture.Open (ReadEntry.Named (readName));
+			using (file) {
+				var wav = (TagLibSharp2.Riff.WavFile)file;
+				var allocated = Bounds.LeastAllocated (() => Assert.IsTrue (wav.SaveToFile ("/out.wav", files).IsSuccess));
+				Assert.AreEqual (1, Bytes.Count (files.ReadAllBytes ("/out.wav"), Body (expected)));
+				return allocated;
+			}
+		}
+
+		var extra = Allocated (9, 0) - Allocated (11520, 11520);
+
+		Assert.IsTrue (extra < Length * 3 / 2, $"clearing the count allocated {extra} bytes more for a chunk of {Length}");
 	}
 
 	// One byte of two declared, at 24000 bytes a second and 47999 Hz with no block align, and a count of 2. The byte

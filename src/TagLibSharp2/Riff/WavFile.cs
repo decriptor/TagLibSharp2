@@ -712,7 +712,8 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 		var data = chunk.Data.ToArray ();
 		data.AsSpan (0, 4).Clear ();
-		return new RiffChunk (FactChunkId, new BinaryData (data));
+		// The array is this chunk's own and is not changed again, so it is held without a second copy.
+		return new RiffChunk (FactChunkId, BinaryData.WrapUnsafe (data));
 	}
 
 	// The sample count a fact chunk states, or 0 when it is too short to hold one or the chunk is another.

@@ -305,6 +305,25 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// Builds the 30 data bytes of an MPEG Layer III <c>fmt </c> chunk: one unpadded frame of
+		/// <paramref name="frameBytes"/> bytes a block, and no encoder delay.
+		/// </summary>
+		/// <remarks>
+		/// Microsoft MPEGLAYER3WAVEFORMAT (mmreg.h): WAVEFORMATEX with wFormatTag 0x55 and cbSize 12, then wID
+		/// (MPEGLAYER3_ID_MPEG, 1), the 32-bit fdwFlags (MPEGLAYER3_FLAG_PADDING_OFF, 2), nBlockSize, nFramesPerBlock
+		/// and nCodecDelay.
+		/// </remarks>
+		public static byte[] Mp3FmtPayload (int channels, uint sampleRate, uint byteRate, int blockAlign, int frameBytes)
+		{
+			var data = new byte[30];
+			CompressedFmtPayload (0x55, channels, sampleRate, byteRate, blockAlign, 0, samplesPerBlock: 1, cbSize: 12).CopyTo (data, 0);
+			BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (20), 2);
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (24), (ushort)frameBytes);
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (26), 1);
+			return data;
+		}
+
+		/// <summary>
 		/// Builds the data of a <c>bext</c> chunk: the 602 bytes of the fixed fields, then the coding history.
 		/// </summary>
 		/// <remarks>

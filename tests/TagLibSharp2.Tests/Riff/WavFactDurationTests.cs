@@ -339,6 +339,39 @@ public sealed class WavFactDurationTests
 		}
 	}
 
+	// The contracts' MP3 fixture is one an outside decoder plays, so tools/crosscheck compares its decoded audio: a whole
+	// MPEGLAYER3WAVEFORMAT (Microsoft mmreg.h: cbSize 12, wID 1, one frame a block of the frame's 417 bytes) and nothing
+	// but MPEG-1 Layer III frames of 1152 samples, which the count is the length of.
+	[TestMethod]
+	public void Fixture_Mp3WithNoByteRate_HoldsMpegFramesUnderAWholeFormat ()
+	{
+		var bytes = FormatRegistry.Copy ("wav.fact.nobyterate") ();
+		Assert.IsTrue (RiffFile.TryParse (new BinaryData (bytes), out var riff));
+		var fmt = riff.GetChunk ("fmt ")!.Value.Data;
+		var data = riff.GetChunk ("data")!.Value.Data;
+
+		Assert.AreEqual (30, fmt.Length, "MPEGLAYER3WAVEFORMAT's size");
+		Assert.AreEqual (0x55, fmt.ToUInt16LE (0));
+		Assert.AreEqual (0u, fmt.ToUInt32LE (8));
+		Assert.AreEqual (12, fmt.ToUInt16LE (16), "cbSize");
+		Assert.AreEqual (1, fmt.ToUInt16LE (18), "wID");
+		Assert.AreEqual (417, fmt.ToUInt16LE (24), "nBlockSize");
+		Assert.AreEqual (1, fmt.ToUInt16LE (26), "nFramesPerBlock");
+
+		var header = TestBuilders.Mpeg.CreateFrameHeader ();
+		Assert.AreEqual (0, data.Length % 417);
+		for (var at = 0; at < data.Length; at += 417)
+			CollectionAssert.AreEqual (header, data.Slice (at, 4).ToArray (), $"the frame at {at}");
+		var frames = data.Length / 417;
+		Assert.AreEqual ((uint)(frames * 1152), riff.GetChunk ("fact")!.Value.Data.ToUInt32LE (0));
+
+		var mpeg = TagLibSharp2.Mpeg.Mp3File.Read (data.Span).File!.Properties!;
+		var wav = WavFile.Read (bytes).File!.Properties;
+		Assert.AreEqual (mpeg.SampleRate, wav.SampleRate);
+		Assert.AreEqual (mpeg.Channels, wav.Channels);
+		Assert.AreEqual (frames * 1152L * TimeSpan.TicksPerSecond / 44100, wav.Duration.Ticks);
+	}
+
 	// The first fact chunk that states a count, as ffprobe reads two: 60000 samples is 1.360544 s.
 	[TestMethod]
 	[DataRow (60000u, 61000u)]
