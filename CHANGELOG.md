@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+#### Code that no longer compiles or changes type
+
+| Change | What to do |
+|---|---|
+| `Mp4AudioPropertiesParser.Parse` is `[Obsolete]` (a warning, CS0618): nothing in the library called it, and it reads HE-AAC as its core coder, 22,050 Hz and 1 channel where the file plays 44,100 Hz and 2. What it returns is unchanged (#334) | Use `Mp4File.Read (data).File.Properties` |
+
 #### Behaviour that changes what you read or write
 
 - **MusicBrainz and AcoustID IDs use the names MusicBrainz Picard uses** ([Picard tag mapping](https://picard-docs.musicbrainz.org/en/appendices/tag_mapping.html)), so the IDs in files Picard tagged no longer read null, and Picard reads the IDs the library writes (#324, #364):

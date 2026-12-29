@@ -9,40 +9,48 @@ using TagLibSharp2.Tests.Kit.Contracts;
 namespace TagLibSharp2.Tests.Mp4;
 
 /// <summary>
-/// Unit tests for Mp4AudioPropertiesParser (standalone parser tests).
+/// The audio properties <see cref="Mp4File"/> reads from an AAC or ALAC sample entry: the esds, the ALAC magic cookie
+/// and the sample sizes. These were the tests of the obsolete parser, <c>Mp4AudioPropertiesParser</c> (#334).
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
 [TestCategory ("Mp4")]
-public class Mp4AudioPropertiesParserTests
+public class Mp4SampleEntryPropertiesTests
 {
+	static AudioProperties Read (byte[] data)
+	{
+		var result = Mp4File.Read (data);
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		return result.File!.Properties;
+	}
+
 	[TestMethod]
-	public void Parse_ValidAacFile_ExtractsDuration ()
+	public void Read_ValidAacFile_ExtractsDuration ()
 	{
 		var mp4Data = CreateMinimalAacMp4 (duration: TimeSpan.FromSeconds (180), timescale: 1000);
 
-		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var properties = Read (mp4Data);
 
 		Assert.IsTrue (properties.IsValid);
 		Assert.IsTrue (Math.Abs ((properties.Duration - TimeSpan.FromSeconds (180)).TotalSeconds) < 1);
 	}
 
 	[TestMethod]
-	public void Parse_ValidAacFile_ExtractsSampleRate ()
+	public void Read_ValidAacFile_ExtractsSampleRate ()
 	{
 		var mp4Data = CreateMinimalAacMp4 (sampleRate: 44100);
 
-		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var properties = Read (mp4Data);
 
 		Assert.AreEqual (44100, properties.SampleRate);
 	}
 
 	[TestMethod]
-	public void Parse_ValidAacFile_ExtractsChannels ()
+	public void Read_ValidAacFile_ExtractsChannels ()
 	{
 		var mp4Data = CreateMinimalAacMp4 (channels: 2);
 
-		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var properties = Read (mp4Data);
 
 		Assert.AreEqual (2, properties.Channels);
 	}
@@ -52,7 +60,7 @@ public class Mp4AudioPropertiesParserTests
 	[DataRow ("sample rate", 48000, 44100)]
 	[DataRow ("channels", 1, 2)]
 	[DataRow ("bits", 24, 16)]
-	public void Parse_ValidAlacFile_ReadsTheCookie (string field, int cookie, int entry)
+	public void Read_ValidAlacFile_ReadsTheCookie (string field, int cookie, int entry)
 	{
 		var mp4Data = field switch {
 			"channels" => CreateMinimalAlacMp4 (sampleRate: 44100, channels: entry, bitsPerSample: 16, cookieChannels: (byte)cookie),
@@ -60,7 +68,7 @@ public class Mp4AudioPropertiesParserTests
 			_ => CreateMinimalAlacMp4 (sampleRate: entry, channels: 2, bitsPerSample: 16, cookieRate: (uint)cookie),
 		};
 
-		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var properties = Read (mp4Data);
 		var got = field switch {
 			"channels" => properties.Channels,
 			"bits" => properties.BitsPerSample,
@@ -74,13 +82,13 @@ public class Mp4AudioPropertiesParserTests
 		Assert.AreEqual (cookie, got, detail);
 	}
 
-	// No cookie: the sample entry is what the parser has. A rejected cookie must not be the only path that reads these.
+	// No cookie: the sample entry is what the read has. A rejected cookie must not be the only path that reads these.
 	[TestMethod]
-	public void Parse_AlacWithoutACookie_UsesTheSampleEntry ()
+	public void Read_AlacWithoutACookie_UsesTheSampleEntry ()
 	{
 		var mp4Data = CreateMovie (1000, 60000, TestBuilders.Mp4.CreateAudioSampleEntry ("alac", 48000, 2, [], 24));
 
-		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var properties = Read (mp4Data);
 
 		Assert.AreEqual (48000, properties.SampleRate);
 		Assert.AreEqual (2, properties.Channels);
@@ -90,11 +98,11 @@ public class Mp4AudioPropertiesParserTests
 	[TestMethod]
 	[DataRow (false)]
 	[DataRow (true)]
-	public void Parse_AlacCookie_ReadsEveryFieldAtItsOffset (bool wrapInWave)
+	public void Read_AlacCookie_ReadsEveryFieldAtItsOffset (bool wrapInWave)
 	{
 		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, channels: 6, bitsPerSample: 24, avgBitrate: 0x177000, wrapInWave: wrapInWave);
 
-		var properties = Mp4AudioPropertiesParser.Parse (mp4Data);
+		var properties = Read (mp4Data);
 
 		Assert.AreEqual (1536, properties.Bitrate); // no sample table: the cookie is the fallback
 		Assert.AreEqual (48000, properties.SampleRate);
@@ -106,30 +114,12 @@ public class Mp4AudioPropertiesParserTests
 	[TestMethod]
 	[DataRow (false)]
 	[DataRow (true)]
-	public void Read_AlacCookie_FileTakesBitrateAndFormatFromTheCookie (bool wrapInWave)
-	{
-		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, channels: 6, bitsPerSample: 24, avgBitrate: 0x177000, wrapInWave: wrapInWave);
-
-		var result = Mp4File.Read (mp4Data);
-
-		Assert.IsTrue (result.IsSuccess);
-		var properties = result.File!.Properties;
-		Assert.AreEqual (1536, properties.Bitrate); // no sample table: the cookie is the fallback
-		Assert.AreEqual (48000, properties.SampleRate);
-		Assert.AreEqual (6, properties.Channels);
-		Assert.AreEqual (24, properties.BitsPerSample);
-	}
-
-	[TestMethod]
-	[DataRow (false)]
-	[DataRow (true)]
 	public void Hostile_EveryTruncationOfAnAlacFile_NeverThrows (bool wrapInWave)
 	{
 		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, wrapInWave: wrapInWave);
 
 		for (var length = 0; length <= mp4Data.Length; length++) {
 			var truncated = mp4Data.AsSpan (0, length).ToArray ();
-			_ = Mp4AudioPropertiesParser.Parse (truncated);
 			_ = Mp4File.Read (truncated);
 		}
 	}
@@ -157,11 +147,8 @@ public class Mp4AudioPropertiesParserTests
 		if (size == 1)
 			BinaryPrimitives.WriteUInt64BigEndian (mp4Data.AsSpan (at + 8), largeSize);
 
-		var parsed = Mp4AudioPropertiesParser.Parse (mp4Data);
 		var read = Mp4File.Read (mp4Data);
 
-		Assert.AreEqual (0, parsed.Bitrate);
-		Assert.AreEqual (1, parsed.Channels);
 		Assert.IsTrue (read.IsSuccess);
 		Assert.AreEqual (0, read.File!.Properties.Bitrate);
 		Assert.AreEqual (1, read.File.Properties.Channels);
@@ -173,7 +160,6 @@ public class Mp4AudioPropertiesParserTests
 		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000);
 		BinaryPrimitives.WriteUInt32BigEndian (mp4Data.AsSpan (InnerAlacBox (mp4Data)), 0);
 
-		Assert.AreEqual (1536, Mp4AudioPropertiesParser.Parse (mp4Data).Bitrate);
 		Assert.AreEqual (1536, Mp4File.Read (mp4Data).File!.Properties.Bitrate);
 	}
 
@@ -190,7 +176,6 @@ public class Mp4AudioPropertiesParserTests
 			var original = mp4Data[i];
 			foreach (var value in values) {
 				mp4Data[i] = value;
-				_ = Mp4AudioPropertiesParser.Parse (mp4Data);
 				_ = Mp4File.Read (mp4Data);
 			}
 
@@ -221,7 +206,6 @@ public class Mp4AudioPropertiesParserTests
 	{
 		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, stszBody: stszBody, mdatBytes: 750000);
 
-		Assert.AreEqual (100, Mp4AudioPropertiesParser.Parse (mp4Data).Bitrate);
 		Assert.AreEqual (100, Mp4File.Read (mp4Data).File!.Properties.Bitrate);
 	}
 
@@ -242,27 +226,16 @@ public class Mp4AudioPropertiesParserTests
 	{
 		var mp4Data = CreateMinimalAlacMp4 (sampleRate: 48000, avgBitrate: 0x177000, stszBody: stszBody, mdatBytes: 1000);
 
-		Assert.AreEqual (1536, Mp4AudioPropertiesParser.Parse (mp4Data).Bitrate);
 		Assert.AreEqual (1536, Mp4File.Read (mp4Data).File!.Properties.Bitrate);
 	}
 
 	[TestMethod]
-	public void Parse_EmptyData_ReturnsEmpty ()
-	{
-		var properties = Mp4AudioPropertiesParser.Parse (ReadOnlySpan<byte>.Empty);
-
-		Assert.IsFalse (properties.IsValid);
-	}
+	public void Read_EmptyData_Fails () =>
+		Assert.IsFalse (Mp4File.Read (ReadOnlySpan<byte>.Empty).IsSuccess);
 
 	[TestMethod]
-	public void Parse_NoMoovBox_ReturnsEmpty ()
-	{
-		var data = CreateFtypBox ();
-
-		var properties = Mp4AudioPropertiesParser.Parse (data);
-
-		Assert.IsFalse (properties.IsValid);
-	}
+	public void Read_NoMoovBox_Fails () =>
+		Assert.IsFalse (Mp4File.Read (CreateFtypBox ()).IsSuccess);
 
 	/// <summary>
 	/// Creates a minimal AAC MP4 file for testing.
