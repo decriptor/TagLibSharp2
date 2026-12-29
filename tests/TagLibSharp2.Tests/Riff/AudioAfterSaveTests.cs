@@ -483,19 +483,20 @@ public sealed class AudioAfterSaveTests
 		Assert.IsTrue (extra < Length * 3 / 2, $"clearing the count allocated {extra} bytes more for a chunk of {Length}");
 	}
 
-	// One byte of two declared, at 24000 bytes a second and 47999 Hz with no block align, and a count of 2. The byte
-	// gives 1 / 24000 s, 416.67 ticks, and the count 2 / 47999 s, 416.68: the same duration. The count's bit rate would
-	// be 8 x 47999 / 2 = 191996 bits a second, 191 kbps where the header says 192, so the count is cleared.
+	// One byte of two declared, with no byte rate and a count of 1 at 20 MHz: half a tick, cut to the no time the byte
+	// has without a count. The count's bit rate would be 8 x 20,000,000 = 160,000 kbps where the header gives none, so
+	// the count is cleared.
 	[TestMethod]
 	public void Save_CountOfTheSameDurationAndAnotherBitrate_IsCleared ()
 	{
-		var fixture = new ContractFixture ("mp3", ".wav", () => Wave (Fmt (0x55, 1, 47999, 24000, 0, 0), Fact (2), Data (1, 2, pad: null)));
-		Assert.AreEqual ("416 ticks, 191 kbps", ExactRead (Wave (Fmt (0x55, 1, 47999, 24000, 0, 0), Fact (2), Data (1)), ReadEntry.PathRead));
+		var fmt = Fmt (0x55, 1, 20_000_000, 0, 0, 0);
+		var fixture = new ContractFixture ("mp3", ".wav", () => Wave (fmt, Fact (1), Data (1, 2, pad: null)));
+		Assert.AreEqual ("0 ticks, 160000 kbps", ExactRead (Wave (fmt, Fact (1), Data (1)), ReadEntry.PathRead));
 
 		foreach (var readName in Reads) {
 			var (file, files) = fixture.Open (ReadEntry.Named (readName));
 			using (file) {
-				Assert.AreEqual ("416 ticks, 192 kbps", Exact (file));
+				Assert.AreEqual ("0 ticks, 0 kbps", Exact (file));
 				file.Tag!.Title = "A title";
 				var result = SaveEntry.PathOther.Save (file, fixture.SourcePath, files);
 				Assert.IsTrue (result is { IsSuccess: true }, result?.Error);
@@ -503,7 +504,7 @@ public sealed class AudioAfterSaveTests
 
 			var saved = files.ReadAllBytes (SaveEntry.PathOther.Destination (fixture.SourcePath));
 			Assert.AreEqual (1, Bytes.Count (saved, Fact (0)), readName);
-			Assert.AreEqual ("416 ticks, 192 kbps", ExactRead (saved, ReadEntry.PathRead), readName);
+			Assert.AreEqual ("0 ticks, 0 kbps", ExactRead (saved, ReadEntry.PathRead), readName);
 		}
 	}
 }

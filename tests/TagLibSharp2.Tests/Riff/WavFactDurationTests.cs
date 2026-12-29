@@ -11,7 +11,7 @@ namespace TagLibSharp2.Tests.Riff;
 /// <summary>
 /// A compressed WAV is timed by its fact chunk's sample count (#331). A block format's bit rate is its layout's, and a
 /// count that does not stand leaves it timed by the samples its blocks hold; any other format's is the byte rate, or the
-/// bytes over the count's time where that shows the byte rate to be wrong. The header values of the first rows are those
+/// bytes over the count's time where the header states none. The header values of the first rows are those
 /// of files ffmpeg wrote.
 /// For ffmpeg's IMA file of 1.37 s, ffprobe 9.1 reads 1.37 s, and ExifTool 13.71 and MediaInfo 26.12 the byte rate's
 /// 1.39 s; MediaInfo reads the MS ADPCM one at 1.37 s too.
@@ -59,8 +59,7 @@ public sealed class WavFactDurationTests
 	static readonly FactRow GsmRow = new ("gsm", Gsm, 1, 8000, 1625, 65, 0, 2145, 10400, 1.3, 13, SamplesPerBlock: 320);
 
 	// MP3 with a byte rate of 16000 and 32000 bytes in 20 blocks of 1600. A fact of 16000 samples is 2 s, the byte rate's
-	// time. The header's 128 kbps stands while the two are within a block: up to 33600 bytes of 16000 a second (16800
-	// samples), and down to where 2 s is the count's time and a twentieth more (2 / 1.05 s, 15238.1 samples).
+	// time.
 	static readonly FactRow Rate = new ("rate, fact of the byte rate's time", Mp3, 1, 8000, 16000, 1600, 0, 32000, 16000, 2.0, 128);
 
 	// One block of 1600 bytes, 800 samples: 0.1 s at 16000 bytes a second.
@@ -89,35 +88,21 @@ public sealed class WavFactDurationTests
 		new ("gsm, 0.01 s", Gsm, 1, 8000, 1625, 65, 0, 65, 80, 0.01, 13, SamplesPerBlock: 320),
 		new ("ima, 1.3 s", ImaAdpcm, 1, 8000, 4013, 1024, 4, 6144, 10400, 1.3, 32, SamplesPerBlock: 2041),
 
-		// Either side of one block between the two durations.
+		// A byte rate the header states is kept, near the count's time or far from it, too low or too high, one block or
+		// many, and whatever the block align.
 		Rate,
-		Rate with { Name = "rate, one block short", Fact = 15239, Seconds = 15239d / 8000 },
-		Rate with { Name = "rate, past one block short", Fact = 15238, Seconds = 15238d / 8000, Kbps = 134 },
-		Rate with { Name = "rate, one block long", Fact = 16800, Seconds = 2.1 },
-		Rate with { Name = "rate, past one block long", Fact = 16801, Seconds = 16801d / 8000, Kbps = 121 },
-		// The same bound from the byte rate's side: the bytes are 2 s at 16000 a second, and 15238.1 to 16800 is within a
-		// block of that. One in a stream of one block is up to twice or half of it, and no further, however low or high
-		// (the reviewer's 125 a second, and its mirror): the bound does not grow with the byte rate it judges.
-		Rate with { Name = "byte rate too low, 20 blocks", ByteRate = 15238 },
-		Rate with { Name = "byte rate low by a block, 20 blocks", ByteRate = 15239, Kbps = 121 },
-		Rate with { Name = "byte rate high by a block, 20 blocks", ByteRate = 16800, Kbps = 134 },
-		Rate with { Name = "byte rate too high, 20 blocks", ByteRate = 16801 },
-		Rate with { Name = "byte rate of 1, 20 blocks", ByteRate = 1 },
-		RateOneBlock with { Name = "byte rate of 125, one block", ByteRate = 125 },
-		RateOneBlock with { Name = "byte rate under half, one block", ByteRate = 7999 },
-		RateOneBlock with { Name = "byte rate of half, one block", ByteRate = 8000, Kbps = 64 },
-		RateOneBlock with { Name = "byte rate of twice, one block", ByteRate = 32000, Kbps = 256 },
-		RateOneBlock with { Name = "byte rate over twice, one block", ByteRate = 32001 },
-		RateOneBlock with { Name = "byte rate of 100 times, one block", ByteRate = 1600000 },
-		// A block align larger than the bytes there is no more than those bytes; one of 0 or 1, as MPEG audio may state,
-		// leaves no room, or a byte's.
-		RateOneBlock with { Name = "block align past the bytes, byte rate of twice", BlockAlign = 65535, ByteRate = 32000, Kbps = 256 },
-		RateOneBlock with { Name = "block align past the bytes, byte rate over twice", BlockAlign = 65535, ByteRate = 32001 },
-		RateOneBlock with { Name = "block align past the bytes, byte rate of 1", BlockAlign = 65535, ByteRate = 1 },
-		RateOneBlock with { Name = "no block align, the byte rate exact", BlockAlign = 0 },
-		RateOneBlock with { Name = "no block align, the byte rate out", BlockAlign = 0, ByteRate = 16125 },
-		RateOneBlock with { Name = "block align of 1, a byte out", BlockAlign = 1, ByteRate = 16010, DataBytes = 1601, Seconds = 0.1 },
-		RateOneBlock with { Name = "block align of 1, two bytes out", BlockAlign = 1, ByteRate = 16125 },
+		Rate with { Name = "rate, fact a little short", Fact = 15238, Seconds = 15238d / 8000 },
+		Rate with { Name = "rate, fact a little long", Fact = 16801, Seconds = 16801d / 8000 },
+		Rate with { Name = "byte rate low, 20 blocks", ByteRate = 15238, Kbps = 121 },
+		Rate with { Name = "byte rate high, 20 blocks", ByteRate = 16801, Kbps = 134 },
+		Rate with { Name = "byte rate of 1, 20 blocks", ByteRate = 1, Kbps = 0 },
+		RateOneBlock with { Name = "byte rate of 125, one block", ByteRate = 125, Kbps = 1 },
+		RateOneBlock with { Name = "byte rate of 100 times, one block", ByteRate = 1600000, Kbps = 12800 },
+		RateOneBlock with { Name = "block align past the bytes", BlockAlign = 65535, ByteRate = 32000, Kbps = 256 },
+		RateOneBlock with { Name = "no block align, the byte rate out", BlockAlign = 0, ByteRate = 16125, Kbps = 129 },
+		RateOneBlock with { Name = "block align of 1, the byte rate out", BlockAlign = 1, ByteRate = 16125, Kbps = 129 },
+		// 1600 bytes over 0.1 s, where no byte rate is stated.
+		RateOneBlock with { Name = "no byte rate, one block", ByteRate = 0 },
 
 		// A block format's byte rate is not read: the layout's is the bit rate, too low or high, one block or many, with a
 		// count that stands or one that does not. The first is the reviewer's file.
@@ -137,9 +122,9 @@ public sealed class WavFactDurationTests
 		new ("gsm at 44100, ffmpeg's byte rate", Gsm, 1, 44100, 1625, 65, 0, 9100, 44500, 44500d / 44100, 71),
 		new ("gsm at 44100, ffmpeg's byte rate, no fact", Gsm, 1, 44100, 1625, 65, 0, 9100, null, 44800d / 44100, 71),
 		new ("gsm at 16000, ffmpeg's byte rate, no fact", Gsm, 1, 16000, 1625, 65, 0, 3250, null, 1.0, 26),
-		// The fact is believed against the byte rate: nothing in the header bounds it (ffprobe keeps the byte rate).
-		Rate with { Name = "fact of twice the byte rate's time", Fact = 32000, Seconds = 4.0, Kbps = 64 },
-		// No byte rate to keep, though the two sides are within a block of nothing: 990 bytes over 1 s.
+		// The fact is believed against the byte rate: nothing in the header bounds it. The bit rate stays the header's.
+		Rate with { Name = "fact of twice the byte rate's time", Fact = 32000, Seconds = 4.0 },
+		// No byte rate to keep: 990 bytes over 1 s.
 		new ("mp3, no byte rate, less than a block", Mp3, 2, 44100, 0, 1152, 0, 990, 44100, 1.0, 7),
 
 		// Either side of the blocks held. ffprobe 1.388435 at 61230 and 1.388458 at 61231, which it believes.
@@ -271,7 +256,7 @@ public sealed class WavFactDurationTests
 		new ("mp3, wID of 1", Mp3, 2, 44100, 0, 1152, 0, 52713, 221605, 221605d / 44100, 83, SamplesPerBlock: 1),
 		// ffmpeg writes a byte rate of 0 for MP3, and for this G.722 four times the true one.
 		new ("mp3, no byte rate", Mp3, 2, 44100, 0, 1152, 0, 52713, 221605, 221605d / 44100, 83),
-		new ("g722", G722, 1, 16000, 32000, 1, 4, 10400, 20800, 1.3, 64),
+		new ("g722", G722, 1, 16000, 32000, 1, 4, 10400, 20800, 1.3, 256),
 		new ("mp3, fact of 2^32-1", Mp3, 2, 44100, 0, 1152, 0, 990, uint.MaxValue, uint.MaxValue / 44100d, 0),
 
 		// Nothing to go by.
@@ -288,7 +273,7 @@ public sealed class WavFactDurationTests
 		// With no block layout the count is of the whole stream, and stands only with every declared byte there:
 		// 12000 samples would be 1.5 s, and the 32000 bytes at 16000 a second are 2.
 		Rate with { Name = "mp3, one declared byte missing", DeclaredData = 32001, Fact = 12000 },
-		Rate with { Name = "mp3, every declared byte there", Fact = 12000, Seconds = 1.5, Kbps = 170 },
+		Rate with { Name = "mp3, every declared byte there", Fact = 12000, Seconds = 1.5 },
 		// A count of 0 states none, with or without a block layout.
 		Rate with { Name = "mp3, fact of 0", Fact = 0 },
 		// A streaming writer's unknown size is not a chunk cut short. ffprobe 1.37.
@@ -336,6 +321,54 @@ public sealed class WavFactDurationTests
 		using (file) {
 			Assert.AreEqual (row.Seconds, file.AudioProperties!.Duration.TotalSeconds, 0.000001);
 			Assert.AreEqual (row.Kbps, file.AudioProperties.Bitrate);
+		}
+	}
+
+	public sealed record StatedRateRow (string Name, byte[] Fmt, uint Fact, int Kbps)
+	{
+		public override string ToString () => Name;
+	}
+
+	static byte[] Stated (int tag, int byteRate, int blockAlign, int? sub = null) =>
+		TestBuilders.Wav.CompressedFmtPayload (sub is null ? tag : Extensible, 2, 44100, (uint)byteRate, blockAlign, 0, subFormat: sub);
+
+	// Two MP3 frames of 417 bytes at 128 kbps and 44.1 kHz hold 2304 samples. Less an encoder delay of 576 they are
+	// 1728, and 834 bytes over that time would measure 170 kbps.
+	static readonly StatedRateRow[] StatedRates = [
+		new ("mp3, block align 1, delay of 576", TestBuilders.Wav.Mp3FmtPayload (2, 44100, 16000, 1, 417), 1728, 128),
+		new ("mp3, block align 1152, delay of 576", TestBuilders.Wav.Mp3FmtPayload (2, 44100, 16000, 1152, 417), 1728, 128),
+		new ("mp3, more than a frame short", TestBuilders.Wav.Mp3FmtPayload (2, 44100, 16000, 1, 417), 911, 128),
+		new ("mp3, no extension", Stated (Mp3, 16000, 1)[..16], 1728, 128),
+		new ("mp3, extensible", Stated (Mp3, 16000, 1, Mp3), 1728, 128),
+		// WAVE_FORMAT_MPEG sets nBlockAlign to 1 at 44.1 kHz, where frames vary by a byte.
+		new ("mpeg, block align 1", Stated (0x50, 16000, 1), 1728, 128),
+		new ("mpeg, extensible", Stated (0x50, 16000, 1, 0x50), 1728, 128),
+		new ("another tag, block align 4", Stated (0x2001, 16000, 4), 1728, 128),
+		new ("another tag, no block align", Stated (0x2001, 16000, 0), 1728, 128),
+		// With no byte rate stated, the bytes over the count's time: 834 x 8 x 44100 / 2304 = 127706 bits a second.
+		new ("mp3, no byte rate", TestBuilders.Wav.Mp3FmtPayload (2, 44100, 0, 1, 417), 2304, 127),
+		new ("mpeg, no byte rate, extensible", Stated (0x50, 0, 1, 0x50), 2304, 127),
+	];
+
+	public static IEnumerable<object[]> StatedRateRows () => StatedRates.Select (row => new object[] { row });
+
+	// A format with no block layout keeps the byte rate its header states, however far the count is from it and whatever
+	// nBlockAlign says: for MPEG audio that is 1 where a frame is hundreds of bytes.
+	[TestMethod]
+	[DynamicData (nameof (StatedRateRows))]
+	public void Read_Wav_NoLayout_KeepsTheByteRateStated (StatedRateRow row)
+	{
+		var fixture = new ContractFixture ("stated", ".wav", () => TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", row.Fmt),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (row.Fact)),
+			TestBuilders.Riff.Chunk ("data", Aac.AacTestBuilder.Mp3Frames (2))));
+
+		foreach (var entry in ReadEntry.All) {
+			var (file, _) = fixture.Open (entry);
+			using (file) {
+				Assert.AreEqual (row.Fact * TimeSpan.TicksPerSecond / 44100, file.AudioProperties!.Duration.Ticks, entry.Name);
+				Assert.AreEqual (row.Kbps, file.AudioProperties.Bitrate, entry.Name);
+			}
 		}
 	}
 
@@ -565,9 +598,9 @@ public sealed class WavFactDurationTests
 		public override string ToString () => $"{Codec}, {Channels} channels, block of {BlockAlign}";
 	}
 
+	// The headers and three rounds of data words, 3 bytes of codes a channel, a packet a channel; and a byte more.
 	public static IEnumerable<object[]> Layouts () =>
 		from channels in Enumerable.Range (1, 8)
-			// The headers and three rounds of data words, 3 bytes of codes a channel, a packet a channel; and a byte more.
 		from layout in new[] {
 			new Layout ("4-bit ima", ImaAdpcm, 4, channels, 16 * channels),
 			new Layout ("3-bit ima", ImaAdpcm, 3, channels, 16 * channels),
@@ -695,30 +728,26 @@ public sealed class WavFactDurationTests
 		}
 	}
 
-	// A format with no block layout: the byte rate is kept or the bytes over the count's time measure the bit rate. Kept
-	// means that the larger of the two is at most the smaller and a block's part of the stream more: stated here as that
-	// ratio, in whole numbers of any size, with the consequence that no byte rate past twice or under half of what the
-	// bytes measure is ever kept.
+	// A format with no block layout, over every extreme of its fields: a byte rate the header states is the bit rate,
+	// whatever the block align, the bytes and the count; where it states none, the bytes over the count's time are,
+	// worked out here in whole numbers of any size.
 	[TestMethod]
-	public void Parse_NoLayout_ByteRateIsKeptWithinABlockEitherWay ()
+	public void Parse_NoLayout_ByteRateIsTheStatedOneOrElseMeasured ()
 	{
 		int kept = 0, measured = 0;
 		foreach (long sampleRate in new long[] { 1, 8000, 44100, int.MaxValue })
 			foreach (long align in new long[] { 0, 1, 2, 417, 1152, 65535 })
 				foreach (long bytes in new long[] { 1, 2, 100, 416, 417, 1152, 1153, 50_000, uint.MaxValue })
 					foreach (long count in new long[] { 1, 2, 100, 1152, 44100, uint.MaxValue }) {
-						var own = (System.Numerics.BigInteger)bytes * sampleRate / count;
-						var rates = new[] { 0, 1, 125, own / 100, own / 2 - 1, own / 2, own / 2 + 1, own - 1, own, own + 1, own * 2 - 1, own * 2, own * 2 + 1, own * 100, uint.MaxValue };
+						var there = (System.Numerics.BigInteger)bytes * sampleRate;
+						var own = there / count;
+						var rates = new[] { 0, 1, 125, own / 100, own / 2, own - 1, own, own + 1, own * 2, own * 100, uint.MaxValue };
 						foreach (var rate in rates.Where (rate => rate >= 0 && rate <= uint.MaxValue).Distinct ()) {
 							var fmt = new BinaryData (TestBuilders.Wav.CompressedFmtPayload (Mp3, 1, (uint)sampleRate, (uint)rate, (int)align, 0));
 
 							var actual = WavAudioPropertiesParser.Parse (fmt, bytes, bytes, (uint)count)!.Value.Bitrate;
 
-							var stated = rate * count;
-							var there = (System.Numerics.BigInteger)bytes * sampleRate;
-							var (low, high) = stated < there ? (stated, there) : (there, stated);
-							var keeps = low > 0 && high * bytes <= low * (bytes + Math.Min (align, bytes));
-							Assert.IsTrue (!keeps || high <= 2 * low);
+							var keeps = rate > 0;
 							var bits = keeps ? rate * 8 : there * 8 / count;
 							var expected = bits / 1000 <= int.MaxValue ? (int)(bits / 1000) : 0;
 							Assert.AreEqual (expected, actual, $"{sampleRate} Hz, align {align}, {bytes} bytes, count {count}, {rate} B/s");
@@ -729,17 +758,20 @@ public sealed class WavFactDurationTests
 		Assert.IsTrue (kept > 1000 && measured > 1000, $"{kept} kept, {measured} measured");
 	}
 
-	// What is left of the header's error: a format with no block layout has no other rate to go by, so where its count
-	// does not stand for one missing byte, the bit rate goes from the bytes' own to whatever the header says. A block
-	// format's does not move.
+	// The one place a bit rate moves: a format with no block layout and no byte rate, where its count does not stand for
+	// one missing byte, has none. A stated byte rate and a block format's do not move.
 	[TestMethod]
-	public void Read_Wav_BytesMissing_BitrateMovesOnlyWithNoLayout ()
+	public void Read_Wav_BytesMissing_BitrateMovesOnlyWithNoLayoutAndNoByteRate ()
 	{
-		var g722 = new FactRow ("g722", G722, 1, 16000, 32000, 1, 4, 10400, 20800, 1.3, 64);
+		var g722 = new FactRow ("g722", G722, 1, 16000, 32000, 1, 4, 10400, 20800, 1.3, 256);
+		var unstated = g722 with { ByteRate = 0 };
 		var gsm = new FactRow ("gsm", Gsm, 1, 44100, 1625, 65, 0, 9100, 44500, 1.0, 71);
 
-		Assert.AreEqual (64, WavFile.Read (Build (g722)).File!.Properties.Bitrate);
+		Assert.AreEqual (256, WavFile.Read (Build (g722)).File!.Properties.Bitrate);
 		Assert.AreEqual (256, WavFile.Read (Build (g722 with { DeclaredData = 10401 })).File!.Properties.Bitrate);
+		// 10400 bytes over 1.3 s.
+		Assert.AreEqual (64, WavFile.Read (Build (unstated)).File!.Properties.Bitrate);
+		Assert.AreEqual (0, WavFile.Read (Build (unstated with { DeclaredData = 10401 })).File!.Properties.Bitrate);
 		Assert.AreEqual (71, WavFile.Read (Build (gsm)).File!.Properties.Bitrate);
 		var cut = WavFile.Read (Build (gsm with { DataBytes = 9098, DeclaredData = 9100 })).File!.Properties;
 		Assert.AreEqual (71, cut.Bitrate);

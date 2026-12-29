@@ -208,10 +208,13 @@ public static class WavAudioPropertiesParser
 	/// get wrong (ffmpeg 9.1 states 1625 for GSM 6.10 at every sample rate), times only bytes that hold no sample.
 	/// </para>
 	/// <para>
-	/// For any other format the byte rate gives the bit rate, and the duration where no count stands. A count that
-	/// stands can show the byte rate to be wrong (<see cref="ByteRateAgrees"/>); the bit rate is then the bytes over the
-	/// count's time. Nothing else in the file states a rate, so between such a file and one whose count does not stand,
-	/// one byte shorter, the bit rate differs by as much as the header is wrong.
+	/// For any other format the byte rate gives the duration where no count stands, and the bit rate whenever the header
+	/// states one, however far the count is from it. Nothing in the header says which of the two is wrong, and
+	/// nBlockAlign is no measure of how far apart a correct pair can be: WAVE_FORMAT_MPEG sets it to 1 where frames vary
+	/// in length (Multimedia Standards Update, 1994), and an encoder's delay and padding leave the count short of the
+	/// frames the bytes hold. Only where the header states no byte rate and a count stands is the bit rate the bytes over the
+	/// count's time. Between such a file and one whose count does not stand, one byte shorter, the bit rate goes from
+	/// that to none.
 	/// </para>
 	/// </remarks>
 	internal static AudioProperties? Parse (BinaryData fmtData, long dataBytes, long declaredBytes, uint factSamples)
@@ -240,7 +243,7 @@ public static class WavAudioPropertiesParser
 
 		// Calculate bitrate in kbps
 		var bitrate = samplesPerBlock > 0 ? Kbps (blockAlign, samplesPerBlock, sampleRate)
-			: counted && !ByteRateAgrees (byteRate, blockAlign, dataBytes, factSamples, sampleRate) ? Kbps (dataBytes, factSamples, sampleRate)
+			: counted && byteRate == 0 ? Kbps (dataBytes, factSamples, sampleRate)
 			: Rates.Kbps (byteRate * 8L);
 
 		var codec = GetFormatDescription (formatCode);
@@ -265,29 +268,6 @@ public static class WavAudioPropertiesParser
 	/// </remarks>
 	static int Kbps (long bytes, long samples, int sampleRate) =>
 		Rates.Count ((ulong)(bytes * sampleRate / (125 * samples)));
-
-	/// <summary>
-	/// Whether the header's byte rate can be that of <paramref name="bytes"/> that play for the count's time, in a
-	/// format whose block layout is not known.
-	/// </summary>
-	/// <remarks>
-	/// Let H = count x byte rate / sample rate, the bytes the header gives the count's time, and B the bytes there. The
-	/// byte rate is kept when |H - B| / min (H, B) is at most min (nBlockAlign, B) / B. So the header is one block too
-	/// high at the most, when H is the larger: H - B is at most a block's bytes. And it is one block too low at the
-	/// most, when B is: the time B takes at the header's rate is at most a block's time over the count's, a block's time
-	/// being its share of the count's. The bound never depends on the byte rate it judges. "A block" is nBlockAlign as
-	/// the header declares it, and at most the bytes there: so neither rate is kept past twice the other, however short
-	/// the stream or large the block align. A block align of 0 or 1 (which MPEG audio may state) allows no
-	/// deviation or one byte's, and a byte rate of 0 is never kept.
-	/// Both sides are multiplied by B, the sample rate and min (H, B); the largest product, of three 32-bit fields, is
-	/// under 2^96, which a decimal holds exactly.
-	/// </remarks>
-	static bool ByteRateAgrees (uint byteRate, ushort blockAlign, long bytes, uint samples, int sampleRate)
-	{
-		var stated = (decimal)samples * byteRate;
-		var actual = (decimal)bytes * sampleRate;
-		return Math.Abs (stated - actual) * bytes <= Math.Min (blockAlign, bytes) * Math.Min (stated, actual);
-	}
 
 	/// <summary>
 	/// The size a data chunk's header states when it states none: 0xFFFFFFFF, which a streaming writer leaves.
