@@ -161,6 +161,14 @@ public static class WavAudioPropertiesParser
 	/// </summary>
 	public const ushort FormatExtensible = 0xFFFE;
 
+	const ushort FormatMsAdpcm = 2;
+	const ushort FormatALaw = 6;
+	const ushort FormatMuLaw = 7;
+	const ushort FormatImaAdpcm = 0x11;
+	const ushort FormatGsm610 = 0x31;
+	const int GsmPacketBytes = 65;
+	const int GsmPacketSamples = 320;
+
 	/// <summary>
 	/// Gets a human-readable description of the audio format code.
 	/// </summary>
@@ -174,12 +182,26 @@ public static class WavAudioPropertiesParser
 	};
 
 	/// <summary>
-	/// Parses audio properties from a fmt chunk and optional data chunk size.
+	/// Parses audio properties from a fmt chunk and optional data chunk size. The duration and bit rate are those the
+	/// header's byte rate gives; a <see cref="WavFile"/> read also takes a compressed stream's fact chunk.
 	/// </summary>
 	/// <param name="fmtData">The fmt chunk data (excluding chunk header).</param>
 	/// <param name="dataChunkSize">The size of the data chunk, or -1 if unknown.</param>
 	/// <returns>The parsed audio properties, or null if invalid.</returns>
-	public static AudioProperties? Parse (BinaryData fmtData, long dataChunkSize = -1)
+	public static AudioProperties? Parse (BinaryData fmtData, long dataChunkSize = -1) =>
+		Parse (fmtData, dataChunkSize, factSamples: 0);
+
+	/// <summary>
+	/// <see cref="Parse(BinaryData, long)"/> with the sample count of the file's <c>fact</c> chunk (0 when there is
+	/// none), which the RIFF specification gives as the length of a compressed stream, where the byte rate is only an
+	/// average. For MS ADPCM, IMA ADPCM and GSM 6.10, plain or extensible, it is used only when the blocks held can hold it; for any other
+	/// compressed format nothing in the header bounds it, and it is the file's own claim, believed even against the
+	/// byte rate, which the specification gives for buffer estimation and which some writers get wrong. Of several fact
+	/// chunks the first that states a non-zero count is taken, and then held to the block bound; a later one is not
+	/// tried when it fails. The bit rate is
+	/// the byte rate's while the two durations agree to within one block, and the bytes over the fact time otherwise.
+	/// </summary>
+	internal static AudioProperties? Parse (BinaryData fmtData, long dataChunkSize, uint factSamples)
 	{
 		if (fmtData.Length < 16)
 			return null;
@@ -203,6 +225,22 @@ public static class WavAudioPropertiesParser
 		// Calculate bitrate in kbps
 		var bitrate = Rates.Kbps (byteRate * 8L);
 
+		// PCM, IEEE float, A-law and mu-law hold one fixed-size frame per sample, so the bytes time them. Any other
+		// format tag is compressed, and its sample count is in the fact chunk (an extensible fmt that names no
+		// sub-format tag could be either, and is left to the bytes).
+		var tag = formatCode == FormatExtensible && NamesSubFormat (fmtData) ? fmtData.ToUInt16LE (24) : formatCode;
+		if (tag is not (FormatPcm or FormatIeeeFloat or FormatALaw or FormatMuLaw or FormatExtensible)
+			&& dataChunkSize > 0 && factSamples > 0 && FitsBlocks (fmtData, tag, dataChunkSize, factSamples)) {
+			duration = Durations.FromSeconds ((double)factSamples / sampleRate);
+
+			// The header's byte rate stands while the two durations agree to within one block, which a padded last block
+			// accounts for. Past that, or with no byte rate, the rate is the bytes over the time.
+			// Both sides are seconds multiplied by the sample rate and the byte rate.
+			long blockAlign = fmtData.ToUInt16LE (12);
+			if (byteRate == 0 || Math.Abs ((double)dataChunkSize * sampleRate - (double)factSamples * byteRate) > (double)blockAlign * sampleRate)
+				bitrate = Rates.Kbps ((double)dataChunkSize * 8 * sampleRate / factSamples);
+		}
+
 		var codec = GetFormatDescription (formatCode);
 
 		return new AudioProperties (
@@ -212,6 +250,88 @@ public static class WavAudioPropertiesParser
 			bitsPerSample,
 			channels,
 			codec);
+	}
+
+	// A wave format tag's SubFormat GUID is {tag}-0000-0010-8000-00AA00389B71 (Microsoft KSMedia.h,
+	// DEFINE_WAVEFORMATEX_GUID): these are the bytes after the tag.
+	static ReadOnlySpan<byte> SubFormatTail => [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
+
+	// Whether an extensible fmt is whole (cbSize of 22 or more, all of it in the chunk) and its SubFormat GUID is a wave
+	// format tag's. The lengths the fmt chunk's readers use: 16 bytes for the WAVEFORMAT fields, and these.
+	static bool NamesSubFormat (BinaryData fmtData) =>
+		fmtData.Length >= 40 && fmtData.ToUInt16LE (16) is var extension and >= 22 && 18 + extension <= fmtData.Length
+			&& fmtData.Span.Slice (26, 14).SequenceEqual (SubFormatTail);
+
+	/// <summary>
+	/// Whether a fact chunk's sample count fits the blocks held, for MS ADPCM, IMA ADPCM and GSM 6.10, plain or as an
+	/// extensible sub-format, whose block layouts give the samples in a block. For any other format nothing in the
+	/// header bounds the count.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The ADPCM formats' samples per block and channel follow from their block layouts (Microsoft Multimedia Data
+	/// Standards Update, 1994, "Microsoft ADPCM", Block Header, and "DVI ADPCM", Block and Header): an MS ADPCM block
+	/// opens with 7 bytes per channel that hold 2 samples (bPredictor, iDelta, iSamp1, iSamp2), an IMA one with 4 bytes
+	/// per channel that hold 1 (iSamp0, bStepTableIndex, bReserved), and every further sample takes wBitsPerSample
+	/// bits: 4 in MS ADPCM, and 3 or 4 in DVI ADPCM. With any other IMA width the count is not used.
+	/// </para>
+	/// <para>
+	/// WAVE_FORMAT_GSM610 packs two GSM 06.10 full-rate frames, each 160 samples in 260 bits, into 65 bytes: 320 samples
+	/// per 65 bytes. Microsoft's document declares the format without its block layout; the size is GSM 06.10's, as
+	/// ffmpeg writes it (nBlockAlign 65, wSamplesPerBlock 320).
+	/// </para>
+	/// <para>
+	/// So no stated wSamplesPerBlock is read. Data is a whole number of blocks ("a multiple of nBlockAlign bytes"), so
+	/// with less than one the count is not used. Every block before the last whole one is full, so the count is past
+	/// them and no more than the whole blocks hold, plus what a part block cut short after them holds for every channel:
+	/// none when it is shorter than its header.
+	/// </para>
+	/// </remarks>
+	static bool FitsBlocks (BinaryData fmtData, int tag, long dataSize, uint samples)
+	{
+		if (tag is not (FormatMsAdpcm or FormatImaAdpcm or FormatGsm610))
+			return true;
+
+		long channels = fmtData.ToUInt16LE (2);
+		long blockAlign = fmtData.ToUInt16LE (12);
+		long bits = tag == FormatImaAdpcm ? fmtData.ToUInt16LE (14) : 4;
+		// DVI ADPCM defines no other width, so no layout says what such a block holds.
+		if (bits is not (3 or 4))
+			return false;
+
+		var samplesPerBlock = BlockSamples (tag, blockAlign, channels, bits, wholeBlock: true);
+		// A block too small for its own header, or for one GSM packet, holds nothing.
+		if (samplesPerBlock == 0)
+			return false;
+
+		var blocks = dataSize / blockAlign;
+		if (blocks == 0)
+			return false;
+		var part = BlockSamples (tag, dataSize - blocks * blockAlign, channels, bits, wholeBlock: false);
+		return samples > (blocks - 1) * samplesPerBlock && samples <= blocks * samplesPerBlock + part;
+	}
+
+	// The samples every channel has in <paramref name="bytes"/> of a block. MS ADPCM takes the channels in turn sample by
+	// sample. DVI ADPCM takes them in turn a 4-byte data word each, so in a block cut short the last channel has the
+	// fewest; a whole block holds the document's ((nBlockAlign - 4 * nChannels) * 8) / (wBitsPerSample * nChannels) + 1.
+	static long BlockSamples (int tag, long bytes, long channels, long bits, bool wholeBlock)
+	{
+		if (tag == FormatGsm610)
+			return bytes / (GsmPacketBytes * channels) * GsmPacketSamples;
+
+		var header = (tag == FormatImaAdpcm ? 4 : 7) * channels;
+		if (bytes < header)
+			return 0;
+
+		var coded = bytes - header;
+		if (tag == FormatMsAdpcm)
+			return coded * 8 / (bits * channels) + 2;
+		if (wholeBlock)
+			return coded * 8 / (bits * channels) + 1;
+
+		var round = 4 * channels;
+		var last = coded / round * 4 + Math.Max (0, coded % round - 4 * (channels - 1));
+		return last * 8 / bits + 1;
 	}
 
 	/// <summary>
@@ -248,7 +368,8 @@ public static class WavAudioPropertiesParser
 
 		// Parse SubFormat GUID - first two bytes are the format tag
 		var subFormatTag = fmtData.ToUInt16LE (24);
-		var subFormat = subFormatTag switch {
+		// The first two bytes are a format tag only under a wave format tag's GUID and a whole extension.
+		var subFormat = !NamesSubFormat (fmtData) ? WavSubFormat.Unknown : subFormatTag switch {
 			1 => WavSubFormat.Pcm,
 			3 => WavSubFormat.IeeeFloat,
 			6 => WavSubFormat.ALaw,

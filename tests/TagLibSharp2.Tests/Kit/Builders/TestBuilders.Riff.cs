@@ -274,6 +274,37 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// Builds the 20 data bytes of a compressed format's <c>fmt </c> chunk, or the 40 of a WAVE_FORMAT_EXTENSIBLE
+		/// one when <paramref name="subFormat"/> is given.
+		/// </summary>
+		/// <remarks>
+		/// Microsoft WAVEFORMATEX, with the word after <c>cbSize</c> that ADPCMWAVEFORMAT, DVIADPCMWAVEFORMAT and
+		/// GSM610WAVEFORMAT call wSamplesPerBlock and WAVEFORMATEXTENSIBLE's union holds. Nothing is derived from another
+		/// field, so a test can make any of them wrong.
+		/// </remarks>
+		public static byte[] CompressedFmtPayload (int formatCode, int channels, uint sampleRate, uint byteRate,
+			int blockAlign, int bitsPerSample, int samplesPerBlock = 0, int? subFormat = null, int? cbSize = null, byte guidTail = 0x71)
+		{
+			var data = new byte[subFormat is null ? 20 : 40];
+			BinaryPrimitives.WriteUInt16LittleEndian (data, (ushort)formatCode);
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (2), (ushort)channels);
+			BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (4), sampleRate);
+			BinaryPrimitives.WriteUInt32LittleEndian (data.AsSpan (8), byteRate);
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (12), (ushort)blockAlign);
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (14), (ushort)bitsPerSample);
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (16), (ushort)(cbSize ?? data.Length - 18));
+			BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (18), (ushort)samplesPerBlock);
+			if (subFormat is int sub) {
+				BinaryPrimitives.WriteUInt16LittleEndian (data.AsSpan (24), (ushort)sub);
+				// The rest of KSDATAFORMAT_SUBTYPE's GUID: 0000-0010-8000-00AA00389B71, the last byte as given.
+				ReadOnlySpan<byte> tail = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, guidTail];
+				tail.CopyTo (data.AsSpan (26));
+			}
+
+			return data;
+		}
+
+		/// <summary>
 		/// Builds the data of a <c>bext</c> chunk: the 602 bytes of the fixed fields, then the coding history.
 		/// </summary>
 		/// <remarks>

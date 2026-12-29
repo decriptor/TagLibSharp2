@@ -53,6 +53,8 @@ png
 svg
 tif
 wav
+wav.fact
+wav.fact.nobyterate
 wav.id3v23
 wav.info
 wma

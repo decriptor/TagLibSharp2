@@ -238,4 +238,19 @@ public class WavAudioPropertiesTests
 		Assert.IsTrue (result.HasValue);
 		Assert.AreEqual (WavSubFormat.Unknown, result.Value.SubFormat);
 	}
+
+	// The first two bytes of a SubFormat GUID are a format tag only when the extension is whole (cbSize 22) and the
+	// rest of the GUID is a wave format tag's.
+	[TestMethod]
+	[DataRow (22, (byte)0x71, WavSubFormat.Pcm)]
+	[DataRow (21, (byte)0x71, WavSubFormat.Unknown)]
+	[DataRow (22, (byte)0x72, WavSubFormat.Unknown)]
+	public void ParseExtended_ReadsTheSubFormatOfAWaveFormatGuidOnly (int cbSize, byte guidTail, WavSubFormat expected)
+	{
+		var fmt = TestBuilders.Wav.CompressedFmtPayload (0xFFFE, 2, 48000, 192000, 4, 16, 16, subFormat: 1, cbSize: cbSize, guidTail: guidTail);
+
+		var extended = TagLibSharp2.Riff.WavAudioPropertiesParser.ParseExtended (new TagLibSharp2.Core.BinaryData (fmt));
+
+		Assert.AreEqual (expected, extended!.Value.SubFormat);
+	}
 }

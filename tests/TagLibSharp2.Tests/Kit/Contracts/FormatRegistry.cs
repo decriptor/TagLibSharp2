@@ -120,6 +120,9 @@ public static class FormatRegistry
 		// the rows of the fixtures before them keep their places in each contract's rotation. #299.
 		new ("ogg.headers", ".ogg", () => TestBuilders.Ogg.CreateMinimalFile ()),
 		new ("oga.headers", ".oga", () => TestBuilders.OggFlac.CreateMinimal ()),
+		// A compressed WAV timed by its fact chunk (#331): IMA ADPCM, then MP3 as ffmpeg writes it, with no byte rate.
+		new ("wav.fact", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x11, 1, 44100, 22125, 1024, 4, 2041), 60417, 30720), "data")),
+		new ("wav.fact.nobyterate", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x55, 2, 44100, 0, 1152, 0), 44100, 8192), "data")),
 		// AIFF-C ima4, whose COMM counts packets (#332).
 		new ("aifc.ima4", ".aif", () => PlantChunk (TestBuilders.Aiff.Form ("AIFC",
 			TestBuilders.Aiff.AifcCommChunk (2, 64, 4, 44100, "ima4", ""), TestBuilders.Aiff.SsndChunk (64 * 34 * 2)), "SSND", bigEndian: true)),
@@ -211,6 +214,12 @@ public static class FormatRegistry
 	// An Ogg FLAC audio packet opens with a FLAC frame's sync code (FLAC format, FRAME_HEADER), so the header walk ends.
 	static byte[] WithFlacAudio (byte[] headerPages) =>
 		TestBuilders.Ogg.AppendAudioPage (headerPages, [0xFF, 0xF8, .. SpanSaveKit.Sound (254)], 4096);
+
+	static byte[] CompressedWav (byte[] fmt, uint samples, int dataBytes) =>
+		TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", fmt),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (samples)),
+			TestBuilders.Riff.Chunk ("data", new byte[dataBytes]));
 
 	static byte[] ProgramStream () =>
 		MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options { VideoFrames = 1, AudioFrames = 0, AudioKind = MpegPsTestBuilder.Audio.None });

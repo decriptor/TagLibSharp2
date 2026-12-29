@@ -1,0 +1,301 @@
+// Copyright (c) 2025-2026 Stephen Shaw and contributors
+// Licensed under the MIT License. See LICENSE file in the project root for full license information.
+
+using TagLibSharp2.Core;
+using TagLibSharp2.Riff;
+using TagLibSharp2.Tests.Kit;
+using TagLibSharp2.Tests.Kit.Contracts;
+
+namespace TagLibSharp2.Tests.Riff;
+
+/// <summary>
+/// A compressed WAV is timed by its fact chunk's sample count (#331), and its bit rate is then the bytes over that
+/// time. The header values of the first rows are those of files ffmpeg wrote.
+/// For ffmpeg's IMA file of 1.37 s, ffprobe 9.1 reads 1.37 s, and ExifTool 13.71 and MediaInfo 26.12 the byte rate's
+/// 1.39 s; MediaInfo reads the MS ADPCM one at 1.37 s too.
+/// </summary>
+[TestClass]
+[TestCategory ("Unit")]
+public sealed class WavFactDurationTests
+{
+	const int Pcm = 1;
+	const int MsAdpcm = 2;
+	const int Float = 3;
+	const int ALaw = 6;
+	const int MuLaw = 7;
+	const int ImaAdpcm = 0x11;
+	const int Gsm = 0x31;
+	const int Mp3 = 0x55;
+	const int G722 = 0x28F;
+	const int Extensible = 0xFFFE;
+
+	public sealed record FactRow (string Name, int Tag, int Channels, int Rate, int ByteRate, int BlockAlign, int Bits,
+		int DataBytes, uint? Fact, double Seconds, int Kbps, int SamplesPerBlock = 0, uint? DeclaredData = null,
+		int? SubFormat = null, int? CbSize = null,
+		int? FmtLength = null, byte GuidTail = 0x71)
+	{
+		public override string ToString () => Name;
+	}
+
+	// Mono IMA ADPCM as ffmpeg writes it: 30 blocks of 1024 bytes, 2041 samples each, so the blocks hold 61230 samples
+	// and 29 of them 59189. Without a usable fact the byte rate gives 30720 / 22125 = 1.388475 s at 177 kbps.
+	static readonly FactRow Ima = new ("ima", ImaAdpcm, 1, 44100, 22125, 1024, 4, 30720, 60417, 1.37, 177, SamplesPerBlock: 2041);
+
+	static readonly FactRow ImaByBytes = Ima with { Seconds = 30720d / 22125 };
+
+	// Stereo: 60 blocks of 1017 samples, 61020; 59 of them 60003.
+	static readonly FactRow ImaStereo = new ("ima stereo", ImaAdpcm, 2, 44100, 44403, 1024, 4, 61440, 60417, 1.37, 355, SamplesPerBlock: 1017);
+
+	// MS ADPCM: 30 blocks of 2036.
+	static readonly FactRow Ms = new ("ms adpcm", MsAdpcm, 1, 44100, 22179, 1024, 4, 30720, 60417, 1.37, 177, SamplesPerBlock: 2036);
+
+	static readonly FactRow MsByBytes = Ms with { Seconds = 30720d / 22179 };
+
+	static readonly FactRow GsmRow = new ("gsm", Gsm, 1, 8000, 1625, 65, 0, 2145, 10400, 1.3, 13, SamplesPerBlock: 320);
+
+	// MP3 with a byte rate of 16000, blocks of 1600 bytes (0.1 s) and 32000 bytes of data (2 s): the header's 128 kbps
+	// stands for a fact of 2 s give or take one block, 15200 to 16800 samples.
+	static readonly FactRow Rate = new ("rate, fact of the byte rate's time", Mp3, 1, 8000, 16000, 1600, 0, 32000, 16000, 2.0, 128);
+
+	// The values ffprobe gave are named where it was run on the same header, fact and data size.
+	static readonly FactRow[] Cases = [
+		Ima,
+		ImaStereo,
+		Ms,
+		// 33 blocks of 320: 10560, and 32 of them 10240. ffprobe 1.3.
+		GsmRow,
+
+		// ffmpeg's 0.01 s files at 8 kHz: one block padded to 2041 (or 320) samples. The bit rate is the header's,
+		// which is ffprobe's stream bit_rate: 32104, 32184 and 13000.
+		new ("ima, 0.01 s", ImaAdpcm, 1, 8000, 4013, 1024, 4, 1024, 80, 0.01, 32, SamplesPerBlock: 2041),
+		new ("ms adpcm, 0.01 s", MsAdpcm, 1, 8000, 4023, 1024, 4, 1024, 80, 0.01, 32, SamplesPerBlock: 2036),
+		new ("gsm, 0.01 s", Gsm, 1, 8000, 1625, 65, 0, 65, 80, 0.01, 13, SamplesPerBlock: 320),
+		new ("ima, 1.3 s", ImaAdpcm, 1, 8000, 4013, 1024, 4, 6144, 10400, 1.3, 32, SamplesPerBlock: 2041),
+
+		// Either side of one block between the two durations.
+		Rate,
+		Rate with { Name = "rate, one block short", Fact = 15200, Seconds = 1.9 },
+		Rate with { Name = "rate, past one block short", Fact = 15199, Seconds = 15199d / 8000, Kbps = 134 },
+		Rate with { Name = "rate, one block long", Fact = 16800, Seconds = 2.1 },
+		Rate with { Name = "rate, past one block long", Fact = 16801, Seconds = 16801d / 8000, Kbps = 121 },
+		// The fact is believed against the byte rate: nothing in the header bounds it (ffprobe keeps the byte rate).
+		Rate with { Name = "fact of twice the byte rate's time", Fact = 32000, Seconds = 4.0, Kbps = 64 },
+		// No byte rate to keep, though the two sides are within a block of nothing: 990 bytes over 1 s.
+		new ("mp3, no byte rate, less than a block", Mp3, 2, 44100, 0, 1152, 0, 990, 44100, 1.0, 7),
+
+		// Either side of the blocks held. ffprobe 1.388435 at 61230 and 1.388458 at 61231, which it believes.
+		Ima with { Name = "fact at the capacity", Fact = 61230, Seconds = 61230d / 44100 },
+		ImaByBytes with { Name = "fact one past the capacity", Fact = 61231 },
+		// ffprobe 1.342177 at 59190 and 1.342154 at 59189.
+		Ima with { Name = "fact one into the last block", Fact = 59190, Seconds = 59190d / 44100, Kbps = 183 },
+		ImaByBytes with { Name = "fact the blocks before the last would hold", Fact = 59189 },
+		// ffprobe 1.393197 (the bytes).
+		ImaByBytes with { Name = "fact of half the samples", Fact = 15200 },
+		// The count of both channels. ffprobe 1.37.
+		ImaStereo with { Name = "stereo fact of samples times channels", Fact = 120834, Seconds = 61440d / 44403 },
+		MsByBytes with { Name = "ms adpcm, fact past the capacity", Fact = 70000 },
+		GsmRow with { Name = "gsm, fact past the capacity", Fact = 10561, Seconds = 2145d / 1625 },
+
+		// A part block shorter than its header (4 bytes a channel, 7 for MS) holds nothing: 29 blocks and 3 bytes are 29
+		// blocks, and one stray byte changes nothing. ffprobe 1.342154 and 1.37.
+		Ima with { Name = "29 blocks and 3 bytes", DataBytes = 29699, Fact = 59189, Seconds = 59189d / 44100 },
+		Ima with { Name = "a stray byte", DataBytes = 30721 },
+		ImaByBytes with { Name = "three stray bytes hold nothing", DataBytes = 30723, Fact = 61231, Seconds = 30723d / 22125 },
+		// From its header on, a part block holds that header's samples: 4 bytes hold 1 (IMA), 7 bytes hold 2 (MS).
+		Ima with { Name = "a part block of a header", DataBytes = 30724, Fact = 61231, Seconds = 61231d / 44100 },
+		ImaByBytes with { Name = "past a part block of a header", DataBytes = 30724, Fact = 61232, Seconds = 30724d / 22125 },
+		Ms with { Name = "ms adpcm, a part block of a header", DataBytes = 30727, Fact = 61082, Seconds = 61082d / 44100 },
+		MsByBytes with { Name = "ms adpcm, past a part block of a header", DataBytes = 30727, Fact = 61083, Seconds = 30727d / 22179 },
+		MsByBytes with { Name = "ms adpcm, six stray bytes hold nothing", DataBytes = 30726, Fact = 61081, Seconds = 30726d / 22179 },
+		// Less than one whole block is not a stream of blocks. A block of 65535 bytes and a fact of 1.
+		new ("less than a block", ImaAdpcm, 1, 44100, 22125, 65535, 4, 60000, 1, 60000d / 22125, 177),
+
+		// The stated samples per block is not read for ADPCM: wrong, missing, or in an fmt that says it has none.
+		Ima with { Name = "stated 1", SamplesPerBlock = 1 },
+		ImaByBytes with { Name = "stated 1, fact of 30", SamplesPerBlock = 1, Fact = 30 },
+		Ms with { Name = "ms adpcm, stated 100", SamplesPerBlock = 100 },
+		ImaByBytes with { Name = "nothing stated, fact of both channels", SamplesPerBlock = 0, Fact = 120834 },
+		ImaByBytes with { Name = "cbSize 0", CbSize = 0, SamplesPerBlock = 65535, Fact = 120834 },
+		// 3 bits a sample: (1024 - 4) x 8 / 3 + 1 = 2721 a block, 81630 in 30.
+		Ima with { Name = "3-bit ima", Bits = 3, Fact = 81630, Seconds = 81630d / 44100, Kbps = 132 },
+		// DVI ADPCM allows 3 and 4 bits. 30 blocks of 2721 samples are 81630, and 29 of them 78909.
+		Ima with { Name = "3-bit ima, one into the last block", Bits = 3, Fact = 78910, Seconds = 78910d / 44100, Kbps = 137 },
+		ImaByBytes with { Name = "3-bit ima, one past the capacity", Bits = 3, Fact = 81631 },
+		ImaByBytes with { Name = "3-bit ima, the blocks before the last", Bits = 3, Fact = 78909 },
+		// No layout for any other width: the bytes time it, whether the fact fits its own width (2 bits: 4081 a block,
+		// 29 x 4081 + 10; 5 bits: 1633) or the 4-bit one.
+		ImaByBytes with { Name = "2-bit ima", Bits = 2, Fact = 118359 },
+		ImaByBytes with { Name = "5-bit ima", Bits = 5, Fact = 47367 },
+		ImaByBytes with { Name = "2-bit ima, a 4-bit fact", Bits = 2 },
+		// Three channels in a block shorter than their headers (12 bytes, and 21 for MS ADPCM): integer division would
+		// still give 1 sample a block, or 2, and 100 and 55 blocks of those would fit.
+		new ("ima, block under 3 headers", ImaAdpcm, 3, 44100, 22125, 11, 4, 1100, 100, 1100d / 22125, 177),
+		new ("ms adpcm, block under 3 headers", MsAdpcm, 3, 44100, 22125, 20, 4, 1100, 110, 1100d / 22125, 177),
+		// A block too small for its own header holds nothing.
+		ImaByBytes with { Name = "no block align", BlockAlign = 0, Fact = 120834 },
+		ImaByBytes with { Name = "block align under the header", BlockAlign = 3, Fact = 30 },
+		// WAVEFORMATEXTENSIBLE's union holds the valid bits there: the sub-format's layout bounds the count all the same.
+		// ffmpeg writes this above 48 kHz; with the fact doubled ffprobe gives 2.0.
+		new ("ima, extensible", Extensible, 1, 96000, 48164, 1024, 4, 97280, 192000, 2.0, 385, SamplesPerBlock: 4, SubFormat: ImaAdpcm),
+		new ("ima, extensible, fact doubled", Extensible, 1, 96000, 48164, 1024, 4, 97280, 384000, 97280d / 48164, 385, SamplesPerBlock: 4, SubFormat: ImaAdpcm),
+		new ("ms adpcm, extensible, fact doubled", Extensible, 1, 96000, 48282, 1024, 4, 97280, 384000, 97280d / 48282, 386, SamplesPerBlock: 4, SubFormat: MsAdpcm),
+
+		// Only a whole extensible fmt (40 bytes, cbSize 22) with a wave format tag's GUID names a sub-format; else the
+		// bytes time the stream, however plausible the fact.
+		ImaByBytes with { Name = "extensible, 26 bytes", Tag = Extensible, SubFormat = 0, Fact = 120834, FmtLength = 26 },
+		ImaByBytes with { Name = "extensible, 39 bytes", Tag = Extensible, SubFormat = Mp3, Fact = 120834, FmtLength = 39 },
+		ImaByBytes with { Name = "extensible, cbSize 0", Tag = Extensible, SubFormat = Mp3, Fact = 120834, CbSize = 0 },
+		// The extension cbSize declares must be in the chunk: 23 bytes are not, in 40; they are in 41.
+		ImaByBytes with { Name = "extensible, cbSize past the chunk", Tag = Extensible, SubFormat = Mp3, Fact = 120834, CbSize = 23 },
+		new ("extensible, cbSize 23 in 41 bytes", Extensible, 2, 44100, 0, 1, 0, 1000, 44100, 1.0, 8, SubFormat: Mp3, CbSize: 23, FmtLength: 41),
+		ImaByBytes with { Name = "extensible, another GUID", Tag = Extensible, SubFormat = Mp3, Fact = 120834, GuidTail = 0x72 },
+		// DVI ADPCM takes the channels in turn a 4-byte word each. One stereo block of 1017, then 12 bytes (both headers
+		// and one word, the left's) add the header's frame only; 16 bytes add 9.
+		ImaStereo with { Name = "stereo, part block of the left's word", DataBytes = 1036, Fact = 1018, Seconds = 1018d / 44100, Kbps = 355 },
+		new ("stereo, past a part block of the left's word", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1036, 1019, 1036d / 44403, 355),
+		ImaStereo with { Name = "stereo, part block of both words", DataBytes = 1040, Fact = 1026, Seconds = 1026d / 44100 },
+		new ("stereo, past a part block of both words", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1040, 1027, 1040d / 44403, 355),
+		// Three channels in 1024 bytes: the document's (1024 - 12) x 8 / 12 + 1 = 675 a whole block, 20250 in 30.
+		new ("three channels", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20250, 20250d / 44100, 528),
+		new ("three channels, one past", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20251, 30720d / 66000, 528),
+		// GSM's count is the stated one, where cbSize says it is there.
+		GsmRow with { Name = "gsm, nothing stated", SamplesPerBlock = 0 },
+		GsmRow with { Name = "gsm, nothing stated, fact past the capacity", SamplesPerBlock = 0, Fact = 80000, Seconds = 2145d / 1625 },
+		GsmRow with { Name = "gsm, stated 1", SamplesPerBlock = 1 },
+		// The extensible form is bounded by the same block: one block holds 320, whatever its union says.
+		new ("gsm, extensible", Extensible, 1, 8000, 1625, 65, 0, 2145, 10400, 1.3, 13, SamplesPerBlock: 320, SubFormat: Gsm),
+		new ("gsm, extensible, a second of fact in one block", Extensible, 1, 8000, 1625, 65, 0, 65, 8000, 65d / 1625, 13, SamplesPerBlock: 320, SubFormat: Gsm),
+		// Two channels take 130 bytes for 320 samples each: 16 blocks and 65 bytes over.
+		new ("gsm, two channels", Gsm, 2, 8000, 3250, 130, 0, 2145, 5120, 0.64, 26),
+		new ("gsm, two channels, the count of both", Gsm, 2, 8000, 3250, 130, 0, 2145, 10240, 2145d / 3250, 26),
+		GsmRow with { Name = "gsm, cbSize 0", CbSize = 0, SamplesPerBlock = 1, Fact = 10400 },
+		GsmRow with { Name = "gsm, no block align", BlockAlign = 0, Seconds = 2145d / 1625 },
+		GsmRow with { Name = "gsm, less than a block", DataBytes = 64, Fact = 80, Seconds = 64d / 1625 },
+
+		GsmRow with { Name = "gsm, a part block counts nothing", DataBytes = 2175, Fact = 10561, Seconds = 2175d / 1625 },
+		// Another format's word at that offset is not samples per block: MPEGLAYER3WAVEFORMAT's wID is 1 there.
+		new ("mp3, wID of 1", Mp3, 2, 44100, 0, 1152, 0, 52713, 221605, 221605d / 44100, 83, SamplesPerBlock: 1),
+		// ffmpeg writes a byte rate of 0 for MP3, and for this G.722 four times the true one.
+		new ("mp3, no byte rate", Mp3, 2, 44100, 0, 1152, 0, 52713, 221605, 221605d / 44100, 83),
+		new ("g722", G722, 1, 16000, 32000, 1, 4, 10400, 20800, 1.3, 64),
+		new ("mp3, fact of 2^32-1", Mp3, 2, 44100, 0, 1152, 0, 990, uint.MaxValue, uint.MaxValue / 44100d, 0),
+
+		// Nothing to go by.
+		ImaByBytes with { Name = "no fact", Fact = null },
+		ImaByBytes with { Name = "fact of 0", Fact = 0 },
+		new ("no byte rate and no fact", Mp3, 2, 44100, 0, 1152, 0, 990, null, 0, 0),
+		new ("no data bytes", Mp3, 2, 44100, 0, 1152, 0, 0, 44100, 0, 0),
+		ImaByBytes with { Name = "no data bytes, fact", DataBytes = 0, Fact = 2041, Seconds = 0 },
+		new ("g722, no fact", G722, 1, 16000, 32000, 1, 4, 10400, null, 0.325, 256),
+		ImaByBytes with { Name = "data cut short", DeclaredData = 40000 },
+		// A streaming writer's unknown size is not a chunk cut short. ffprobe 1.37.
+		Ima with { Name = "data size 0xFFFFFFFF", DeclaredData = uint.MaxValue },
+
+		// The bytes time these whatever the byte rate and a fact say.
+		new ("pcm", Pcm, 2, 44100, 176400, 4, 16, 176400, 5, 1.0, 1411),
+		new ("pcm, extensible", Extensible, 2, 44100, 176400, 4, 16, 176400, 88200, 1.0, 1411, SubFormat: Pcm),
+		// ffprobe 1.0.
+		new ("float, byte rate one out", Float, 2, 8000, 64001, 8, 32, 64000, 30000, 64000d / 64001, 512),
+		new ("float, extensible", Extensible, 2, 8000, 64001, 8, 32, 64000, 30000, 64000d / 64001, 512, SubFormat: Float),
+		// ffprobe 1.0.
+		new ("a-law, byte rate one out", ALaw, 1, 8000, 8001, 1, 8, 8000, 31000, 8000d / 8001, 64),
+		new ("mu-law, byte rate one out", MuLaw, 1, 8000, 8001, 1, 8, 8000, 31000, 8000d / 8001, 64),
+	];
+
+	static byte[] Fmt (FactRow row) => TestBuilders.Wav.CompressedFmtPayload (row.Tag, row.Channels, (uint)row.Rate,
+		(uint)row.ByteRate, row.BlockAlign, row.Bits, row.SamplesPerBlock, row.SubFormat, row.CbSize,
+		row.GuidTail).Concat (new byte[4]).Take (row.FmtLength ?? (row.SubFormat is null ? 20 : 40)).ToArray ();
+
+	static byte[] Build (FactRow row, params byte[][] facts)
+	{
+		List<byte[]> chunks = [TestBuilders.Riff.Chunk ("fmt ", Fmt (row))];
+		if (facts.Length > 0)
+			chunks.AddRange (facts.Select (fact => TestBuilders.Riff.Chunk ("fact", fact)));
+		else if (row.Fact is uint count)
+			chunks.Add (TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (count)));
+		chunks.Add (TestBuilders.Riff.Chunk ("data", new byte[row.DataBytes], declaredSize: row.DeclaredData));
+		return TestBuilders.Riff.Form ("WAVE", [.. chunks]);
+	}
+
+	public static IEnumerable<object[]> Rows () =>
+		from entry in ReadEntry.All
+		from row in Cases
+		select new object[] { entry.Name, row };
+
+	[TestMethod]
+	[DynamicData (nameof (Rows))]
+	public void Read_Wav_TimesTheStream (string entryName, FactRow row)
+	{
+		var fixture = new ContractFixture ("wav.fact", ".wav", () => Build (row));
+
+		var (file, _) = fixture.Open (ReadEntry.Named (entryName));
+
+		using (file) {
+			Assert.AreEqual (row.Seconds, file.AudioProperties!.Duration.TotalSeconds, 0.000001);
+			Assert.AreEqual (row.Kbps, file.AudioProperties.Bitrate);
+		}
+	}
+
+	// The first fact chunk that states a count, as ffprobe reads two: 60000 samples is 1.360544 s.
+	[TestMethod]
+	[DataRow (60000u, 61000u)]
+	[DataRow (0u, 60000u)]
+	[DataRow (60000u, 0u)]
+	public void Read_Wav_TwoFactChunks_TakesTheFirstCount (uint first, uint second)
+	{
+		var fixture = new ContractFixture ("wav.two-fact", ".wav", () => Build (Ima, TestBuilders.Wav.FactPayload (first), TestBuilders.Wav.FactPayload (second)));
+
+		foreach (var entry in ReadEntry.All) {
+			var (file, _) = fixture.Open (entry);
+			using (file)
+				Assert.AreEqual (60000d / 44100, file.AudioProperties!.Duration.TotalSeconds, 0.001, entry.Name);
+		}
+	}
+
+	[TestMethod]
+	public void Read_Wav_FactChunkOfTwoBytes_IsPassedOver ()
+	{
+		var file = WavFile.Read (Build (Ima, [1, 2], TestBuilders.Wav.FactPayload (60000))).File!;
+
+		Assert.AreEqual (60000d / 44100, file.Properties.Duration.TotalSeconds, 0.001);
+	}
+
+	// A 16-byte fmt states no samples per block: the block layout still bounds the count (GSM: 15 packets of 65 in a
+	// 1024-byte block, 4800 samples, 144000 in 30), and nothing bounds MP3's.
+	[TestMethod]
+	[DataRow (ImaAdpcm, 120834u, 30720d / 22125)]
+	[DataRow (Gsm, 144000u, 144000d / 44100)]
+	[DataRow (Gsm, 144001u, 30720d / 22125)]
+	[DataRow (Mp3, 120834u, 120834d / 44100)]
+	public void Read_Wav_WithNoFmtExtension (int tag, uint fact, double seconds)
+	{
+		var file = WavFile.Read (TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", Fmt (Ima with { Tag = tag }).AsSpan (0, 16)),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (fact)),
+			TestBuilders.Riff.Chunk ("data", new byte[30720]))).File!;
+
+		Assert.AreEqual (seconds, file.Properties.Duration.TotalSeconds, 0.000001);
+	}
+
+	// An extensible fmt too short to name its sub-format could be PCM: the bytes time it.
+	[TestMethod]
+	public void Read_Wav_ExtensibleWithNoSubFormat_IsTimedByItsBytes ()
+	{
+		var row = Ima with { Tag = Extensible };
+
+		var file = WavFile.Read (Build (row)).File!;
+
+		Assert.AreEqual (30720d / 22125, file.Properties.Duration.TotalSeconds, 0.001);
+	}
+
+	[TestMethod]
+	public void Read_Wav_HostileFact_NeverThrows ()
+	{
+		var valid = Build (Ima with { DataBytes = 64, Fact = 100 });
+
+		Hostile.EveryTruncation (valid, data => WavFile.Read (data));
+		Hostile.ByteFlips (valid.AsSpan (0, valid.Length - 64).ToArray (), data => WavFile.Read (data));
+		Hostile.EveryTruncation (valid, data => MediaFile.Read (new MemoryStream (data), "a.wav"));
+		Hostile.ByteFlips (valid, data => MediaFile.Read (new MemoryStream (data), "a.wav"));
+	}
+}
