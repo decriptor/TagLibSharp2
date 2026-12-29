@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Aiff;
 using TagLibSharp2.Core;
+using TagLibSharp2.Tests.Kit.Contracts;
 
 namespace TagLibSharp2.Tests.Aiff;
 
@@ -167,4 +168,47 @@ public class AiffAudioPropertiesTests
 		Assert.AreEqual (705, props!.Bitrate);
 	}
 
+	public static IEnumerable<object[]> Ima4Rows () =>
+		from entry in ReadEntry.All
+		from row in new[] {
+			// COMM counts, rate and ffprobe's duration and bit rate for `ffmpeg -c:a adpcm_ima_qt` files (#332). For the
+			// stereo file MediaInfo 26.12 reads the same 3.001 s, and ExifTool 13.71 0.047 s (packets as frames).
+			(Channels: 2, Packets: 2068u, Rate: 44100, Seconds: 3.001179, Kbps: 374),
+			(Channels: 1, Packets: 163u, Rate: 8000, Seconds: 1.304, Kbps: 34),
+		}
+		select new object[] { entry.Name, row.Channels, row.Packets, row.Rate, row.Seconds, row.Kbps };
+
+	[TestMethod]
+	[DynamicData (nameof (Ima4Rows))]
+	public void Read_AifcIma4_CountsPacketsOf64Frames (string entryName, int channels, uint packets, int rate, double seconds, int kbps)
+	{
+		var fixture = new ContractFixture ("aifc.ima4", ".aif", () => TestBuilders.Aiff.Form ("AIFC",
+			TestBuilders.Aiff.AifcCommChunk (channels, packets, 4, rate, "ima4", ""),
+			TestBuilders.Aiff.SsndChunk ((int)packets * 34 * channels)));
+
+		var (file, _) = fixture.Open (ReadEntry.Named (entryName));
+
+		using (file) {
+			Assert.AreEqual (seconds, file.AudioProperties!.Duration.TotalSeconds, 0.001);
+			Assert.AreEqual (kbps, file.AudioProperties.Bitrate);
+			Assert.AreEqual (packets, ((AiffFile)file).Properties!.SampleFrames);
+		}
+	}
+
+	// An AIFF form's COMM ends at the sample rate: bytes after it are not an AIFF-C compression type.
+	[TestMethod]
+	[DynamicData (nameof (Ima4Rows))]
+	public void Read_AiffWithACompressionFieldInComm_CountsFrames (string entryName, int channels, uint frames, int rate, double seconds, int kbps)
+	{
+		var fixture = new ContractFixture ("aiff.ima4", ".aif", () => TestBuilders.Aiff.Form ("AIFF",
+			TestBuilders.Aiff.AifcCommChunk (channels, frames, 4, rate, "ima4", ""),
+			TestBuilders.Aiff.SsndChunk (64)));
+
+		var (file, _) = fixture.Open (ReadEntry.Named (entryName));
+
+		using (file) {
+			Assert.AreEqual ((double)frames / rate, file.AudioProperties!.Duration.TotalSeconds, 0.001);
+			Assert.IsNull (((AiffFile)file).Properties!.CompressionType);
+		}
+	}
 }
