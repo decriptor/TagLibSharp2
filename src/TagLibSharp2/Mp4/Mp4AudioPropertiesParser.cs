@@ -89,7 +89,7 @@ public static class Mp4AudioPropertiesParser
 		var properties = ParseSampleDescription (stsdBox, duration);
 
 		// The bitrate is the sample bytes over the duration; the codec's declared value is the fallback
-		properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), fragments, data.Length, duration, properties.Bitrate * 1000L) };
+		properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), compact: false, fragments, data.Length, duration, properties.Bitrate * 1000L) };
 
 		return properties;
 	}

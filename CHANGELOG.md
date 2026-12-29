@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   The names 0.7.0 wrote are still read when Picard's is absent, and a set writes Picard's item in their place and removes them. When a file holds both, Picard's item is read: a 0.7.0 ID3v2 `MusicBrainzTrackId` in TXXX `MUSICBRAINZ_TRACKID` is no longer read when the file has a UFID, and the next set of the field removes it. 0.7.0 reads null for these IDs in a file 0.8.0 writes.
 
+### Fixed
+
+#### MP4
+
+- A track whose sample sizes are in the compact `stz2` box (ISO/IEC 14496-12 §8.7.3.3), with 4-, 8- or 16-bit entries, reports its measured bitrate; it reported the bitrate the codec declares. A hybrid fragmented file counts such a track's `moov` samples in its duration, and a chapter track with `stz2` sizes is read (#342)
+
 ## [0.7.0] - 2026-12-15
 
 > [!IMPORTANT]

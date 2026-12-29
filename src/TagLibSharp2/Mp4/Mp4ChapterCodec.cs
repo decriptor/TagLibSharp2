@@ -242,15 +242,15 @@ internal static class Mp4ChapterCodec
 	/// </summary>
 	static bool AppendTableSamples (Mp4Box stbl, List<TextSample> samples, ref ulong time, ref long budget)
 	{
-		var stsz = stbl.FindChild ("stsz");
+		var sizeBox = Mp4SampleTable.SizeBox (stbl);
 		var stsc = stbl.FindChild ("stsc");
 		var stts = stbl.FindChild ("stts");
 		var stco = stbl.FindChild ("stco");
 		var co64 = stbl.FindChild ("co64");
-		if (stsz is null || stsc is null || (stco is null && co64 is null))
+		if (sizeBox is null || stsc is null || (stco is null && co64 is null))
 			return true;
 
-		var sizes = ReadSampleSizes (stsz.Data.Span);
+		var sizes = Mp4SampleTable.IsCompact (sizeBox) ? ReadCompactSampleSizes (sizeBox.Data.Span) : ReadSampleSizes (sizeBox.Data.Span);
 		var chunks = co64 is not null ? ReadChunkOffsets (co64.Data.Span, 8) : ReadChunkOffsets (stco!.Data.Span, 4);
 		var rows = ReadStscRows (stsc.Data.Span);
 		var deltas = stts is null ? new List<SttsEntry> () : ReadTimeToSample (stts.Data.Span);
@@ -1197,7 +1197,7 @@ internal static class Mp4ChapterCodec
 
 		var width = co64 is not null ? 8 : 4;
 		var chunkTable = (co64 ?? stco)!.Data.Span;
-		if (!TableComplete (chunkTable, 8, width) || !TableComplete (stsc.Data.Span, 8, 12) || !SampleSizes.TryRead (stbl, out var sizes))
+		if (!TableComplete (chunkTable, 8, width) || !TableComplete (stsc.Data.Span, 8, 12) || !Mp4SampleSizes.TryRead (stbl, out var sizes))
 			return TextTrackKind.Unknown;
 
 		var chunks = ReadChunkOffsets (chunkTable, width);
@@ -1412,7 +1412,7 @@ internal static class Mp4ChapterCodec
 			return true;
 
 		var stsc = stbl.FindChild ("stsc");
-		if (stsc is null || !TableComplete (stsc.Data.Span, 8, 12) || !SampleSizes.TryRead (stbl, out var sizes))
+		if (stsc is null || !TableComplete (stsc.Data.Span, 8, 12) || !Mp4SampleSizes.TryRead (stbl, out var sizes))
 			return false;
 
 		var rows = ReadStscRows (stsc.Data.Span);
@@ -1435,89 +1435,6 @@ internal static class Mp4ChapterCodec
 		}
 
 		return true;
-	}
-
-	/// <summary>
-	/// The sample sizes of an stbl: stsz (§8.7.3.2), a constant or one 32-bit entry per sample, or stz2
-	/// (§8.7.3.3), entries of 4, 8, or 16 bits (4-bit entries two to a byte, high nibble first).
-	/// </summary>
-	readonly ref struct SampleSizes
-	{
-		readonly ReadOnlySpan<byte> _entries;
-		readonly uint _constant;
-		readonly int _bits;
-
-		SampleSizes (ReadOnlySpan<byte> entries, uint constant, int bits, long count)
-		{
-			_entries = entries;
-			_constant = constant;
-			_bits = bits;
-			Count = count;
-		}
-
-		public long Count { get; }
-
-		public static bool TryRead (Mp4Box stbl, out SampleSizes sizes)
-		{
-			sizes = default;
-			var stsz = stbl.FindChild ("stsz");
-			if (stsz is not null) {
-				var body = stsz.Data.Span;
-				if (body.Length < 12)
-					return false;
-				var constant = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (4));
-				var count = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (8));
-				if (constant == 0 && count > (ulong)(body.Length - 12) / 4)
-					return false;
-				sizes = new SampleSizes (body.Slice (12), constant, 32, count);
-				return true;
-			}
-
-			var stz2 = stbl.FindChild ("stz2");
-			if (stz2 is null)
-				return false;
-
-			var compact = stz2.Data.Span;
-			if (compact.Length < 12)
-				return false;
-			var bits = compact[7];
-			var entries = BinaryPrimitives.ReadUInt32BigEndian (compact.Slice (8));
-			if (bits is not (4 or 8 or 16) || ((ulong)entries * bits + 7) / 8 > (ulong)(compact.Length - 12))
-				return false;
-			sizes = new SampleSizes (compact.Slice (12), 0, bits, entries);
-			return true;
-		}
-
-		/// <summary>
-		/// The total size of <paramref name="count"/> samples from <paramref name="first"/>; false on overflow.
-		/// </summary>
-		public bool TrySum (long first, long count, out long total)
-		{
-			total = 0;
-			if (count <= 0)
-				return true;
-
-			if (_constant != 0) {
-				if (count > long.MaxValue / _constant)
-					return false;
-				total = count * _constant;
-				return true;
-			}
-
-			for (var i = first; i < first + count; i++) {
-				long size = _bits switch {
-					32 => BinaryPrimitives.ReadUInt32BigEndian (_entries.Slice ((int)(i * 4))),
-					16 => BinaryPrimitives.ReadUInt16BigEndian (_entries.Slice ((int)(i * 2))),
-					8 => _entries[(int)i],
-					_ => (i & 1) == 0 ? _entries[(int)(i / 2)] >> 4 : _entries[(int)(i / 2)] & 0x0F,
-				};
-				if (total > long.MaxValue - size)
-					return false;
-				total += size;
-			}
-
-			return true;
-		}
 	}
 
 	/// <summary>
@@ -2398,6 +2315,22 @@ internal static class Mp4ChapterCodec
 
 		for (var i = 0; i < limit && 12 + ((i + 1) * 4) <= stsz.Length; i++)
 			sizes.Add (BinaryPrimitives.ReadUInt32BigEndian (stsz.Slice (12 + (i * 4))));
+		return sizes;
+	}
+
+	/// <summary>
+	/// stz2 (§8.7.3.3): one entry of 4, 8 or 16 bits per sample, capped at <see cref="MaxTrackChapters"/>. No sizes
+	/// when the field size is another value or the table is shorter than its count.
+	/// </summary>
+	static List<uint> ReadCompactSampleSizes (ReadOnlySpan<byte> stz2)
+	{
+		var sizes = new List<uint> ();
+		if (!Mp4SampleSizes.TryRead (stz2, compact: true, out var compact))
+			return sizes;
+
+		var limit = (int)Math.Min (compact.Count, MaxTrackChapters);
+		for (var i = 0; i < limit; i++)
+			sizes.Add (compact[i]);
 		return sizes;
 	}
 

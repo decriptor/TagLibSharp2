@@ -7,70 +7,50 @@ using TagLibSharp2.Core;
 namespace TagLibSharp2.Mp4;
 
 /// <summary>
-/// The measured bitrate of a track from its sample sizes (ISO/IEC 14496-12 §8.7.3, stsz).
+/// The measured bitrate of a track from its sample sizes (ISO/IEC 14496-12 §8.7.3, stsz or stz2).
 /// </summary>
 internal static class Mp4SampleTable
 {
 	/// <summary>
-	/// The total size of the samples an stsz box lists. A constant sample size is multiplied by the count; a
-	/// table is summed in place, with no allocation, and only when it holds every entry it declares.
+	/// The total size of the samples a sample size box lists: stsz (§8.7.3.2) or, when <paramref name="compact"/>,
+	/// stz2 (§8.7.3.3). A constant sample size is multiplied by the count; a table is summed in place, with no
+	/// allocation, and only when it holds every entry it declares.
 	/// </summary>
-	/// <param name="stsz">The stsz box body: version and flags, sample_size, sample_count, then the sizes.</param>
+	/// <param name="sizeBox">The stsz or stz2 box body: version and flags, sample_size (stsz) or field_size (stz2), sample_count, then the sizes.</param>
+	/// <param name="compact">Whether <paramref name="sizeBox"/> is an stz2 body.</param>
 	/// <param name="limit">The bytes present: a total above it cannot be the size of real samples.</param>
 	/// <param name="total">The total size in bytes, when this returns true.</param>
-	/// <returns>False when the box is cut short, a count does not fit, or the total exceeds <paramref name="limit"/>.</returns>
-	public static bool TryTotalSampleSize (ReadOnlySpan<byte> stsz, long limit, out long total)
+	/// <returns>
+	/// False when the box is cut short, a count does not fit, an stz2 field size is not 4, 8 or 16, or the total
+	/// exceeds <paramref name="limit"/>. A box of no samples totals 0.
+	/// </returns>
+	public static bool TryTotalSampleSize (ReadOnlySpan<byte> sizeBox, bool compact, long limit, out long total)
 	{
 		total = 0;
-		if (stsz.Length < 12 || limit <= 0)
-			return false;
-
-		var constant = BinaryPrimitives.ReadUInt32BigEndian (stsz.Slice (4));
-		var count = BinaryPrimitives.ReadUInt32BigEndian (stsz.Slice (8));
-		if (count == 0)
-			return false;
-
-		if (constant != 0) {
-			var product = (ulong)constant * count; // at most 2^64 / 2^32 * 2^32, which fits
-			if (product > (ulong)limit)
-				return false;
-			total = (long)product;
-			return true;
-		}
-
-		if (count > (ulong)(stsz.Length - 12) / 4)
-			return false;
-
-		long sum = 0;
-		for (var i = 0; i < (int)count; i++) {
-			sum += BinaryPrimitives.ReadUInt32BigEndian (stsz.Slice (12 + i * 4)); // at most 2^32 * 2^30, which fits
-			if (sum > limit)
-				return false;
-		}
-
-		total = sum;
-		return true;
+		return Mp4SampleSizes.TryRead (sizeBox, compact, out var sizes) && sizes.TrySum (0, sizes.Count, out total, limit);
 	}
 
 	/// <summary>
-	/// The bitrate in kbps of a track from its sample bytes over <paramref name="duration"/>: the stsz sizes plus
-	/// the sizes in <paramref name="fragments"/>. <paramref name="fallbackBitsPerSecond"/> (what the codec declares)
-	/// is the answer when there are no sample bytes or the duration is not positive.
+	/// The bitrate in kbps of a track from its sample bytes over <paramref name="duration"/>: the stsz or stz2 sizes
+	/// plus the sizes in <paramref name="fragments"/>. <paramref name="fallbackBitsPerSecond"/> (what the codec
+	/// declares) is the answer when there are no sample bytes or the duration is not positive.
 	/// </summary>
-	/// <param name="stsz">The stsz box body, or empty.</param>
+	/// <param name="sizeBox">The stsz or stz2 box body, or empty.</param>
+	/// <param name="compact">Whether <paramref name="sizeBox"/> is an stz2 body.</param>
 	/// <param name="fragments">The track's movie fragment totals, or null.</param>
 	/// <param name="limit">The bytes present.</param>
 	/// <param name="duration">The track's duration (see <see cref="Duration"/>).</param>
 	/// <param name="fallbackBitsPerSecond">The codec's declared bitrate, or 0.</param>
-	public static int Kbps (ReadOnlySpan<byte> stsz, FragmentTotals? fragments, long limit, TimeSpan duration, long fallbackBitsPerSecond)
+	public static int Kbps (ReadOnlySpan<byte> sizeBox, bool compact, FragmentTotals? fragments, long limit, TimeSpan duration, long fallbackBitsPerSecond)
 	{
 		// Sample sizes that claim more bytes than the file holds, in the table or with the fragments, are no measure of
-		// the audio, which the duration counts whole: the declared bitrate is the answer then.
+		// the audio, and neither are the fragments alone when the table declares samples it does not hold: the header's
+		// duration may cover those samples too. The declared bitrate is the answer then.
 		var fallback = Rates.Kbps (fallbackBitsPerSecond);
 		long bytes = 0;
-		if (TryTotalSampleSize (stsz, limit, out var tableBytes))
+		if (TryTotalSampleSize (sizeBox, compact, limit, out var tableBytes))
 			bytes = tableBytes;
-		else if (HasSamples (stsz))
+		else if (HasSamples (sizeBox))
 			return fallback;
 
 		if (fragments is { } totals) {
@@ -81,6 +61,14 @@ internal static class Mp4SampleTable
 
 		return bytes > 0 && duration > TimeSpan.Zero ? Rates.Kbps (bytes * 8 / duration.TotalSeconds) : fallback;
 	}
+
+	/// <summary>
+	/// The sample size box of an stbl: its stsz, else its stz2 (§8.7.3: a track has one or the other), else null.
+	/// </summary>
+	public static Mp4Box? SizeBox (Mp4Box? stbl) => stbl?.FindChild ("stsz") ?? stbl?.FindChild ("stz2");
+
+	/// <summary>Whether <paramref name="sizeBox"/> (see <see cref="SizeBox"/>) is the compact stz2.</summary>
+	public static bool IsCompact (Mp4Box? sizeBox) => sizeBox?.Type == "stz2";
 
 	/// <summary>
 	/// The duration of a track, which the reported duration and the bitrate both use (#307).
@@ -156,9 +144,12 @@ internal static class Mp4SampleTable
 	public static bool HasEdits (ReadOnlySpan<byte> elst) =>
 		elst.Length >= 8 && BinaryPrimitives.ReadUInt32BigEndian (elst.Slice (4)) > 0;
 
-	/// <summary>Whether an stsz box body lists at least one sample (its sample_count is above 0).</summary>
-	public static bool HasSamples (ReadOnlySpan<byte> stsz) =>
-		stsz.Length >= 12 && BinaryPrimitives.ReadUInt32BigEndian (stsz.Slice (8)) > 0;
+	/// <summary>
+	/// Whether an stsz or stz2 box body lists at least one sample: sample_count is the third 32-bit word of both
+	/// (§8.7.3.2, §8.7.3.3), and is above 0.
+	/// </summary>
+	public static bool HasSamples (ReadOnlySpan<byte> sizeBox) =>
+		sizeBox.Length >= 12 && BinaryPrimitives.ReadUInt32BigEndian (sizeBox.Slice (8)) > 0;
 
 	/// <summary>The track_ID of a tkhd box body (version 0 or 1), or null when the box is too short.</summary>
 	public static uint? TrackId (ReadOnlySpan<byte> tkhd)
@@ -287,6 +278,106 @@ internal static class Mp4SampleTable
 			var entry = at + i * entrySize;
 			ticks += hasDuration ? BinaryPrimitives.ReadUInt32BigEndian (trun.Slice (entry)) : defaultDuration;
 			bytes += hasSize ? BinaryPrimitives.ReadUInt32BigEndian (trun.Slice (sizeAt + i * entrySize)) : defaultSize;
+		}
+
+		return true;
+	}
+}
+
+/// <summary>
+/// The sample sizes of an stbl (ISO/IEC 14496-12 §8.7.3): stsz (§8.7.3.2), a constant or one 32-bit entry per
+/// sample, or stz2 (§8.7.3.3), entries of 4, 8, or 16 bits (4-bit entries two to a byte, high nibble first). The
+/// bitrate and the chapter code that measures a track's media read both boxes through it. The read of a chapter track
+/// reads an stz2 through it, and an stsz by itself, taking the entries a short table does hold. Nothing is copied:
+/// the entries are read in place.
+/// </summary>
+internal readonly ref struct Mp4SampleSizes
+{
+	readonly ReadOnlySpan<byte> _entries;
+	readonly uint _constant;
+	readonly int _bits;
+
+	Mp4SampleSizes (ReadOnlySpan<byte> entries, uint constant, int bits, long count)
+	{
+		_entries = entries;
+		_constant = constant;
+		_bits = bits;
+		Count = count;
+	}
+
+	/// <summary>The sample_count the box declares. A table holds every one of them.</summary>
+	public long Count { get; }
+
+	/// <summary>The sizes of <paramref name="stbl"/>: its stsz, else its stz2. False when it has neither or the one it has does not read.</summary>
+	public static bool TryRead (Mp4Box stbl, out Mp4SampleSizes sizes)
+	{
+		var box = Mp4SampleTable.SizeBox (stbl);
+		if (box is not null)
+			return TryRead (box.Data.Span, Mp4SampleTable.IsCompact (box), out sizes);
+
+		sizes = default;
+		return false;
+	}
+
+	/// <summary>
+	/// The sizes of an stsz body or, when <paramref name="compact"/>, an stz2 body. False when the body is shorter
+	/// than its 12-byte header, a table is shorter than its sample_count, or an stz2 field_size is not 4, 8 or 16.
+	/// </summary>
+	public static bool TryRead (ReadOnlySpan<byte> body, bool compact, out Mp4SampleSizes sizes)
+	{
+		sizes = default;
+		if (body.Length < 12)
+			return false;
+
+		var count = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (8));
+		if (!compact) {
+			var constant = BinaryPrimitives.ReadUInt32BigEndian (body.Slice (4));
+			if (constant == 0 && count > (ulong)(body.Length - 12) / 4)
+				return false;
+			sizes = new Mp4SampleSizes (body.Slice (12), constant, 32, count);
+			return true;
+		}
+
+		// stz2: 24 reserved bits, then the 8-bit field_size.
+		var bits = body[7];
+		if (bits is not (4 or 8 or 16) || ((ulong)count * bits + 7) / 8 > (ulong)(body.Length - 12))
+			return false;
+		sizes = new Mp4SampleSizes (body.Slice (12), 0, bits, count);
+		return true;
+	}
+
+	/// <summary>The size of sample <paramref name="index"/>, from 0 and below <see cref="Count"/>.</summary>
+	public uint this[long index] => _constant != 0
+		? _constant
+		: _bits switch {
+			32 => BinaryPrimitives.ReadUInt32BigEndian (_entries.Slice ((int)(index * 4))),
+			16 => BinaryPrimitives.ReadUInt16BigEndian (_entries.Slice ((int)(index * 2))),
+			8 => _entries[(int)index],
+			_ => (uint)((index & 1) == 0 ? _entries[(int)(index / 2)] >> 4 : _entries[(int)(index / 2)] & 0x0F),
+		};
+
+	/// <summary>
+	/// The total size of <paramref name="count"/> samples from <paramref name="first"/>; false when it passes
+	/// <paramref name="limit"/>.
+	/// </summary>
+	public bool TrySum (long first, long count, out long total, long limit = long.MaxValue)
+	{
+		total = 0;
+		if (count <= 0)
+			return true;
+
+		if (_constant != 0) {
+			if (count > limit / _constant)
+				return false;
+			total = count * _constant;
+			return true;
+		}
+
+		for (var i = first; i < first + count; i++) {
+			long size = this[i];
+			if (total > limit - size)
+				return false;
+			total += size;
 		}
 
 		return true;
