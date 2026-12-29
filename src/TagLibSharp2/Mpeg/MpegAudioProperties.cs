@@ -26,7 +26,8 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// Gets the bitrate in kbps.
 	/// </summary>
 	/// <remarks>
-	/// For VBR files, this is the average bitrate.
+	/// For VBR files, this is the average bitrate. For a CBR file whose Info header's counts agree with the frame
+	/// after it, it is the bitrate that frame states.
 	/// </remarks>
 	public int Bitrate { get; }
 
@@ -123,8 +124,10 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// and <paramref name="data"/> is only the tag plus the first audio frames.
 	/// <paramref name="needsEntireFile"/> is set when a Xing or VBRI byte count runs
 	/// past the end of the file, so the frame count has to be walked from the audio
-	/// that is actually present. The Xing byte count is the stream size. LAME writes
-	/// the file size, which includes bytes before the first audio frame.
+	/// that is actually present. LAME and ffmpeg store the size of the audio stream as the
+	/// Xing byte count: from the first byte of the frame that holds the header to the end of
+	/// the last frame, without the ID3v2 and ID3v1 tags around it. Their frame count leaves
+	/// the header's own frame out.
 	/// </summary>
 	/// <param name="data">The bytes read: the tag and the first audio frames, or the whole file.</param>
 	/// <param name="audioOffset">Where the audio starts in <paramref name="data"/>.</param>
@@ -187,14 +190,20 @@ public sealed class MpegAudioProperties : IMediaProperties
 			&& DeclaredSizeFits (vbriHeader.ByteCount > 0 ? vbriHeader.ByteCount : null, fileLength + removedBytes);
 
 		if (xingHeader is { FrameCount: uint xingFrames } && DeclaredSizeFits (xingHeader.ByteCount, fileLength + removedBytes)) {
-			// VBR with Xing header - accurate duration
+			// Xing (VBR) or Info (CBR) header - accurate duration
 			frameCount = xingFrames;
 			var totalSamples = (double)xingFrames * frame.SamplesPerFrame;
 			duration = Durations.FromSeconds (totalSamples / frame.SampleRate);
 			isVbr = xingHeader.IsVbr;
 
+			var constantBitrate = isVbr || xingFrames == 0
+				? 0
+				: ConstantBitrate (data, frameOffset, frame, xingFrames, xingHeader.ByteCount ?? (fileLength - frameOffset - trailerBytes));
+
 			// Calculate average bitrate
-			if (xingHeader.ByteCount != null && duration.TotalSeconds > 0)
+			if (constantBitrate > 0)
+				bitrate = constantBitrate;
+			else if (xingHeader.ByteCount != null && duration.TotalSeconds > 0)
 				bitrate = Rates.Kbps (xingHeader.ByteCount.Value * 8 / duration.TotalSeconds);
 			else if (duration.TotalSeconds > 0)
 				bitrate = Rates.Kbps (audioDataSize * 8 / duration.TotalSeconds);
@@ -286,6 +295,21 @@ public sealed class MpegAudioProperties : IMediaProperties
 		}
 
 		return -1;
+	}
+
+	/// <summary>
+	/// The bitrate of a CBR stream behind an Info header, or 0 when the header's counts do not establish one (#325).
+	/// It is the bitrate the frame after the header's states: the header's own frame can be of a higher one, so that
+	/// the header fits (ffmpeg stores it in a 56 kbps frame in a 32 kbps stream). The counts establish it when the
+	/// stream's bytes, less the header's own frame, are what <paramref name="frames"/> frames of that bitrate take.
+	/// The average of those counts is off by the header's frame, which the bytes include and the frame count does not.
+	/// </summary>
+	static int ConstantBitrate (BinaryData data, int frameOffset, MpegFrame frame, uint frames, long streamBytes)
+	{
+		if (!MpegFrame.TryParse (data, frameOffset + frame.FrameSize, out var next) || next is null
+			|| next.Layer != frame.Layer || next.SampleRate != frame.SampleRate)
+			return 0;
+		return next.CanFill (frames, streamBytes - frame.FrameSize) ? next.Bitrate : 0;
 	}
 
 	static bool TryReadXing (BinaryData data, int offset, out XingHeader? header)
