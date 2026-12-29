@@ -198,7 +198,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 
 			// Only the header's own counts decide, so every read of the same bytes agrees, whatever tags follow.
 			var constantBitrate = !isVbr && xingFrames > 0 && xingHeader.ByteCount is uint statedBytes
-				? ConstantBitrate (data, frameOffset, frame, xingFrames, statedBytes)
+				? ConstantBitrate (data.Span[frameOffset..], frame, xingFrames, statedBytes)
 				: 0;
 
 			// Calculate average bitrate
@@ -305,9 +305,11 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// header's byte count, less the header's own frame, are what <paramref name="frames"/> frames of that bitrate take.
 	/// The average of those counts is off by the header's frame, which the bytes include and the frame count does not.
 	/// </summary>
-	static int ConstantBitrate (BinaryData data, int frameOffset, MpegFrame frame, uint frames, long streamBytes)
+	static int ConstantBitrate (ReadOnlySpan<byte> stream, MpegFrame frame, uint frames, long streamBytes)
 	{
-		if (!MpegFrame.TryParse (data, frameOffset + frame.FrameSize, out var next) || next is null
+		// Measured from the frame, so that no offset past a buffer near the largest an array holds can overflow.
+		if (stream.Length - frame.FrameSize < MpegFrame.HeaderSize
+			|| !MpegFrame.TryParse (stream[frame.FrameSize..], out var next) || next is null
 			|| next.Layer != frame.Layer || next.SampleRate != frame.SampleRate)
 			return 0;
 		return next.CanFill (frames, streamBytes - frame.FrameSize) ? next.Bitrate : 0;

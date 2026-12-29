@@ -118,6 +118,23 @@ public sealed class Mp3InfoBitrateTests
 		Assert.AreEqual (12, parsed!.Bitrate);
 	}
 
+	/// <summary>
+	/// The header of the next frame is read only when all four of its bytes are there. The counts are those of ten
+	/// frames, which a file longer than the bytes held can state.
+	/// </summary>
+	[TestMethod]
+	[DataRow (100, 140)]
+	[DataRow (384, 140)]
+	[DataRow (387, 140)]
+	[DataRow (388, 128)]
+	public void Bitrate_NextFrameHeaderCutOff_IsTheAverage (int held, int kbps)
+	{
+		byte[] file = [.. Own48 (10, 384 + 3840), .. Frames48 (10)];
+
+		Assert.IsTrue (MpegAudioProperties.TryParse (new BinaryData (file[..held]), 0, file.Length, out var parsed, out _));
+		Assert.AreEqual (kbps, parsed!.Bitrate);
+	}
+
 	static void AssertIs (Answer expected, MpegAudioProperties? actual, string entry)
 	{
 		Assert.IsNotNull (actual, entry);
