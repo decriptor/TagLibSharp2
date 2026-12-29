@@ -1320,7 +1320,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 			var present = _skippedChunks[skippedIndex].PresentBytes;
 			var size = RiffChunk.HeaderSize + (long)present + (present & 1);
-			pieces.Add (new WavSavePiece (chunk.FourCC, null, skippedIndex, size));
+			pieces.Add (new WavSavePiece (chunk.FourCC, chunk.Data.ToArray (), skippedIndex, size));
 			error = default;
 			return true;
 		}
@@ -1408,7 +1408,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		layout.Written (header);
 
 		foreach (var piece in pieces) {
-			if (piece.Inline is not null) {
+			if (piece.SkippedIndex < 0) {
 				StreamCopy.Write (output, piece.Inline, chunk);
 				layout.Written (piece.Inline);
 				continue;
@@ -1424,8 +1424,11 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			BinaryPrimitives.WriteUInt32LittleEndian (chunkHeader.AsSpan (4), skipped.PresentBytes);
 			output.Write (chunkHeader, 0, chunkHeader.Length);
 			layout.Copy (piece.SkippedIndex, chunkHeader, piece.Size);
-			source.Position = skipped.Offset;
-			StreamCopy.Copy (source, output, skipped.PresentBytes, chunk);
+			// The bytes the read held of the chunk, a fact chunk's count, are written as the save has them; the rest are
+			// copied from after them.
+			output.Write (piece.Inline, 0, piece.Inline.Length);
+			source.Position = skipped.Offset + piece.Inline.Length;
+			StreamCopy.Copy (source, output, skipped.PresentBytes - piece.Inline.Length, chunk);
 			if ((skipped.PresentBytes & 1) == 0)
 				continue;
 
@@ -1436,7 +1439,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 	readonly struct WavSavePiece
 	{
-		public WavSavePiece (string fourCC, byte[]? inline, int skippedIndex, long size)
+		public WavSavePiece (string fourCC, byte[] inline, int skippedIndex, long size)
 		{
 			FourCC = fourCC;
 			Inline = inline;
@@ -1446,7 +1449,11 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 		public string FourCC { get; }
 
-		public byte[]? Inline { get; }
+		/// <summary>
+		/// The chunk as it is written, header and pad included; or, of one left in the source, the first data bytes, which
+		/// are written in place of the source's: a fact chunk's count, and none of any other.
+		/// </summary>
+		public byte[] Inline { get; }
 
 		public int SkippedIndex { get; }
 
