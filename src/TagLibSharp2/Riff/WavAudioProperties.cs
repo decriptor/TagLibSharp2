@@ -189,19 +189,17 @@ public static class WavAudioPropertiesParser
 	/// <param name="dataChunkSize">The size of the data chunk, or -1 if unknown.</param>
 	/// <returns>The parsed audio properties, or null if invalid.</returns>
 	public static AudioProperties? Parse (BinaryData fmtData, long dataChunkSize = -1) =>
-		Parse (fmtData, dataChunkSize, factSamples: 0);
+		Parse (fmtData, dataChunkSize, dataChunkSize, factSamples: 0);
 
 	/// <summary>
-	/// <see cref="Parse(BinaryData, long)"/> with the sample count of the file's <c>fact</c> chunk (0 when there is
-	/// none), which the RIFF specification gives as the length of a compressed stream, where the byte rate is only an
-	/// average. For MS ADPCM, IMA ADPCM and GSM 6.10, plain or extensible, it is used only when the blocks held can hold it; for any other
-	/// compressed format nothing in the header bounds it, and it is the file's own claim, believed even against the
-	/// byte rate, which the specification gives for buffer estimation and which some writers get wrong. Of several fact
-	/// chunks the first that states a non-zero count is taken, and then held to the block bound; a later one is not
-	/// tried when it fails. The bit rate is
-	/// the byte rate's while the two durations agree to within one block, and the bytes over the fact time otherwise.
+	/// <see cref="Parse(BinaryData, long)"/> of the <paramref name="dataBytes"/> of the data chunk that are there, with
+	/// the size its header declares and the sample count of the file's <c>fact</c> chunk (0 when there is none), which
+	/// the RIFF specification gives as the length of a compressed stream, where the byte rate is only an average. The
+	/// count times the stream when <see cref="FactCountStands"/> says it stands. Of several fact chunks the first that
+	/// states a non-zero count is taken; a later one is not tried when that one does not stand. The bit rate is the
+	/// byte rate's while the two durations agree to within one block, and the bytes over the fact time otherwise.
 	/// </summary>
-	internal static AudioProperties? Parse (BinaryData fmtData, long dataChunkSize, uint factSamples)
+	internal static AudioProperties? Parse (BinaryData fmtData, long dataBytes, long declaredBytes, uint factSamples)
 	{
 		if (fmtData.Length < 16)
 			return null;
@@ -219,26 +217,21 @@ public static class WavAudioPropertiesParser
 
 		// Calculate duration if we know the data size
 		var duration = TimeSpan.Zero;
-		if (dataChunkSize > 0 && byteRate > 0)
-			duration = Durations.FromSeconds ((double)dataChunkSize / byteRate);
+		if (dataBytes > 0 && byteRate > 0)
+			duration = Durations.FromSeconds ((double)dataBytes / byteRate);
 
 		// Calculate bitrate in kbps
 		var bitrate = Rates.Kbps (byteRate * 8L);
 
-		// PCM, IEEE float, A-law and mu-law hold one fixed-size frame per sample, so the bytes time them. Any other
-		// format tag is compressed, and its sample count is in the fact chunk (an extensible fmt that names no
-		// sub-format tag could be either, and is left to the bytes).
-		var tag = formatCode == FormatExtensible && NamesSubFormat (fmtData) ? fmtData.ToUInt16LE (24) : formatCode;
-		if (tag is not (FormatPcm or FormatIeeeFloat or FormatALaw or FormatMuLaw or FormatExtensible)
-			&& dataChunkSize > 0 && factSamples > 0 && FitsBlocks (fmtData, tag, dataChunkSize, factSamples)) {
+		if (FactCountStands (fmtData, dataBytes, declaredBytes, factSamples)) {
 			duration = Durations.FromSeconds ((double)factSamples / sampleRate);
 
 			// The header's byte rate stands while the two durations agree to within one block, which a padded last block
 			// accounts for. Past that, or with no byte rate, the rate is the bytes over the time.
 			// Both sides are seconds multiplied by the sample rate and the byte rate.
 			long blockAlign = fmtData.ToUInt16LE (12);
-			if (byteRate == 0 || Math.Abs ((double)dataChunkSize * sampleRate - (double)factSamples * byteRate) > (double)blockAlign * sampleRate)
-				bitrate = Rates.Kbps ((double)dataChunkSize * 8 * sampleRate / factSamples);
+			if (byteRate == 0 || Math.Abs ((double)dataBytes * sampleRate - (double)factSamples * byteRate) > (double)blockAlign * sampleRate)
+				bitrate = Rates.Kbps ((double)dataBytes * 8 * sampleRate / factSamples);
 		}
 
 		var codec = GetFormatDescription (formatCode);
@@ -250,6 +243,54 @@ public static class WavAudioPropertiesParser
 			bitsPerSample,
 			channels,
 			codec);
+	}
+
+	/// <summary>
+	/// The size a data chunk's header states when it states none: 0xFFFFFFFF, which a streaming writer leaves.
+	/// </summary>
+	internal const uint NoDeclaredSize = uint.MaxValue;
+
+	/// <summary>
+	/// Whether a fact chunk's sample count is the length of the stream in <paramref name="dataBytes"/> bytes of a data
+	/// chunk whose header declares <paramref name="declaredBytes"/>: the one rule both for reading the count and for
+	/// what a save, which writes the chunk at the size it holds, does with it.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The count stands when the bytes there can be the whole of the stream it measures. A count of 0, or one beside
+	/// no bytes, states nothing. PCM, IEEE float, A-law and mu-law hold one fixed-size frame per sample, so their
+	/// bytes time them and no count stands. Any other format tag is compressed (an extensible fmt that names no
+	/// sub-format tag could be either, and is left to its bytes).
+	/// </para>
+	/// <para>
+	/// For MS ADPCM, IMA ADPCM and GSM 6.10, plain or as an extensible sub-format, the block layout says what the bytes
+	/// hold (<see cref="FitsBlocks"/>), so the declared size plays no part: a size field that is larger than the bytes
+	/// there neither adds samples to them nor takes any away, and the same bytes give the same answer under any size
+	/// field.
+	/// </para>
+	/// <para>
+	/// For every other compressed format nothing in the header says what a byte holds, so the count is the file's own
+	/// claim for the whole stream, believed even against the byte rate, which the specification gives for buffer
+	/// estimation and which some writers get wrong. It stands only when no declared byte is missing: any byte of a
+	/// compressed stream may code samples, so with one missing the count is of more than is there, and by how much
+	/// nothing says. A declared size of <see cref="NoDeclaredSize"/> states no length to fall short of.
+	/// </para>
+	/// </remarks>
+	internal static bool FactCountStands (BinaryData fmtData, long dataBytes, long declaredBytes, uint factSamples)
+	{
+		if (fmtData.Length < 16 || dataBytes <= 0 || factSamples == 0)
+			return false;
+		// With no channels there are no properties for a count to time, and nothing to divide a block among.
+		if (fmtData.ToUInt16LE (2) == 0)
+			return false;
+
+		var formatCode = fmtData.ToUInt16LE (0);
+		var tag = formatCode == FormatExtensible && NamesSubFormat (fmtData) ? fmtData.ToUInt16LE (24) : formatCode;
+		return tag switch {
+			FormatPcm or FormatIeeeFloat or FormatALaw or FormatMuLaw or FormatExtensible => false,
+			FormatMsAdpcm or FormatImaAdpcm or FormatGsm610 => FitsBlocks (fmtData, tag, dataBytes, factSamples),
+			_ => declaredBytes == NoDeclaredSize || dataBytes >= declaredBytes,
+		};
 	}
 
 	// A wave format tag's SubFormat GUID is {tag}-0000-0010-8000-00AA00389B71 (Microsoft KSMedia.h,
@@ -264,8 +305,7 @@ public static class WavAudioPropertiesParser
 
 	/// <summary>
 	/// Whether a fact chunk's sample count fits the blocks in <paramref name="dataSize"/> bytes of MS ADPCM, IMA ADPCM
-	/// or GSM 6.10, plain or as an extensible sub-format, whose block layouts give the samples in a block. For any other
-	/// format nothing in the header bounds the count.
+	/// or GSM 6.10, whose block layouts give the samples in a block.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -277,9 +317,6 @@ public static class WavAudioPropertiesParser
 	/// </remarks>
 	static bool FitsBlocks (BinaryData fmtData, int tag, long dataSize, uint samples)
 	{
-		if (tag is not (FormatMsAdpcm or FormatImaAdpcm or FormatGsm610))
-			return true;
-
 		long channels = fmtData.ToUInt16LE (2);
 		long blockAlign = fmtData.ToUInt16LE (12);
 		long bits = tag == FormatImaAdpcm ? fmtData.ToUInt16LE (14) : 4;

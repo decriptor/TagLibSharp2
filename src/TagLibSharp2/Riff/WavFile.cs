@@ -523,18 +523,17 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			// those bytes is not the audio that was parsed. A stream read passes
 			// the skipped count, because those bytes exist and were not copied.
 			var held = sampleBytes ?? (dataChunk is { } present ? (uint)present.Data.Length : 0u);
-			// A fact count describes the whole stream, so it does not time a data chunk that was cut short. A size of
-			// 0xFFFFFFFF, which a streaming writer leaves, states no length to fall short of.
-			var whole = dataChunk is { } declared && (held >= declared.DataSize || declared.DataSize == uint.MaxValue);
+			// One rule says whether the fact count times the stream (WavAudioPropertiesParser.FactCountStands), from the
+			// bytes held and the size the data chunk declares.
+			long declared = dataChunk?.DataSize ?? 0;
 			var stated = FirstSampleCount (riff);
-			wav.Properties = WavAudioPropertiesParser.Parse (fmtChunk.Value.Data, held, whole ? stated : 0u) ?? default;
+			wav.Properties = WavAudioPropertiesParser.Parse (fmtChunk.Value.Data, held, declared, stated) ?? default;
 
-			// A save writes the data chunk at the size held, after which the count would time the file: it is then
-			// written as 0, which states none, so the saved file reads as this one does.
-			if (!whole && stated > 0) {
-				var repaired = WavAudioPropertiesParser.Parse (fmtChunk.Value.Data, held, stated);
-				wav._factOutlivesData = repaired?.Duration != wav.Properties.Duration || repaired?.Bitrate != wav.Properties.Bitrate;
-			}
+			// A save writes the data chunk at the size held. The same rule, asked of that size, says whether the count
+			// would then time the saved file: where it does not time this one, it is written as 0, which states none,
+			// so the saved file reads as this one does. Everywhere else the fact chunk keeps its bytes.
+			wav._factOutlivesData = !WavAudioPropertiesParser.FactCountStands (fmtChunk.Value.Data, held, declared, stated)
+				&& WavAudioPropertiesParser.FactCountStands (fmtChunk.Value.Data, held, held, stated);
 
 			// Parse WAVEFORMATEXTENSIBLE if present
 			wav.ExtendedProperties = WavAudioPropertiesParser.ParseExtended (fmtChunk.Value.Data);
@@ -682,7 +681,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 		return result;
 	}
 
-	// Whether the fact chunk, ignored because the data chunk is cut short, would be read from a saved file.
+	// Whether the fact count, which does not time this file, would time the file a save writes.
 	bool _factOutlivesData;
 
 	RiffChunk AsSaved (RiffChunk chunk)

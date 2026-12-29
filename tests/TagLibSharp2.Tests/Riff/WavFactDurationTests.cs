@@ -189,7 +189,16 @@ public sealed class WavFactDurationTests
 		new ("no data bytes", Mp3, 2, 44100, 0, 1152, 0, 0, 44100, 0, 0),
 		ImaByBytes with { Name = "no data bytes, fact", DataBytes = 0, Fact = 2041, Seconds = 0 },
 		new ("g722, no fact", G722, 1, 16000, 32000, 1, 4, 10400, null, 0.325, 256),
-		ImaByBytes with { Name = "data cut short", DeclaredData = 40000 },
+		// A size field past the bytes there changes nothing for a format whose blocks say what they hold: the count is
+		// in the 30 blocks there, or it is not.
+		Ima with { Name = "data size past the bytes there", DeclaredData = 40000 },
+		ImaByBytes with { Name = "data size past the bytes there, fact past them too", DeclaredData = 40000, Fact = 61231 },
+		// With no block layout the count is of the whole stream, and stands only with every declared byte there:
+		// 12000 samples would be 1.5 s, and the 32000 bytes at 16000 a second are 2.
+		Rate with { Name = "mp3, one declared byte missing", DeclaredData = 32001, Fact = 12000 },
+		Rate with { Name = "mp3, every declared byte there", Fact = 12000, Seconds = 1.5, Kbps = 170 },
+		// A count of 0 states none, with or without a block layout.
+		Rate with { Name = "mp3, fact of 0", Fact = 0 },
 		// A streaming writer's unknown size is not a chunk cut short. ffprobe 1.37.
 		Ima with { Name = "data size 0xFFFFFFFF", DeclaredData = uint.MaxValue },
 
@@ -419,6 +428,65 @@ public sealed class WavFactDurationTests
 		Assert.AreEqual (capacity, Dealt (row), "the dealt count is the hand count");
 		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity), 0.000001);
 		Assert.AreEqual (blockAlign, SecondsOf (row, 1, capacity + 1), 0.000001);
+	}
+
+	// No channels: nothing to divide a block among, and no properties.
+	[TestMethod]
+	[DataRow (MsAdpcm)]
+	[DataRow (ImaAdpcm)]
+	[DataRow (Gsm)]
+	[DataRow (Mp3)]
+	public void Read_Wav_NoChannels_HasNoProperties (int tag)
+	{
+		var result = WavFile.Read (Build (Ima with { Tag = tag, Channels = 0 }));
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (TimeSpan.Zero, result.File!.Properties.Duration);
+	}
+
+	// An fmt chunk under its 16 bytes gives no properties, whatever fact and data lie beside it.
+	[TestMethod]
+	[DataRow (0)]
+	[DataRow (1)]
+	[DataRow (3)]
+	[DataRow (13)]
+	[DataRow (15)]
+	public void Read_Wav_FmtUnder16Bytes_HasNoProperties (int length)
+	{
+		foreach (var tag in new[] { MsAdpcm, ImaAdpcm, Gsm, Mp3 }) {
+			var result = WavFile.Read (TestBuilders.Riff.Form ("WAVE",
+				TestBuilders.Riff.Chunk ("fmt ", Fmt (Ima with { Tag = tag }).AsSpan (0, length)),
+				TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (2041)),
+				TestBuilders.Riff.Chunk ("data", new byte[1024])));
+
+			Assert.IsTrue (result.IsSuccess, result.Error);
+			Assert.AreEqual (TimeSpan.Zero, result.File!.Properties.Duration, $"tag {tag}");
+			Assert.AreEqual (0, result.File.Properties.SampleRate, $"tag {tag}");
+		}
+	}
+
+	public static IEnumerable<object[]> HostileRows () => [
+		[Ima with { DataBytes = 2100, BlockAlign = 1024, Fact = 2100 }],
+		[ImaStereo with { DataBytes = 2100, Fact = 1020 }],
+		[Ms with { DataBytes = 2100, Fact = 2040 }],
+		[GsmRow with { DataBytes = 200, Fact = 700 }],
+		[GsmRow with { Name = "gsm, extensible", Tag = Extensible, SubFormat = Gsm, DataBytes = 200, Fact = 700 }],
+	];
+
+	// Every prefix and every byte changed, through the bytes and through a stream that leaves the sound on it: the fmt
+	// and fact fields are any value, and the data chunk any length.
+	[TestMethod]
+	[DynamicData (nameof (HostileRows))]
+	public void Read_Wav_HostileBlocks_NeverThrows (FactRow row)
+	{
+		var valid = Build (row);
+		var headers = valid.Length - row.DataBytes;
+
+		// Each of these fails, naming the inputs, when a read throws.
+		Hostile.EveryTruncation (valid, data => WavFile.Read (data));
+		Hostile.ByteFlips (valid, data => WavFile.Read (data), length: headers);
+		Hostile.EveryTruncation (valid, data => MediaFile.Read (new MemoryStream (data), "a.wav"));
+		Hostile.ByteFlips (valid, data => MediaFile.Read (new MemoryStream (data), "a.wav"), length: headers);
 	}
 
 	[TestMethod]
