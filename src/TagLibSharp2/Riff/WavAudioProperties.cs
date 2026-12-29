@@ -196,9 +196,15 @@ public static class WavAudioPropertiesParser
 	/// the size its header declares and the sample count of the file's <c>fact</c> chunk (0 when there is none), which
 	/// the RIFF specification gives as the length of a compressed stream, where the byte rate is only an average. The
 	/// count times the stream when <see cref="FactCountStands"/> says it stands. Of several fact chunks the first that
-	/// states a non-zero count is taken; a later one is not tried when that one does not stand. The bit rate is the
-	/// byte rate's while the two durations agree to within one block, and the bytes over the fact time otherwise.
+	/// states a non-zero count is taken; a later one is not tried when that one does not stand.
 	/// </summary>
+	/// <remarks>
+	/// The bit rate is the header's byte rate, unless a count stands and shows that rate to be wrong. The samples the
+	/// bytes code are then known: what the blocks hold where the format has a block layout, the padding of the last one
+	/// included, so that every count that stands beside the same bytes gives the same bit rate; for any other format,
+	/// the count. When the byte rate is 0, or the time it gives the bytes is more than one block away from the time of
+	/// those samples, the bit rate is the bytes over that time.
+	/// </remarks>
 	internal static AudioProperties? Parse (BinaryData fmtData, long dataBytes, long declaredBytes, uint factSamples)
 	{
 		if (fmtData.Length < 16)
@@ -226,12 +232,11 @@ public static class WavAudioPropertiesParser
 		if (FactCountStands (fmtData, dataBytes, declaredBytes, factSamples)) {
 			duration = Durations.FromSeconds ((double)factSamples / sampleRate);
 
-			// The header's byte rate stands while the two durations agree to within one block, which a padded last block
-			// accounts for. Past that, or with no byte rate, the rate is the bytes over the time.
 			// Both sides are seconds multiplied by the sample rate and the byte rate.
+			var coded = LayoutSamples (fmtData, FormatTag (fmtData), dataBytes, out _) is var held and > 0 ? held : factSamples;
 			long blockAlign = fmtData.ToUInt16LE (12);
-			if (byteRate == 0 || Math.Abs ((double)dataBytes * sampleRate - (double)factSamples * byteRate) > (double)blockAlign * sampleRate)
-				bitrate = Rates.Kbps ((double)dataBytes * 8 * sampleRate / factSamples);
+			if (byteRate == 0 || Math.Abs ((double)dataBytes * sampleRate - (double)coded * byteRate) > (double)blockAlign * sampleRate)
+				bitrate = Rates.Kbps ((double)dataBytes * 8 * sampleRate / coded);
 		}
 
 		var codec = GetFormatDescription (formatCode);
@@ -252,8 +257,7 @@ public static class WavAudioPropertiesParser
 
 	/// <summary>
 	/// Whether a fact chunk's sample count is the length of the stream in <paramref name="dataBytes"/> bytes of a data
-	/// chunk whose header declares <paramref name="declaredBytes"/>: the one rule both for reading the count and for
-	/// what a save, which writes the chunk at the size it holds, does with it.
+	/// chunk whose header declares <paramref name="declaredBytes"/>.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -264,9 +268,14 @@ public static class WavAudioPropertiesParser
 	/// </para>
 	/// <para>
 	/// For MS ADPCM, IMA ADPCM and GSM 6.10, plain or as an extensible sub-format, the block layout says what the bytes
-	/// hold (<see cref="FitsBlocks"/>), so the declared size plays no part: a size field that is larger than the bytes
-	/// there neither adds samples to them nor takes any away, and the same bytes give the same answer under any size
-	/// field.
+	/// hold (<see cref="LayoutSamples"/>). The count stands when they hold every sample it counts and fewer than one
+	/// whole block's samples more: a writer fills up the last block (ffmpeg 9.1 does for all three), so what the bytes
+	/// hold past the count is padding, and padding is less than a block. So the counts that stand beside the same bytes
+	/// are one run of at most a block's samples, and with more bytes neither end of the run moves down. A given count
+	/// starts to stand at the byte that completes its last sample for every channel, and stops at the byte that completes
+	/// a whole block's samples past it.
+	/// The declared size plays no part: a size field that is larger than the bytes there neither adds samples to them
+	/// nor takes any away, and the same bytes give the same answer under any size field.
 	/// </para>
 	/// <para>
 	/// For every other compressed format nothing in the header says what a byte holds, so the count is the file's own
@@ -284,13 +293,20 @@ public static class WavAudioPropertiesParser
 		if (fmtData.ToUInt16LE (2) == 0)
 			return false;
 
-		var formatCode = fmtData.ToUInt16LE (0);
-		var tag = formatCode == FormatExtensible && NamesSubFormat (fmtData) ? fmtData.ToUInt16LE (24) : formatCode;
+		var tag = FormatTag (fmtData);
 		return tag switch {
 			FormatPcm or FormatIeeeFloat or FormatALaw or FormatMuLaw or FormatExtensible => false,
-			FormatMsAdpcm or FormatImaAdpcm or FormatGsm610 => FitsBlocks (fmtData, tag, dataBytes, factSamples),
+			FormatMsAdpcm or FormatImaAdpcm or FormatGsm610 =>
+				LayoutSamples (fmtData, tag, dataBytes, out var perBlock) is var held && factSamples <= held && held - factSamples < perBlock,
 			_ => declaredBytes == NoDeclaredSize || dataBytes >= declaredBytes,
 		};
+	}
+
+	// The format tag, or an extensible fmt's sub-format tag where it names one. The fmt has its 16 bytes.
+	static ushort FormatTag (BinaryData fmtData)
+	{
+		var formatCode = fmtData.ToUInt16LE (0);
+		return formatCode == FormatExtensible && NamesSubFormat (fmtData) ? fmtData.ToUInt16LE (24) : formatCode;
 	}
 
 	// A wave format tag's SubFormat GUID is {tag}-0000-0010-8000-00AA00389B71 (Microsoft KSMedia.h,
@@ -304,36 +320,30 @@ public static class WavAudioPropertiesParser
 			&& fmtData.Span.Slice (26, 14).SequenceEqual (SubFormatTail);
 
 	/// <summary>
-	/// Whether a fact chunk's sample count fits the blocks in <paramref name="dataSize"/> bytes of MS ADPCM, IMA ADPCM
-	/// or GSM 6.10, whose block layouts give the samples in a block.
+	/// The samples every channel has in <paramref name="dataBytes"/> bytes of MS ADPCM, IMA ADPCM or GSM 6.10, and in
+	/// one whole block of it. Both are 0 where no layout says: for any other format, an IMA width that is not 3 or 4
+	/// bits, and a block that holds no sample.
 	/// </summary>
 	/// <remarks>
-	/// <para>
-	/// No stated wSamplesPerBlock is read: <see cref="BlockSamples"/> counts what the layout holds. Data is a whole
-	/// number of blocks ("a multiple of nBlockAlign bytes"), so with less than one the count is not used. Every block
-	/// before the last whole one is full, so the count is past them and no more than the whole blocks hold, plus what a
-	/// part block cut short after them holds for every channel: none when it is shorter than its header.
-	/// </para>
+	/// No stated wSamplesPerBlock is read: <see cref="BlockSamples"/> counts what the layout holds, in every whole block
+	/// and in what is there of one cut short after them, or of the only one. The documents know whole blocks only;
+	/// ffmpeg 9.1, run as a black box on mono files, decodes that many samples from a block cut short after any byte of
+	/// MS ADPCM, after a whole data word of IMA ADPCM and after a whole GSM packet.
 	/// </remarks>
-	static bool FitsBlocks (BinaryData fmtData, int tag, long dataSize, uint samples)
+	static long LayoutSamples (BinaryData fmtData, int tag, long dataBytes, out long samplesPerBlock)
 	{
 		long channels = fmtData.ToUInt16LE (2);
 		long blockAlign = fmtData.ToUInt16LE (12);
 		long bits = tag == FormatImaAdpcm ? fmtData.ToUInt16LE (14) : 4;
 		// DVI ADPCM defines no other width, so no layout says what such a block holds.
-		if (bits is not (3 or 4))
-			return false;
-
-		var samplesPerBlock = BlockSamples (tag, blockAlign, channels, bits);
+		samplesPerBlock = tag is FormatMsAdpcm or FormatImaAdpcm or FormatGsm610 && bits is (3 or 4)
+			? BlockSamples (tag, blockAlign, channels, bits)
+			: 0;
 		// A block too small for its own header, or for one GSM packet a channel, holds nothing.
 		if (samplesPerBlock == 0)
-			return false;
+			return 0;
 
-		var blocks = dataSize / blockAlign;
-		if (blocks == 0)
-			return false;
-		var part = BlockSamples (tag, dataSize - blocks * blockAlign, channels, bits);
-		return samples > (blocks - 1) * samplesPerBlock && samples <= blocks * samplesPerBlock + part;
+		return dataBytes / blockAlign * samplesPerBlock + BlockSamples (tag, dataBytes % blockAlign, channels, bits);
 	}
 
 	/// <summary>
