@@ -78,6 +78,9 @@ public sealed class Mp3InfoBitrateTests
 		["only the first unpadded"] = () => Ten48 ([.. Frames48 (1), .. TenOf (padding: true)[385..]], 128),
 		["a byte too few"] = () => Ten48 (TenOf (), 140, offBy: -1),
 		["a byte too many"] = () => Ten48 (TenOf (padding: true), 141, offBy: 1),
+		// The first frame's padding is known, so these counts leave the other nine a byte outside what they can take.
+		["first padded, counts of none padded"] = () => Ten48 ([.. Padded48 (), .. Frames48 (9)], 140, offBy: -1),
+		["first unpadded, counts of all padded"] = () => Ten48 ([.. Frames48 (1), .. TenOf (padding: true)[385..]], 141, offBy: 1),
 
 		// Without a byte count there is nothing to hold the frames to.
 		["no byte count"] = () => new ([.. Own48 (10, null), .. Frames48 (10)], 140, 10, 0.24),

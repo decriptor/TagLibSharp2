@@ -302,7 +302,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// The bitrate of a CBR stream behind an Info header, or 0 when the header's counts do not establish one (#325).
 	/// It is the bitrate the frame after the header's states: the header's own frame can be of a higher one, so that
 	/// the header fits (ffmpeg stores it in a 56 kbps frame in a 32 kbps stream). The counts establish it when the
-	/// header's byte count, less the header's own frame, are what <paramref name="frames"/> frames of that bitrate take.
+	/// header's byte count, less the header's own frame and that next frame, is what the other frames can take at that bitrate.
 	/// The average of those counts is off by the header's frame, which the bytes include and the frame count does not.
 	/// </summary>
 	static int ConstantBitrate (ReadOnlySpan<byte> stream, MpegFrame frame, uint frames, long streamBytes)
@@ -312,7 +312,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 			|| !MpegFrame.TryParse (stream[frame.FrameSize..], out var next) || next is null
 			|| next.Layer != frame.Layer || next.SampleRate != frame.SampleRate)
 			return 0;
-		return next.CanFill (frames, streamBytes - frame.FrameSize) ? next.Bitrate : 0;
+		return next.CanFill (frames - 1L, streamBytes - frame.FrameSize - next.FrameSize) ? next.Bitrate : 0;
 	}
 
 	static bool TryReadXing (BinaryData data, int offset, out XingHeader? header)
