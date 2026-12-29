@@ -686,7 +686,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// are cleared from the first on until one reports the same, which is kept with every fact chunk after it. With none
 	/// left the bytes time the saved file, which is <paramref name="reported"/> then: a count that times this file
 	/// (<see cref="WavAudioPropertiesParser.FactCountStands"/>) stands at the size held too, reports the same and is
-	/// kept, so a count is cleared only where the bytes already time this one.
+	/// kept, so a count is cleared only where the bytes already time this one. That takes a format with no block layout
+	/// and declared bytes that are missing: the size field changes nothing a block format reports, and PCM's counts time
+	/// nothing.
 	/// </remarks>
 	static int ClearedFactsEnd (RiffFile riff, BinaryData fmtData, uint held, AudioProperties reported)
 	{

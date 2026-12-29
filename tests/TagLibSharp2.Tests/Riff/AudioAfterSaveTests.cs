@@ -192,13 +192,13 @@ public sealed class AudioAfterSaveTests
 		return spare >= 0 && spare < codec.BlockSamples;
 	}
 
-	// The duration and bit rate: the count over the sample rate, and the header's byte rate, which is the blocks' own in
-	// these rows; with no byte rate (MP3), the bytes over the count's time. Without a count, the bytes over the byte
-	// rate, or nothing.
+	// The duration and bit rate: the count over the sample rate, and the blocks' own rate, which is the header's in these
+	// rows; for MP3, which has no byte rate here, the bytes over the count's time. Without a count, the samples of the
+	// blocks there, or nothing for MP3.
 	static string Timing (Codec codec, long held, long? declared, uint count)
 	{
 		if (!Stands (codec, held, declared, count))
-			return Describe (codec.ByteRate == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds ((double)held / codec.ByteRate), codec.HeaderKbps);
+			return Describe (TimeSpan.FromSeconds ((double)(held / codec.BlockAlign * codec.BlockSamples) / Codec.Rate), codec.HeaderKbps);
 
 		var seconds = (double)count / Codec.Rate;
 		return Describe (TimeSpan.FromSeconds (seconds), codec.ByteRate == 0 ? (int)Math.Truncate (held * 8 / seconds / 1000) : codec.HeaderKbps);

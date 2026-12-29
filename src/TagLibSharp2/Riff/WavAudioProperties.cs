@@ -182,8 +182,9 @@ public static class WavAudioPropertiesParser
 	};
 
 	/// <summary>
-	/// Parses audio properties from a fmt chunk and optional data chunk size. The duration and bit rate are those the
-	/// header's byte rate gives; a <see cref="WavFile"/> read also takes a compressed stream's fact chunk.
+	/// Parses audio properties from a fmt chunk and optional data chunk size. The duration and bit rate of MS ADPCM, IMA
+	/// ADPCM and GSM 6.10 are those of the blocks nBlockAlign lays out; every other format's are those the header's byte
+	/// rate gives. A <see cref="WavFile"/> read also takes a compressed stream's fact chunk.
 	/// </summary>
 	/// <param name="fmtData">The fmt chunk data (excluding chunk header).</param>
 	/// <param name="dataChunkSize">The size of the data chunk, or -1 if unknown.</param>
@@ -199,11 +200,19 @@ public static class WavAudioPropertiesParser
 	/// states a non-zero count is taken; a later one is not tried when that one does not stand.
 	/// </summary>
 	/// <remarks>
-	/// The bit rate is the header's byte rate, unless a count stands and shows that rate to be wrong. The samples the
-	/// bytes code are then known: what the blocks hold where the format has a block layout, the padding of the last one
-	/// included, so that every count that stands beside the same bytes gives the same bit rate; for any other format,
-	/// the count. When the byte rate is 0, or the time it gives the bytes is more than one block away from the time of
-	/// those samples, the bit rate is the bytes over that time.
+	/// <para>
+	/// A format with a block layout (<see cref="LayoutSamples"/>) is timed by its blocks. The bit rate is a whole
+	/// block's bytes over a whole block's samples, nBlockAlign x 8 x sample rate / samples per block: the fmt chunk alone
+	/// gives it, so no count of samples or bytes changes it. The duration is that of the count when it stands, and else
+	/// of the samples the bytes there hold, which are less than a block more than a count that stands. The header's byte rate, which some writers
+	/// get wrong (ffmpeg 9.1 states 1625 for GSM 6.10 at every sample rate), times only bytes that hold no sample.
+	/// </para>
+	/// <para>
+	/// For any other format the byte rate gives the bit rate, and the duration where no count stands. A count that
+	/// stands can show the byte rate to be wrong (<see cref="ByteRateAgrees"/>); the bit rate is then the bytes over the
+	/// count's time. Nothing else in the file states a rate, so between such a file and one whose count does not stand,
+	/// one byte shorter, the bit rate differs by as much as the header is wrong.
+	/// </para>
 	/// </remarks>
 	internal static AudioProperties? Parse (BinaryData fmtData, long dataBytes, long declaredBytes, uint factSamples)
 	{
@@ -214,30 +223,25 @@ public static class WavAudioPropertiesParser
 		var channels = fmtData.ToUInt16LE (2);
 		var sampleRate = Rates.SampleRate (fmtData.ToUInt32LE (4));
 		var byteRate = fmtData.ToUInt32LE (8);
-		// Block align at offset 12, not needed for basic properties
+		var blockAlign = fmtData.ToUInt16LE (12);
 		var bitsPerSample = fmtData.ToUInt16LE (14);
 
 		// Validate basic sanity
 		if (channels == 0 || sampleRate == 0)
 			return null;
 
+		var held = LayoutSamples (fmtData, FormatTag (fmtData), dataBytes, out var samplesPerBlock);
+		var counted = FactCountStands (fmtData, dataBytes, declaredBytes, factSamples);
+
 		// Calculate duration if we know the data size
-		var duration = TimeSpan.Zero;
-		if (dataBytes > 0 && byteRate > 0)
-			duration = Durations.FromCount (dataBytes, byteRate);
+		var duration = counted ? Durations.FromCount (factSamples, sampleRate)
+			: held > 0 ? Durations.FromCount (held, sampleRate)
+			: Durations.FromCount (dataBytes, byteRate);
 
 		// Calculate bitrate in kbps
-		var bitrate = Rates.Kbps (byteRate * 8L);
-
-		if (FactCountStands (fmtData, dataBytes, declaredBytes, factSamples)) {
-			duration = Durations.FromCount (factSamples, sampleRate);
-
-			// Both sides are seconds multiplied by the sample rate and the byte rate.
-			var coded = LayoutSamples (fmtData, FormatTag (fmtData), dataBytes, out _) is var held and > 0 ? held : factSamples;
-			long blockAlign = fmtData.ToUInt16LE (12);
-			if (byteRate == 0 || Math.Abs ((double)dataBytes * sampleRate - (double)coded * byteRate) > (double)blockAlign * sampleRate)
-				bitrate = Rates.Kbps ((double)dataBytes * 8 * sampleRate / coded);
-		}
+		var bitrate = samplesPerBlock > 0 ? Kbps (blockAlign, samplesPerBlock, sampleRate)
+			: counted && !ByteRateAgrees (byteRate, blockAlign, dataBytes, factSamples, sampleRate) ? Kbps (dataBytes, factSamples, sampleRate)
+			: Rates.Kbps (byteRate * 8L);
 
 		var codec = GetFormatDescription (formatCode);
 
@@ -248,6 +252,41 @@ public static class WavAudioPropertiesParser
 			bitsPerSample,
 			channels,
 			codec);
+	}
+
+	/// <summary>
+	/// The bit rate of <paramref name="bytes"/> that hold <paramref name="samples"/>, cut to whole kbps as
+	/// <see cref="Rates.Kbps(long)"/> cuts the header's byte rate: bytes x 8 x rate / samples / 1000. The byte rate a
+	/// writer cut to whole bytes a second gives the same number, as a kbps is a whole 125 bytes a second.
+	/// </summary>
+	/// <remarks>
+	/// Nothing overflows: a block is at most 65,535 bytes and a data chunk 4,294,967,295, and a sample rate at most
+	/// 2,147,483,647, whose product is under <see cref="long.MaxValue"/>.
+	/// </remarks>
+	static int Kbps (long bytes, long samples, int sampleRate) =>
+		Rates.Count ((ulong)(bytes * sampleRate / (125 * samples)));
+
+	/// <summary>
+	/// Whether the header's byte rate can be that of <paramref name="bytes"/> that play for the count's time, in a
+	/// format whose block layout is not known.
+	/// </summary>
+	/// <remarks>
+	/// Let H = count x byte rate / sample rate, the bytes the header gives the count's time, and B the bytes there. The
+	/// byte rate is kept when |H - B| / min (H, B) is at most min (nBlockAlign, B) / B. So the header is one block too
+	/// high at the most, when H is the larger: H - B is at most a block's bytes. And it is one block too low at the
+	/// most, when B is: the time B takes at the header's rate is at most a block's time over the count's, a block's time
+	/// being its share of the count's. The bound never depends on the byte rate it judges. "A block" is nBlockAlign as
+	/// the header declares it, and at most the bytes there: so neither rate is kept past twice the other, however short
+	/// the stream or large the block align. A block align of 0 or 1 (which MPEG audio may state) allows no
+	/// deviation or one byte's, and a byte rate of 0 is never kept.
+	/// Both sides are multiplied by B, the sample rate and min (H, B); the largest product, of three 32-bit fields, is
+	/// under 2^96, which a decimal holds exactly.
+	/// </remarks>
+	static bool ByteRateAgrees (uint byteRate, ushort blockAlign, long bytes, uint samples, int sampleRate)
+	{
+		var stated = (decimal)samples * byteRate;
+		var actual = (decimal)bytes * sampleRate;
+		return Math.Abs (stated - actual) * bytes <= Math.Min (blockAlign, bytes) * Math.Min (stated, actual);
 	}
 
 	/// <summary>
@@ -337,8 +376,9 @@ public static class WavAudioPropertiesParser
 		samplesPerBlock = tag is FormatMsAdpcm or FormatImaAdpcm or FormatGsm610 && bits is (3 or 4)
 			? BlockSamples (tag, blockAlign, channels, bits)
 			: 0;
-		// A block too small for its own header, or for one GSM packet a channel, holds nothing.
-		if (samplesPerBlock == 0)
+		// A block too small for its own header, or for one GSM packet a channel, holds nothing. A size only a caller of
+		// the public Parse can give, whose samples would overflow (a byte holds fewer than 8), is left to the byte rate.
+		if (samplesPerBlock == 0 || dataBytes is <= 0 or > long.MaxValue / 8)
 			return 0;
 
 		return dataBytes / blockAlign * samplesPerBlock + BlockSamples (tag, dataBytes % blockAlign, channels, bits);

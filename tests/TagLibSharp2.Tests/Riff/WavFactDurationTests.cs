@@ -9,8 +9,10 @@ using TagLibSharp2.Tests.Kit.Contracts;
 namespace TagLibSharp2.Tests.Riff;
 
 /// <summary>
-/// A compressed WAV is timed by its fact chunk's sample count (#331), and its bit rate is then the bytes over that
-/// time. The header values of the first rows are those of files ffmpeg wrote.
+/// A compressed WAV is timed by its fact chunk's sample count (#331). A block format's bit rate is its layout's, and a
+/// count that does not stand leaves it timed by the samples its blocks hold; any other format's is the byte rate, or the
+/// bytes over the count's time where that shows the byte rate to be wrong. The header values of the first rows are those
+/// of files ffmpeg wrote.
 /// For ffmpeg's IMA file of 1.37 s, ffprobe 9.1 reads 1.37 s, and ExifTool 13.71 and MediaInfo 26.12 the byte rate's
 /// 1.39 s; MediaInfo reads the MS ADPCM one at 1.37 s too.
 /// </summary>
@@ -38,8 +40,11 @@ public sealed class WavFactDurationTests
 	}
 
 	// Mono IMA ADPCM as ffmpeg writes it: 30 blocks of 1024 bytes, 2041 samples each, so the blocks hold 61230 samples
-	// and 29 of them 59189. Without a usable fact the byte rate gives 30720 / 22125 = 1.388475 s at 177 kbps.
+	// and 29 of them 59189. A block is 1024 x 8 x 44100 / 2041 = 177004 bits a second. Without a usable fact the blocks
+	// give 61230 / 44100 = 1.388435 s; where no layout is known the byte rate gives 30720 / 22125 = 1.388475 s.
 	static readonly FactRow Ima = new ("ima", ImaAdpcm, 1, 44100, 22125, 1024, 4, 30720, 60417, 1.37, 177, SamplesPerBlock: 2041);
+
+	static readonly FactRow ImaByBlocks = Ima with { Seconds = 61230d / 44100 };
 
 	static readonly FactRow ImaByBytes = Ima with { Seconds = 30720d / 22125 };
 
@@ -49,18 +54,25 @@ public sealed class WavFactDurationTests
 	// MS ADPCM: 30 blocks of 2036.
 	static readonly FactRow Ms = new ("ms adpcm", MsAdpcm, 1, 44100, 22179, 1024, 4, 30720, 60417, 1.37, 177, SamplesPerBlock: 2036);
 
-	static readonly FactRow MsByBytes = Ms with { Seconds = 30720d / 22179 };
+	static readonly FactRow MsByBlocks = Ms with { Seconds = 61080d / 44100 };
 
 	static readonly FactRow GsmRow = new ("gsm", Gsm, 1, 8000, 1625, 65, 0, 2145, 10400, 1.3, 13, SamplesPerBlock: 320);
 
-	// MP3 with a byte rate of 16000, blocks of 1600 bytes (0.1 s) and 32000 bytes of data (2 s): the header's 128 kbps
-	// stands for a fact of 2 s give or take one block, 15200 to 16800 samples.
+	// MP3 with a byte rate of 16000 and 32000 bytes in 20 blocks of 1600. A fact of 16000 samples is 2 s, the byte rate's
+	// time. The header's 128 kbps stands while the two are within a block: up to 33600 bytes of 16000 a second (16800
+	// samples), and down to where 2 s is the count's time and a twentieth more (2 / 1.05 s, 15238.1 samples).
 	static readonly FactRow Rate = new ("rate, fact of the byte rate's time", Mp3, 1, 8000, 16000, 1600, 0, 32000, 16000, 2.0, 128);
+
+	// One block of 1600 bytes, 800 samples: 0.1 s at 16000 bytes a second.
+	static readonly FactRow RateOneBlock = Rate with { DataBytes = 1600, Fact = 800, Seconds = 0.1 };
+
+	// One GSM packet, 320 samples.
+	static readonly FactRow GsmPacket = GsmRow with { DataBytes = 65, Fact = 320, Seconds = 0.04 };
 
 	// ffmpeg's IMA file of 0.01 s at 8 kHz: one block of 1024 bytes, 2041 samples, for a count of 80.
 	static readonly FactRow Short = new ("ima, 0.01 s", ImaAdpcm, 1, 8000, 4013, 1024, 4, 1024, 80, 0.01, 32, SamplesPerBlock: 2041);
 
-	static readonly FactRow ShortByBytes = Short with { Seconds = 1024d / 4013 };
+	static readonly FactRow ShortByBlocks = Short with { Seconds = 2041d / 8000 };
 
 	// The values ffprobe gave are named where it was run on the same header, fact and data size.
 	static readonly FactRow[] Cases = [
@@ -79,10 +91,52 @@ public sealed class WavFactDurationTests
 
 		// Either side of one block between the two durations.
 		Rate,
-		Rate with { Name = "rate, one block short", Fact = 15200, Seconds = 1.9 },
-		Rate with { Name = "rate, past one block short", Fact = 15199, Seconds = 15199d / 8000, Kbps = 134 },
+		Rate with { Name = "rate, one block short", Fact = 15239, Seconds = 15239d / 8000 },
+		Rate with { Name = "rate, past one block short", Fact = 15238, Seconds = 15238d / 8000, Kbps = 134 },
 		Rate with { Name = "rate, one block long", Fact = 16800, Seconds = 2.1 },
 		Rate with { Name = "rate, past one block long", Fact = 16801, Seconds = 16801d / 8000, Kbps = 121 },
+		// The same bound from the byte rate's side: the bytes are 2 s at 16000 a second, and 15238.1 to 16800 is within a
+		// block of that. One in a stream of one block is up to twice or half of it, and no further, however low or high
+		// (the reviewer's 125 a second, and its mirror): the bound does not grow with the byte rate it judges.
+		Rate with { Name = "byte rate too low, 20 blocks", ByteRate = 15238 },
+		Rate with { Name = "byte rate low by a block, 20 blocks", ByteRate = 15239, Kbps = 121 },
+		Rate with { Name = "byte rate high by a block, 20 blocks", ByteRate = 16800, Kbps = 134 },
+		Rate with { Name = "byte rate too high, 20 blocks", ByteRate = 16801 },
+		Rate with { Name = "byte rate of 1, 20 blocks", ByteRate = 1 },
+		RateOneBlock with { Name = "byte rate of 125, one block", ByteRate = 125 },
+		RateOneBlock with { Name = "byte rate under half, one block", ByteRate = 7999 },
+		RateOneBlock with { Name = "byte rate of half, one block", ByteRate = 8000, Kbps = 64 },
+		RateOneBlock with { Name = "byte rate of twice, one block", ByteRate = 32000, Kbps = 256 },
+		RateOneBlock with { Name = "byte rate over twice, one block", ByteRate = 32001 },
+		RateOneBlock with { Name = "byte rate of 100 times, one block", ByteRate = 1600000 },
+		// A block align larger than the bytes there is no more than those bytes; one of 0 or 1, as MPEG audio may state,
+		// leaves no room, or a byte's.
+		RateOneBlock with { Name = "block align past the bytes, byte rate of twice", BlockAlign = 65535, ByteRate = 32000, Kbps = 256 },
+		RateOneBlock with { Name = "block align past the bytes, byte rate over twice", BlockAlign = 65535, ByteRate = 32001 },
+		RateOneBlock with { Name = "block align past the bytes, byte rate of 1", BlockAlign = 65535, ByteRate = 1 },
+		RateOneBlock with { Name = "no block align, the byte rate exact", BlockAlign = 0 },
+		RateOneBlock with { Name = "no block align, the byte rate out", BlockAlign = 0, ByteRate = 16125 },
+		RateOneBlock with { Name = "block align of 1, a byte out", BlockAlign = 1, ByteRate = 16010, DataBytes = 1601, Seconds = 0.1 },
+		RateOneBlock with { Name = "block align of 1, two bytes out", BlockAlign = 1, ByteRate = 16125 },
+
+		// A block format's byte rate is not read: the layout's is the bit rate, too low or high, one block or many, with a
+		// count that stands or one that does not. The first is the reviewer's file.
+		GsmPacket with { Name = "gsm, byte rate of 125, one block", ByteRate = 125 },
+		GsmPacket with { Name = "gsm, byte rate of 100 times, one block", ByteRate = 162500 },
+		GsmPacket with { Name = "gsm, no byte rate, one block", ByteRate = 0 },
+		GsmPacket with { Name = "gsm, no byte rate, one block, a fact past it", ByteRate = 0, Fact = 321 },
+		GsmPacket with { Name = "gsm, no byte rate, one block, no fact", ByteRate = 0, Fact = null },
+		GsmRow with { Name = "gsm, byte rate of 125, 33 blocks", ByteRate = 125 },
+		GsmRow with { Name = "gsm, byte rate of 100 times, 33 blocks", ByteRate = 162500 },
+		GsmRow with { Name = "gsm, byte rate of 125, no fact", ByteRate = 125, Fact = null, Seconds = 1.32 },
+		ImaByBlocks with { Name = "ima, no byte rate, no fact", ByteRate = 0, Fact = null },
+		ImaByBlocks with { Name = "ima, byte rate of 125, fact of both channels", ByteRate = 125, Fact = 120834 },
+		MsByBlocks with { Name = "ms adpcm, no byte rate, no fact", ByteRate = 0, Fact = null },
+		// ffmpeg states 1625 for GSM 6.10 at every sample rate. 140 packets at 44.1 kHz are 44800 samples, which ffmpeg
+		// decodes: 1.015873 s, 9100 bytes, 71663 bits a second. By 1625 they would be 5.6 s at 13 kbps.
+		new ("gsm at 44100, ffmpeg's byte rate", Gsm, 1, 44100, 1625, 65, 0, 9100, 44500, 44500d / 44100, 71),
+		new ("gsm at 44100, ffmpeg's byte rate, no fact", Gsm, 1, 44100, 1625, 65, 0, 9100, null, 44800d / 44100, 71),
+		new ("gsm at 16000, ffmpeg's byte rate, no fact", Gsm, 1, 16000, 1625, 65, 0, 3250, null, 1.0, 26),
 		// The fact is believed against the byte rate: nothing in the header bounds it (ffprobe keeps the byte rate).
 		Rate with { Name = "fact of twice the byte rate's time", Fact = 32000, Seconds = 4.0, Kbps = 64 },
 		// No byte rate to keep, though the two sides are within a block of nothing: 990 bytes over 1 s.
@@ -90,42 +144,42 @@ public sealed class WavFactDurationTests
 
 		// Either side of the blocks held. ffprobe 1.388435 at 61230 and 1.388458 at 61231, which it believes.
 		Ima with { Name = "fact at the capacity", Fact = 61230, Seconds = 61230d / 44100 },
-		ImaByBytes with { Name = "fact one past the capacity", Fact = 61231 },
+		ImaByBlocks with { Name = "fact one past the capacity", Fact = 61231 },
 		// ffprobe 1.342177 at 59190 and 1.342154 at 59189. The blocks are the same 30 whatever the count says of the last
 		// one, so the bit rate is the header's for each.
 		Ima with { Name = "fact one into the last block", Fact = 59190, Seconds = 59190d / 44100 },
-		ImaByBytes with { Name = "fact the blocks before the last would hold", Fact = 59189 },
+		ImaByBlocks with { Name = "fact the blocks before the last would hold", Fact = 59189 },
 		// ffprobe 1.393197 (the bytes).
-		ImaByBytes with { Name = "fact of half the samples", Fact = 15200 },
+		ImaByBlocks with { Name = "fact of half the samples", Fact = 15200 },
 		// The count of both channels. ffprobe 1.37.
-		ImaStereo with { Name = "stereo fact of samples times channels", Fact = 120834, Seconds = 61440d / 44403 },
-		MsByBytes with { Name = "ms adpcm, fact past the capacity", Fact = 70000 },
-		GsmRow with { Name = "gsm, fact past the capacity", Fact = 10561, Seconds = 2145d / 1625 },
+		ImaStereo with { Name = "stereo fact of samples times channels", Fact = 120834, Seconds = 61020d / 44100 },
+		MsByBlocks with { Name = "ms adpcm, fact past the capacity", Fact = 70000 },
+		GsmRow with { Name = "gsm, fact past the capacity", Fact = 10561, Seconds = 1.32 },
 
 		// A part block shorter than its header (4 bytes a channel, 7 for MS) holds nothing: 29 blocks and 3 bytes are 29
 		// blocks, and one stray byte changes nothing. ffprobe 1.342154 and 1.37.
 		Ima with { Name = "29 blocks and 3 bytes", DataBytes = 29699, Fact = 59189, Seconds = 59189d / 44100 },
 		Ima with { Name = "a stray byte", DataBytes = 30721 },
-		ImaByBytes with { Name = "three stray bytes hold nothing", DataBytes = 30723, Fact = 61231, Seconds = 30723d / 22125 },
+		ImaByBlocks with { Name = "three stray bytes hold nothing", DataBytes = 30723, Fact = 61231 },
 		// From its header on, a part block holds that header's samples: 4 bytes hold 1 (IMA), 7 bytes hold 2 (MS).
 		Ima with { Name = "a part block of a header", DataBytes = 30724, Fact = 61231, Seconds = 61231d / 44100 },
-		ImaByBytes with { Name = "past a part block of a header", DataBytes = 30724, Fact = 61232, Seconds = 30724d / 22125 },
+		ImaByBlocks with { Name = "past a part block of a header", DataBytes = 30724, Fact = 61232, Seconds = 61231d / 44100 },
 		Ms with { Name = "ms adpcm, a part block of a header", DataBytes = 30727, Fact = 61082, Seconds = 61082d / 44100 },
-		MsByBytes with { Name = "ms adpcm, past a part block of a header", DataBytes = 30727, Fact = 61083, Seconds = 30727d / 22179 },
-		MsByBytes with { Name = "ms adpcm, six stray bytes hold nothing", DataBytes = 30726, Fact = 61081, Seconds = 30726d / 22179 },
+		MsByBlocks with { Name = "ms adpcm, past a part block of a header", DataBytes = 30727, Fact = 61083, Seconds = 61082d / 44100 },
+		MsByBlocks with { Name = "ms adpcm, six stray bytes hold nothing", DataBytes = 30726, Fact = 61081 },
 		// What the bytes hold past the count is the padding of the last block, less than one block. 1024 bytes hold 2041
 		// samples, 1064 hold (40 - 4) x 2 + 1 = 73 more, 1067 hold 79 more and 1068 hold 81 more. Past a count of 80 that
 		// is 2034, 2040 and 2042 samples, and a block is 2041: the first two may be padding, the third may not.
 		Short with { Name = "a count of 80, 40 bytes past its block", DataBytes = 1064 },
 		Short with { Name = "a count of 80, 43 bytes past its block", DataBytes = 1067 },
-		ShortByBytes with { Name = "a count of 80, 44 bytes past its block", DataBytes = 1068, Seconds = 1068d / 4013 },
+		ShortByBlocks with { Name = "a count of 80, 44 bytes past its block", DataBytes = 1068, Seconds = 2122d / 8000 },
 		// 2047 bytes hold 2041 + (1023 - 4) x 2 + 1 = 4080 samples, 4000 past the count, as 2048 hold 4002 past it.
-		ShortByBytes with { Name = "a count of 80, two blocks less a byte", DataBytes = 2047, Seconds = 2047d / 4013 },
-		ShortByBytes with { Name = "a count of 80, two blocks", DataBytes = 2048, Seconds = 2048d / 4013 },
+		ShortByBlocks with { Name = "a count of 80, two blocks less a byte", DataBytes = 2047, Seconds = 4080d / 8000 },
+		ShortByBlocks with { Name = "a count of 80, two blocks", DataBytes = 2048, Seconds = 4082d / 8000 },
 		// MS ADPCM: 1024 bytes hold 2036, and from 7 bytes on a part block holds (bytes - 7) x 2 + 2 more: 80 at 46, which
 		// is 2036 past the count, a whole block; 78 at 45, which is 2034.
 		new ("ms adpcm, a count of 80, 45 bytes past its block", MsAdpcm, 1, 8000, 4023, 1024, 4, 1069, 80, 0.01, 32),
-		new ("ms adpcm, a count of 80, 46 bytes past its block", MsAdpcm, 1, 8000, 4023, 1024, 4, 1070, 80, 1070d / 4023, 32),
+		new ("ms adpcm, a count of 80, 46 bytes past its block", MsAdpcm, 1, 8000, 4023, 1024, 4, 1070, 80, 2116d / 8000, 32),
 		// GSM: 129 bytes are one packet and 64 bytes that hold nothing. The packets' rate is the header's.
 		new ("gsm, 64 stray bytes", Gsm, 1, 8000, 1625, 65, 0, 129, 100, 0.0125, 13),
 		// Two packets, 640 samples: 540 past the count.
@@ -134,22 +188,24 @@ public sealed class WavFactDurationTests
 		// from them. The count's 80 are among them; 994 are not.
 		Short with { Name = "less than a block, the count in it", DataBytes = 500 },
 		Short with { Name = "less than a block, all of the count's samples", DataBytes = 500, Fact = 993, Seconds = 993d / 8000 },
-		ShortByBytes with { Name = "less than a block, one sample missing", DataBytes = 500, Fact = 994, Seconds = 500d / 4013 },
-		// 60000 bytes of a 65535-byte block hold 119993 samples of its 131063: a count of 1 fits, as it fits the whole block.
-		new ("less than a block of 65535", ImaAdpcm, 1, 44100, 22125, 65535, 4, 60000, 1, 1d / 44100, 177),
+		ShortByBlocks with { Name = "less than a block, one sample missing", DataBytes = 500, Fact = 994, Seconds = 993d / 8000 },
+		// 60000 bytes of a 65535-byte block hold 119993 samples of its 131063, and ffmpeg decodes them. A count of 1 fits,
+		// as it fits the whole block a writer fills up for one sample: ffmpeg writes 2041 samples for 80 just so. Such a
+		// block is 65535 x 8 x 44100 / 131063 = 176409 bits a second.
+		new ("less than a block of 65535", ImaAdpcm, 1, 44100, 22125, 65535, 4, 60000, 1, 1d / 44100, 176),
 
 		// The stated samples per block is not read for ADPCM: wrong, missing, or in an fmt that says it has none.
 		Ima with { Name = "stated 1", SamplesPerBlock = 1 },
-		ImaByBytes with { Name = "stated 1, fact of 30", SamplesPerBlock = 1, Fact = 30 },
+		ImaByBlocks with { Name = "stated 1, fact of 30", SamplesPerBlock = 1, Fact = 30 },
 		Ms with { Name = "ms adpcm, stated 100", SamplesPerBlock = 100 },
-		ImaByBytes with { Name = "nothing stated, fact of both channels", SamplesPerBlock = 0, Fact = 120834 },
-		ImaByBytes with { Name = "cbSize 0", CbSize = 0, SamplesPerBlock = 65535, Fact = 120834 },
+		ImaByBlocks with { Name = "nothing stated, fact of both channels", SamplesPerBlock = 0, Fact = 120834 },
+		ImaByBlocks with { Name = "cbSize 0", CbSize = 0, SamplesPerBlock = 65535, Fact = 120834 },
 		// 3 bits a sample: (1024 - 4) x 8 / 3 + 1 = 2721 a block, 81630 in 30.
 		Ima with { Name = "3-bit ima", Bits = 3, Fact = 81630, Seconds = 81630d / 44100, Kbps = 132 },
 		// DVI ADPCM allows 3 and 4 bits. 30 blocks of 2721 samples are 81630, and 29 of them 78909.
 		Ima with { Name = "3-bit ima, one into the last block", Bits = 3, Fact = 78910, Seconds = 78910d / 44100, Kbps = 132 },
-		ImaByBytes with { Name = "3-bit ima, one past the capacity", Bits = 3, Fact = 81631 },
-		ImaByBytes with { Name = "3-bit ima, the blocks before the last", Bits = 3, Fact = 78909 },
+		ImaByBytes with { Name = "3-bit ima, one past the capacity", Bits = 3, Fact = 81631, Seconds = 81630d / 44100, Kbps = 132 },
+		ImaByBytes with { Name = "3-bit ima, the blocks before the last", Bits = 3, Fact = 78909, Seconds = 81630d / 44100, Kbps = 132 },
 		// No layout for any other width: the bytes time it, whether the fact fits its own width (2 bits: 4081 a block,
 		// 29 x 4081 + 10; 5 bits: 1633) or the 4-bit one.
 		ImaByBytes with { Name = "2-bit ima", Bits = 2, Fact = 118359 },
@@ -162,11 +218,18 @@ public sealed class WavFactDurationTests
 		// A block too small for its own header holds nothing.
 		ImaByBytes with { Name = "no block align", BlockAlign = 0, Fact = 120834 },
 		ImaByBytes with { Name = "block align under the header", BlockAlign = 3, Fact = 30 },
+		// With no layout and no byte rate nothing times those either.
+		Ima with { Name = "no block align, no byte rate", BlockAlign = 0, ByteRate = 0, Seconds = 0, Kbps = 0 },
+		Ima with { Name = "2-bit ima, no byte rate", Bits = 2, ByteRate = 0, Seconds = 0, Kbps = 0 },
+		new ("ms adpcm, no block align", MsAdpcm, 1, 44100, 22179, 0, 4, 30720, 60417, 30720d / 22179, 177),
+		new ("gsm, block align under a packet", Gsm, 1, 8000, 1625, 64, 0, 2145, 10400, 1.32, 13),
+		// Bytes that hold no sample have a layout's bit rate and the byte rate's time, as they had.
+		Ima with { Name = "three bytes of a block", DataBytes = 3, Seconds = 3d / 22125 },
 		// WAVEFORMATEXTENSIBLE's union holds the valid bits there: the sub-format's layout bounds the count all the same.
 		// ffmpeg writes this above 48 kHz; with the fact doubled ffprobe gives 2.0.
 		new ("ima, extensible", Extensible, 1, 96000, 48164, 1024, 4, 97280, 192000, 2.0, 385, SamplesPerBlock: 4, SubFormat: ImaAdpcm),
-		new ("ima, extensible, fact doubled", Extensible, 1, 96000, 48164, 1024, 4, 97280, 384000, 97280d / 48164, 385, SamplesPerBlock: 4, SubFormat: ImaAdpcm),
-		new ("ms adpcm, extensible, fact doubled", Extensible, 1, 96000, 48282, 1024, 4, 97280, 384000, 97280d / 48282, 386, SamplesPerBlock: 4, SubFormat: MsAdpcm),
+		new ("ima, extensible, fact doubled", Extensible, 1, 96000, 48164, 1024, 4, 97280, 384000, 193895d / 96000, 385, SamplesPerBlock: 4, SubFormat: ImaAdpcm),
+		new ("ms adpcm, extensible, fact doubled", Extensible, 1, 96000, 48282, 1024, 4, 97280, 384000, 193420d / 96000, 386, SamplesPerBlock: 4, SubFormat: MsAdpcm),
 
 		// Only a whole extensible fmt (40 bytes, cbSize 22) with a wave format tag's GUID names a sub-format; else the
 		// bytes time the stream, however plausible the fact.
@@ -180,29 +243,30 @@ public sealed class WavFactDurationTests
 		// DVI ADPCM takes the channels in turn a 4-byte word each. One stereo block of 1017, then 12 bytes (both headers
 		// and one word, the left's) add the header's frame only; 16 bytes add 9.
 		ImaStereo with { Name = "stereo, part block of the left's word", DataBytes = 1036, Fact = 1018, Seconds = 1018d / 44100, Kbps = 355 },
-		new ("stereo, past a part block of the left's word", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1036, 1019, 1036d / 44403, 355),
+		new ("stereo, past a part block of the left's word", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1036, 1019, 1018d / 44100, 355),
 		ImaStereo with { Name = "stereo, part block of both words", DataBytes = 1040, Fact = 1026, Seconds = 1026d / 44100 },
-		new ("stereo, past a part block of both words", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1040, 1027, 1040d / 44403, 355),
+		new ("stereo, past a part block of both words", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1040, 1027, 1026d / 44100, 355),
 		// Three channels in 1024 bytes: 12 bytes of headers, then 1012 bytes are 253 data words, 84 for each channel and
 		// one more for the first. The third has 84 x 8 = 672 codes and its header's sample: 673 a block, 20190 in 30. The
-		// document's formula, (1012 x 8) / (4 x 3) + 1 = 675, counts the first channel's odd word for all three.
-		new ("three channels", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20190, 20190d / 44100, 528),
-		new ("three channels, one past", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20191, 30720d / 66000, 528),
+		// document's formula, (1012 x 8) / (4 x 3) + 1 = 675, counts the first channel's odd word for all three. A block is
+		// 1024 x 8 x 44100 / 673 = 536803 bits a second, whatever byte rate the header states.
+		new ("three channels", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20190, 20190d / 44100, 536),
+		new ("three channels, one past", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20191, 20190d / 44100, 536),
 		// Nor is GSM's stated count read: a packet is 320 samples.
 		GsmRow with { Name = "gsm, nothing stated", SamplesPerBlock = 0 },
-		GsmRow with { Name = "gsm, nothing stated, fact past the capacity", SamplesPerBlock = 0, Fact = 80000, Seconds = 2145d / 1625 },
+		GsmRow with { Name = "gsm, nothing stated, fact past the capacity", SamplesPerBlock = 0, Fact = 80000, Seconds = 1.32 },
 		GsmRow with { Name = "gsm, stated 1", SamplesPerBlock = 1 },
 		// The extensible form is bounded by the same block: one block holds 320, whatever its union says.
 		new ("gsm, extensible", Extensible, 1, 8000, 1625, 65, 0, 2145, 10400, 1.3, 13, SamplesPerBlock: 320, SubFormat: Gsm),
-		new ("gsm, extensible, a second of fact in one block", Extensible, 1, 8000, 1625, 65, 0, 65, 8000, 65d / 1625, 13, SamplesPerBlock: 320, SubFormat: Gsm),
+		new ("gsm, extensible, a second of fact in one block", Extensible, 1, 8000, 1625, 65, 0, 65, 8000, 0.04, 13, SamplesPerBlock: 320, SubFormat: Gsm),
 		// Two channels take 130 bytes for 320 samples each: 16 blocks and 65 bytes over.
 		new ("gsm, two channels", Gsm, 2, 8000, 3250, 130, 0, 2145, 5120, 0.64, 26),
-		new ("gsm, two channels, the count of both", Gsm, 2, 8000, 3250, 130, 0, 2145, 10240, 2145d / 3250, 26),
+		new ("gsm, two channels, the count of both", Gsm, 2, 8000, 3250, 130, 0, 2145, 10240, 0.64, 26),
 		GsmRow with { Name = "gsm, cbSize 0", CbSize = 0, SamplesPerBlock = 1, Fact = 10400 },
 		GsmRow with { Name = "gsm, no block align", BlockAlign = 0, Seconds = 2145d / 1625 },
 		GsmRow with { Name = "gsm, less than a block", DataBytes = 64, Fact = 80, Seconds = 64d / 1625 },
 
-		GsmRow with { Name = "gsm, a part block counts nothing", DataBytes = 2175, Fact = 10561, Seconds = 2175d / 1625 },
+		GsmRow with { Name = "gsm, a part block counts nothing", DataBytes = 2175, Fact = 10561, Seconds = 1.32 },
 		// Another format's word at that offset is not samples per block: MPEGLAYER3WAVEFORMAT's wID is 1 there.
 		new ("mp3, wID of 1", Mp3, 2, 44100, 0, 1152, 0, 52713, 221605, 221605d / 44100, 83, SamplesPerBlock: 1),
 		// ffmpeg writes a byte rate of 0 for MP3, and for this G.722 four times the true one.
@@ -211,8 +275,8 @@ public sealed class WavFactDurationTests
 		new ("mp3, fact of 2^32-1", Mp3, 2, 44100, 0, 1152, 0, 990, uint.MaxValue, uint.MaxValue / 44100d, 0),
 
 		// Nothing to go by.
-		ImaByBytes with { Name = "no fact", Fact = null },
-		ImaByBytes with { Name = "fact of 0", Fact = 0 },
+		ImaByBlocks with { Name = "no fact", Fact = null },
+		ImaByBlocks with { Name = "fact of 0", Fact = 0 },
 		new ("no byte rate and no fact", Mp3, 2, 44100, 0, 1152, 0, 990, null, 0, 0),
 		new ("no data bytes", Mp3, 2, 44100, 0, 1152, 0, 0, 44100, 0, 0),
 		ImaByBytes with { Name = "no data bytes, fact", DataBytes = 0, Fact = 2041, Seconds = 0 },
@@ -220,7 +284,7 @@ public sealed class WavFactDurationTests
 		// A size field past the bytes there changes nothing for a format whose blocks say what they hold: the count is
 		// in the 30 blocks there, or it is not.
 		Ima with { Name = "data size past the bytes there", DeclaredData = 40000 },
-		ImaByBytes with { Name = "data size past the bytes there, fact past them too", DeclaredData = 40000, Fact = 61231 },
+		ImaByBlocks with { Name = "data size past the bytes there, fact past them too", DeclaredData = 40000, Fact = 61231 },
 		// With no block layout the count is of the whole stream, and stands only with every declared byte there:
 		// 12000 samples would be 1.5 s, and the 32000 bytes at 16000 a second are 2.
 		Rate with { Name = "mp3, one declared byte missing", DeclaredData = 32001, Fact = 12000 },
@@ -302,9 +366,9 @@ public sealed class WavFactDurationTests
 	// A 16-byte fmt states no samples per block: the block layout still bounds the count (GSM: 15 packets of 65 in a
 	// 1024-byte block, 4800 samples, 144000 in 30), and nothing bounds MP3's.
 	[TestMethod]
-	[DataRow (ImaAdpcm, 120834u, 30720d / 22125)]
+	[DataRow (ImaAdpcm, 120834u, 61230d / 44100)]
 	[DataRow (Gsm, 144000u, 144000d / 44100)]
-	[DataRow (Gsm, 144001u, 30720d / 22125)]
+	[DataRow (Gsm, 144001u, 144000d / 44100)]
 	[DataRow (Mp3, 120834u, 120834d / 44100)]
 	public void Read_Wav_WithNoFmtExtension (int tag, uint fact, double seconds)
 	{
@@ -408,7 +472,8 @@ public sealed class WavFactDurationTests
 	}
 
 	// The count is used up to what every channel holds in the blocks and no further, and past the blocks before the
-	// last: so a block's capacity is the least channel's, whatever nBlockAlign is.
+	// last; any other count leaves the samples the blocks hold: so a block's capacity is the least channel's, whatever
+	// nBlockAlign is.
 	[TestMethod]
 	[DynamicData (nameof (BlockRows))]
 	public void Read_Wav_BlockHoldsWhatItsLeastChannelHolds (BlockRow row)
@@ -416,17 +481,19 @@ public sealed class WavFactDurationTests
 		var capacity = Dealt (row);
 
 		if (capacity == 0) {
+			// No layout, so the byte rate's time.
 			Assert.AreEqual (row.BlockAlign, SecondsOf (row, 1, 1), 0.000001, "a block that holds nothing");
 			Assert.AreEqual (row.BlockAlign * 3, SecondsOf (row, 3, 1), 0.000001, "three blocks that hold nothing");
 			return;
 		}
 
 		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity), 0.000001, "one block, full");
-		Assert.AreEqual (row.BlockAlign, SecondsOf (row, 1, capacity + 1), 0.000001, "one block, one sample past");
+		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity + 1), 0.000001, "one block, one sample past");
 		Assert.AreEqual (3 * capacity / 8000d, SecondsOf (row, 3, 3 * capacity), 0.000001, "three blocks, full");
-		Assert.AreEqual (row.BlockAlign * 3, SecondsOf (row, 3, 3 * capacity + 1), 0.000001, "three blocks, one sample past");
+		Assert.AreEqual (3 * capacity / 8000d, SecondsOf (row, 3, 3 * capacity + 1), 0.000001, "three blocks, one sample past");
 		Assert.AreEqual ((2 * capacity + 1) / 8000d, SecondsOf (row, 3, 2 * capacity + 1), 0.000001, "one sample into the third block");
-		Assert.AreEqual (row.BlockAlign * 3, SecondsOf (row, 3, 2 * capacity), 0.000001, "two blocks' samples in three");
+		Assert.AreEqual (3 * capacity / 8000d, SecondsOf (row, 3, 2 * capacity), 0.000001, "two blocks' samples in three");
+		Assert.AreEqual (3 * capacity / 8000d, SecondsOf (row, 3, 0), 0.000001, "three blocks and no count");
 	}
 
 	// Capacities worked by hand from the layouts, for one block.
@@ -457,7 +524,7 @@ public sealed class WavFactDurationTests
 
 		Assert.AreEqual (capacity, Dealt (row), "the dealt count is the hand count");
 		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity), 0.000001);
-		Assert.AreEqual (blockAlign, SecondsOf (row, 1, capacity + 1), 0.000001);
+		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity + 1), 0.000001);
 	}
 
 	public sealed record Layout (string Codec, int Tag, int Bits, int Channels, int BlockAlign)
@@ -517,8 +584,10 @@ public sealed class WavFactDurationTests
 
 	// The same lengths and counts through the timing, one count at a time as bytes are added. The count times the stream
 	// from the byte that completes its last sample for every channel to the one before the byte that completes a whole
-	// block's samples past it, and the bytes do everywhere else: two switches at most, and no other jump. The bit
-	// rate is the header's throughout, since it is the true one.
+	// block's samples past it, and the samples the bytes hold do everywhere else, to the tick; before the first of them
+	// the byte rate does. From the first sample on no byte shortens the time. A byte adds at most the samples it
+	// completes, and where the count stops standing the padding it left out, which is less than a block. The bit rate is
+	// the layout's at every length and for every count.
 	[TestMethod]
 	[DynamicData (nameof (Layouts))]
 	public void Parse_AsBytesAreAdded_SwitchesTimingOnlyWhereTheCountIsReachedAndABlockPastIt (Layout layout)
@@ -527,47 +596,143 @@ public sealed class WavFactDurationTests
 		var byteRate = (int)(48000L * layout.BlockAlign / perBlock);
 		var fmt = Fmt (layout, byteRate);
 		var held = Enumerable.Range (0, 3 * layout.BlockAlign + 1).Select (bytes => Held (layout, perBlock, bytes)).ToArray ();
-		var byByte = 1.0 / byteRate;
-		for (long count = 1; count <= held[^1] + perBlock; count++) {
-			var reached = Array.FindIndex (held, samples => samples >= count);
+		var kbps = byteRate * 8 / 1000;
+		for (long count = 0; count <= held[^1] + perBlock; count++) {
+			var reached = count == 0 ? -1 : Array.FindIndex (held, samples => samples >= count);
 			var past = Array.FindIndex (held, samples => samples >= count + perBlock);
-			var previous = 0.0;
+			long previous = 0;
 			for (var bytes = 0; bytes < held.Length; bytes++) {
 				var properties = WavAudioPropertiesParser.Parse (fmt, bytes, bytes, (uint)count)!.Value;
-				var seconds = properties.Duration.TotalSeconds;
+				var ticks = properties.Duration.Ticks;
 				var counted = reached >= 0 && bytes >= reached && (past < 0 || bytes < past);
+				var samples = counted ? count : held[bytes];
 
-				if (Math.Abs (seconds - (counted ? count / 48000d : bytes * byByte)) > 0.000001)
-					Assert.Fail ($"count {count}, {bytes} bytes: {seconds} s, timed by the {(counted ? "count" : "bytes")}");
-				if (bytes != reached && bytes != past && seconds - previous > byByte + 0.000001)
-					Assert.Fail ($"count {count}: {previous} s at {bytes - 1} bytes, {seconds} s at {bytes}");
-				if (properties.Bitrate != byteRate * 8 / 1000)
-					Assert.Fail ($"count {count}, {bytes} bytes: {properties.Bitrate} kbps");
-				previous = seconds;
+				if (ticks != (samples > 0 ? samples * TimeSpan.TicksPerSecond / 48000 : bytes * TimeSpan.TicksPerSecond / byteRate))
+					Assert.Fail ($"count {count}, {bytes} bytes: {ticks} ticks, timed by {samples} samples");
+				if (properties.Bitrate != kbps)
+					Assert.Fail ($"count {count}, {bytes} bytes: {properties.Bitrate} kbps, the layout's {kbps}");
+				if (bytes > 0 && held[bytes - 1] > 0) {
+					var most = held[bytes] - held[bytes - 1] + (bytes == past ? perBlock - 1 : 0);
+					// A tick more: each time is cut to one.
+					if (ticks < previous || ticks - previous > most * TimeSpan.TicksPerSecond / 48000 + 1)
+						Assert.Fail ($"count {count}: {previous} ticks at {bytes - 1} bytes, {ticks} at {bytes}");
+				}
+
+				previous = ticks;
 			}
 		}
 	}
 
-	// A header that misstates the byte rate, or states none: every count that stands beside the same bytes still gives
-	// one bit rate, the header's or the blocks' own.
+	// A header that misstates the byte rate, or states none, at three sample rates: 1, one either side of the true rate,
+	// from a quarter to 100 times it, the most the field holds and the 1625 ffmpeg states for GSM at every sample rate.
+	// The bit rate is the layout's for each, at every length and for a count that stands or does not; it is what the
+	// bytes over the samples they hold measure in whole blocks, and in any length the time it gives the bytes is within
+	// one block of the time of those samples; and it is the header's where the header is true, cut to whole bytes a second.
 	[TestMethod]
 	[DynamicData (nameof (Layouts))]
-	public void Parse_WrongByteRate_BitrateIsTheSameForEveryCountThatStands (Layout layout)
+	public void Parse_AnyByteRate_BitrateIsTheLayouts (Layout layout)
 	{
 		long perBlock = Dealt (layout.Tag, layout.Bits, layout.Channels, layout.BlockAlign);
-		var trueRate = (int)(48000L * layout.BlockAlign / perBlock);
-		foreach (var byteRate in new[] { 0, trueRate / 4, trueRate * 4 }) {
-			var fmt = Fmt (layout, byteRate);
-			for (var bytes = 1; bytes <= 3 * layout.BlockAlign; bytes += 3) {
-				var held = Held (layout, perBlock, bytes);
-				var ofTheBlocks = held == 0 ? 0 : (int)(bytes * 8L * 48000 / held / 1000);
-				var rates = new HashSet<int> ();
-				for (var count = Math.Max (1, held - perBlock + 1); count <= held; count++)
-					rates.Add (WavAudioPropertiesParser.Parse (fmt, bytes, bytes, (uint)count)!.Value.Bitrate);
+		foreach (long sampleRate in new[] { 8000, 44100, 48000 }) {
+			var trueRate = sampleRate * layout.BlockAlign / perBlock;
+			var kbps = (int)(layout.BlockAlign * 8 * sampleRate / perBlock / 1000);
+			Assert.AreEqual (kbps, trueRate * 8 / 1000, "a true header gives the same");
+			foreach (var byteRate in new[] { 0, 1, 1625, trueRate / 4, trueRate - 1, trueRate, trueRate + 1, trueRate * 4, trueRate * 100, uint.MaxValue }) {
+				var fmt = new BinaryData (TestBuilders.Wav.CompressedFmtPayload (
+					layout.Tag, layout.Channels, (uint)sampleRate, (uint)byteRate, layout.BlockAlign, layout.Bits));
+				for (var bytes = 0; bytes <= 3 * layout.BlockAlign; bytes++) {
+					var held = Held (layout, perBlock, bytes);
+					if (bytes > 0 && bytes % layout.BlockAlign == 0 && kbps != bytes * 8L * sampleRate / held / 1000)
+						Assert.Fail ($"{bytes} bytes of {held} samples do not measure {kbps} kbps");
+					// bytes / (blockAlign x sampleRate / perBlock) - held / sampleRate, times sampleRate x blockAlign.
+					if (held > 0 && Math.Abs (bytes * perBlock - held * layout.BlockAlign) >= perBlock * layout.BlockAlign)
+						Assert.Fail ($"{bytes} bytes: the layout's rate is a block or more from {held} samples");
+					foreach (var count in new[] { 0, 1, held - perBlock, held - perBlock + 1, held - perBlock / 2, held, held + 1, uint.MaxValue }) {
+						if (count < 0)
+							continue;
+						var properties = WavAudioPropertiesParser.Parse (fmt, bytes, bytes, (uint)count)!.Value;
+						if (properties.Bitrate != kbps)
+							Assert.Fail ($"{sampleRate} Hz, {byteRate} B/s, {bytes} bytes, count {count}: {properties.Bitrate} kbps, not {kbps}");
+						var stands = count > 0 && count <= held && held - count < perBlock;
+						if (held > 0 && properties.Duration.Ticks != (stands ? count : held) * TimeSpan.TicksPerSecond / sampleRate)
+							Assert.Fail ($"{sampleRate} Hz, {byteRate} B/s, {bytes} bytes, count {count}: {properties.Duration}");
+					}
+				}
+			}
+		}
+	}
 
-				Assert.IsTrue (held == 0 || rates.Count == 1, $"{byteRate} B/s, {bytes} bytes: {string.Join (", ", rates)} kbps");
-				Assert.IsTrue (rates.All (rate => rate == ofTheBlocks || (byteRate != 0 && rate == byteRate * 8 / 1000)),
-					$"{byteRate} B/s, {bytes} bytes: {string.Join (", ", rates)} kbps, the blocks' {ofTheBlocks}");
+	// A format with no block layout: the byte rate is kept or the bytes over the count's time measure the bit rate. Kept
+	// means that the larger of the two is at most the smaller and a block's part of the stream more: stated here as that
+	// ratio, in whole numbers of any size, with the consequence that no byte rate past twice or under half of what the
+	// bytes measure is ever kept.
+	[TestMethod]
+	public void Parse_NoLayout_ByteRateIsKeptWithinABlockEitherWay ()
+	{
+		int kept = 0, measured = 0;
+		foreach (long sampleRate in new long[] { 1, 8000, 44100, int.MaxValue })
+			foreach (long align in new long[] { 0, 1, 2, 417, 1152, 65535 })
+				foreach (long bytes in new long[] { 1, 2, 100, 416, 417, 1152, 1153, 50_000, uint.MaxValue })
+					foreach (long count in new long[] { 1, 2, 100, 1152, 44100, uint.MaxValue }) {
+						var own = (System.Numerics.BigInteger)bytes * sampleRate / count;
+						var rates = new[] { 0, 1, 125, own / 100, own / 2 - 1, own / 2, own / 2 + 1, own - 1, own, own + 1, own * 2 - 1, own * 2, own * 2 + 1, own * 100, uint.MaxValue };
+						foreach (var rate in rates.Where (rate => rate >= 0 && rate <= uint.MaxValue).Distinct ()) {
+							var fmt = new BinaryData (TestBuilders.Wav.CompressedFmtPayload (Mp3, 1, (uint)sampleRate, (uint)rate, (int)align, 0));
+
+							var actual = WavAudioPropertiesParser.Parse (fmt, bytes, bytes, (uint)count)!.Value.Bitrate;
+
+							var stated = rate * count;
+							var there = (System.Numerics.BigInteger)bytes * sampleRate;
+							var (low, high) = stated < there ? (stated, there) : (there, stated);
+							var keeps = low > 0 && high * bytes <= low * (bytes + Math.Min (align, bytes));
+							Assert.IsTrue (!keeps || high <= 2 * low);
+							var bits = keeps ? rate * 8 : there * 8 / count;
+							var expected = bits / 1000 <= int.MaxValue ? (int)(bits / 1000) : 0;
+							Assert.AreEqual (expected, actual, $"{sampleRate} Hz, align {align}, {bytes} bytes, count {count}, {rate} B/s");
+							_ = keeps ? kept++ : measured++;
+						}
+					}
+
+		Assert.IsTrue (kept > 1000 && measured > 1000, $"{kept} kept, {measured} measured");
+	}
+
+	// What is left of the header's error: a format with no block layout has no other rate to go by, so where its count
+	// does not stand for one missing byte, the bit rate goes from the bytes' own to whatever the header says. A block
+	// format's does not move.
+	[TestMethod]
+	public void Read_Wav_BytesMissing_BitrateMovesOnlyWithNoLayout ()
+	{
+		var g722 = new FactRow ("g722", G722, 1, 16000, 32000, 1, 4, 10400, 20800, 1.3, 64);
+		var gsm = new FactRow ("gsm", Gsm, 1, 44100, 1625, 65, 0, 9100, 44500, 1.0, 71);
+
+		Assert.AreEqual (64, WavFile.Read (Build (g722)).File!.Properties.Bitrate);
+		Assert.AreEqual (256, WavFile.Read (Build (g722 with { DeclaredData = 10401 })).File!.Properties.Bitrate);
+		Assert.AreEqual (71, WavFile.Read (Build (gsm)).File!.Properties.Bitrate);
+		var cut = WavFile.Read (Build (gsm with { DataBytes = 9098, DeclaredData = 9100 })).File!.Properties;
+		Assert.AreEqual (71, cut.Bitrate);
+		// 139 packets are 44480 samples, 20 fewer than the count.
+		Assert.AreEqual (44480d / 44100, cut.Duration.TotalSeconds, 0.000001);
+	}
+
+	// Sizes only a caller of Parse can give: no overflow, and no time where TimeSpan holds none.
+	[TestMethod]
+	[DataRow (long.MaxValue)]
+	[DataRow (long.MaxValue / 8)]
+	[DataRow (long.MaxValue / 8 + 1)]
+	[DataRow (0L)]
+	[DataRow (-1L)]
+	[DataRow (long.MinValue)]
+	public void Parse_AnySize_IsNeverNegative (long bytes)
+	{
+		foreach (var tag in new[] { Pcm, MsAdpcm, ImaAdpcm, Gsm, Mp3 }) {
+			foreach (var byteRate in new[] { 0u, 1u, 1625u, uint.MaxValue }) {
+				var fmt = new BinaryData (TestBuilders.Wav.CompressedFmtPayload (tag, 1, 44100, byteRate, 65, 4));
+
+				var duration = WavAudioPropertiesParser.Parse (fmt, bytes)!.Value.Duration;
+
+				Assert.IsTrue (duration >= TimeSpan.Zero, $"tag {tag}, {byteRate} B/s: {duration}");
+				if (bytes <= 0)
+					Assert.AreEqual (TimeSpan.Zero, duration, $"tag {tag}, {byteRate} B/s");
 			}
 		}
 	}
