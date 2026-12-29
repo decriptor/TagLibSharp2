@@ -145,7 +145,16 @@ internal static class Mp4SampleTable
 		elst.Length >= 8 && BinaryPrimitives.ReadUInt32BigEndian (elst.Slice (4)) > 0;
 
 	/// <summary>
-	/// Whether an stsz or stz2 box body lists at least one sample: sample_count is the third 32-bit word of both
+	/// Whether a sample size box (see <see cref="SizeBox"/>) reads and lists at least one sample: moov then holds
+	/// samples, and a fragmented file is a hybrid whose fragments come after them (<see cref="Duration"/>). A count
+	/// alone does not say so: an stz2 of a field size the standard does not allow, or a table of either box shorter
+	/// than its count, lists nothing that can be read (<see cref="Mp4SampleSizes"/>).
+	/// </summary>
+	public static bool ListsSamples (Mp4Box? sizeBox) =>
+		sizeBox is not null && Mp4SampleSizes.TryRead (sizeBox.Data.Span, IsCompact (sizeBox), out var sizes) && sizes.Count > 0;
+
+	/// <summary>
+	/// Whether an stsz or stz2 box body declares at least one sample: sample_count is the third 32-bit word of both
 	/// (§8.7.3.2, §8.7.3.3), and is above 0.
 	/// </summary>
 	public static bool HasSamples (ReadOnlySpan<byte> sizeBox) =>

@@ -196,6 +196,34 @@ public class Mp4CompactSampleSizeTests
 			Assert.AreEqual (Declared, Read (file, entry).Bitrate, entry);
 	}
 
+	// moov "holds samples" when its sample size box reads and lists one, not when the box merely declares a count.
+	// mdhd is 0, mvhd says 1 s and one fragment adds 1 s: with samples in moov the file is a hybrid and lasts
+	// 1 + 1 = 2 s; without, the fragment is the whole of it and mvhd's 1 s stands.
+	public static IEnumerable<object[]> SizeBoxesBySeconds => [
+		["stz2 of one 8-bit entry", TestBuilders.Mp4.CreateCompactSampleSizeBox (8, 10), 2],
+		["stz2 that declares an entry and holds none", TestBuilders.Mp4.CreateFullBox ("stz2", 0, 0, [0, 0, 0, 8, 0, 0, 0, 1]), 1],
+		["stz2 of a field size of 5", TestBuilders.Mp4.CreateCompactSampleSizeBox (5, 10), 1],
+		["stz2 of no entries", TestBuilders.Mp4.CreateCompactSampleSizeBox (8), 1],
+		["stsz of one entry", TestBuilders.Mp4.CreateSampleSizeBox (0, 10), 2],
+		["stsz of a constant size and a count", TestBuilders.Mp4.CreateFullBox ("stsz", 0, 0, [0, 0, 0, 10, 0, 0, 0, 1]), 2],
+		["stsz that declares an entry and holds none", TestBuilders.Mp4.CreateFullBox ("stsz", 0, 0, [0, 0, 0, 0, 0, 0, 0, 1]), 1],
+		["stsz of no entries", TestBuilders.Mp4.CreateSampleSizeBox (0), 1],
+	];
+
+	[TestMethod]
+	[DynamicData (nameof (SizeBoxesBySeconds))]
+	public void Read_Fragmented_IsAHybridOnlyWhenTheSampleSizeBoxListsASample (string what, byte[] sizeBox, int seconds)
+	{
+		var file = Mp4LayoutBuilder.Movie (1000, 1000, [
+			Mp4LayoutBuilder.Track (1, "soun", 1000, 0, 0,
+				TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, []),
+				[TestBuilders.Mp4.CreateTimeToSampleBox (), sizeBox, .. Mp4LayoutBuilder.NoChunks ()]),
+		], 64, Mp4LayoutBuilder.Mvex (1), [Mp4LayoutBuilder.Fragment (1, 1, 50, 20, 1)]);
+
+		foreach (var entry in Entries)
+			Assert.AreEqual (TimeSpan.FromSeconds (seconds), Read (file, entry).Duration, $"{what}, {entry}");
+	}
+
 	[TestMethod]
 	[DataRow ((byte)8)]
 	[DataRow ((byte)16)]
@@ -268,7 +296,7 @@ public class Mp4CompactSampleSizeTests
 	}
 
 	[TestMethod]
-	public void Read_Stz2OfManySamples_AllocatesNothingPerSample ()
+	public void Read_Stz2OfManySamples_KeepsNoListOfSizes ()
 	{
 		// 4,000,000 8-bit entries: the sizes are summed in place. The read copies the file's boxes (the stz2 among them)
 		// a fixed number of times, so the bound is a few times the 4 MB box, not the 16 MB a list of sizes would take

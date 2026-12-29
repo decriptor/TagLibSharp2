@@ -1283,7 +1283,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			fragments,
 			mediaTimescale,
 			presentation,
-			sizeBox is not null && Mp4SampleTable.HasSamples (sizeBox.Data.Span));
+			Mp4SampleTable.ListsSamples (sizeBox));
 		return (duration, fragments);
 	}
 
