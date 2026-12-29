@@ -224,13 +224,13 @@ public static class WavAudioPropertiesParser
 		// Calculate duration if we know the data size
 		var duration = TimeSpan.Zero;
 		if (dataBytes > 0 && byteRate > 0)
-			duration = Durations.FromSeconds ((double)dataBytes / byteRate);
+			duration = Durations.FromCount (dataBytes, byteRate);
 
 		// Calculate bitrate in kbps
 		var bitrate = Rates.Kbps (byteRate * 8L);
 
 		if (FactCountStands (fmtData, dataBytes, declaredBytes, factSamples)) {
-			duration = Durations.FromSeconds ((double)factSamples / sampleRate);
+			duration = Durations.FromCount (factSamples, sampleRate);
 
 			// Both sides are seconds multiplied by the sample rate and the byte rate.
 			var coded = LayoutSamples (fmtData, FormatTag (fmtData), dataBytes, out _) is var held and > 0 ? held : factSamples;

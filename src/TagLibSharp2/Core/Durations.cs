@@ -27,6 +27,24 @@ internal static class Durations
 	public static TimeSpan FromSecondsToTicks (double seconds) =>
 		IsKnown (seconds) ? TimeSpan.FromTicks ((long)Math.Round (seconds * TimeSpan.TicksPerSecond)) : TimeSpan.Zero;
 
+	/// <summary>
+	/// The time <paramref name="count"/> samples or bytes take at <paramref name="perSecond"/> of them a second, cut to
+	/// whole ticks, or unknown. The same on every runtime: integers only, where <see cref="FromSeconds"/> rounds to whole
+	/// milliseconds before .NET Core 3.0, and a count that is not 0 can read as no time.
+	/// </summary>
+	/// <remarks>
+	/// No step overflows for a rate up to 922,337,203,685 a second (<see cref="long.MaxValue"/> over the ticks in a
+	/// second); the callers' are 32-bit fields. The whole seconds are under <c>MaxSeconds</c>, and what is left of the
+	/// count is less than the rate.
+	/// </remarks>
+	public static TimeSpan FromCount (long count, long perSecond)
+	{
+		if (count <= 0 || perSecond <= 0 || count / perSecond >= (long)MaxSeconds)
+			return TimeSpan.Zero;
+
+		return TimeSpan.FromTicks (count / perSecond * TimeSpan.TicksPerSecond + count % perSecond * TimeSpan.TicksPerSecond / perSecond);
+	}
+
 	/// <summary>Ticks (100 ns units) rounded to the nearest tick, or unknown.</summary>
 	public static TimeSpan FromTicks (double ticks) =>
 		ticks > 0 && ticks < MaxTicks ? TimeSpan.FromTicks ((long)Math.Round (ticks)) : TimeSpan.Zero;
