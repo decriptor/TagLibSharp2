@@ -155,9 +155,11 @@ public sealed class WavFactDurationTests
 		new ("stereo, past a part block of the left's word", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1036, 1019, 1036d / 44403, 355),
 		ImaStereo with { Name = "stereo, part block of both words", DataBytes = 1040, Fact = 1026, Seconds = 1026d / 44100 },
 		new ("stereo, past a part block of both words", ImaAdpcm, 2, 44100, 44403, 1024, 4, 1040, 1027, 1040d / 44403, 355),
-		// Three channels in 1024 bytes: the document's (1024 - 12) x 8 / 12 + 1 = 675 a whole block, 20250 in 30.
-		new ("three channels", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20250, 20250d / 44100, 528),
-		new ("three channels, one past", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20251, 30720d / 66000, 528),
+		// Three channels in 1024 bytes: 12 bytes of headers, then 1012 bytes are 253 data words, 84 for each channel and
+		// one more for the first. The third has 84 x 8 = 672 codes and its header's sample: 673 a block, 20190 in 30. The
+		// document's formula, (1012 x 8) / (4 x 3) + 1 = 675, counts the first channel's odd word for all three.
+		new ("three channels", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20190, 20190d / 44100, 528),
+		new ("three channels, one past", ImaAdpcm, 3, 44100, 66000, 1024, 4, 30720, 20191, 30720d / 66000, 528),
 		// GSM's count is the stated one, where cbSize says it is there.
 		GsmRow with { Name = "gsm, nothing stated", SamplesPerBlock = 0 },
 		GsmRow with { Name = "gsm, nothing stated, fact past the capacity", SamplesPerBlock = 0, Fact = 80000, Seconds = 2145d / 1625 },
@@ -286,6 +288,137 @@ public sealed class WavFactDurationTests
 		var file = WavFile.Read (Build (row)).File!;
 
 		Assert.AreEqual (30720d / 22125, file.Properties.Duration.TotalSeconds, 0.001);
+	}
+
+	public sealed record BlockRow (string Codec, int Tag, int Bits, int Channels, string Shape, int BlockAlign)
+	{
+		public override string ToString () => $"{Codec}, {Channels} channels, {Shape} ({BlockAlign})";
+	}
+
+	// Every channel count the three block layouts take, with a block that is a whole number of rounds of the channels,
+	// one byte longer, one unit (a data word, a byte, a packet) short of that, and shorter than its headers.
+	public static IEnumerable<object[]> BlockRows ()
+	{
+		for (var channels = 1; channels <= 8; channels++) {
+			foreach (var bits in new[] { 3, 4 }) {
+				// 4 header bytes a channel and six rounds of 4-byte data words: 3-bit codes need words in threes.
+				var aligned = 4 * channels + 6 * 4 * channels;
+				yield return [new BlockRow ($"{bits}-bit ima", ImaAdpcm, bits, channels, "aligned", aligned)];
+				yield return [new BlockRow ($"{bits}-bit ima", ImaAdpcm, bits, channels, "one byte over", aligned + 1)];
+				yield return [new BlockRow ($"{bits}-bit ima", ImaAdpcm, bits, channels, "one data word short", aligned - 4)];
+				yield return [new BlockRow ($"{bits}-bit ima", ImaAdpcm, bits, channels, "headers only", 4 * channels)];
+				yield return [new BlockRow ($"{bits}-bit ima", ImaAdpcm, bits, channels, "under the headers", 4 * channels - 1)];
+			}
+
+			// 7 header bytes a channel and 10 bytes of codes a channel.
+			yield return [new BlockRow ("ms adpcm", MsAdpcm, 4, channels, "aligned", 17 * channels)];
+			yield return [new BlockRow ("ms adpcm", MsAdpcm, 4, channels, "one byte over", 17 * channels + 1)];
+			yield return [new BlockRow ("ms adpcm", MsAdpcm, 4, channels, "one byte short", 17 * channels - 1)];
+			yield return [new BlockRow ("ms adpcm", MsAdpcm, 4, channels, "headers only", 7 * channels)];
+			yield return [new BlockRow ("ms adpcm", MsAdpcm, 4, channels, "under the headers", 7 * channels - 1)];
+
+			// Two 65-byte packets a channel.
+			yield return [new BlockRow ("gsm", Gsm, 0, channels, "aligned", 130 * channels)];
+			yield return [new BlockRow ("gsm", Gsm, 0, channels, "one byte over", 130 * channels + 1)];
+			yield return [new BlockRow ("gsm", Gsm, 0, channels, "one packet short", 130 * channels - 65)];
+			yield return [new BlockRow ("gsm", Gsm, 0, channels, "one byte short", 130 * channels - 1)];
+			yield return [new BlockRow ("gsm", Gsm, 0, channels, "under one packet a channel", 65 * channels - 1)];
+		}
+	}
+
+	// The samples every channel has in one block, counted by dealing the block's bytes out in the order the layouts give
+	// (Microsoft Multimedia Standards Update, 1994): not by the formula the library divides with.
+	static long Dealt (BlockRow row)
+	{
+		var held = new long[row.Channels];
+		if (row.Tag == ImaAdpcm) {
+			// "DVI ADPCM", Block: a header word a channel (iSamp0: one sample), then data words, one for each channel in
+			// turn. A channel's codes are the bits of its own words: 8 codes a word at 4 bits, 32 in three at 3.
+			if (row.BlockAlign < 4 * row.Channels)
+				return 0;
+			for (var index = 0; index < row.BlockAlign - 4 * row.Channels; index++)
+				held[index / 4 % row.Channels] += 8;
+			return held.Min () / row.Bits + 1;
+		}
+
+		if (row.Tag == MsAdpcm) {
+			// "Microsoft ADPCM", Block Header and Data: 7 bytes a channel (iSamp1 and iSamp2: two samples), then "a bit
+			// string parsed in groups of (wBitsPerSample * nChannels)": a 4-bit code for each channel in turn.
+			if (row.BlockAlign < 7 * row.Channels)
+				return 0;
+			for (var code = 0; code < (row.BlockAlign - 7 * row.Channels) * 2; code++)
+				held[code % row.Channels]++;
+			return held.Min () + 2;
+		}
+
+		// GSM 06.10: 160 samples in 260 bits, two frames to a 65-byte packet. No document orders the packets of more than
+		// one channel; in any order a channel has 320 samples for each whole packet of its own.
+		for (var packet = 0; packet < row.BlockAlign / 65; packet++)
+			held[packet % row.Channels]++;
+		return held.Min () * 320;
+	}
+
+	static double SecondsOf (BlockRow row, int blocks, long fact)
+	{
+		// A byte rate of 1 times the bytes at a second each, which no count over 8000 Hz comes near.
+		var file = WavFile.Read (TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.CompressedFmtPayload (row.Tag, row.Channels, 8000, 1, row.BlockAlign, row.Bits)),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload ((uint)fact)),
+			TestBuilders.Riff.Chunk ("data", new byte[row.BlockAlign * blocks]))).File!;
+		return file.Properties.Duration.TotalSeconds;
+	}
+
+	// The count is used up to what every channel holds in the blocks and no further, and past the blocks before the
+	// last: so a block's capacity is the least channel's, whatever nBlockAlign is.
+	[TestMethod]
+	[DynamicData (nameof (BlockRows))]
+	public void Read_Wav_BlockHoldsWhatItsLeastChannelHolds (BlockRow row)
+	{
+		var capacity = Dealt (row);
+
+		if (capacity == 0) {
+			Assert.AreEqual (row.BlockAlign, SecondsOf (row, 1, 1), 0.000001, "a block that holds nothing");
+			Assert.AreEqual (row.BlockAlign * 3, SecondsOf (row, 3, 1), 0.000001, "three blocks that hold nothing");
+			return;
+		}
+
+		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity), 0.000001, "one block, full");
+		Assert.AreEqual (row.BlockAlign, SecondsOf (row, 1, capacity + 1), 0.000001, "one block, one sample past");
+		Assert.AreEqual (3 * capacity / 8000d, SecondsOf (row, 3, 3 * capacity), 0.000001, "three blocks, full");
+		Assert.AreEqual (row.BlockAlign * 3, SecondsOf (row, 3, 3 * capacity + 1), 0.000001, "three blocks, one sample past");
+		Assert.AreEqual ((2 * capacity + 1) / 8000d, SecondsOf (row, 3, 2 * capacity + 1), 0.000001, "one sample into the third block");
+		Assert.AreEqual (row.BlockAlign * 3, SecondsOf (row, 3, 2 * capacity), 0.000001, "two blocks' samples in three");
+	}
+
+	// Capacities worked by hand from the layouts, for one block.
+	// Stereo, 12 bytes: 8 of headers and one data word, the left's. The right has its header's sample only: 1.
+	// Stereo, 20 bytes, 3 bits: 8 of headers, a word each, then the left's second. The right's 32 bits hold 10 codes: 11.
+	// Three channels, 1024 bytes: 12 of headers, 253 words, 84 for the third: 84 x 8 + 1 = 673.
+	// Mono, 1023 bytes: 4 of header, then 1019 bytes of 2 codes each: 2038 + 1 = 2039.
+	// Five channels, 4 bits, 20 of headers and 11 words: the fifth has 2 of them: 16 + 1 = 17.
+	// MS ADPCM, three channels, 31 bytes: 21 of headers, 10 bytes are 20 codes, 6 for each channel and 2 over: 6 + 2 = 8.
+	// GSM, two channels, 259 bytes: 3 packets and 64 bytes, one packet for the second channel: 320.
+	[TestMethod]
+	[DataRow (ImaAdpcm, 4, 2, 12, 1)]
+	[DataRow (ImaAdpcm, 3, 2, 20, 11)]
+	[DataRow (ImaAdpcm, 4, 3, 1024, 673)]
+	[DataRow (ImaAdpcm, 4, 1, 1023, 2039)]
+	[DataRow (ImaAdpcm, 4, 5, 64, 17)]
+	[DataRow (ImaAdpcm, 4, 1, 1024, 2041)]
+	[DataRow (ImaAdpcm, 4, 2, 1024, 1017)]
+	[DataRow (ImaAdpcm, 3, 1, 1024, 2721)]
+	[DataRow (MsAdpcm, 4, 1, 1024, 2036)]
+	[DataRow (MsAdpcm, 4, 2, 1024, 1012)]
+	[DataRow (MsAdpcm, 4, 3, 31, 8)]
+	[DataRow (Gsm, 0, 1, 65, 320)]
+	[DataRow (Gsm, 0, 2, 259, 320)]
+	public void Read_Wav_BlockCapacity_ByHand (int tag, int bits, int channels, int blockAlign, int capacity)
+	{
+		var row = new BlockRow ("by hand", tag, bits, channels, "one block", blockAlign);
+
+		Assert.AreEqual (capacity, Dealt (row), "the dealt count is the hand count");
+		Assert.AreEqual (capacity / 8000d, SecondsOf (row, 1, capacity), 0.000001);
+		Assert.AreEqual (blockAlign, SecondsOf (row, 1, capacity + 1), 0.000001);
 	}
 
 	[TestMethod]

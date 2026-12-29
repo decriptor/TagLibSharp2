@@ -263,28 +263,16 @@ public static class WavAudioPropertiesParser
 			&& fmtData.Span.Slice (26, 14).SequenceEqual (SubFormatTail);
 
 	/// <summary>
-	/// Whether a fact chunk's sample count fits the blocks held, for MS ADPCM, IMA ADPCM and GSM 6.10, plain or as an
-	/// extensible sub-format, whose block layouts give the samples in a block. For any other format nothing in the
-	/// header bounds the count.
+	/// Whether a fact chunk's sample count fits the blocks in <paramref name="dataSize"/> bytes of MS ADPCM, IMA ADPCM
+	/// or GSM 6.10, plain or as an extensible sub-format, whose block layouts give the samples in a block. For any other
+	/// format nothing in the header bounds the count.
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// The ADPCM formats' samples per block and channel follow from their block layouts (Microsoft Multimedia Data
-	/// Standards Update, 1994, "Microsoft ADPCM", Block Header, and "DVI ADPCM", Block and Header): an MS ADPCM block
-	/// opens with 7 bytes per channel that hold 2 samples (bPredictor, iDelta, iSamp1, iSamp2), an IMA one with 4 bytes
-	/// per channel that hold 1 (iSamp0, bStepTableIndex, bReserved), and every further sample takes wBitsPerSample
-	/// bits: 4 in MS ADPCM, and 3 or 4 in DVI ADPCM. With any other IMA width the count is not used.
-	/// </para>
-	/// <para>
-	/// WAVE_FORMAT_GSM610 packs two GSM 06.10 full-rate frames, each 160 samples in 260 bits, into 65 bytes: 320 samples
-	/// per 65 bytes. Microsoft's document declares the format without its block layout; the size is GSM 06.10's, as
-	/// ffmpeg writes it (nBlockAlign 65, wSamplesPerBlock 320).
-	/// </para>
-	/// <para>
-	/// So no stated wSamplesPerBlock is read. Data is a whole number of blocks ("a multiple of nBlockAlign bytes"), so
-	/// with less than one the count is not used. Every block before the last whole one is full, so the count is past
-	/// them and no more than the whole blocks hold, plus what a part block cut short after them holds for every channel:
-	/// none when it is shorter than its header.
+	/// No stated wSamplesPerBlock is read: <see cref="BlockSamples"/> counts what the layout holds. Data is a whole
+	/// number of blocks ("a multiple of nBlockAlign bytes"), so with less than one the count is not used. Every block
+	/// before the last whole one is full, so the count is past them and no more than the whole blocks hold, plus what a
+	/// part block cut short after them holds for every channel: none when it is shorter than its header.
 	/// </para>
 	/// </remarks>
 	static bool FitsBlocks (BinaryData fmtData, int tag, long dataSize, uint samples)
@@ -299,22 +287,54 @@ public static class WavAudioPropertiesParser
 		if (bits is not (3 or 4))
 			return false;
 
-		var samplesPerBlock = BlockSamples (tag, blockAlign, channels, bits, wholeBlock: true);
-		// A block too small for its own header, or for one GSM packet, holds nothing.
+		var samplesPerBlock = BlockSamples (tag, blockAlign, channels, bits);
+		// A block too small for its own header, or for one GSM packet a channel, holds nothing.
 		if (samplesPerBlock == 0)
 			return false;
 
 		var blocks = dataSize / blockAlign;
 		if (blocks == 0)
 			return false;
-		var part = BlockSamples (tag, dataSize - blocks * blockAlign, channels, bits, wholeBlock: false);
+		var part = BlockSamples (tag, dataSize - blocks * blockAlign, channels, bits);
 		return samples > (blocks - 1) * samplesPerBlock && samples <= blocks * samplesPerBlock + part;
 	}
 
-	// The samples every channel has in <paramref name="bytes"/> of a block. MS ADPCM takes the channels in turn sample by
-	// sample. DVI ADPCM takes them in turn a 4-byte data word each, so in a block cut short the last channel has the
-	// fewest; a whole block holds the document's ((nBlockAlign - 4 * nChannels) * 8) / (wBitsPerSample * nChannels) + 1.
-	static long BlockSamples (int tag, long bytes, long channels, long bits, bool wholeBlock)
+	/// <summary>
+	/// The samples every channel has in the first <paramref name="bytes"/> bytes of a block: a whole block's
+	/// nBlockAlign, or what is there of one cut short. It is the count of the channel that has the fewest, for any
+	/// channel count and any size, not only the sizes the layouts allow.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Microsoft Multimedia Standards Update, New Multimedia Data Types and Data Techniques (revision 3.0, 1994).
+	/// </para>
+	/// <para>
+	/// "Microsoft ADPCM", Block Header and Data: a block opens with 7 bytes per channel that hold 2 samples
+	/// (bPredictor, iDelta, iSamp1, iSamp2), and its data "is a bit string parsed in groups of (wBitsPerSample *
+	/// nChannels)", 4 bits a sample being the one width defined. A group is one sample of every channel, so the whole
+	/// groups are what every channel has: the document's ((nBlockAlign - 7 * nChannels) * 8) / (wBitsPerSample *
+	/// nChannels) + 2.
+	/// </para>
+	/// <para>
+	/// "DVI ADPCM Wave Type", Block, Header and Data: a block opens with a 4-byte header word per channel that holds 1
+	/// sample (iSamp0, bStepTableIndex, bReserved), and its data are 4-byte data words, one for each channel in turn
+	/// ("Data Word0 Channel1 ... Word0 ChannelM, Word1 Channel1 ..."). A channel's sample codes are the bits of its own
+	/// words in order: eight codes a word at 4 bits, and at 3 bits 32 codes in three words, a code running on from one
+	/// word of the channel into its next. So the last channel has the fewest bytes, 4 for each whole round of the
+	/// channels and what is left of a part round after the other channels' words, and holds the codes whose bits are
+	/// all there. The document's wSamplesPerBlock, ((nBlockAlign - 4 * nChannels) * 8) / (wBitsPerSample * nChannels)
+	/// + 1, is the same number where the data is whole rounds, as the document draws a block and writers write one;
+	/// where it is not, that formula shares the first channels' extra words among all of them, and counts samples the
+	/// last channel has no bytes for.
+	/// </para>
+	/// <para>
+	/// WAVE_FORMAT_GSM610 packs two GSM 06.10 full-rate frames, each 160 samples in 260 bits, into 65 bytes: 320
+	/// samples per 65 bytes. Microsoft's document declares the format without its block layout; the size is GSM
+	/// 06.10's, as ffmpeg writes it (nBlockAlign 65, wSamplesPerBlock 320). Each channel needs packets of its own, so
+	/// every channel has 320 samples for each 65 bytes per channel, in whatever order they lie.
+	/// </para>
+	/// </remarks>
+	static long BlockSamples (int tag, long bytes, long channels, long bits)
 	{
 		if (tag == FormatGsm610)
 			return bytes / (GsmPacketBytes * channels) * GsmPacketSamples;
@@ -326,8 +346,6 @@ public static class WavAudioPropertiesParser
 		var coded = bytes - header;
 		if (tag == FormatMsAdpcm)
 			return coded * 8 / (bits * channels) + 2;
-		if (wholeBlock)
-			return coded * 8 / (bits * channels) + 1;
 
 		var round = 4 * channels;
 		var last = coded / round * 4 + Math.Max (0, coded % round - 4 * (channels - 1));
