@@ -177,6 +177,24 @@ public class AviFileTests
 		Assert.AreEqual (expected, AviFile.Read (bytes).File!.AudioProperties!.Value.Codec);
 	}
 
+	// WAVE_FORMAT_EXTENSIBLE names its sub-format only when the extension is whole (cbSize 22) and the GUID is a wave
+	// format tag's (KSMedia.h, DEFINE_WAVEFORMATEX_GUID); the two bytes at its start are not a tag otherwise.
+	[TestMethod]
+	[DataRow (1, 22, (byte)0x71, "PCM")]
+	[DataRow (3, 22, (byte)0x71, "IEEE Float")]
+	[DataRow (6, 22, (byte)0x71, "A-Law")]
+	[DataRow (0x55, 22, (byte)0x71, "Extensible")]
+	[DataRow (1, 21, (byte)0x71, "Extensible")]
+	[DataRow (1, 22, (byte)0x72, "Extensible")]
+	public void Read_ExtensibleAudioFormat_NamesTheSubFormatOfAWaveFormatGuidOnly (int subFormat, int cbSize, byte guidTail, string expected)
+	{
+		var bytes = new AviTestBuilder {
+			AudioFormat = TestBuilders.Wav.CompressedFmtPayload (0xFFFE, 1, 8000, 16000, 2, 16, 16, subFormat, cbSize, guidTail),
+		}.Build ();
+
+		Assert.AreEqual (expected, AviFile.Read (bytes).File!.AudioProperties!.Value.Codec);
+	}
+
 	[TestMethod]
 	public void Read_InfoList_FillsTheInfoTag ()
 	{

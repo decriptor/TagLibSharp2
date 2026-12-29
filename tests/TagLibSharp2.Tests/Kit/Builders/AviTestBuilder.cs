@@ -37,6 +37,9 @@ public sealed class AviTestBuilder
 	public uint AudioSampleRate { get; set; } = 8000;
 	public ushort AudioChannels { get; set; } = 1;
 
+	/// <summary>The data of the audio stream's <c>strf</c> chunk, or null for 16 bytes of 16-bit PCM.</summary>
+	public byte[]? AudioFormat { get; set; }
+
 	/// <summary>INFO fields written in one LIST INFO after hdrl, or none when empty.</summary>
 	public List<(string Id, string Value)> Info { get; } = [];
 
@@ -167,14 +170,18 @@ public sealed class AviTestBuilder
 			var strl = w.BeginList ("strl");
 			StreamHeader (w, "auds", "\0\0\0\0", 2u * AudioChannels, AudioSampleRate * 2 * AudioChannels,
 				(uint)(AudioBytesPerChunk * (Frames + AvixFrames)) / (2u * AudioChannels), 2u * AudioChannels);
-			w.FourCC ("strf");
-			w.U32 (16);
-			w.U16 (1);
-			w.U16 (AudioChannels);
-			w.U32 (AudioSampleRate);
-			w.U32 (AudioSampleRate * 2 * AudioChannels);
-			w.U16 ((ushort)(2 * AudioChannels));
-			w.U16 (16);
+			if (AudioFormat is { } format) {
+				w.Chunk ("strf", format);
+			} else {
+				w.FourCC ("strf");
+				w.U32 (16);
+				w.U16 (1);
+				w.U16 (AudioChannels);
+				w.U32 (AudioSampleRate);
+				w.U32 (AudioSampleRate * 2 * AudioChannels);
+				w.U16 ((ushort)(2 * AudioChannels));
+				w.U16 (16);
+			}
 			if (OpenDml)
 				superPositions.Add (SuperIndex (w, "01wb"));
 			w.EndList (strl);
