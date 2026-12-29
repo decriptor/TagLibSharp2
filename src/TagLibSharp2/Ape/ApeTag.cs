@@ -85,7 +85,8 @@ public sealed class ApeTag : Tag
 	private readonly OrderedMap<ApeTagItem> _items;
 
 	// Whether the tag was read with a header; null for a tag created here. The header is optional at the end of a
-	// file (APEv2: "must have at least a footer"), so a save writes the tag back the way it was read.
+	// file (APEv2: "must have at least a footer"), so a save writes the tag back the way it was read. A file save
+	// writes a tag created here with one (HeaderForSave, #239).
 	private readonly bool? _readWithHeader;
 
 	/// <summary>
@@ -1204,27 +1205,41 @@ public sealed class ApeTag : Tag
 	public override void Clear () => _items.Clear ();
 
 	/// <summary>
-	/// Renders the tag to binary data: with a header when it was read with one, otherwise footer-only.
+	/// Renders the tag to binary data: with a header when it was read with one, otherwise footer-only. A file save
+	/// (Monkey's Audio, WavPack, Musepack, raw AAC) writes a tag the file did not hold with a header and a footer; use
+	/// <see cref="RenderWithOptions"/> to choose.
 	/// </summary>
 	public override BinaryData Render () => RenderWithOptions (_readWithHeader ?? false);
 
 	/// <summary>
 	/// The bytes a save writes for <paramref name="tag"/>, or none when it is null or holds no item (#258), in a file whose read produced
-	/// <paramref name="readTag"/>. That tag keeps the layout it was read with, so a save with no edit reproduces it.
-	/// Any other tag, one created here or one parsed from other bytes and assigned, gets
-	/// <paramref name="defaultHeader"/>: the carrier's layout for a tag it did not read.
+	/// <paramref name="readTag"/>, with the layout <see cref="HeaderForSave"/> gives it.
 	/// </summary>
-	internal static BinaryData RenderForSave (ApeTag? tag, ApeTag? readTag, bool defaultHeader) =>
-		tag is null || tag.StoresNothing ? BinaryData.Empty : tag.RenderWithOptions (HeaderForSave (tag, readTag, null, defaultHeader));
+	internal static BinaryData RenderForSave (ApeTag? tag, ApeTag? readTag) =>
+		tag is null || tag.StoresNothing ? BinaryData.Empty : tag.RenderWithOptions (HeaderForSave (tag, readTag, null));
 
 	/// <summary>
-	/// Whether a save writes <paramref name="tag"/> with a header (see <see cref="RenderForSave"/>).
+	/// Whether a save of a file whose read produced <paramref name="readTag"/> writes <paramref name="tag"/> with a
+	/// header. This is the one rule for every carrier that writes an APE tag (Monkey's Audio, WavPack, Musepack and raw
+	/// AAC):
+	/// <list type="bullet">
+	/// <item>The tag the file held keeps the layout it was read with, a header and a footer or a footer alone ("An APE
+	/// tag at the end of a file ... must have at least a footer", APEv2 specification), so a save with no edit
+	/// reproduces the file and an edit neither adds nor drops a header. An APEv1 tag, which has no header, stays
+	/// footer-only.</item>
+	/// <item>Any other tag is new to the file and is written with a header and a footer (#239): a tag created here,
+	/// after a removal or after a save over the source left the file with no tag included, and a tag parsed from other
+	/// bytes and assigned. Both blocks carry the same version, size (the items and the footer, not the header) and
+	/// item count; tag flags bit 31 ("Tag contains a header") is set in both, and bit 29 ("This is the header, not the
+	/// footer") in the header alone.</item>
+	/// </list>
+	/// A tag with no item is not written at all (<see cref="RenderForSave"/>, #258).
 	/// <paramref name="readHeader"/>, when given, is the layout the file holds for <paramref name="readTag"/>: a
 	/// carrier that saved over its source takes the tag it wrote as the tag read, with the layout it wrote, as a read
 	/// of that file would (#179), whatever layout the tag was parsed with.
 	/// </summary>
-	internal static bool HeaderForSave (ApeTag tag, ApeTag? readTag, bool? readHeader, bool defaultHeader) =>
-		ReferenceEquals (tag, readTag) ? readHeader ?? tag._readWithHeader ?? defaultHeader : defaultHeader;
+	internal static bool HeaderForSave (ApeTag tag, ApeTag? readTag, bool? readHeader) =>
+		!ReferenceEquals (tag, readTag) || (readHeader ?? tag._readWithHeader ?? true);
 
 	/// <summary>
 	/// Renders the tag to binary data with optional header.

@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   The names 0.7.0 wrote are still read when Picard's is absent, and a set writes Picard's item in their place and removes them. When a file holds both, Picard's item is read: a 0.7.0 ID3v2 `MusicBrainzTrackId` in TXXX `MUSICBRAINZ_TRACKID` is no longer read when the file has a UFID, and the next set of the field removes it. 0.7.0 reads null for these IDs in a file 0.8.0 writes.
 
+### Fixed
+
+- **A new APE tag has a header** (#239): Monkey's Audio, WavPack and Musepack write a tag the library creates, one made after `RemoveApeTag` included, with a header and a footer, as raw AAC already did. A tag read without a header is still written without one. `ApeTag.Render` is unchanged.
+
 ## [0.7.0] - 2026-12-15
 
 > [!IMPORTANT]
