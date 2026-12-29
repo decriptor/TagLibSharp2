@@ -422,6 +422,37 @@ public class MpegAudioPropertiesTests
 	}
 
 	[TestMethod]
+	public void Duration_XingByteCountWithinTheFileButPastTheAudio_UsesFrameCount ()
+	{
+		// Compatibility: the byte count is compared with the length of the whole file, the bytes in front of the
+		// audio included. This count is larger than the audio and no larger than the file, so the header's frame
+		// count stands although three frames are present. Encoders do not normally write such a count.
+		// 100 * 1152 / 44100 = 2.612 s.
+		const int tagBytes = 200;
+		const int frameSize = 417;
+		const int framesPresent = 3;
+		const int xingFrames = 100;
+		var fileLength = tagBytes + frameSize * framesPresent;
+		var builder = new BinaryDataBuilder ();
+		builder.Add (new byte[tagBytes]);
+		builder.Add (TestBuilders.Mpeg.CreateFrameHeader ());
+		builder.Add (new byte[32]);
+		builder.Add (TestBuilders.Mpeg.CreateXingHeader (xingFrames, (uint)fileLength));
+		while (builder.Length < fileLength)
+			builder.Add (0);
+		StampFrameHeader (builder, tagBytes + frameSize);
+		StampFrameHeader (builder, tagBytes + frameSize * 2);
+
+		var parsed = MpegAudioProperties.TryParse (
+			builder.ToBinaryData (), tagBytes, fileLength, out var props, out var needsEntireFile);
+
+		Assert.IsTrue (parsed);
+		Assert.IsFalse (needsEntireFile);
+		Assert.AreEqual (100 * 1152.0 / 44100, props!.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual ((uint)xingFrames, props.FrameCount);
+	}
+
+	[TestMethod]
 	public void Duration_LongTruncatedXing_CountsTheFramesThatArePresent ()
 	{
 		var data = TruncatedXingStream (6000);

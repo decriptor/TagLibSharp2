@@ -45,8 +45,16 @@ public sealed class Mp3InfoBitrateTests
 	static byte[] Own48 (uint frames, uint? bytes, bool info = true) =>
 		TestBuilders.Mpeg.CreateXingFrame (TestBuilders.Mpeg.CreateXingHeader (frames, bytes, info), sampleRate: 48000);
 
-	static Answer Ten48 (uint bytes, byte[] audio, int kbps, bool info = true) =>
-		new ([.. Own48 (10, bytes, info), .. audio, .. new byte[100]], kbps, 10, 0.24, !info);
+	// Ten frames of one kind, each with the padding bit set or clear.
+	static byte[] TenOf (bool padding = false, int layer = 3, int kbps = 128, int sampleRate = 48000) =>
+		[.. Enumerable.Range (0, 10).SelectMany (_ => TestBuilders.Mpeg.CreateAudioFrame (layer: layer, bitrateKbps: kbps, sampleRate: sampleRate, padding: padding))];
+
+	// Ten stated frames. The byte count is the size of the frames built, unless offBy moves it.
+	static Answer Ten48 (byte[] audio, int kbps, int offBy = 0, bool info = true)
+	{
+		var bytes = 384 + audio.Length + offBy;
+		return new ([.. Own48 (10, (uint)bytes, info), .. audio, .. new byte[Math.Max (offBy, 0)]], kbps, 10, 0.24, !info);
+	}
 
 	static readonly Dictionary<string, Func<Answer>> Cases = new (StringComparer.Ordinal) {
 		// 100 frames of 128 kbps or more are past the 32 KB a stream read takes of the audio.
@@ -61,22 +69,24 @@ public sealed class Mp3InfoBitrateTests
 		["one frame"] = () => Cbr (1, 128, 128),
 
 		// Ten frames of 128 kbps take from 3,840 to 3,850 bytes. Outside that the average stands.
-		["all unpadded"] = () => Ten48 (384 + 3840, Frames48 (10), 128),
-		["all padded"] = () => Ten48 (384 + 3850, Frames48 (10), 128),
-		["a byte too few"] = () => Ten48 (384 + 3839, Frames48 (10), 140),
-		["a byte too many"] = () => Ten48 (384 + 3851, Frames48 (10), 141),
+		["all unpadded"] = () => Ten48 (TenOf (), 128),
+		["all padded"] = () => Ten48 (TenOf (padding: true), 128),
+		["a byte too few"] = () => Ten48 (TenOf (), 140, offBy: -1),
+		["a byte too many"] = () => Ten48 (TenOf (padding: true), 141, offBy: 1),
 
 		// Without a byte count there is nothing to hold the frames to.
 		["no byte count"] = () => new ([.. Own48 (10, null), .. Frames48 (10)], 140, 10, 0.24),
-		["frames of two bitrates"] = () => Ten48 (384 + (5 * 384) + (5 * 576), [.. Frames48 (5), .. Frames48 (5, 192)], 172),
-		["Xing over the same frames"] = () => Ten48 (384 + 3840, Frames48 (10), 140, info: false),
+		["frames of two bitrates"] = () => Ten48 ([.. Frames48 (5), .. Frames48 (5, 192)], 172),
+		["Xing over the same frames"] = () => Ten48 (Frames48 (10), 140, info: false),
 		// 96 kbps at 44100 Hz is 313 bytes a frame, and 128 kbps of layer II at 48000 Hz is 384.
-		["next frame of another rate"] = () => Ten48 (384 + 3130, TestBuilders.Mpeg.CreateCbrFrames (10, bitrateKbps: 96), 117),
-		["next frame of another layer"] = () => Ten48 (384 + 3840, [.. TestBuilders.Mpeg.CreateAudioFrame (layer: 2, sampleRate: 48000), .. new byte[9 * 384]], 140),
-		["next frame of free format"] = () => Ten48 (384, TestBuilders.Mpeg.CreateFrameHeader (bitrateKbps: 0, sampleRate: 48000), 12),
+		["frames of another rate"] = () => Ten48 (TenOf (kbps: 96, sampleRate: 44100), 117),
+		["frames of another layer"] = () => Ten48 (TenOf (layer: 2), 140),
+		// A free-format frame has no length the header gives. A byte count of the header's frame alone would fit frames of none.
+		["free format after the header"] = () => new ([.. Own48 (10, 384), .. TestBuilders.Mpeg.CreateFrameHeader (bitrateKbps: 0, sampleRate: 48000), .. new byte[100]], 12, 10, 0.24),
 		["no frames stated"] = () => new ([.. Own48 (0, 384), .. Frames48 (2, 64)], 128, 0, 0),
-		// A byte count past the file: the frames present are counted and the first frame's bitrate stands.
-		["cut short"] = () => new ([.. Own48 (100, 1_000_000), .. Frames48 (9, 64)], 128, 10, 0.24),
+		// The counts agree with 100 frames of 64 kbps and 9 are left: the 10 frames present are counted and the first
+		// frame's bitrate stands.
+		["cut short"] = () => new ([.. Own48 (100, 384 + (100 * 192)), .. Frames48 (9, 64)], 128, 10, 0.24),
 	};
 
 	static readonly bool[] Tagging = [false, true];
@@ -88,7 +98,7 @@ public sealed class Mp3InfoBitrateTests
 
 	[TestMethod]
 	[DynamicData (nameof (Rows))]
-	public void Bitrate_BehindAnInfoHeader_IsTheFramesWhenTheCountsAgree (string name, bool tagged)
+	public void Bitrate_BehindAnInfoOrXingHeader_IsTheFramesOnlyWhenInfoCountsAgree (string name, bool tagged)
 	{
 		var expected = Cases[name] ();
 		byte[] front = tagged ? new Id3v2Tag { Title = "Title" }.Render ().ToArray () : [];
@@ -111,6 +121,24 @@ public sealed class Mp3InfoBitrateTests
 		AssertIs (expected, parsed, "TryParse");
 	}
 
+	/// <summary>The fixtures at the bounds hold the frames their names say.</summary>
+	[TestMethod]
+	[DataRow ("all unpadded", 3840, false)]
+	[DataRow ("all padded", 3850, true)]
+	[DataRow ("a byte too few", 3840, false)]
+	[DataRow ("a byte too many", 3851, true)]
+	public void Fixture_AtABound_HoldsTenFramesOfThatPadding (string name, int length, bool padded)
+	{
+		var audio = Cases[name] ().Audio;
+		Assert.HasCount (384 + length, audio);
+		var at = 384;
+		for (var n = 0; n < 10; n++) {
+			Assert.IsTrue (MpegFrame.TryParse (new BinaryData (audio), at, out var frame));
+			Assert.AreEqual (padded, frame!.HasPadding);
+			at += frame.FrameSize;
+		}
+	}
+
 	[TestMethod]
 	public void Bitrate_InfoHeaderWithNoFrameAfterIt_IsTheAverage ()
 	{
@@ -127,7 +155,7 @@ public sealed class Mp3InfoBitrateTests
 	[DataRow (384, 140)]
 	[DataRow (387, 140)]
 	[DataRow (388, 128)]
-	public void Bitrate_NextFrameHeaderCutOff_IsTheAverage (int held, int kbps)
+	public void Bitrate_NextFrameHeader_IsUsedOnlyWhenWhole (int held, int kbps)
 	{
 		byte[] file = [.. Own48 (10, 384 + 3840), .. Frames48 (10)];
 
