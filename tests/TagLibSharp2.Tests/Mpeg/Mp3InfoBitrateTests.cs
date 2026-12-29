@@ -29,11 +29,11 @@ public sealed class Mp3InfoBitrateTests
 	/// A CBR stream as LAME and ffmpeg write it: the byte count takes in the header's own frame and the frame count
 	/// does not. At a low bitrate the header is stored in a frame of 56 kbps, so that it fits.
 	/// </summary>
-	static Answer Cbr (int frames, int kbps, int infoKbps, bool mpeg2 = false, int sampleRate = 44100, int channelMode = 0, bool withBytes = true)
+	static Answer Cbr (int frames, int kbps, int infoKbps, bool mpeg2 = false, int sampleRate = 44100, int channelMode = 0)
 	{
 		var audio = TestBuilders.Mpeg.CreateCbrFrames (frames, mpeg2, kbps, sampleRate, channelMode);
 		var own = TestBuilders.Mpeg.CreateAudioFrame (mpeg2, 3, infoKbps, sampleRate, channelMode: channelMode).Length;
-		var header = TestBuilders.Mpeg.CreateXingHeader ((uint)frames, withBytes ? (uint)(own + audio.Length) : null, info: true);
+		var header = TestBuilders.Mpeg.CreateXingHeader ((uint)frames, (uint)(own + audio.Length), info: true);
 		return new ([.. TestBuilders.Mpeg.CreateXingFrame (header, mpeg2, infoKbps, sampleRate, channelMode), .. audio],
 			kbps, (uint)frames, frames * (mpeg2 ? 576.0 : 1152.0) / sampleRate);
 	}
@@ -59,7 +59,6 @@ public sealed class Mp3InfoBitrateTests
 		["64 MPEG-2"] = () => Cbr (40, 64, 64, mpeg2: true, sampleRate: 22050),
 		["8 MPEG-2 mono behind 56"] = () => Cbr (20, 8, 56, mpeg2: true, sampleRate: 22050, channelMode: 3),
 		["one frame"] = () => Cbr (1, 128, 128),
-		["no byte count"] = () => Cbr (100, 128, 128, withBytes: false),
 
 		// Ten frames of 128 kbps take from 3,840 to 3,850 bytes. Outside that the average stands.
 		["all unpadded"] = () => Ten48 (384 + 3840, Frames48 (10), 128),
@@ -67,6 +66,8 @@ public sealed class Mp3InfoBitrateTests
 		["a byte too few"] = () => Ten48 (384 + 3839, Frames48 (10), 140),
 		["a byte too many"] = () => Ten48 (384 + 3851, Frames48 (10), 141),
 
+		// Without a byte count there is nothing to hold the frames to.
+		["no byte count"] = () => new ([.. Own48 (10, null), .. Frames48 (10)], 140, 10, 0.24),
 		["frames of two bitrates"] = () => Ten48 (384 + (5 * 384) + (5 * 576), [.. Frames48 (5), .. Frames48 (5, 192)], 172),
 		["Xing over the same frames"] = () => Ten48 (384 + 3840, Frames48 (10), 140, info: false),
 		// 96 kbps at 44100 Hz is 313 bytes a frame, and 128 kbps of layer II at 48000 Hz is 384.
@@ -103,11 +104,11 @@ public sealed class Mp3InfoBitrateTests
 				AssertIs (expected, ((Mp3File)read).Properties, entry.Name);
 		}
 
-		// The public parse does not look for an ID3v1 tag.
-		if (!tagged) {
-			Assert.IsTrue (MpegAudioProperties.TryParse (new BinaryData (file), 0, out var parsed));
-			AssertIs (expected, parsed, "TryParse");
-		}
+		Assert.IsTrue (MpegAudioProperties.TryParse (new BinaryData (file), front.Length, out var parsed));
+		// The public parse counts an ID3v1 tag as audio, which moves an average that has no byte count to go by.
+		if (tagged && name == "no byte count")
+			expected = expected with { Kbps = 145 };
+		AssertIs (expected, parsed, "TryParse");
 	}
 
 	[TestMethod]
@@ -115,16 +116,6 @@ public sealed class Mp3InfoBitrateTests
 	{
 		Assert.IsTrue (MpegAudioProperties.TryParse (new BinaryData (Own48 (10, 384)), 0, out var parsed));
 		Assert.AreEqual (12, parsed!.Bitrate);
-	}
-
-	/// <summary>Without a byte count, bytes in front of the first frame are no part of the stream's size.</summary>
-	[TestMethod]
-	public void Bitrate_NoByteCountAndBytesInFront_IsTheFrames ()
-	{
-		byte[] file = [.. new byte[500], .. Cbr (20, 128, 128, withBytes: false).Audio];
-
-		Assert.IsTrue (MpegAudioProperties.TryParse (new BinaryData (file), 0, out var parsed));
-		Assert.AreEqual (128, parsed!.Bitrate);
 	}
 
 	static void AssertIs (Answer expected, MpegAudioProperties? actual, string entry)

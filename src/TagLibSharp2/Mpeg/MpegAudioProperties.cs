@@ -196,9 +196,10 @@ public sealed class MpegAudioProperties : IMediaProperties
 			duration = Durations.FromSeconds (totalSamples / frame.SampleRate);
 			isVbr = xingHeader.IsVbr;
 
-			var constantBitrate = isVbr || xingFrames == 0
-				? 0
-				: ConstantBitrate (data, frameOffset, frame, xingFrames, xingHeader.ByteCount ?? (fileLength - frameOffset - trailerBytes));
+			// Only the header's own counts decide, so every read of the same bytes agrees, whatever tags follow.
+			var constantBitrate = !isVbr && xingFrames > 0 && xingHeader.ByteCount is uint statedBytes
+				? ConstantBitrate (data, frameOffset, frame, xingFrames, statedBytes)
+				: 0;
 
 			// Calculate average bitrate
 			if (constantBitrate > 0)
@@ -301,7 +302,7 @@ public sealed class MpegAudioProperties : IMediaProperties
 	/// The bitrate of a CBR stream behind an Info header, or 0 when the header's counts do not establish one (#325).
 	/// It is the bitrate the frame after the header's states: the header's own frame can be of a higher one, so that
 	/// the header fits (ffmpeg stores it in a 56 kbps frame in a 32 kbps stream). The counts establish it when the
-	/// stream's bytes, less the header's own frame, are what <paramref name="frames"/> frames of that bitrate take.
+	/// header's byte count, less the header's own frame, are what <paramref name="frames"/> frames of that bitrate take.
 	/// The average of those counts is off by the header's frame, which the bytes include and the frame count does not.
 	/// </summary>
 	static int ConstantBitrate (BinaryData data, int frameOffset, MpegFrame frame, uint frames, long streamBytes)

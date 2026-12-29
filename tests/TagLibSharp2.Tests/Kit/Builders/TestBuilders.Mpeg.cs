@@ -97,8 +97,10 @@ public static partial class TestBuilders
 		{
 			var stream = new List<byte> ();
 			var slots = (mpeg2 ? 72L : 144L) * bitrateKbps * 1000;
+			// The rate the header encodes, as in CreateAudioFrame.
+			var rate = sampleRate == (mpeg2 ? 24000 : 48000) || sampleRate == (mpeg2 ? 16000 : 32000) ? sampleRate : mpeg2 ? 22050 : 44100;
 			for (var n = 0L; n < count; n++) {
-				var padding = ((n + 1) * slots / sampleRate) - (n * slots / sampleRate) > slots / sampleRate;
+				var padding = ((n + 1) * slots / rate) - (n * slots / rate) > slots / rate;
 				stream.AddRange (CreateAudioFrame (mpeg2, 3, bitrateKbps, sampleRate, padding, channelMode));
 			}
 
