@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Behaviour that changes what you read or write
 
-- **MusicBrainz and AcoustID IDs use the names MusicBrainz Picard uses** ([Picard tag mapping](https://picard-docs.musicbrainz.org/en/appendices/tag_mapping.html)), so the IDs in files Picard tagged no longer read null, and Picard reads the IDs the library writes (#324, #364):
+- **MusicBrainz and AcoustID IDs use the names MusicBrainz Picard uses** ([Picard tag mapping](https://picard-docs.musicbrainz.org/en/v3.0/appendices/tag_mapping.html)), so the IDs in files Picard tagged no longer read null, and Picard reads the IDs the library writes (#324, #364):
   - ID3v2: TXXX `MusicBrainz Album Id`, `MusicBrainz Artist Id`, `MusicBrainz Album Artist Id`, `MusicBrainz Release Group Id`, `Acoustid Id` and `Acoustid Fingerprint`, where 0.7.0 wrote `MUSICBRAINZ_ALBUMID` and so on.
   - MP4: every MusicBrainz ID in a `----` item under the `com.apple.iTunes` mean, where 0.7.0 wrote `org.musicbrainz`.
   - `MusicBrainzTrackId` and `MusicBrainzRecordingId` are one field, the recording ID, in every format that has either: the UFID frame owned by `http://musicbrainz.org` in ID3v2, `MusicBrainz Track Id` in MP4, `MusicBrainz/Track Id` in ASF, and `MUSICBRAINZ_TRACKID` in APEv2, Vorbis comments and Matroska. 0.7.0 kept them apart: ID3v2 `MusicBrainzTrackId` was TXXX `MUSICBRAINZ_TRACKID`, and `MusicBrainzRecordingId` was `MusicBrainz Recording Id`, `MusicBrainz/Recording Id` or `MUSICBRAINZ_RECORDINGID`, and null in Matroska.
