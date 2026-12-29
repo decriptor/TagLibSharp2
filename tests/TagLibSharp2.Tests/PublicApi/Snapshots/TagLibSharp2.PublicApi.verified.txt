@@ -869,7 +869,11 @@ namespace TagLibSharp2.Core
         public override string ToString() { }
         public static TagLibSharp2.Core.AudioProperties FromDff(System.TimeSpan duration, int sampleRate, int channels, bool isDst = false) { }
         public static TagLibSharp2.Core.AudioProperties FromDsf(System.TimeSpan duration, int sampleRate, int channels) { }
+        [System.Obsolete("Returns a bitrate of 0: it is not told the length of the audio. Use FromFlac (tot" +
+            "alSamples, sampleRate, bitsPerSample, channels, audioBytes), passing 0 for audio" +
+            "Bytes when it is unknown.")]
         public static TagLibSharp2.Core.AudioProperties FromFlac(ulong totalSamples, int sampleRate, int bitsPerSample, int channels) { }
+        public static TagLibSharp2.Core.AudioProperties FromFlac(ulong totalSamples, int sampleRate, int bitsPerSample, int channels, long audioBytes) { }
         public static TagLibSharp2.Core.AudioProperties FromOpus(ulong granulePosition, ushort preSkip, uint inputSampleRate, int channels, long fileSize) { }
         public static TagLibSharp2.Core.AudioProperties FromVorbis(ulong totalSamples, int sampleRate, int channels, int bitrateNominal) { }
     }

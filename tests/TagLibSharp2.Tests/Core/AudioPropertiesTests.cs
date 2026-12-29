@@ -8,32 +8,68 @@ namespace TagLibSharp2.Tests.Core;
 [TestClass]
 public class AudioPropertiesTests
 {
+	// The numbers of a real file: ffmpeg 9.1's FLAC of 10 s of a 440 Hz sine, 44.1 kHz, 16 bits, stereo. ffprobe lists
+	// its packets (the frames) as 154,977 bytes in all, the file's 163,265 less its 8,288 of metadata blocks, over
+	// 10.000000 s: 123,981.6 bits a second. The PCM rate this used to return, 1,411 kbps, is no property of the
+	// stream (#321). ffprobe's own bit_rate, 130,612, is the whole file over the duration, metadata and padding too.
 	[TestMethod]
 	public void FromFlac_ValidInput_CalculatesDurationAndBitrate ()
 	{
-		// 44100 samples/sec * 180 seconds = 7,938,000 total samples
-		var totalSamples = 7_938_000UL;
-		var sampleRate = 44100;
-		var bitsPerSample = 16;
-		var channels = 2;
+		var props = AudioProperties.FromFlac (totalSamples: 441_000, sampleRate: 44_100, bitsPerSample: 16, channels: 2, audioBytes: 154_977);
 
-		var props = AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels);
-
-		Assert.AreEqual (TimeSpan.FromSeconds (180), props.Duration);
-		Assert.AreEqual (sampleRate, props.SampleRate);
-		Assert.AreEqual (bitsPerSample, props.BitsPerSample);
-		Assert.AreEqual (channels, props.Channels);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), props.Duration);
+		Assert.AreEqual (44_100, props.SampleRate);
+		Assert.AreEqual (16, props.BitsPerSample);
+		Assert.AreEqual (2, props.Channels);
 		Assert.AreEqual ("FLAC", props.Codec);
 		Assert.IsTrue (props.IsValid);
-		// Bitrate for FLAC: (samples * bits * channels) / seconds / 1000
-		// = (7938000 * 16 * 2) / 180 / 1000 = 1411 kbps
-		Assert.AreEqual (1411, props.Bitrate);
+		Assert.AreEqual (123, props.Bitrate);
 	}
 
+	// STREAMINFO alone does not say how many bytes the frames take: without them the bitrate is unknown, not the
+	// PCM rate.
 	[TestMethod]
-	public void FromFlac_ZeroSampleRate_ReturnsZeroDuration ()
+	[DataRow (0L)]
+	[DataRow (-154_977L)]
+	public void FromFlac_WithoutAudioBytes_HasNoBitrate (long audioBytes)
 	{
-		var props = AudioProperties.FromFlac (1000, 0, 16, 2);
+		Assert.AreEqual (0, AudioProperties.FromFlac (441_000, 44_100, 16, 2, audioBytes).Bitrate);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), AudioProperties.FromFlac (441_000, 44_100, 16, 2, audioBytes).Duration);
+	}
+
+	// The overload 0.7.0 had is obsolete: it cannot know the bitrate, and says so to its callers at compile time. It
+	// still gives the other properties.
+	[TestMethod]
+	public void FromFlac_WithoutAudioBytesArgument_IsObsoleteAndHasNoBitrate ()
+	{
+#pragma warning disable CS0618 // the obsolete overload is what is tested
+		var props = AudioProperties.FromFlac (441_000, 44_100, 16, 2);
+#pragma warning restore CS0618
+
+		Assert.AreEqual (0, props.Bitrate);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), props.Duration);
+		var method = typeof (AudioProperties).GetMethod (nameof (AudioProperties.FromFlac), [typeof (ulong), typeof (int), typeof (int), typeof (int)]);
+		var obsolete = (ObsoleteAttribute?)Attribute.GetCustomAttribute (method!, typeof (ObsoleteAttribute));
+		Assert.IsNotNull (obsolete);
+		StringAssert.Contains (obsolete.Message, "audioBytes");
+	}
+
+	// The bitrate is taken over the sample count and the rate, not over the duration, which is rounded to ticks: 16
+	// samples at 192 kHz are 833.33 ticks, and 75 bytes over 833 ticks read 7,202 kbps for the 7,200 they are.
+	[TestMethod]
+	public void FromFlac_Bitrate_IsTakenOverTheSampleCount_NotTheRoundedDuration () =>
+		Assert.AreEqual (7200, AudioProperties.FromFlac (16, 192_000, 16, 2, 75).Bitrate);
+
+	[TestMethod]
+	public void FromFlac_WithoutADuration_HasNoBitrate () =>
+		Assert.AreEqual (0, AudioProperties.FromFlac (0, 44_100, 16, 2, 154_977).Bitrate);
+
+	[TestMethod]
+	[DataRow (0)]
+	[DataRow (-44_100)]
+	public void FromFlac_WithoutASampleRate_HasNoDurationOrBitrate (int sampleRate)
+	{
+		var props = AudioProperties.FromFlac (1000, sampleRate, 16, 2, audioBytes: 1000);
 
 		Assert.AreEqual (TimeSpan.Zero, props.Duration);
 		Assert.AreEqual (0, props.Bitrate);
@@ -86,7 +122,7 @@ public class AudioPropertiesTests
 	public void IsValid_RequiresDurationAndSampleRate ()
 	{
 		// Valid: both duration and sample rate > 0
-		var validProps = AudioProperties.FromFlac (44100, 44100, 16, 2);
+		var validProps = AudioProperties.FromFlac (44100, 44100, 16, 2, audioBytes: 0);
 		Assert.IsTrue (validProps.IsValid);
 
 		// Invalid: zero duration
@@ -156,12 +192,16 @@ public class AudioPropertiesTests
 		var bitsPerSample = 24;
 		var channels = 2;
 
-		var props = AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels);
+		// The rate of a real file: ffmpeg 9.1's FLAC of 5 s of pink noise (anoisesrc, seed 1) at 96 kHz, 24 bits,
+		// stereo, whose frames ffprobe lists as 1,306,744 bytes (2,090,790.4 bits a second), kept up for the two
+		// hours. The PCM rate this used to return is 4,608 kbps (#321).
+		var audioBytes = 1_306_744L * (7200 / 5);
+
+		var props = AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels, audioBytes);
 
 		Assert.AreEqual (TimeSpan.FromHours (2), props.Duration);
 		Assert.IsTrue (props.IsValid);
-		// Bitrate: (691200000 * 24 * 2) / 7200 / 1000 = 4608 kbps
-		Assert.AreEqual (4608, props.Bitrate);
+		Assert.AreEqual (2090, props.Bitrate);
 	}
 
 	// ===== DSD Format Tests =====

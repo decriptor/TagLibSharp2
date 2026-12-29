@@ -13,7 +13,7 @@ namespace TagLibSharp2.Core;
 /// </para>
 /// <para>
 /// Use <see cref="IsValid"/> to check if properties were successfully extracted.
-/// Use the factory methods (<see cref="FromFlac"/>, <see cref="FromVorbis"/>, etc.)
+/// Use the factory methods (<see cref="FromFlac(ulong, int, int, int, long)"/>, <see cref="FromVorbis"/>, etc.)
 /// for format-specific construction.
 /// </para>
 /// </remarks>
@@ -45,27 +45,58 @@ public readonly record struct AudioProperties (
 	public static AudioProperties Empty => default;
 
 	/// <summary>
-	/// Creates audio properties from FLAC stream info.
+	/// Creates audio properties from FLAC stream info, without a bitrate.
 	/// </summary>
 	/// <param name="totalSamples">The total number of audio samples.</param>
 	/// <param name="sampleRate">The sample rate in Hz.</param>
 	/// <param name="bitsPerSample">The bits per sample.</param>
 	/// <param name="channels">The number of audio channels.</param>
 	/// <returns>A new <see cref="AudioProperties"/> instance.</returns>
+	/// <remarks>
+	/// STREAMINFO does not say how many bytes the frames take, so the bitrate is 0, unknown. Pass the length of the
+	/// audio to <see cref="FromFlac(ulong, int, int, int, long)"/> for it. Before 0.8.0 this returned the rate of the
+	/// uncompressed PCM (sample rate × bits × channels), which is not the stream's (#321).
+	/// </remarks>
+	[Obsolete ("Returns a bitrate of 0: it is not told the length of the audio. Use FromFlac (totalSamples, sampleRate, bitsPerSample, channels, audioBytes), passing 0 for audioBytes when it is unknown.")]
 	public static AudioProperties FromFlac (
 		ulong totalSamples,
 		int sampleRate,
 		int bitsPerSample,
-		int channels)
+		int channels) =>
+		FromFlac (totalSamples, sampleRate, bitsPerSample, channels, 0);
+
+	/// <summary>
+	/// Creates audio properties from FLAC stream info and the length of the audio.
+	/// </summary>
+	/// <param name="totalSamples">The total number of audio samples.</param>
+	/// <param name="sampleRate">The sample rate in Hz.</param>
+	/// <param name="bitsPerSample">The bits per sample.</param>
+	/// <param name="channels">The number of audio channels.</param>
+	/// <param name="audioBytes">
+	/// The length in bytes of the audio: the frames (RFC 9639 §9). <c>FlacFile</c> passes every byte after the
+	/// metadata blocks, which counts a tag appended after the frames (an ID3v1 or APEv2 tag) as well. 0 or less when
+	/// unknown.
+	/// </param>
+	/// <returns>A new <see cref="AudioProperties"/> instance.</returns>
+	/// <remarks>
+	/// The bitrate is the rate of the compressed stream: <paramref name="audioBytes"/> × 8 ×
+	/// <paramref name="sampleRate"/> ÷ <paramref name="totalSamples"/>, in whole kilobits per second, rounded down. It is
+	/// 0, unknown, when any of the three is 0 or less, and when it is more than an <c>int</c> holds.
+	/// </remarks>
+	public static AudioProperties FromFlac (
+		ulong totalSamples,
+		int sampleRate,
+		int bitsPerSample,
+		int channels,
+		long audioBytes)
 	{
 		var duration = sampleRate > 0
 			? Durations.FromSeconds ((double)totalSamples / sampleRate)
 			: TimeSpan.Zero;
 
-		// Calculate bitrate: (samples * bits * channels) / duration in seconds / 1000
-		var bitrate = duration > TimeSpan.Zero
-			? Rates.Kbps ((double)totalSamples * bitsPerSample * channels / duration.TotalSeconds)
-			: 0;
+		// From the sample count and the rate, in integers, not from the duration: that is rounded to ticks (and to
+		// milliseconds on older runtimes), and 75 bytes over 16 samples at 192 kHz read 7,202 kbps for 7,200.
+		var bitrate = Rates.Kbps (audioBytes, totalSamples, sampleRate);
 
 		return new AudioProperties (duration, bitrate, sampleRate, bitsPerSample, channels, "FLAC");
 	}

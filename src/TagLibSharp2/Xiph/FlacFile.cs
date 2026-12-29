@@ -50,6 +50,10 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 	const int MagicSize = 4;
 	static readonly byte[] FlacMagic = [(byte)'f', (byte)'L', (byte)'a', (byte)'C'];
 
+	// RFC 9639 §8.1: "A value of 127 (i.e., 0b1111111) is forbidden", which Table 2 gives as "to avoid confusion with a
+	// frame sync code": the first byte of a frame reads as this type with the last-block flag.
+	const byte ForbiddenBlockType = 127;
+
 	readonly List<FlacPicture> _pictures = new (2);
 	readonly List<FlacPreservedBlock> _preservedBlocks = new (2);
 	bool _disposed;
@@ -78,7 +82,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 
 	/// <summary>
 	/// Gets the size of the metadata section in bytes (magic + all metadata blocks) of the file the object describes:
-	/// the one it read or, after a save over its source, the one that save wrote.
+	/// the one it read or, after a save over its source, the one that save wrote. <see cref="int.MaxValue"/> when a read
+	/// with <see cref="MediaReadOptions.SkipPictures"/> found more than that.
 	/// </summary>
 	public int MetadataSize { get; private set; }
 
@@ -299,7 +304,30 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 	/// <summary>
 	/// Gets the audio properties (duration, bitrate, sample rate, etc.).
 	/// </summary>
-	public AudioProperties Properties { get; }
+	/// <remarks>
+	/// <para>
+	/// The bitrate is the rate of the compressed audio: the bytes after the metadata blocks, which are the frames
+	/// (RFC 9639 §9), over the playing time that the total sample count and the sample rate give. An edit of the FLAC
+	/// metadata does not change it. Bytes appended after the frames (an ID3v1 or APEv2 tag, which this type does not
+	/// read) are counted with them.
+	/// </para>
+	/// <para>
+	/// It is 0, unknown, when STREAMINFO gives no total sample count or no sample rate, when no bytes follow the
+	/// metadata blocks, and when the metadata does not end with a block flagged last, since what follows is then not
+	/// known to be frames.
+	/// </para>
+	/// </remarks>
+	public AudioProperties Properties { get; private set; }
+
+	// The read's last step, once _audioStart is the offset in the file: fileLength is the whole file's, which a
+	// stream read that buffered only the metadata takes from the stream. STREAMINFO is parsed again, with the length of
+	// the audio.
+	static FlacFileReadResult WithAudioLength (FlacFileReadResult result, long fileLength)
+	{
+		if (result.File is { _audioStartKnown: true } file)
+			file.Properties = ParseStreamInfo (file.StreamInfoData.Span, fileLength - file._audioStart);
+		return result;
+	}
 
 	FlacTag? _tag;
 
@@ -423,7 +451,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 	/// <param name="data">The file data.</param>
 	/// <returns>A result indicating success or failure.</returns>
 	public static FlacFileReadResult Read (ReadOnlySpan<byte> data) =>
-		SourceLength.Recorded (Parse (data), data.Length);
+		SourceLength.Recorded (WithAudioLength (Parse (data), data.Length), data.Length);
 
 	// The parse of Read without the length it records: a stream reader parses part of the stream and records the
 	// stream's length.
@@ -474,14 +502,21 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		var lastBlock = headerResult.Header.IsLast;
 
 		// Read remaining metadata blocks
-		while (!lastBlock && offset + FlacMetadataBlockHeader.HeaderSize <= data.Length) {
+		while (!lastBlock && data.Length - offset >= FlacMetadataBlockHeader.HeaderSize) {
 			headerResult = FlacMetadataBlockHeader.Read (data.Slice (offset, FlacMetadataBlockHeader.HeaderSize));
 			if (!headerResult.IsSuccess)
 				break;
 
+			// Frames that follow a block not flagged last begin with the forbidden type, and in a file long enough they
+			// read as one last block of the 16 MB the frame header's next bytes spell. The walk stops at that type as it
+			// stops at a block that runs past the end, and the audio boundary stays unknown.
+			if ((byte)headerResult.Header.BlockType == ForbiddenBlockType)
+				break;
+
 			// A block that runs past the end of the data is not read, and the walk stops at its header: a save copies
 			// that header and every byte after it as they were, where it dropped the header's 4 bytes (#204).
-			if (offset + FlacMetadataBlockHeader.HeaderSize + headerResult.Header.DataLength > data.Length)
+			// Subtracted, not added: near 2 GB of metadata the sum passes an int.
+			if (headerResult.Header.DataLength > data.Length - offset - FlacMetadataBlockHeader.HeaderSize)
 				break;
 
 			offset += FlacMetadataBlockHeader.HeaderSize;
@@ -538,6 +573,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		}
 
 		file.MetadataSize = offset;
+		file._audioStart = offset;
+		file._audioStartKnown = lastBlock;
 		return FlacFileReadResult.Success (file, offset);
 	}
 
@@ -552,6 +589,26 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 	/// end of the file, or bytes after the last block that do not start with a frame.
 	/// </summary>
 	bool _blockNotWritten;
+
+	// The audio boundary table: where the first frame starts, by where the metadata walk ends.
+	//
+	//   the metadata walk ends at                         | boundary | bitrate        | a save writes
+	//   --------------------------------------------------+----------+----------------+--------------------------------
+	//   the block flagged last (RFC 9639 §8.1)            | known    | bytes after it | padding flagged last
+	//   a block whose length runs past the end of the file| unknown  | 0              | padding not flagged last, then
+	//   a header of the forbidden type 127 (the first     | unknown  | 0              |   the bytes from where the walk
+	//     byte of a frame after a block not flagged last) |          |                |   stopped, as they were
+	//   the end of the file before a block flagged last   | unknown  | 0              |
+	//
+	// Every read entry applies the rule (WithAudioLength), and a read of a saved file finds what the read of its source
+	// found: an unknown boundary is not made known by the save's padding. FlacBitrateTests.AudioBoundary_* is this
+	// table as tests.
+	bool _audioStartKnown;
+
+	// Where the metadata walk ended in the file that was read, and so where the frames start when the boundary is known.
+	// It is MetadataSize as the read finds it, but a long: a SkipPictures read adds back the picture bytes it left out of
+	// what it parsed, and 128 pictures of the largest size put the offset past int.MaxValue. A save does not move it.
+	long _audioStart;
 
 	void NoteBlock (bool parsed, int consumed, int length, bool duplicate)
 	{
@@ -581,7 +638,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		if (stream.Position != 0)
 			stream.Position = 0;
 		if (options.SkipPictures)
-			return ReadSkippingPictures (stream);
+			return WithAudioLength (ReadSkippingPictures (stream), stream.Length);
 
 		using var metadata = new MemoryStream ();
 		AppendMetadata (metadata, StreamBytes.ReadAtMost (stream, MagicSize));
@@ -595,7 +652,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 				break;
 		}
 
-		return SourceLength.Recorded (Parse (metadata.ToArray (), PeekAfter (stream, metadata.Length)), stream.Length);
+		return SourceLength.Recorded (WithAudioLength (Parse (metadata.ToArray (), PeekAfter (stream, metadata.Length)), stream.Length), stream.Length);
 	}
 
 	/// <summary>
@@ -651,7 +708,10 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 					before = total;
 			}
 
-			parsed.File.MetadataSize += (int)before;
+			// The offset in the file is the parsed one and the bytes left out before it, which together pass an int
+			// when the pictures hold 2 GB: the bitrate takes it as a long, and MetadataSize holds what an int can.
+			parsed.File._audioStart = parsed.File.MetadataSize + before;
+			parsed.File.MetadataSize = (int)Math.Min (parsed.File._audioStart, int.MaxValue);
 			if (pictureNotWhole)
 				parsed.File._blockNotWritten = true;
 			parsed.File.MarkPicturesSkipped ();
@@ -702,7 +762,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 			return true;
 		if (last)
 			return next.Length >= 2 && next[0] == 0xFF && (next[1] & 0xFE) == 0xF8;
-		if (next.Length < FlacMetadataBlockHeader.HeaderSize || (next[0] & 0x7F) == 127)
+		if (next.Length < FlacMetadataBlockHeader.HeaderSize || (next[0] & 0x7F) == ForbiddenBlockType)
 			return false;
 
 		var header = FlacMetadataBlockHeader.Read (next.Slice (0, FlacMetadataBlockHeader.HeaderSize));
@@ -782,7 +842,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		}
 
 		var after = await PeekAfterAsync (stream, metadata.Length, cancellationToken).ConfigureAwait (false);
-		return SourceLength.Recorded (Parse (metadata.ToArray (), after), stream.Length);
+		return SourceLength.Recorded (WithAudioLength (Parse (metadata.ToArray (), after), stream.Length), stream.Length);
 	}
 
 	static bool TryBeginBlock (
@@ -804,7 +864,11 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		if (!header.IsSuccess)
 			return false;
 
+		// Not a block: Parse stops at it, and the bytes it seems to declare, up to 16 MB of audio, need not be read.
 		blockType = header.Header.BlockType;
+		if ((byte)blockType == ForbiddenBlockType)
+			return false;
+
 		declared = header.Header.DataLength;
 		if (declared < 0)
 			return false;
@@ -1203,8 +1267,11 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 			builder.Add (block.Data);
 		}
 
-		// PADDING block (always last)
-		var paddingHeader = new FlacMetadataBlockHeader (isLast: true, FlacBlockType.Padding, PaddingSize);
+		// PADDING block, always the last one written. It is flagged last when the file's metadata ended with a block
+		// flagged last. When the walk did not reach one (the table at _audioStartKnown), what follows the metadata is
+		// not known to be frames, and the padding is not flagged either: a read of the saved file stops where the
+		// read of the source stopped and finds the boundary unknown again, where it took the bytes for audio.
+		var paddingHeader = new FlacMetadataBlockHeader (isLast: _audioStartKnown, FlacBlockType.Padding, PaddingSize);
 		builder.Add (paddingHeader.Render ());
 		builder.AddZeros (PaddingSize);
 
@@ -1229,7 +1296,7 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 	/// Bytes 18-33: MD5 signature (128 bits)
 	/// </code>
 	/// </remarks>
-	static AudioProperties ParseStreamInfo (ReadOnlySpan<byte> data)
+	static AudioProperties ParseStreamInfo (ReadOnlySpan<byte> data, long audioBytes = 0)
 	{
 		if (data.Length < 18) // Minimum needed for audio properties
 			return AudioProperties.Empty;
@@ -1249,7 +1316,8 @@ public sealed class FlacFile : IMediaFile, IPictureSkippable, IFlacMetadataHost
 		var totalSamplesLower = (ulong)BinaryPrimitives.ReadUInt32BigEndian (data.Slice (14, 4));
 		var totalSamples = (totalSamplesUpper << 32) | totalSamplesLower;
 
-		return AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels);
+		// The bitrate needs the length of the audio, which the read knows once the metadata is walked (WithAudioLength).
+		return AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels, audioBytes);
 	}
 
 	/// <summary>

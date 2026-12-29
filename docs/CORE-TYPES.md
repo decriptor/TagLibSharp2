@@ -641,7 +641,7 @@ public readonly record struct AudioProperties(
 | Member | Description |
 |--------|-------------|
 | `Empty` | Returns a default (empty) instance |
-| `FromFlac(...)` | Creates from FLAC stream info |
+| `FromFlac(...)` | Creates from FLAC stream info and, for the bitrate, the length of the frames |
 | `FromVorbis(...)` | Creates from Vorbis identification header |
 | `FromOpus(...)` | Creates from Opus identification header |
 | `FromDsf(...)` | Creates from DSF (DSD) file info |
@@ -665,12 +665,13 @@ var props = new AudioProperties(
 if (props.IsValid)
     Console.WriteLine($"Duration: {props.Duration:mm\\:ss}");
 
-// Create for FLAC
+// Create for FLAC; the bitrate is the bytes of the frames over the duration
 var flacProps = AudioProperties.FromFlac(
     totalSamples: 10584000,
     sampleRate: 44100,
     bitsPerSample: 16,
-    channels: 2);
+    channels: 2,
+    audioBytes: 26_000_000);
 ```
 
 ### Performance Note

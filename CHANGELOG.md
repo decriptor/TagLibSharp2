@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   The names 0.7.0 wrote are still read when Picard's is absent, and a set writes Picard's item in their place and removes them. When a file holds both, Picard's item is read: a 0.7.0 ID3v2 `MusicBrainzTrackId` in TXXX `MUSICBRAINZ_TRACKID` is no longer read when the file has a UFID, and the next set of the field removes it. 0.7.0 reads null for these IDs in a file 0.8.0 writes.
 
+- **A FLAC file's bitrate is the rate of its compressed audio**: the bytes after its metadata blocks, which are its frames, over its playing time (#321). 0.7.0 gave the rate of the uncompressed PCM, sample rate × bits per sample × channels: 1,411 kbps for every 44.1 kHz 16-bit stereo file, where the FLAC ffmpeg writes of a 10 s sine holds 154,977 bytes of frames and now reads 123 kbps.
+  - Every byte after the metadata blocks is counted, so a tag appended after the frames (ID3v1, APEv2) is too.
+  - The bitrate is 0, unknown, when STREAMINFO gives no total sample count or no sample rate, when nothing follows the metadata blocks, and when the metadata does not end with a block flagged last: a block runs past the end of the file, frames follow a block not flagged last, or the file ends first. What follows is then not known to be frames. A save of such a file no longer flags its padding as the last block, so the saved file reads the same way.
+  - `AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels)` is `[Obsolete]` and returns a bitrate of 0, since it is not told the length of the audio. Pass that length to the new overload with `audioBytes`.
+
 ## [0.7.0] - 2026-12-15
 
 > [!IMPORTANT]
