@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Change | What to do |
 |---|---|
-| `Mp4AudioPropertiesParser.Parse` is `[Obsolete]` (a warning, CS0618): nothing in the library called it, and it reads HE-AAC as its core coder, 22,050 Hz and 1 channel where the file plays 44,100 Hz and 2. What it returns is unchanged (#334) | Use `Mp4File.Read (data).File.Properties` |
+| `Mp4AudioPropertiesParser.Parse` is `[Obsolete]` (a warning, CS0618): nothing in the library called it, and it reads HE-AAC as its core coder, 22,050 Hz and 1 channel where the file plays 44,100 Hz and 2. What it returns is unchanged (#334) | Use `Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty`: `File` is null when the data does not read, where `Parse` returned `AudioProperties.Empty` |
 
 #### Behaviour that changes what you read or write
 

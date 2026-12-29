@@ -11,7 +11,7 @@ namespace TagLibSharp2.Tests.Mp4;
 /// <summary>
 /// <c>Mp4AudioPropertiesParser.Parse</c> is obsolete (#334) and keeps its own reader, so what it returned in 0.7.0 it
 /// still returns. Each value here is a literal that the 0.7.0 parser gives for the same bytes: the tests pass on
-/// main (6cde0957) but for the one that looks for the attribute.
+/// main (6cde0957) but for the one that looks for the attribute and the <c>Mp4File</c> half of the stz2 one.
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -127,7 +127,7 @@ public class Mp4AudioPropertiesParserObsoleteTests
 	[TestMethod]
 	public void Parse_EveryTruncationAndByteFlip_NeverThrows ()
 	{
-		var valid = Mp4HeAacTests.HeAac (Mp4HeAacTests.Signalling[2].Config);
+		var valid = Mp4HeAacTests.HeAac (Mp4HeAacTests.Signalling[2].Config, payload: 16);
 		var esds = valid.AsSpan ().IndexOf ("esds"u8);
 
 		Hostile.EveryTruncation (valid, data => _ = Mp4AudioPropertiesParser.Parse (data));
@@ -144,7 +144,24 @@ public class Mp4AudioPropertiesParserObsoleteTests
 
 		Assert.IsNotNull (obsolete);
 		Assert.IsFalse (obsolete.IsError);
-		StringAssert.Contains (obsolete.Message, "Mp4File.Read");
+		StringAssert.Contains (obsolete.Message, "Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty");
 		StringAssert.Contains (obsolete.Message, "HE-AAC");
+	}
+
+	// The expression the [Obsolete] message and the CHANGELOG give, as a caller would write it: this file compiles
+	// with nullable analysis on and warnings as errors, so a replacement that dereferenced a null File would not build.
+	static AudioProperties Replacement (ReadOnlySpan<byte> data) =>
+		Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty;
+
+	[TestMethod]
+	public void RecommendedReplacement_ReturnsEmptyWhereParseDid_AndTheFilesPropertiesOtherwise ()
+	{
+		var valid = Mp4HeAacTests.HeAac (Mp4HeAacTests.Signalling[1].Config);
+
+		Assert.AreEqual (AudioProperties.Empty, Replacement ([]));
+		Assert.AreEqual (AudioProperties.Empty, Replacement (TestBuilders.Mp4.CreateFtyp ("M4A ", 0, "M4A ")));
+		Assert.AreEqual (AudioProperties.Empty, Replacement ([0xFF, 0xFB, 0x90, 0x00, 1, 2, 3, 4, 5, 6, 7, 8]));
+		Assert.AreEqual (44100, Replacement (valid).SampleRate);
+		Assert.AreEqual (2, Replacement (valid).Channels);
 	}
 }

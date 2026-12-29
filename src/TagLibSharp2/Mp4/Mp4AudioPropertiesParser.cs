@@ -38,7 +38,7 @@ public static class Mp4AudioPropertiesParser
 	/// </remarks>
 	/// <param name="data">The complete MP4 file data.</param>
 	/// <returns>Audio properties, or AudioProperties.Empty if parsing failed.</returns>
-	[Obsolete ("Use Mp4File.Read (data).File.Properties. This parser reports the AudioSpecificConfig's core sample rate and channels for HE-AAC, and will be removed in a future major version.")]
+	[Obsolete ("Use Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty. This parser reports the AudioSpecificConfig's core sample rate and channels for HE-AAC, and will be removed in a future major version.")]
 	public static AudioProperties Parse (ReadOnlySpan<byte> data)
 	{
 		// Find moov box

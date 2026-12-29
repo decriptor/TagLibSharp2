@@ -59,12 +59,17 @@ public class Mp4HeAacTests
 	];
 
 	/// <summary>An M4A whose mp4a entry says 44,100 Hz and 2 channels, with <paramref name="config"/> in its esds.</summary>
-	internal static byte[] HeAac (byte[] config) =>
+	/// <remarks>
+	/// <paramref name="payload"/> is the size of the mdat: the 30,000 bytes the sample sizes add up to, which the
+	/// measured bitrate needs, or a few bytes for a test that reads every prefix of the file and has no use for
+	/// thousands of prefixes that differ only in how much zero-filled media they hold.
+	/// </remarks>
+	internal static byte[] HeAac (byte[] config, int payload = (int)Frames * 300) =>
 		Mp4LayoutBuilder.Movie (44100, Ticks, [
 			Mp4LayoutBuilder.Track (1, "soun", 44100, Ticks, Ticks,
 				TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, TestBuilders.Mp4.CreateAacEsds (config, 48000, 48000)),
 				[TestBuilders.Mp4.CreateTimeToSampleBox ((Frames, 2048)), TestBuilders.Mp4.CreateSampleSizeBox (300, new uint[Frames]), .. Mp4LayoutBuilder.NoChunks ()]),
-		], (int)Frames * 300);
+		], payload);
 
 	public static IEnumerable<object[]> SignallingByEntry =>
 		from row in Enumerable.Range (0, Signalling.Length)
@@ -97,7 +102,7 @@ public class Mp4HeAacTests
 	public void Read_HeAac_EveryTruncationAndByteFlipOfTheEsds_NeverThrows ()
 	{
 		foreach (var (_, config) in Signalling) {
-			var valid = HeAac (config);
+			var valid = HeAac (config, payload: 16);
 			var esds = valid.AsSpan ().IndexOf ("esds"u8);
 
 			void Read (byte[] data)
