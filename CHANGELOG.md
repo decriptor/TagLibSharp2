@@ -28,8 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **AIFF-C `ima4` duration and bitrate** (#332): the COMM frame count of `ima4` counts packets of 64 sample frames, so the duration was 64 times too short (0.047 s for a 3 s file), and the bitrate counted 4 bits a sample without the packet headers (352 kbps for 374). ffprobe 9.1 and MediaInfo 26.12 read 3.001 s for that file; ExifTool 13.71 reads 0.047 s. A plain `AIFF` form has no compression type, whatever follows its `COMM` fields.
-
-### Fixed
+- **A new APE tag has a header** (#239): Monkey's Audio, WavPack and Musepack write a tag the library creates, one made after `RemoveApeTag` included, with a header and a footer, as raw AAC already did. A tag read without a header is still written without one. `ApeTag.Render` is unchanged.
 
 #### MP4
 
