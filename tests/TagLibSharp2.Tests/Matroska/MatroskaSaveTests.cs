@@ -1106,7 +1106,7 @@ public partial class MatroskaFileTests
 	{
 		var original = DocumentWithSegment (TagsElement (TagElement (70, SimpleTag ("TITLE", "Collection"))), Master (0x1F43B675, new byte[] { 3 }));
 		var parsed = MatroskaFile.Read (original).File!;
-		Assert.IsNull (parsed.Tag.Title);
+		Assert.AreEqual ("Collection", parsed.Tag.Title);
 		Assert.IsNull (parsed.Tag.Album);
 		parsed.Tag.Title = "Renamed";
 

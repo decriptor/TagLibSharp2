@@ -26,7 +26,6 @@ namespace TagLibSharp2.Matroska;
 /// </remarks>
 public sealed class MatroskaTag : Tag
 {
-	const ulong CollectionLevel = 70;
 	const ulong VolumeLevel = 60;
 	const ulong AlbumLevel = 50;
 	const ulong PartLevel = 40;
@@ -84,8 +83,9 @@ public sealed class MatroskaTag : Tag
 	/// <summary>
 	/// The titles Title reads, the first of which it returns; its setter's write-back check reads the same list.
 	/// TITLE at 30 is the track, and an empty one blocks every broader title. The segment title is the file
-	/// title. Otherwise the most specific file-level TITLE below a collection still displays, so a part,
-	/// edition, or lone album title is not a blank name. At 50, ffmpeg's untargeted TITLE comes before an
+	/// title. Otherwise the most specific file-level TITLE still displays, so a part, edition, lone album, volume
+	/// or collection title is not a blank name: a tag "also applies to all Targets with numerically smaller
+	/// TargetTypeValues" (tagging.html, "Target Types"; #329). At 50, ffmpeg's untargeted TITLE comes before an
 	/// explicit album TITLE, which <see cref="Album"/> reads, whichever Tag is first.
 	/// </summary>
 	string[] TitlesRead ()
@@ -94,7 +94,7 @@ public sealed class MatroskaTag : Tag
 			return AllAt (TrackLevel, "TITLE");
 		if (!string.IsNullOrEmpty (_segmentTitle))
 			return [_segmentTitle!];
-		if (MostSpecificFileTitleBelowCollection () is not ulong level)
+		if (MostSpecificFileTitle () is not ulong level)
 			return [];
 		var untargeted = level == AlbumLevel ? UntargetedTitles () : [];
 		return untargeted.Length > 0 ? untargeted : AllAt (level, "TITLE");
@@ -141,7 +141,7 @@ public sealed class MatroskaTag : Tag
 	// Whether Title reads ffmpeg's untargeted TITLE: no track TITLE, no segment title, and no narrower TITLE.
 	bool ReadsUntargetedTitle () =>
 		!HasFileLevelName (TrackLevel, "TITLE") && string.IsNullOrEmpty (_segmentTitle)
-		&& MostSpecificFileTitleBelowCollection () == AlbumLevel && UntargetedTitles ().Length > 0;
+		&& MostSpecificFileTitle () == AlbumLevel && UntargetedTitles ().Length > 0;
 
 	static string? FirstOf (string[] values) => values.Length > 0 ? values[0] : null;
 
@@ -1142,11 +1142,11 @@ public sealed class MatroskaTag : Tag
 		}
 	}
 
-	ulong? MostSpecificFileTitleBelowCollection ()
+	ulong? MostSpecificFileTitle ()
 	{
 		ulong? best = null;
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level >= CollectionLevel || !block.HasName ("TITLE"))
+			if (!block.IsFileLevel || !block.HasName ("TITLE"))
 				continue;
 			if (best is null || block.Level < best)
 				best = block.Level;
