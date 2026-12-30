@@ -41,6 +41,7 @@ fixture:wv.riff|-|reader|none|-	The fixture is a RIFF/WAVE wrapper with no audio
 fixture:aa|-|mediainfo|blind|-	mediainfo takes the Audible file for plain MPEG Audio and reads no header tags (observed on the saved file: Format MPEG Audio, no Title)
 fixture:aa.bare|-|ffprobe|blind|-	The bare Audible fixture has no audio codec: ffprobe fails with 'unknown codec' and lists no tags (observed)
 fixture:aa.bare|-|mediainfo|blind|-	As fixture:aa, mediainfo reads it as MPEG Audio with no tags
+fixture:aifc.ima4|-|mediainfo|blind|-	mediainfo 26.12 reads no ID3 chunk in an AIFF-C form, where the library keeps the tag: ffmpeg's own AIFF-C with an ID3 chunk and no NAME chunk shows no title either, and the same chunks in an AIFF form show it (observed); exiftool and ffprobe read it
 fixture:aac.ape|-|exiftool|blind|-	exiftool reads no APE tag on an ADTS stream (observed: FileType AAC and no tag fields); ffprobe reads the title
 fixture:aac.ape|-|mediainfo|blind|-	mediainfo reads the stream as ADTS and reports no APE tag (observed)
 fixture:ape|-|ffprobe|blind|-	The built Monkey's Audio fixture is a stub with no frames: ffprobe stops at 'Number of seek entries is less than number of frames' and lists no tags (observed); exiftool reads the title

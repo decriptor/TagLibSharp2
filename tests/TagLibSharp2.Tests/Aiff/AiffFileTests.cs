@@ -6,6 +6,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Kit;
+using TagLibSharp2.Tests.Kit.Contracts;
 
 namespace TagLibSharp2.Tests.Aiff;
 
@@ -216,13 +217,18 @@ public class AiffFileTests
 		int channels,
 		uint sampleFrames,
 		bool isAifc = false) =>
-		TestBuilders.Aiff.Form (isAifc ? "AIFC" : "AIFF",
-			TestBuilders.Aiff.CommChunk (channels, sampleFrames, bitsPerSample, sampleRate),
-			TestBuilders.Aiff.SsndChunk (8));
+		isAifc
+			? CreateAifcFileWithCompression (sampleRate, bitsPerSample, channels, sampleFrames, "NONE", "not compressed")
+			: TestBuilders.Aiff.Form ("AIFF",
+				TestBuilders.Aiff.CommChunk (channels, sampleFrames, bitsPerSample, sampleRate),
+				TestBuilders.Aiff.SsndChunk (8));
 
+	// A conforming AIFF-C form: the FVER chunk it must have, first as ffmpeg writes it, then COMM with its compression
+	// type and name, then SSND.
 	static BinaryData CreateAifcFileWithCompression (int sampleRate, int bitsPerSample, int channels, uint sampleFrames,
 		string compressionType, string compressionName) =>
 		TestBuilders.Aiff.Form ("AIFC",
+			TestBuilders.Aiff.FormatVersionChunk (),
 			TestBuilders.Aiff.AifcCommChunk (channels, sampleFrames, bitsPerSample, sampleRate, compressionType, compressionName),
 			TestBuilders.Aiff.SsndChunk (8));
 
@@ -312,6 +318,54 @@ public class AiffFileTests
 		AiffFile.TryRead (rendered, out var roundTripped);
 
 		Assert.AreEqual ("AIFC", roundTripped!.FormType);
+	}
+
+	static readonly string[] AifcSaveEdits = ["none", "title"];
+
+	public static IEnumerable<object[]> AifcSaveRows () =>
+		from save in SaveEntry.All
+		where save.IsOn (typeof (AiffFile))
+		from edit in AifcSaveEdits
+		select new object[] { save.Name, edit };
+
+	// An AIFF-C form must keep its FVER chunk ("One and only one Format Version Chunk must appear in a FORM AIFC",
+	// AIFF-C draft 08/26/91): a save that dropped, moved or repeated it would write a file that is not AIFF-C. The
+	// fixture is the contracts' aifc.ima4, on every save entry AiffFile has.
+	[TestMethod]
+	[DynamicData (nameof (AifcSaveRows))]
+	public void Save_Aifc_KeepsTheFverChunkByteForByteAndInPlace (string saveName, string editName)
+	{
+		var fixture = FormatRegistry.Named ("aifc.ima4");
+		var save = SaveEntry.Named (saveName);
+		var version = TestBuilders.Aiff.FormatVersionChunk ();
+		var source = fixture.Bytes;
+		// The fixture itself: FORM header, FVER at 12, the 32-byte COMM chunk at 24, SSND at 56.
+		Assert.IsTrue (source.AsSpan (12, 12).SequenceEqual (version), "the fixture does not start with FVER");
+		Assert.IsTrue (source.AsSpan (24, 4).SequenceEqual ("COMM"u8) && source.AsSpan (56, 4).SequenceEqual ("SSND"u8), "the fixture is not FVER, COMM, SSND");
+		var (file, files) = fixture.Open (ReadEntry.PathRead);
+
+		using (file) {
+			Edit.Named (typeof (AiffFile), editName).Apply (file);
+			var result = save.Save (file, fixture.SourcePath, files);
+
+			Assert.IsTrue (result is { IsSuccess: true }, $"{saveName} after {editName}: {result?.Error}");
+		}
+
+		var written = files.ReadAllBytes (save.Destination (fixture.SourcePath));
+		Assert.AreEqual (1, Bytes.Count (written, "FVER"u8), "FVER chunks in the saved file");
+		// Everything before the tag is the source's, byte for byte: FVER, COMM and the whole of SSND, where they were.
+		Assert.IsTrue (written.AsSpan (8, source.Length - 8).SequenceEqual (source.AsSpan (8)), "the chunks the source had moved or changed");
+		Assert.IsTrue (written.AsSpan (12, 12).SequenceEqual (version), "FVER is not the first chunk, as it was");
+		if (editName == "none")
+			Assert.IsTrue (written.AsSpan ().SequenceEqual (source), "a save with no edit changed the file");
+		else
+			Assert.IsTrue (written.AsSpan (source.Length, 4).SequenceEqual ("ID3 "u8), "the tag is not a chunk after the source's");
+
+		Assert.IsTrue (AiffFile.TryRead (new BinaryData (written), out var read));
+		Assert.AreEqual ("AIFC", read!.FormType);
+		Assert.AreEqual ("ima4", read.Properties!.CompressionType);
+		Assert.AreEqual (64u * 64 / 44100.0, read.Properties.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (editName == "none" ? null : "T2", read.Tag?.Title);
 	}
 
 	[TestMethod]

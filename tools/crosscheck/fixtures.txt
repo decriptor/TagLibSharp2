@@ -8,6 +8,7 @@ aac.ape
 aac.bare
 aif
 aif.id3
+aifc.ima4
 ape
 ape.bare
 avi

@@ -22,11 +22,6 @@ namespace TagLibSharp2.Tests.Kit.Golden;
 /// that layout. The specification allows a tag at the end of a file without a header, but every tag in the corpus has
 /// one, so a header is the layout expected (#239).
 /// </summary>
-/// <remarks>
-/// Whether a new tag carries a header is #239's open decision, Stephen's call for v0.8.0. ApeTagHeaderSaveTests pins
-/// the footer-only layout the library writes today; if #239 settles on footer-only, these rows and that test agree and
-/// this test's expectation changes with the decision, not the other way round.
-/// </remarks>
 [TestClass]
 [TestCategory ("Unit")]
 [TestCategory ("Ape")]
@@ -73,7 +68,6 @@ public sealed class ApeNewTagLayoutTests
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (239, "ape|wv|mpc", Expect = "differ from the APEv2 layout", Why = "a new tag in Monkey's Audio, WavPack and Musepack is written footer-only")]
 	public void NewTag_IsWrittenAsTheApeV2LayoutDefines (string carrier)
 	{
 		var (audio, save) = Carriers[carrier];

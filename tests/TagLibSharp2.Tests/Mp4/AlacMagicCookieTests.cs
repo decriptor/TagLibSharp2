@@ -138,7 +138,7 @@ public sealed class AlacMagicCookieTests
 	[TestMethod]
 	[DataRow (1, 16)]
 	[DataRow (2, 36)]
-	public void Mp4AudioPropertiesParser_QuickTimeSoundSampleDescriptionV1AndV2_SkipsExtensionBeforeWave (int version, int extraBytes)
+	public void Read_QuickTimeSoundSampleDescriptionV1AndV2_SkipsExtensionBeforeWave (int version, int extraBytes)
 	{
 		// Build an ALAC sample entry with QuickTime Sound Sample Description v1 (+16) or v2 (+36) extension
 		// followed by a QuickTime 'wave' box holding a 24-bit 96 kHz ALAC cookie.
@@ -176,13 +176,8 @@ public sealed class AlacMagicCookieTests
 		byte[] file = [.. ftyp, .. moov];
 
 		var fromFile = Mp4File.Read (file).File!.Properties;
-		var fromParser = Mp4AudioPropertiesParser.Parse (file);
 
 		Assert.AreEqual (24, fromFile.BitsPerSample);
 		Assert.AreEqual (96000, fromFile.SampleRate);
-		Assert.AreEqual (fromFile.BitsPerSample, fromParser.BitsPerSample);
-		Assert.AreEqual (fromFile.SampleRate, fromParser.SampleRate);
-		Assert.AreEqual (fromFile.Channels, fromParser.Channels);
-		Assert.AreEqual (fromFile.Bitrate, fromParser.Bitrate);
 	}
 }

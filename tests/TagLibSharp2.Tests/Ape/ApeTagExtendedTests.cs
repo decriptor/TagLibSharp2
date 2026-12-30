@@ -150,7 +150,7 @@ public class ApeTagExtendedTests
 	}
 
 	[TestMethod]
-	public void TotalTracks_SetWithoutTrack_DoesNotUpdate ()
+	public void TotalTracks_SetWithoutTrack_StoresTotalAlone ()
 	{
 		// Arrange
 		var tag = new ApeTag ();
@@ -158,8 +158,10 @@ public class ApeTagExtendedTests
 		// Act
 		tag.TotalTracks = 10;
 
-		// Assert - no track number, so no update
-		Assert.IsNull (tag.GetValue ("Track"));
+		// Assert - a lone total is "/total" (#301)
+		Assert.AreEqual ("/10", tag.GetValue ("Track"));
+		Assert.IsNull (tag.Track);
+		Assert.AreEqual (10u, tag.TotalTracks);
 	}
 
 	[TestMethod]
@@ -218,7 +220,7 @@ public class ApeTagExtendedTests
 	}
 
 	[TestMethod]
-	public void TotalDiscs_SetWithoutDisc_DoesNotUpdate ()
+	public void TotalDiscs_SetWithoutDisc_StoresTotalAlone ()
 	{
 		// Arrange
 		var tag = new ApeTag ();
@@ -226,8 +228,10 @@ public class ApeTagExtendedTests
 		// Act
 		tag.TotalDiscs = 3;
 
-		// Assert
-		Assert.IsNull (tag.GetValue ("Disc"));
+		// Assert - a lone total is "/total" (#301)
+		Assert.AreEqual ("/3", tag.GetValue ("Disc"));
+		Assert.IsNull (tag.Disc);
+		Assert.AreEqual (3u, tag.TotalDiscs);
 	}
 
 	[TestMethod]

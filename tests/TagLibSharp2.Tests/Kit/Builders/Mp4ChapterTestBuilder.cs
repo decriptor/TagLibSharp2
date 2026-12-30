@@ -75,6 +75,12 @@ internal static class Mp4ChapterTestBuilder
 		/// <summary>Write the text track's chunk offset as co64.</summary>
 		public bool TextCo64 { get; set; }
 
+		/// <summary>
+		/// Write the text track's sample sizes as an stz2 of this field size (ISO/IEC 14496-12 §8.7.3.3): 8 or 16, or 4
+		/// with <see cref="RawSamples"/> of at most 15 bytes each. Null: an stsz.
+		/// </summary>
+		public byte? TextCompactSizes { get; set; }
+
 		/// <summary>Add a video track (id 3) that the audio track's chap names, as Apple chapter images are.</summary>
 		public bool ImageTrack { get; set; }
 
@@ -362,7 +368,7 @@ internal static class Mp4ChapterTestBuilder
 				stsd,
 				TestBuilders.Mp4.CreateTimeToSampleBox ([.. durations.Select (duration => (1u, duration))]),
 				TestBuilders.Mp4.CreateSampleToChunkRunsBox ((1, (uint)sizes.Length, 1)),
-				TestBuilders.Mp4.CreateSampleSizeBox (0, sizes),
+				options.TextCompactSizes is byte field ? TestBuilders.Mp4.CreateCompactSampleSizeBox (field, sizes) : TestBuilders.Mp4.CreateSampleSizeBox (0, sizes),
 				options.TextCo64 ? TestBuilders.Mp4.CreateChunkOffset64Box (chunkOffset) : TestBuilders.Mp4.CreateChunkOffsetBox (chunkOffset));
 		var nmhd = TestBuilders.Mp4.CreateFullBox ("nmhd", 0, 0, []);
 		var minf = TestBuilders.Mp4.CreateContainerBox ("minf", nmhd, TestBuilders.Mp4.CreateDinf (), stbl);

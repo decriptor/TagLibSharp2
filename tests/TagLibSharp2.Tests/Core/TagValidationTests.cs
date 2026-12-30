@@ -53,10 +53,33 @@ public class TagValidationTests
 
 		result.AddInfo ("Field", "Info message");
 
-		Assert.IsFalse (result.IsValid); // Any issue makes it invalid
+		Assert.IsTrue (result.IsValid);
 		Assert.IsFalse (result.HasErrors);
 		Assert.IsFalse (result.HasWarnings);
 		Assert.HasCount (1, result.AllIssues);
+	}
+
+	// Informational messages never decide validity, however many there are and whatever else the result holds (#333).
+	[TestMethod]
+	[DataRow (2, 0, 0, true)]
+	[DataRow (1, 1, 0, false)]
+	[DataRow (1, 0, 1, false)]
+	[DataRow (0, 1, 1, false)]
+	[DataRow (2, 1, 1, false)]
+	public void ValidationResult_IsValid_CountsErrorsAndWarningsOnly (int infos, int warnings, int errors, bool valid)
+	{
+		var result = new ValidationResult ();
+		for (var i = 0; i < infos; i++)
+			result.AddInfo ("Field", "Info message");
+		for (var i = 0; i < warnings; i++)
+			result.AddWarning ("Field", "Warning message");
+		for (var i = 0; i < errors; i++)
+			result.AddError ("Field", "Error message");
+
+		Assert.AreEqual (valid, result.IsValid);
+		Assert.AreEqual (errors > 0, result.HasErrors);
+		Assert.AreEqual (warnings > 0, result.HasWarnings);
+		Assert.HasCount (infos + warnings + errors, result.AllIssues);
 	}
 
 	[TestMethod]

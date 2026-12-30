@@ -364,19 +364,18 @@ public class Mp4MalformedInputTests
 	[TestMethod]
 	public void Read_MovieDurationPastTimeSpan_TakesTheTrackDuration ()
 	{
-		// Both Mp4File and Mp4AudioPropertiesParser prefer mdhd over mvhd (#307); the huge mvhd does not throw.
+		// mdhd is preferred over mvhd (#307); the huge mvhd does not throw.
 		var data = FileWithHugeMovieDuration ();
 		var result = Mp4File.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (TimeSpan.FromSeconds (10), result.File!.Duration);
-		Assert.AreEqual (TimeSpan.FromSeconds (10), Mp4AudioPropertiesParser.Parse (data).Duration);
 	}
 
 	[TestMethod]
 	public void Read_MovieAndMediaDurationPastTimeSpan_IsUnknown ()
 	{
-		// When mdhd also has an unknown/unrepresentable duration, both Mp4File and Mp4AudioPropertiesParser report zero.
+		// When mdhd also has an unknown/unrepresentable duration, the duration is zero.
 		var mdhd = new BinaryDataBuilder ();
 		mdhd.Add ((byte)1);
 		mdhd.AddZeros (3 + 16);
@@ -403,6 +402,5 @@ public class Mp4MalformedInputTests
 		var result = Mp4File.Read (hugeBoth);
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (TimeSpan.Zero, result.File!.Duration);
-		Assert.AreEqual (TimeSpan.Zero, Mp4AudioPropertiesParser.Parse (hugeBoth).Duration);
 	}
 }
