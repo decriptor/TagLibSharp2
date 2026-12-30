@@ -148,7 +148,8 @@ public class MediaFileTests
 	{
 		var data = new byte[12];
 		TestConstants.Magic.Form.CopyTo (data, 0);
-		// bytes 4-7: size placeholder (zeros)
+		// bytes 4-7: size placeholder (zeros). The form header alone, which is all detection reads: not an AIFF-C file
+		// by design, with no FVER or COMM chunk.
 		TestConstants.Magic.Aifc.CopyTo (data, 8);
 
 		var format = MediaFile.DetectFormat (data);

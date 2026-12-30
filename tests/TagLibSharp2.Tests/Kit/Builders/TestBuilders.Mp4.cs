@@ -1101,16 +1101,25 @@ public static partial class TestBuilders
 		/// holding a DecoderConfigDescriptor of object type 0x40 with the two bitrates, a DecoderSpecificInfo of
 		/// <paramref name="audioSpecificConfig"/> and a SLConfigDescriptor.
 		/// </summary>
-		public static byte[] CreateAacEsds (uint maxBitrate = 128000, uint avgBitrate = 128000, ushort audioSpecificConfig = 0x1190)
+		public static byte[] CreateAacEsds (uint maxBitrate = 128000, uint avgBitrate = 128000, ushort audioSpecificConfig = 0x1190) =>
+			CreateAacEsds ([(byte)(audioSpecificConfig >> 8), (byte)audioSpecificConfig], maxBitrate, avgBitrate);
+
+		/// <summary>
+		/// Creates an esds box for AAC whose DecoderSpecificInfo is <paramref name="audioSpecificConfig"/>, an
+		/// AudioSpecificConfig of any length up to 100 bytes (ISO/IEC 14496-3 section 1.6.2.1), such as one that signals
+		/// SBR. The descriptor lengths follow it (ISO/IEC 14496-1 section 7.2.6).
+		/// </summary>
+		public static byte[] CreateAacEsds (byte[] audioSpecificConfig, uint maxBitrate = 128000, uint avgBitrate = 128000)
 		{
+			var decoderConfigLength = 13 + 2 + audioSpecificConfig.Length;
 			using var body = new BinaryDataBuilder ();
 			body.AddUInt32BE (0);
 			body.Add ((byte)0x03);
-			body.Add ((byte)0x19);
+			body.Add ((byte)(3 + 2 + decoderConfigLength + 3));
 			body.AddUInt16BE (0);
 			body.Add ((byte)0x00);
 			body.Add ((byte)0x04);
-			body.Add ((byte)0x11);
+			body.Add ((byte)decoderConfigLength);
 			body.Add ((byte)0x40);
 			body.Add ((byte)0x15);
 			body.Add ((byte)0x00);
@@ -1118,8 +1127,8 @@ public static partial class TestBuilders
 			body.AddUInt32BE (maxBitrate);
 			body.AddUInt32BE (avgBitrate);
 			body.Add ((byte)0x05);
-			body.Add ((byte)0x02);
-			body.AddUInt16BE (audioSpecificConfig);
+			body.Add ((byte)audioSpecificConfig.Length);
+			body.Add (audioSpecificConfig);
 			body.Add ((byte)0x06);
 			body.Add ((byte)0x01);
 			body.Add ((byte)0x02);
@@ -1163,6 +1172,37 @@ public static partial class TestBuilders
 		/// </summary>
 		public static byte[] CreateSampleSizeBox (uint sampleSize, params uint[] sizes) =>
 			CreateWordsBox ("stsz", [sampleSize, (uint)sizes.Length, .. sizes]);
+
+		/// <summary>
+		/// Creates an stz2 box (ISO/IEC 14496-12 section 8.7.3.3): 24 reserved bits, the 8-bit
+		/// <paramref name="fieldSize"/>, the sample count, then one entry of <paramref name="fieldSize"/> bits per
+		/// sample. 4-bit entries are packed two to a byte, the first in the high nibble; an odd count is padded with a
+		/// zero nibble. A <paramref name="fieldSize"/> the standard does not allow (any but 4, 8 and 16) still gets entries
+		/// of that width, big-endian, in whole bytes rounded up: 4 bytes each for 32, 1 for 5, none for 0. So a reader
+		/// that takes the field size at its word finds a table of the length it expects.
+		/// </summary>
+		public static byte[] CreateCompactSampleSizeBox (byte fieldSize, params uint[] sizes)
+		{
+			using var body = new BinaryDataBuilder ();
+			body.AddZeros (3);
+			body.Add (fieldSize);
+			body.AddUInt32BE ((uint)sizes.Length);
+			if (fieldSize == 16) {
+				foreach (var size in sizes)
+					body.AddUInt16BE ((ushort)size);
+			} else if (fieldSize == 4) {
+				for (var i = 0; i < sizes.Length; i += 2)
+					body.Add ((byte)((sizes[i] << 4) | (i + 1 < sizes.Length ? sizes[i + 1] & 0x0F : 0)));
+			} else {
+				var width = (fieldSize + 7) / 8;
+				foreach (var size in sizes) {
+					for (var shift = (width - 1) * 8; shift >= 0; shift -= 8)
+						body.Add (shift < 32 ? (byte)(size >> shift) : (byte)0);
+				}
+			}
+
+			return CreateFullBox ("stz2", 0, 0, body.ToArray ());
+		}
 
 		/// <summary>
 		/// Creates a version 0 elst box (ISO/IEC 14496-12 section 8.6.6): the entry count, then a segment duration, a

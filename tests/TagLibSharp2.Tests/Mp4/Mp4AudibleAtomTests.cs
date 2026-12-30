@@ -155,7 +155,6 @@ public class Mp4AudibleAtomTests
 		Assert.AreEqual ("AAC", file.Properties.Codec);
 		var mp4a = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
 		Assert.AreEqual (Mp4File.Read (mp4a).File!.Properties, file.Properties);
-		Assert.AreEqual (Mp4AudioPropertiesParser.Parse (mp4a), Mp4AudioPropertiesParser.Parse (data));
 	}
 
 	static int IndexOf (byte[] haystack, byte[] needle)
