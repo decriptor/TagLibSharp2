@@ -300,50 +300,32 @@ public sealed class ApeTag : Tag
 #pragma warning restore CA1819
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The "Track" item holds "number/total" (MusicBrainz Picard's tag mapping names it for both). The number and the
+	/// total are each read by itself, from the first value of the item, and a total with no number is written "/total".
+	/// Setting one part writes only its bytes; null removes its text. The whole rule is the table at
+	/// <c>NumberAndTotal</c> in this file.
+	/// </remarks>
 	public override uint? Track {
-		get => ParseTrackDisc (GetValue (Keys.Track))?.Number;
-		set {
-			var total = TotalTracks;
-			if (value is null) {
-				_items.Remove (Keys.Track);
-			} else if (total is not null) {
-				SetValue (Keys.Track, $"{value}/{total}");
-			} else {
-				SetValue (Keys.Track, value.Value.ToString (CultureInfo.InvariantCulture));
-			}
-		}
+		get => ReadPart (Keys.Track, total: false);
+		set => SetPart (Keys.Track, total: false, value);
 	}
 
 	/// <summary>
-	/// Gets or sets the total number of tracks.
+	/// Gets or sets the total number of tracks, the part of the "Track" item after the slash.
 	/// </summary>
 	public override uint? TotalTracks {
-		get => ParseTrackDisc (GetValue (Keys.Track))?.Total;
-		set {
-			var track = Track;
-			if (track is not null && value is not null) {
-				SetValue (Keys.Track, $"{track}/{value}");
-			} else if (track is not null) {
-				SetValue (Keys.Track, track.Value.ToString (CultureInfo.InvariantCulture));
-			}
-		}
+		get => ReadPart (Keys.Track, total: true);
+		set => SetPart (Keys.Track, total: true, value);
 	}
 
 	/// <summary>
 	/// Gets or sets the disc number.
 	/// </summary>
+	/// <remarks>The "Disc" item, as "Track" holds the track number and total.</remarks>
 	public uint? Disc {
-		get => ParseTrackDisc (GetValue (Keys.Disc))?.Number;
-		set {
-			var total = TotalDiscs;
-			if (value is null) {
-				_items.Remove (Keys.Disc);
-			} else if (total is not null) {
-				SetValue (Keys.Disc, $"{value}/{total}");
-			} else {
-				SetValue (Keys.Disc, value.Value.ToString (CultureInfo.InvariantCulture));
-			}
-		}
+		get => ReadPart (Keys.Disc, total: false);
+		set => SetPart (Keys.Disc, total: false, value);
 	}
 
 	/// <inheritdoc/>
@@ -353,18 +335,152 @@ public sealed class ApeTag : Tag
 	}
 
 	/// <summary>
-	/// Gets or sets the total number of discs.
+	/// Gets or sets the total number of discs, the part of the "Disc" item after the slash.
 	/// </summary>
 	public override uint? TotalDiscs {
-		get => ParseTrackDisc (GetValue (Keys.Disc))?.Total;
-		set {
-			var disc = Disc;
-			if (disc is not null && value is not null) {
-				SetValue (Keys.Disc, $"{disc}/{value}");
-			} else if (disc is not null) {
-				SetValue (Keys.Disc, disc.Value.ToString (CultureInfo.InvariantCulture));
+		get => ReadPart (Keys.Disc, total: true);
+		set => SetPart (Keys.Disc, total: true, value);
+	}
+
+	/// <summary>
+	/// The bytes of a "number/total" item ("Track", "Disc"): the value that is read, split at its first '/'.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The value read is the first that is not empty, of a text or external locator item, whose values a zero byte
+	/// separates, as <see cref="GetCustomField"/> reads them. Only that value is searched for the '/', so one in a later
+	/// value is never the separator. '/' is never part of a longer UTF-8 character, so the parts are found in the bytes,
+	/// and a part that is no UTF-8 is kept as it is. A binary item, an empty one and no item have no value: both parts are
+	/// empty. A part reads as a number when its text, as UTF-8, is one to <see cref="uint.TryParse(string, NumberStyles, IFormatProvider, out uint)"/>
+	/// with <see cref="NumberStyles.Integer"/> and the invariant culture ("03", " 3" and "+3" are 3); any other text, and
+	/// no text, reads as null.
+	/// </para>
+	/// <para>The rule for a text item, by its first value ("same": no byte of the item changes; "gone": the item is removed):</para>
+	/// <code>
+	/// first value | number | total | number = 7 | total = 13 | number = null | total = null
+	/// (no item)   | null   | null  | 7          | /13        | same          | same
+	/// 3           | 3      | null  | 7          | 3/13       | gone          | same
+	/// 3/12        | 3      | 12    | 7/12       | 3/13       | /12           | 3
+	/// /12         | null   | 12    | 7/12       | /13        | same          | gone
+	/// 3/          | 3      | null  | 7/         | 3/13       | gone          | same
+	/// /           | null   | null  | 7/         | /13        | same          | same
+	/// A/12        | null   | 12    | 7/12       | A/13       | /12           | A
+	/// 3/B         | 3      | null  | 7/B        | 3/13       | /B            | 3
+	/// 3/12/9      | 3      | null  | 7/12/9     | 3/13       | /12/9         | 3
+	/// </code>
+	/// <list type="bullet">
+	/// <item>A part set to a number has its bytes replaced by the digits of the number. Every other byte of the item
+	/// stays: the other part, whatever it holds, the empty values in front of the value read, and the values behind
+	/// it.</item>
+	/// <item>A part set to the number it reads changes nothing ("03" stays "03"), except in a <see cref="Tag.CopyTo"/>,
+	/// which writes the digits.</item>
+	/// <item>Null removes the text of its part, a number or not, and leaves the other part. Null for a part with no text
+	/// changes nothing. So a part that reads as null because its text is no number is removed when the null read is
+	/// written back, as it is by any null.</item>
+	/// <item>The separator is written when the total has text. It also stays when the number is set and the value had
+	/// one ("3/" becomes "7/").</item>
+	/// <item>The item is removed, with the values behind the one read, when an operation leaves both parts of that value
+	/// without text: the next value would otherwise be read in its place.</item>
+	/// <item>An external locator item is read as a text item is, and what changes nothing in a text item changes nothing
+	/// in it. Any other operation replaces it with a text item that holds the part set and, of the locator, only the
+	/// other part and only when that part reads as a number: none of the rest of its value, and none of its other
+	/// values. When that leaves no part with text, the item is removed.</item>
+	/// <item>A binary item, or one of the reserved type, has no parts. Null for either part removes it, and a number set
+	/// replaces it with a text item of that part alone.</item>
+	/// <item>The item written is a text item under this library's key ("Track", "Disc"), with no read-only flag.</item>
+	/// </list>
+	/// </remarks>
+	readonly ref struct NumberAndTotal
+	{
+		readonly ReadOnlySpan<byte> _item;
+		readonly int _start;
+		readonly int _end;
+
+		public NumberAndTotal (ApeTagItem? item)
+		{
+			_item = item is { ItemType: ApeItemType.Text or ApeItemType.ExternalLocator } ? item.RawValue : [];
+			_start = 0;
+			while (_start < _item.Length && _item[_start] == 0)
+				_start++;
+			if (_start == _item.Length) {
+				_item = [];
+				_start = 0;
 			}
+
+			var length = _item[_start..].IndexOf ((byte)0);
+			_end = length < 0 ? _item.Length : _start + length;
+			var slash = _item[_start.._end].IndexOf ((byte)'/');
+			HasSeparator = slash >= 0;
+			Number = HasSeparator ? _item.Slice (_start, slash) : _item[_start.._end];
+			Total = HasSeparator ? _item[(_start + slash + 1).._end] : [];
 		}
+
+		/// <summary>The bytes in front of the separator, or the value when it has none.</summary>
+		public ReadOnlySpan<byte> Number { get; }
+
+		/// <summary>The bytes behind the separator.</summary>
+		public ReadOnlySpan<byte> Total { get; }
+
+		public bool HasSeparator { get; }
+
+		/// <summary>The values in front of the one read, all empty, and the zero byte behind each.</summary>
+		public ReadOnlySpan<byte> Before => _item[.._start];
+
+		/// <summary>The values behind the one read, and the zero byte in front of each.</summary>
+		public ReadOnlySpan<byte> After => _item[_end..];
+	}
+
+	NumberAndTotal PartsOf (string key) => new (_items.TryGetValue (key, out var item) ? item : null);
+
+	uint? ReadPart (string key, bool total)
+	{
+		var parts = PartsOf (key);
+		return ParseNumber (total ? parts.Total : parts.Number);
+	}
+
+	// Writes one part of a "number/total" item by the rule at NumberAndTotal.
+	void SetPart (string key, bool total, uint? value)
+	{
+		_items.TryGetValue (key, out var item);
+		var parts = new NumberAndTotal (item);
+		var own = total ? parts.Total : parts.Number;
+		var other = total ? parts.Number : parts.Total;
+		var isLocator = item is { ItemType: ApeItemType.ExternalLocator };
+		if (value is null) {
+			// A binary item has no text to clear a part of: null removes it.
+			if (item is not null && item.ItemType is not (ApeItemType.Text or ApeItemType.ExternalLocator)) {
+				_items.Remove (key);
+				return;
+			}
+
+			if (own.IsEmpty)
+				return;
+		} else if (IsWriteBack (value, ParseNumber (own))) {
+			return;
+		}
+
+		// The text that replaces a locator carries only the other part, and only when it is a number: the rest is a URL.
+		if (isLocator && ParseNumber (other) is null)
+			other = [];
+		ReadOnlySpan<byte> part = value is null ? [] : Encoding.ASCII.GetBytes (value.Value.ToString (CultureInfo.InvariantCulture));
+		var number = total ? other : part;
+		var rest = total ? part : other;
+		// Nothing left of the value read: the item goes, as the value behind it would be read in its place.
+		if (number.IsEmpty && rest.IsEmpty) {
+			_items.Remove (key);
+			return;
+		}
+
+		// A total has a separator in front of it. One with no total behind it stays when only the number is set.
+		var separator = !rest.IsEmpty || (!total && !isLocator && parts.HasSeparator);
+		byte[] bytes = [
+			.. isLocator ? [] : parts.Before,
+			.. number,
+			.. separator ? "/"u8 : [],
+			.. rest,
+			.. isLocator ? [] : parts.After,
+		];
+		_items.Set (key, ApeTagItem.CreateText (key, bytes));
 	}
 
 	/// <inheritdoc/>
@@ -1287,33 +1403,7 @@ public sealed class ApeTag : Tag
 		return new BinaryData (result);
 	}
 
-	/// <summary>
-	/// Parses "N/M" format strings (track or disc numbers).
-	/// </summary>
-	private static (uint Number, uint? Total)? ParseTrackDisc (string? value)
-	{
-		if (string.IsNullOrEmpty (value))
-			return null;
-
-		var slashIndex = value!.IndexOf ('/');
-
-		if (slashIndex < 0) {
-			// Just the number
-			return uint.TryParse (value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
-				? (n, (uint?)null)
-				: null;
-		}
-
-		// Number/Total format
-		var numberPart = value.Substring (0, slashIndex);
-		var totalPart = value.Substring (slashIndex + 1);
-
-		if (!uint.TryParse (numberPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
-			return null;
-
-		if (!uint.TryParse (totalPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var total))
-			return (number, (uint?)null);
-
-		return (number, total);
-	}
+	// The number a part of a "number/total" item holds, or null for one that is empty or no number.
+	static uint? ParseNumber (ReadOnlySpan<byte> text) =>
+		!text.IsEmpty && uint.TryParse (Encoding.UTF8.GetString (text.ToArray ()), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : null;
 }
