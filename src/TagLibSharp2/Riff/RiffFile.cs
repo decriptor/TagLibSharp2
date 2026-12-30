@@ -214,7 +214,8 @@ public class RiffFile
 
 	/// <summary>
 	/// A chunk whose bytes were left in the file. <see cref="PresentBytes"/> can be
-	/// shorter than the declared ckSize when the file ends first.
+	/// shorter than the declared ckSize when the file ends first. The chunk in <see cref="AllChunks"/> holds none of
+	/// them, or a fact chunk's first four, which are among the bytes present.
 	/// </summary>
 	internal readonly struct SkippedChunk
 	{
@@ -231,6 +232,9 @@ public class RiffFile
 
 		public uint PresentBytes { get; }
 	}
+
+	// The most bytes of a fact chunk read into memory: what an array holds.
+	const uint MaxFactBytes = 0x7FFFFFC7;
 
 	/// <summary>
 	/// Reads a RIFF file from a seekable stream. Sample bytes, and any other chunk
@@ -265,15 +269,18 @@ public class RiffFile
 			// A data chunk is reloaded on save. Other chunks are copied, but only the bytes present, as the span walk
 			// keeps them: a ckSize past int.MaxValue with bytes that fit is read like any other (#192), and only bytes
 			// present past int.MaxValue, which cannot be copied, are left in the file like samples.
-			if (fourCC == "data" || available > int.MaxValue) {
+			if (fourCC == "data" || available > (fourCC == "fact" ? MaxFactBytes : int.MaxValue)) {
 				if (available > 0)
 					skipped.Add (new SkippedChunk (file._chunks.Count, stream.Position, available));
+				// Of a fact chunk that size a reader takes the sample count, its first four bytes, and those are held, so
+				// this walk reads the count the span walk does (#331).
+				var kept = fourCC == "fact" ? new BinaryData (StreamBytes.ReadAtMost (stream, 4)) : BinaryData.Empty;
 				var pad = (size & 1) == 1 && available == size ? 1L : 0L;
-				var skip = (long)available + pad;
+				var skip = available - kept.Length + pad;
 				if (stream.Position > stream.Length - skip)
 					skip = Math.Max (0, stream.Length - stream.Position);
 				stream.Position += skip;
-				file._chunks.Add (RiffChunk.WithDeclaredSize (fourCC, size, BinaryData.Empty));
+				file._chunks.Add (RiffChunk.WithDeclaredSize (fourCC, size, kept));
 				if (available < size)
 					break;
 				continue;

@@ -125,6 +125,11 @@ public static class FormatRegistry
 		new ("aifc.ima4", ".aif", () => PlantChunk (TestBuilders.Aiff.Form ("AIFC",
 			TestBuilders.Aiff.FormatVersionChunk (),
 			TestBuilders.Aiff.AifcCommChunk (2, 64, 4, 44100, "ima4", ""), TestBuilders.Aiff.SsndChunk (64 * 34 * 2)), "SSND", bigEndian: true)),
+		// A compressed WAV timed by its fact chunk (#331): IMA ADPCM, then 20 MPEG frames of 417 bytes and 1152 samples,
+		// with the byte rate of 0 and the block align of 1152 ffmpeg writes for MP3. The sound pattern lies in the unused
+		// end of the last frame.
+		new ("wav.fact", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x11, 1, 44100, 22125, 1024, 4, 2041), 60417, new byte[30720]), "data")),
+		new ("wav.fact.nobyterate", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.Mp3FmtPayload (2, 44100, 0, 1152, 417), 20 * 1152, AacTestBuilder.Mp3Frames (20)), "data")),
 	];
 
 	/// <summary>The corpus files under <see cref="Corpus.Variable"/>'s roots that read, or none when it is not set.</summary>
@@ -213,6 +218,12 @@ public static class FormatRegistry
 	// An Ogg FLAC audio packet opens with a FLAC frame's sync code (FLAC format, FRAME_HEADER), so the header walk ends.
 	static byte[] WithFlacAudio (byte[] headerPages) =>
 		TestBuilders.Ogg.AppendAudioPage (headerPages, [0xFF, 0xF8, .. SpanSaveKit.Sound (254)], 4096);
+
+	static byte[] CompressedWav (byte[] fmt, uint samples, byte[] data) =>
+		TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", fmt),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (samples)),
+			TestBuilders.Riff.Chunk ("data", data));
 
 	static byte[] ProgramStream () =>
 		MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options { VideoFrames = 1, AudioFrames = 0, AudioKind = MpegPsTestBuilder.Audio.None });
