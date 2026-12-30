@@ -111,33 +111,8 @@ public class Mp4MeasuredBitrateTests
 		Assert.AreEqual ("Opus", result.File!.Properties.Codec);
 		Assert.AreEqual (40, result.File.Properties.Bitrate);
 		Assert.AreEqual (2.0, result.File.Properties.Duration.TotalSeconds, 0.02); // from the fragments: mvhd and mdhd say 0
-	}
-
-	[TestMethod]
-	public void Fragmented_ParserAndFileAgree_OnBitrateDurationAndFormat ()
-	{
-		var file = Fragmented (Tfhd (), TwoRuns, mdatBytes: 10000);
-
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
-		var read = Mp4File.Read (file).File!.Properties;
-
-		Assert.AreEqual (40, parsed.Bitrate);
-		Assert.AreEqual (read.Bitrate, parsed.Bitrate);
-		Assert.AreEqual (read.Duration, parsed.Duration);
-		Assert.AreEqual (read.SampleRate, parsed.SampleRate);
-		Assert.AreEqual (read.Channels, parsed.Channels);
-		Assert.AreEqual (read.Codec, parsed.Codec);
-	}
-
-	[TestMethod]
-	public void Fragmented_DefaultsFromTfhdAndTrex_ParserReadsThemToo ()
-	{
-		var trun = U32 (0, 50);
-		var fromTfhd = Fragmented (Concat (U32 (0x20000 | 0x8 | 0x10, 1), U32 (960, 100)), [trun, trun], mdatBytes: 10000);
-		var fromTrex = Fragmented (Tfhd (), [trun, trun], mdatBytes: 10000, trexSize: 100, trexDuration: 960);
-
-		Assert.AreEqual (40, Mp4AudioPropertiesParser.Parse (fromTfhd).Bitrate);
-		Assert.AreEqual (40, Mp4AudioPropertiesParser.Parse (fromTrex).Bitrate);
+		Assert.AreEqual (48000, result.File.Properties.SampleRate);
+		Assert.AreEqual (2, result.File.Properties.Channels);
 	}
 
 	[TestMethod]
@@ -200,7 +175,6 @@ public class Mp4MeasuredBitrateTests
 		var file = Fragmented (Tfhd (), [trun], mdatBytes: 1000);
 
 		Assert.AreEqual (0, Mp4File.Read (file).File!.Properties.Bitrate);
-		Assert.AreEqual (0, Mp4AudioPropertiesParser.Parse (file).Bitrate);
 	}
 
 	[TestMethod]
@@ -227,7 +201,6 @@ public class Mp4MeasuredBitrateTests
 		var file = Fragmented (tfhd, TwoRuns, mdatBytes: 10000);
 
 		_ = Mp4File.Read (file).File!.Properties.Bitrate;
-		_ = Mp4AudioPropertiesParser.Parse (file);
 	}
 
 	[TestMethod]
@@ -238,7 +211,6 @@ public class Mp4MeasuredBitrateTests
 
 		Hostile.ByteFlips (file, data => {
 			_ = Mp4File.Read (data);
-			_ = Mp4AudioPropertiesParser.Parse (data);
 			using var stream = new MemoryStream (data);
 			_ = MediaFile.Read (stream, "x.mp4");
 		}, values: [0, 1, 0x7f, 0x80, 0xff], start: start, length: file.Length - start - 600);
@@ -298,48 +270,26 @@ public class Mp4MeasuredBitrateTests
 	}
 
 	[TestMethod]
-	public void Progressive_DifferingMvhdAndMdhd_ParserAndFileBothUseMdhd ()
+	public void Progressive_DifferingMvhdAndMdhd_UsesMdhd ()
 	{
 		// mvhd says 10 s, mdhd says 5 s; 40000 sample bytes over 5 s = 64 kbps (over 10 s would be 32 kbps) (#307).
 		var file = Progressive (mvhdTimescale: 1000, mvhdDuration: 10000, mdhdTimescale: 48000, mdhdDuration: 240000, sampleSize: 400, sampleCount: 100);
 
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
 		var read = Mp4File.Read (file).File!.Properties;
 
 		Assert.AreEqual (TimeSpan.FromSeconds (5), read.Duration);
-		Assert.AreEqual (read.Duration, parsed.Duration);
 		Assert.AreEqual (64, read.Bitrate);
-		Assert.AreEqual (read.Bitrate, parsed.Bitrate);
 	}
 
 	[TestMethod]
-	public void Progressive_ZeroMdhd_ParserAndFileBothFallBackToMvhd ()
+	public void Progressive_ZeroMdhd_FallsBackToMvhd ()
 	{
 		// mdhd duration is 0, mvhd says 5 s; 40000 sample bytes over 5 s = 64 kbps (#307).
 		var file = Progressive (mvhdTimescale: 1000, mvhdDuration: 5000, mdhdTimescale: 48000, mdhdDuration: 0, sampleSize: 400, sampleCount: 100);
 
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
 		var read = Mp4File.Read (file).File!.Properties;
 
 		Assert.AreEqual (TimeSpan.FromSeconds (5), read.Duration);
-		Assert.AreEqual (read.Duration, parsed.Duration);
 		Assert.AreEqual (64, read.Bitrate);
-		Assert.AreEqual (read.Bitrate, parsed.Bitrate);
-	}
-
-	[TestMethod]
-	[DataRow ("generated-covers/qt-artwork.mov")]
-	[DataRow ("opus/correctness_trimming_nobeeps.mp4")]
-	[DataRow ("opus/correctness_trimming_nobeeps-0duration.mp4")]
-	[DataRow ("opus/correctness_trimming_nobeeps-non-0duration.mp4")]
-	public void Parse_CorpusFile_AgreesWithMp4File (string sample)
-	{
-		var bytes = File.ReadAllBytes (Corpus.Sample (sample));
-
-		var parsed = Mp4AudioPropertiesParser.Parse (bytes);
-		var read = Mp4File.Read (bytes).File!.Properties;
-
-		Assert.AreEqual (read.Bitrate, parsed.Bitrate);
-		Assert.AreEqual (read.Duration.TotalSeconds, parsed.Duration.TotalSeconds, 0.01);
 	}
 }

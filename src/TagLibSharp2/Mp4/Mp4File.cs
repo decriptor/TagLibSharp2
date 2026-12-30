@@ -1154,13 +1154,14 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		// Mp4SampleTable.Duration). Fragment sample durations are in the track's mdhd timescale (ISO/IEC 14496-12),
 		// not mvhd's movie timescale.
 		var (audioDuration, fragments) = TrackDuration (moov, trak, moofs, fileLength, durationSeconds, movieTimescale);
-		var stsz = stbl?.FindChild ("stsz");
+		var sizeBox = Mp4SampleTable.SizeBox (stbl);
 
 		// The bitrate is the track's sample bytes over its duration, as ffprobe and MediaInfo report it. What the
 		// codec declares (esds avgBitrate, the ALAC cookie's avgBitRate) is often nominal, and absent for codecs
 		// without such a field, so it is the fallback for a missing sample table or a zero duration.
 		var bitrate = Mp4SampleTable.Kbps (
-			stsz is null ? default : stsz.Data.Span,
+			sizeBox is null ? default : sizeBox.Content,
+			Mp4SampleTable.IsCompact (sizeBox),
 			fragments,
 			fileLength,
 			audioDuration,
@@ -1270,7 +1271,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		var mediaDuration = mdhd is null ? TimeSpan.Zero : Mp4AudioPropertiesParser.ParseHeaderDuration (mdhd.Data.Span);
 		var mediaTimescale = mdhd is null ? 0 : Mp4AudioPropertiesParser.MdhdTimescale (mdhd.Data.Span);
 		var fragments = FragmentSamples (moov, trak, moofs, fileLength);
-		var stsz = trak.FindChild ("mdia")?.FindChild ("minf")?.FindChild ("stbl")?.FindChild ("stsz");
+		var sizeBox = Mp4SampleTable.SizeBox (trak.FindChild ("mdia")?.FindChild ("minf")?.FindChild ("stbl"));
 		var tkhd = trak.FindChild ("tkhd");
 		var presentation = Mp4SampleTable.Presentation (
 			tkhd is null ? default : tkhd.Data.Span,
@@ -1282,7 +1283,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 			fragments,
 			mediaTimescale,
 			presentation,
-			stsz is not null && Mp4SampleTable.HasSamples (stsz.Data.Span));
+			Mp4SampleTable.ListsSamples (sizeBox));
 		return (duration, fragments);
 	}
 
