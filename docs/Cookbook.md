@@ -703,7 +703,8 @@ ape.SetValue("ENCODER", "My Encoder v1.0");
 var tagData = ape.RenderWithOptions(includeHeader: true);
 
 // Render() writes a tag read from a file with the header it was read with, and a new tag footer-only.
-// Saving a Monkey's Audio, WavPack or Musepack file keeps the layout of the tag it read.
+// Saving a Monkey's Audio, WavPack or Musepack file keeps the layout of the tag it read, and writes a new tag
+// with a header.
 ```
 
 ### APE Tag with Binary Data (Cover Art)

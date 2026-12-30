@@ -525,7 +525,7 @@ public sealed class AacFile : IMediaFile, IPictureSkippable
 		var keepsLyrics = id3v1Tag is not null && tail.LyricsStart >= audioEnd && tail.Id3v1Start > tail.LyricsStart;
 		// An APE tag that holds nothing is not written (#258).
 		var ape = ApeTag is { StoresNothing: false } ? ApeTag : null;
-		var apeHeader = ape is not null && ApeTag.HeaderForSave (ape, _readApeTag, _readApeHeader, defaultHeader: true);
+		var apeHeader = ape is not null && ApeTag.HeaderForSave (ape, _readApeTag, _readApeHeader);
 		var id3v1 = id3v1Tag?.Render () ?? BinaryData.Empty;
 		var keptRun = _runAsRead is { } run && run.Span.SequenceEqual (id3v1.Span) && tail.Id3v1Start >= 0;
 		if (keptRun)

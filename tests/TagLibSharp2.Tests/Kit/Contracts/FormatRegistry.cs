@@ -120,16 +120,16 @@ public static class FormatRegistry
 		// the rows of the fixtures before them keep their places in each contract's rotation. #299.
 		new ("ogg.headers", ".ogg", () => TestBuilders.Ogg.CreateMinimalFile ()),
 		new ("oga.headers", ".oga", () => TestBuilders.OggFlac.CreateMinimal ()),
-		// A compressed WAV timed by its fact chunk (#331): IMA ADPCM, then 20 MPEG frames of 417 bytes and 1152 samples,
-		// with the byte rate of 0 and the block align of 1152 ffmpeg writes for MP3. The sound pattern lies in the unused
-		// end of the last frame.
-		new ("wav.fact", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x11, 1, 44100, 22125, 1024, 4, 2041), 60417, new byte[30720]), "data")),
-		new ("wav.fact.nobyterate", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.Mp3FmtPayload (2, 44100, 0, 1152, 417), 20 * 1152, AacTestBuilder.Mp3Frames (20)), "data")),
 		// AIFF-C ima4, whose COMM counts packets (#332): the chunks ffmpeg's adpcm_ima_qt writes, in its order, with the
 		// FVER chunk an AIFF-C form must have.
 		new ("aifc.ima4", ".aif", () => PlantChunk (TestBuilders.Aiff.Form ("AIFC",
 			TestBuilders.Aiff.FormatVersionChunk (),
 			TestBuilders.Aiff.AifcCommChunk (2, 64, 4, 44100, "ima4", ""), TestBuilders.Aiff.SsndChunk (64 * 34 * 2)), "SSND", bigEndian: true)),
+		// A compressed WAV timed by its fact chunk (#331): IMA ADPCM, then 20 MPEG frames of 417 bytes and 1152 samples,
+		// with the byte rate of 0 and the block align of 1152 ffmpeg writes for MP3. The sound pattern lies in the unused
+		// end of the last frame.
+		new ("wav.fact", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x11, 1, 44100, 22125, 1024, 4, 2041), 60417, new byte[30720]), "data")),
+		new ("wav.fact.nobyterate", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.Mp3FmtPayload (2, 44100, 0, 1152, 417), 20 * 1152, AacTestBuilder.Mp3Frames (20)), "data")),
 	];
 
 	/// <summary>The corpus files under <see cref="Corpus.Variable"/>'s roots that read, or none when it is not set.</summary>

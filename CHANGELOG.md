@@ -9,9 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+#### Code that no longer compiles or changes type
+
+| Change | What to do |
+|---|---|
+| `Mp4AudioPropertiesParser.Parse` is `[Obsolete]` (a warning, CS0618): nothing in the library called it, and it reads HE-AAC as its core coder, 22,050 Hz and 1 channel where the file plays 44,100 Hz and 2. What it returns is unchanged (#334) | Use `Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty`: `File` is null when the data does not read, where `Parse` returned `AudioProperties.Empty` |
+
 #### Behaviour that changes what you read or write
 
-- **MusicBrainz and AcoustID IDs use the names MusicBrainz Picard uses** ([Picard tag mapping](https://picard-docs.musicbrainz.org/en/appendices/tag_mapping.html)), so the IDs in files Picard tagged no longer read null, and Picard reads the IDs the library writes (#324, #364):
+- **MusicBrainz and AcoustID IDs use the names MusicBrainz Picard uses** ([Picard tag mapping](https://picard-docs.musicbrainz.org/en/v3.0/appendices/tag_mapping.html)), so the IDs in files Picard tagged no longer read null, and Picard reads the IDs the library writes (#324, #364):
   - ID3v2: TXXX `MusicBrainz Album Id`, `MusicBrainz Artist Id`, `MusicBrainz Album Artist Id`, `MusicBrainz Release Group Id`, `Acoustid Id` and `Acoustid Fingerprint`, where 0.7.0 wrote `MUSICBRAINZ_ALBUMID` and so on.
   - MP4: every MusicBrainz ID in a `----` item under the `com.apple.iTunes` mean, where 0.7.0 wrote `org.musicbrainz`.
   - `MusicBrainzTrackId` and `MusicBrainzRecordingId` are one field, the recording ID, in every format that has either: the UFID frame owned by `http://musicbrainz.org` in ID3v2, `MusicBrainz Track Id` in MP4, `MusicBrainz/Track Id` in ASF, and `MUSICBRAINZ_TRACKID` in APEv2, Vorbis comments and Matroska. 0.7.0 kept them apart: ID3v2 `MusicBrainzTrackId` was TXXX `MUSICBRAINZ_TRACKID`, and `MusicBrainzRecordingId` was `MusicBrainz Recording Id`, `MusicBrainz/Recording Id` or `MUSICBRAINZ_RECORDINGID`, and null in Matroska.
@@ -23,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **AIFF-C `ima4` duration and bitrate** (#332): the COMM frame count of `ima4` counts packets of 64 sample frames, so the duration was 64 times too short (0.047 s for a 3 s file), and the bitrate counted 4 bits a sample without the packet headers (352 kbps for 374). ffprobe 9.1 and MediaInfo 26.12 read 3.001 s for that file; ExifTool 13.71 reads 0.047 s. A plain `AIFF` form has no compression type, whatever follows its `COMM` fields.
+- **APEv2 track and disc totals** (#301):
+  - `TotalTracks` and `TotalDiscs` set without a number are kept, as `/12` in the `Track` or `Disc` item, where they were not written and read back null. The number and the total are each read by itself, so `/12` and `A1/12` have a total of 12 and no number, where 0.7.0 read neither. They are read from the first value of the item that is not empty: `3/12` followed by a zero byte and a second value reads as 3 and 12, where 0.7.0 read the values as one text and found no total.
+  - Setting a number or a total writes only the bytes of that part. The bytes of the other part stay, text that is no number or not UTF-8 too, and so do the item's other values: a track of 7 set on `03/012` leaves `7/012`, where 0.7.0 wrote `7/12`. Setting a part to the number it reads changes nothing; a `CopyTo` writes the number as its digits (`3/012` over `03/012`). The item written is a text item under the key `Track` or `Disc`, with no read-only flag.
+  - Null removes the text of its part, a number or not, and leaves the other part: `Track = null` leaves `/12` of `5/12`, where 0.7.0 removed the item and its total, and `/12` of `A1/12`; `TotalTracks = null` leaves `5` of `5/x`. Null for a part with no text changes nothing. When neither part of the value is left with text, the item is removed. So a part that reads as null because its text is not a number is removed when that null is written back, as it is by any null: null always clears, as it does for `TRACKNUMBER=A1` in a Vorbis comment and `TRCK` `A1` in ID3v2.
+  - An external locator `Track` or `Disc` item is read as a text item is. A number, a total or a null that changes it replaces it with a text item that holds, of the locator, only the other part and only when that part is a number; with no part left, the item is removed. A binary item reads as no number and no total; null for either part removes it, and a number or total set replaces it.
+  - `/12` is outside the "Integer" and "Integer/Integer" forms the [APE key page](https://wiki.hydrogenaudio.org/index.php?title=APE_key) recommends for `Track`. It is deliberate: `0/12` would say number 0, and this says there is none. In a WavPack file, ffprobe and ExifTool show `/12` as it is, MediaInfo reads a total of 12 and no position, and ffmpeg copies it unchanged.
+- **A new APE tag has a header** (#239): Monkey's Audio, WavPack and Musepack write a tag the library creates, one made after `RemoveApeTag` included, with a header and a footer, as raw AAC already did. A tag read without a header is still written without one. `ApeTag.Render` is unchanged.
 - **Compressed WAV duration comes from the `fact` chunk** (#331): for any format tag but PCM, IEEE float, A-law and µ-law, the duration is the `fact` sample count over the sample rate, not the data size over the average byte rate. The same holds for WAVE_FORMAT_EXTENSIBLE sub-formats; an extensible `fmt ` whose declared extension is not all there, or whose SubFormat is not a wave format tag's GUID, is timed by its bytes.
   - MS ADPCM, IMA ADPCM of 3 or 4 bits, and GSM 6.10: the count is used when the bytes there hold every sample it counts and fewer than one block's samples more, which is what padding the last block leaves. Otherwise the samples the bytes hold time the file. A block holds what its least-filled channel holds, and one cut short holds the samples whose codes are there for every channel. Neither the byte rate nor the size the `data` chunk declares plays a part. A file whose block align gives no samples per block, or whose data holds no whole sample, is timed by the byte rate as before.
   - Every other compressed format: nothing in the header bounds the count, so it is used even against the byte rate, but only when every byte the `data` chunk declares is there (a size of 0xFFFFFFFF declares none). The bitrate stays the header's byte rate wherever the header states one. Where it states 0, as ffmpeg writes for MP3, which 0.7.0 gave no duration, the bitrate is the bytes over the count's time.
@@ -30,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A save keeps the `fact` chunk byte for byte where the saved file then reads with the duration and bitrate the file had. Where it would not (a format with no block layout, declared bytes missing, and a count that disagrees with the byte rate), the save writes the count as 0.
   - `WavAudioPropertiesParser.ParseExtended` reports `SubFormat` `Unknown` unless the extension is whole and its GUID is a wave format tag's, and the codec of an AVI audio stream with such a format is `Extensible`, not the name of the tag its first two bytes would spell.
 - **WAV durations under a millisecond on .NET Framework** (#331): they were rounded to whole milliseconds there, so a very short file read as no audio. They now have the 100 ns ticks they have on .NET.
+
+#### MP4
+
+- A track whose sample sizes are in the compact `stz2` box (ISO/IEC 14496-12 §8.7.3.3), with 4-, 8- or 16-bit entries, reports its measured bitrate; it reported the bitrate the codec declares. A hybrid fragmented file counts such a track's `moov` samples in its duration, and a chapter track with `stz2` sizes is read (#342)
+- A fragmented file whose `stsz` table declares samples the box does not hold is not taken for a hybrid: its duration is the header's, or the fragments' when the header has none, where it was the two added up (#342)
 
 ## [0.7.0] - 2026-12-15
 

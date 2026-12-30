@@ -124,6 +124,11 @@ public class Mp4Box
 	public BinaryData Data => _data ??= BinaryData.WrapUnsafe (_source.ToArray ());
 
 	/// <summary>
+	/// The bytes of <see cref="Data"/>, not copied: for a read that keeps none of them, such as a sample table's.
+	/// </summary>
+	internal ReadOnlySpan<byte> Content => _data is { } data ? data.Span : _source.Span;
+
+	/// <summary>
 	/// Gets the child boxes if this is a container box.
 	/// </summary>
 	public IReadOnlyList<Mp4Box> Children => _children;

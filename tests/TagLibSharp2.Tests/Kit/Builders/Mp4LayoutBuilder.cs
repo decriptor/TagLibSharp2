@@ -165,6 +165,76 @@ public static class Mp4LayoutBuilder
 	}
 
 	/// <summary>
+	/// A trak (ISO/IEC 14496-12 §8.3.1): a tkhd of <paramref name="presentation"/> movie units, <paramref name="edts"/>
+	/// and <paramref name="tref"/> when given, and an mdia of an mdhd (<paramref name="timescale"/>,
+	/// <paramref name="mediaDuration"/>), a hdlr of <paramref name="handler"/> and a minf whose stbl holds an stsd of
+	/// <paramref name="sampleEntry"/> and then <paramref name="tables"/> (stts, ctts, stsc, stsz or stz2, stco) as given.
+	/// </summary>
+	public static byte[] Track (
+		uint id,
+		string handler,
+		uint timescale,
+		ulong mediaDuration,
+		ulong presentation,
+		byte[] sampleEntry,
+		byte[][] tables,
+		byte[]? edts = null,
+		byte[]? tref = null)
+	{
+		var stbl = TestBuilders.Mp4.CreateContainerBox ("stbl", [TestBuilders.Mp4.CreateEntryListBox ("stsd", sampleEntry), .. tables]);
+		var header = handler switch {
+			"vide" => TestBuilders.Mp4.CreateVmhd (),
+			"soun" => TestBuilders.Mp4.CreateSmhd (),
+			_ => TestBuilders.Mp4.CreateFullBox ("nmhd", 0, 0, []),
+		};
+		var mdia = TestBuilders.Mp4.CreateContainerBox (
+			"mdia",
+			TestBuilders.Mp4.CreateMdhd (timescale, mediaDuration),
+			TestBuilders.Mp4.CreateHdlr (handler),
+			TestBuilders.Mp4.CreateContainerBox ("minf", header, TestBuilders.Mp4.CreateDinf (), stbl));
+		return TestBuilders.Mp4.CreateContainerBox (
+			"trak",
+			TestBuilders.Mp4.CreateTkhd (id, presentation, flags: 3, volume: handler == "soun" ? (short)0x0100 : (short)0),
+			tref ?? [],
+			edts ?? [],
+			mdia);
+	}
+
+	/// <summary>
+	/// ftyp, a moov of an mvhd (<paramref name="timescale"/>, <paramref name="duration"/>), <paramref name="traks"/>
+	/// and <paramref name="moovTail"/> (an mvex or a udta, say), an mdat of <paramref name="mdatBytes"/> zero bytes,
+	/// then <paramref name="fragments"/> (moof boxes).
+	/// </summary>
+	public static byte[] Movie (uint timescale, ulong duration, byte[][] traks, int mdatBytes, byte[]? moovTail = null, byte[][]? fragments = null)
+	{
+		var parts = new List<byte[]> {
+			TestBuilders.Mp4.CreateFtyp ("isom", 512, "isom", "mp41"),
+			TestBuilders.Mp4.CreateContainerBox ("moov", [TestBuilders.Mp4.CreateMvhd (duration, timescale), .. traks, moovTail ?? []]),
+			TestBuilders.Mp4.CreateBox ("mdat", new byte[mdatBytes]),
+		};
+		parts.AddRange (fragments ?? []);
+		return Concat (parts);
+	}
+
+	/// <summary>An stsc of no rows and an stco of no chunks, for a track whose sample positions no test reads.</summary>
+	public static byte[][] NoChunks () =>
+		[TestBuilders.Mp4.CreateFullBox ("stsc", 0, 0, Words (0)), TestBuilders.Mp4.CreateFullBox ("stco", 0, 0, Words (0))];
+
+	/// <summary>
+	/// A moof (ISO/IEC 14496-12 §8.8.4) of an mfhd and one traf for <paramref name="trackId"/>: a tfhd with
+	/// default-base-is-moof and the default sample duration and size, and a trun of <paramref name="samples"/> samples.
+	/// </summary>
+	public static byte[] Fragment (uint sequence, uint trackId, uint samples, uint sampleDuration, uint sampleSize) =>
+		TestBuilders.Mp4.CreateContainerBox (
+			"moof",
+			TestBuilders.Mp4.CreateFullBox ("mfhd", 0, 0, Words (sequence)),
+			Traf (trackId, samples, sampleDuration, sampleSize));
+
+	/// <summary>An mvex (ISO/IEC 14496-12 §8.8.1) of one trex per track ID, each with no defaults.</summary>
+	public static byte[] Mvex (params uint[] trackIds) =>
+		TestBuilders.Mp4.CreateContainerBox ("mvex", [.. trackIds.Select (id => TestBuilders.Mp4.CreateFullBox ("trex", 0, 0, Words (id, 1, 0, 0, 0)))]);
+
+	/// <summary>
 	/// <c>disk</c> with 8 data bytes and <c>tmpo</c> with 4, the widths a no-op save has to keep.
 	/// ffmpeg 9.1 <c>-metadata disc=1/2</c> writes disk as
 	/// <c>00 00 00 20 64 69 73 6b 00 00 00 18 64 61 74 61 00 00 00 00 00 00 00 00 00 00 00 01 00 02 00 00</c>

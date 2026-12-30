@@ -17,10 +17,11 @@ namespace TagLibSharp2.Tests.Ape;
 /// A save writes the APEv2 tag read from the file back with the header it was read with (#217). At the end of a
 /// file the header is optional ("An APE tag at the end of a file ... must have at least a footer", APEv2
 /// specification; flags bit 31, "Tag contains a header"). A tag read with one keeps it, a tag read without one
-/// stays footer-only, and a save with no edit reproduces the file. Any other tag, one this library creates or
-/// one parsed from other bytes and assigned, gets the carrier's default: footer-only in Monkey's Audio, WavPack
-/// and Musepack, a header in raw AAC. The rows cover every carrier that renders an <see cref="ApeTag"/>, the
-/// span, path and async path entry points, and no trailing data, ID3v1, or Lyrics3 v2 and ID3v1 after the tag.
+/// stays footer-only, and a save with no edit reproduces the file. Any other tag, one this library creates or, in
+/// raw AAC, one parsed from other bytes and assigned, gets a header and a footer in every carrier (#239). The rows
+/// cover every carrier that renders an <see cref="ApeTag"/>, the span, path and async path entry points, and no
+/// trailing data, ID3v1, or Lyrics3 v2 and ID3v1 after the tag. <see cref="ApeTagLayoutMatrixTests"/> holds the three
+/// carriers that changed to the bytes of both blocks on every save entry.
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
@@ -32,11 +33,11 @@ public sealed class ApeTagHeaderSaveTests
 	public enum Trailing { None, Id3v1, Lyrics3AndId3v1 }
 
 	/// <summary>
-	/// What happens to the tag before the save. The replacements are tags other than the one read: in AAC a tag
-	/// parsed from other bytes (with or without a header) is assigned; the other carriers have no setter, so the
-	/// read tag is removed and a new one created.
+	/// What happens to the tag before the save. The other tags are not the one read. In AAC a tag parsed from other
+	/// bytes (with or without a header) is assigned. The other carriers have no setter, so the read tag is removed and
+	/// a new one created with the parsed tag's title: there the two rows differ only in name.
 	/// </summary>
-	public enum Change { None, Edit, ReplaceWithHeaderParse, ReplaceWithFooterOnlyParse }
+	public enum Change { None, Edit, OtherTagFromHeaderParse, OtherTagFromFooterOnlyParse }
 
 	public sealed record Carrier (
 		string Name,
@@ -48,8 +49,7 @@ public sealed class ApeTagHeaderSaveTests
 		Func<object, ApeTag> EnsureTag,
 		Action<object, ApeTag> Replace,
 		Func<object, string, IFileSystem, FileWriteResult> Save,
-		Func<object, string, IFileSystem, Task<FileWriteResult>> SaveAsync,
-		bool NewTagHeader)
+		Func<object, string, IFileSystem, Task<FileWriteResult>> SaveAsync)
 	{
 		public override string ToString () => Name;
 	}
@@ -66,8 +66,7 @@ public sealed class ApeTagHeaderSaveTests
 			((MonkeysAudioFile)f).EnsureApeTag ().Title = source.Title;
 		},
 		(f, path, fs) => ((MonkeysAudioFile)f).SaveToFile (path, fs),
-		(f, path, fs) => ((MonkeysAudioFile)f).SaveToFileAsync (path, fs),
-		NewTagHeader: false);
+		(f, path, fs) => ((MonkeysAudioFile)f).SaveToFileAsync (path, fs));
 
 	static readonly Carrier WavPack = new (
 		"WavPack", ".wv",
@@ -81,8 +80,7 @@ public sealed class ApeTagHeaderSaveTests
 			((WavPackFile)f).EnsureApeTag ().Title = source.Title;
 		},
 		(f, path, fs) => ((WavPackFile)f).SaveToFile (path, fs),
-		(f, path, fs) => ((WavPackFile)f).SaveToFileAsync (path, fs),
-		NewTagHeader: false);
+		(f, path, fs) => ((WavPackFile)f).SaveToFileAsync (path, fs));
 
 	static readonly Carrier Musepack = new (
 		"Musepack", ".mpc",
@@ -96,8 +94,7 @@ public sealed class ApeTagHeaderSaveTests
 			((MusepackFile)f).EnsureApeTag ().Title = source.Title;
 		},
 		(f, path, fs) => ((MusepackFile)f).SaveToFile (path, fs),
-		(f, path, fs) => ((MusepackFile)f).SaveToFileAsync (path, fs),
-		NewTagHeader: false);
+		(f, path, fs) => ((MusepackFile)f).SaveToFileAsync (path, fs));
 
 	static readonly Carrier Aac = new (
 		"AAC", ".aac",
@@ -108,14 +105,13 @@ public sealed class ApeTagHeaderSaveTests
 		f => ((AacFile)f).ApeTag ??= new ApeTag (),
 		(f, source) => ((AacFile)f).ApeTag = source,
 		(f, path, fs) => ((AacFile)f).SaveToFile (path, fs),
-		(f, path, fs) => ((AacFile)f).SaveToFileAsync (path, fs),
-		NewTagHeader: true);
+		(f, path, fs) => ((AacFile)f).SaveToFileAsync (path, fs));
 
 	static readonly Carrier[] Carriers = [MonkeysAudio, WavPack, Musepack, Aac];
 	static readonly bool[] Booleans = [true, false];
 	static readonly Entry[] Entries = [Entry.Span, Entry.Path, Entry.PathAsync];
 	static readonly Trailing[] Trailings = [Trailing.None, Trailing.Id3v1, Trailing.Lyrics3AndId3v1];
-	static readonly Change[] Changes = [Change.None, Change.Edit, Change.ReplaceWithHeaderParse, Change.ReplaceWithFooterOnlyParse];
+	static readonly Change[] Changes = [Change.None, Change.Edit, Change.OtherTagFromHeaderParse, Change.OtherTagFromFooterOnlyParse];
 
 	static object Read (object? file, byte[] data) =>
 		file ?? throw new AssertFailedException ($"the {data.Length}-byte fixture did not read");
@@ -148,8 +144,8 @@ public sealed class ApeTagHeaderSaveTests
 				case Change.Edit:
 					carrier.Tag (file)!.Title = "Edited title";
 					break;
-				case Change.ReplaceWithHeaderParse or Change.ReplaceWithFooterOnlyParse:
-					carrier.Replace (file, Parsed ("Replaced", change == Change.ReplaceWithHeaderParse));
+				case Change.OtherTagFromHeaderParse or Change.OtherTagFromFooterOnlyParse:
+					carrier.Replace (file, Parsed ("Replaced", change == Change.OtherTagFromHeaderParse));
 					break;
 			}
 		});
@@ -165,7 +161,7 @@ public sealed class ApeTagHeaderSaveTests
 				Assert.AreEqual ("Edited title", carrier.Tag (carrier.ReadSpan (saved))!.Title);
 				break;
 			default:
-				Assert.AreEqual (carrier.NewTagHeader, HeaderOf (saved, after.Length), "a tag other than the one read gets the carrier default");
+				Assert.IsTrue (HeaderOf (saved, after.Length), "a tag other than the one read gets a header");
 				Assert.AreEqual ("Replaced", carrier.Tag (carrier.ReadSpan (saved))!.Title);
 				break;
 		}
@@ -173,14 +169,14 @@ public sealed class ApeTagHeaderSaveTests
 
 	[TestMethod]
 	[DynamicData (nameof (NewTagCases))]
-	public async Task Save_NewTag_GetsTheCarrierDefault (Carrier carrier, Trailing trailing, Entry entry)
+	public async Task Save_NewTag_GetsAHeader (Carrier carrier, Trailing trailing, Entry entry)
 	{
 		var after = TrailingBytes (trailing);
 		var original = Nesting.Concat (carrier.Audio (), after);
 
 		var saved = await SaveAsync (carrier, original, entry, file => carrier.EnsureTag (file).Title = "New");
 
-		Assert.AreEqual (carrier.NewTagHeader, HeaderOf (saved, after.Length));
+		Assert.IsTrue (HeaderOf (saved, after.Length));
 		CollectionAssert.AreEqual (after, saved[^after.Length..], "the data after the tag");
 		CollectionAssert.AreEqual (original[..^after.Length], saved[..TagStart (saved, after.Length)], "the bytes in front of the tag");
 		Assert.AreEqual ("New", carrier.Tag (carrier.ReadSpan (saved))!.Title);

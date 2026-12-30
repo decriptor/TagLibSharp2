@@ -29,10 +29,8 @@ public sealed class Mp4PresentationDurationTests
 		var file = Mp4LayoutBuilder.PresentationEdit (1000, 10000, 44100, 442368, 1024);
 
 		var read = Mp4File.Read (file).File!.Properties;
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
 
 		Assert.AreEqual (10.0, read.Duration.TotalSeconds, 0.0005);
-		Assert.AreEqual (10.0, parsed.Duration.TotalSeconds, 0.0005);
 	}
 
 	// The audio stream's duration: ffprobe 9.1 `-select_streams a:0 -show_entries stream=duration`, tolerance 1 ms.
