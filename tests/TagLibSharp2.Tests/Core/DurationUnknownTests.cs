@@ -136,11 +136,6 @@ public sealed class DurationUnknownTests
 			AssertUnknown (value, nullable, $"{extension} {entry} {name}");
 	}
 
-	// Mp4AudioPropertiesParser reads mdhd, then mvhd: both markers are unknown.
-	[TestMethod]
-	public void Mp4AudioPropertiesParser_AllOnesDurations_AreUnknown () =>
-		Assert.AreEqual (TimeSpan.Zero, Mp4AudioPropertiesParser.Parse (UnknownMarker[".v0.m4a"] ()).Duration);
-
 	// The last MP4 chapter ends at the movie duration; with the marker that is unknown, so it ends where it starts
 	// (Mp4Chapter.WithEndTime), not 49.7 days later.
 	[TestMethod]

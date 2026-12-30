@@ -400,7 +400,8 @@ public class WavPackFileTests
 
 		Assert.IsTrue (rendered.AsSpan (rendered.Length - 128, 3).SequenceEqual ("TAG"u8));
 		Assert.IsTrue (rendered.AsSpan (rendered.Length - 125, 6).SequenceEqual ("KeepMe"u8));
-		Assert.AreEqual (1, ApeTagTestData.CountSequence (rendered, "APETAGEX"u8));
+		// One tag: a new one has a header and a footer (#239).
+		Assert.AreEqual (2, ApeTagTestData.CountSequence (rendered, "APETAGEX"u8));
 		Assert.IsTrue (rendered.AsSpan (0, rendered.Length - 128).IndexOf ("APETAGEX"u8) >= 0);
 		CollectionAssert.AreEqual (audio, rendered[..audio.Length]);
 

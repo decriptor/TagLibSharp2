@@ -158,7 +158,8 @@ public class IsValidFormatTests
 	[TestMethod]
 	public void AiffFile_IsValidFormat_FormAifc_ReturnsTrue ()
 	{
-		// "FORM" + size + "AIFC"
+		// "FORM" + size + "AIFC": the 12 bytes the signature check reads. Not an AIFF-C file by design: it has no
+		// chunk at all, so no FVER or COMM.
 		var data = new byte[] {
 			0x46, 0x4F, 0x52, 0x4D,  // "FORM"
 			0x00, 0x00, 0x00, 0x00,  // Size

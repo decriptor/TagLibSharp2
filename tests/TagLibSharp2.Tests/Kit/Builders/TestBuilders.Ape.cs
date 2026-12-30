@@ -790,13 +790,14 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
-		/// Builds an APEv2 tag (APEv2 specification) from encoded items: an optional header, the items, and a
-		/// version 2000 footer whose size counts the items and the footer.
+		/// Builds an APE tag (APEv2 specification) from encoded items: an optional header, the items, and a footer
+		/// whose size counts the items and the footer.
 		/// </summary>
 		/// <param name="items">The encoded items.</param>
 		/// <param name="headerFlags">The header's flags, or null to write no header.</param>
 		/// <param name="footerFlags">The footer's flags.</param>
-		public static byte[] CreateFramedTag (byte[][] items, uint? headerFlags, uint footerFlags)
+		/// <param name="version">The version both blocks carry: 2000, or 1000 for an APEv1 tag, which has no header and no flags.</param>
+		public static byte[] CreateFramedTag (byte[][] items, uint? headerFlags, uint footerFlags, uint version = Version2)
 		{
 			var itemsSize = 0;
 			foreach (var item in items)
@@ -805,12 +806,12 @@ public static partial class TestBuilders
 			var tagSize = (uint)(itemsSize + FooterSize);
 			using var builder = new BinaryDataBuilder ();
 			if (headerFlags is { } flags)
-				builder.Add (CreateFooter (Version2, tagSize, (uint)items.Length, flags));
+				builder.Add (CreateFooter (version, tagSize, (uint)items.Length, flags));
 
 			foreach (var item in items)
 				builder.Add (item);
 
-			builder.Add (CreateFooter (Version2, tagSize, (uint)items.Length, footerFlags));
+			builder.Add (CreateFooter (version, tagSize, (uint)items.Length, footerFlags));
 			return builder.ToArray ();
 		}
 

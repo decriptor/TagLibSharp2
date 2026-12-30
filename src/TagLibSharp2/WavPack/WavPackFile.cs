@@ -171,7 +171,7 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 	/// <summary>APEv2 tag (null if not present)</summary>
 	public ApeTag? ApeTag { get; private set; }
 
-	// The tag this file's read produced. A save writes it back with the header it had; any other tag is footer-only.
+	// The tag this file's read produced. A save writes it back with the header it had; any other tag gets a header (#239).
 	ApeTag? _readApeTag;
 
 	/// <inheritdoc />
@@ -810,11 +810,11 @@ public sealed class WavPackFile : IMediaFile, IPictureSkippable
 		return 0;
 	}
 
-	byte[] ApeTagBytes () => ApeTag.RenderForSave (ApeTag, _readApeTag, defaultHeader: false).ToArray ();
+	byte[] ApeTagBytes () => ApeTag.RenderForSave (ApeTag, _readApeTag).ToArray ();
 
 	// A save writes no APE tag that holds nothing (#258). After a successful one over the source the file holds no tag,
 	// so the tag the object holds, kept for a caller who holds it (review 2 B1), is no longer the tag read: a value set
-	// next is written with the layout of a tag this file did not read (footer only), as a fresh read's view writes it.
+	// next is written with the layout of a tag this file did not read (with a header), as a fresh read's view writes it.
 	// After a save elsewhere the object still describes its source, whose tag it emptied, and keeps the read layout
 	// (contract suite round 3, R1).
 	// After a read with no source, the source is the file the save wrote over when it held the bytes the object

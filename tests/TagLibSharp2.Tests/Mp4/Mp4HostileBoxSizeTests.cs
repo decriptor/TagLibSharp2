@@ -96,7 +96,6 @@ public class Mp4HostileBoxSizeTests
 
 	static void ReadAndSave (byte[] data)
 	{
-		_ = Mp4AudioPropertiesParser.Parse (data);
 		_ = Mp4File.Read (data);
 		_ = MediaFile.ReadFromData (data, "x.m4a");
 		using var stream = new MemoryStream (data);

@@ -2693,6 +2693,9 @@ namespace TagLibSharp2.Mp4
     }
     public static class Mp4AudioPropertiesParser
     {
+        [System.Obsolete("Use Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty. This parser re" +
+            "ports the AudioSpecificConfig\'s core sample rate and channels for HE-AAC, and wi" +
+            "ll be removed in a future major version.")]
         public static TagLibSharp2.Core.AudioProperties Parse(System.ReadOnlySpan<byte> data) { }
     }
     public class Mp4Box
