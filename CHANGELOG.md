@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A save of such a file still flags its padding as the last block, as 0.7.0 did, and copies the bytes after the blocks it read. The saved file's metadata ends with a block flagged last, so those bytes now count towards its bitrate. An object that saved over its source reports the saved file's bitrate.
   - A header of block type 127, which RFC 9639 §8.1 forbids, ends the metadata: it is how a frame begins after a block not flagged last. 0.7.0 read it as a preserved block when the file held the bytes it seemed to declare, which for frames in a file of more than 16 MB put the save's padding in the middle of them. A save now copies that header and every byte after it unchanged, after its padding.
   - `AudioProperties.FromFlac (totalSamples, sampleRate, bitsPerSample, channels)` is `[Obsolete]` and returns a bitrate of 0, since it is not told the length of the audio. Pass that length to the new overload with `audioBytes`.
+- **A CBR MP3 with an `Info` header reports the bitrate its audio frames state**, 128, 64 or 192 kbps, where 0.7.0 reported 129, 65 or 193. The header counts the bytes of its own frame and not the frame itself, so the average came out high. When the header has no byte count, or its counts are not the size that many frames of that bitrate take, the average is reported as before. Durations, Layer I and II audio, files with a Xing or VBRI header, and files whose byte count is larger than the file are unchanged (#325).
 
 ### Fixed
 

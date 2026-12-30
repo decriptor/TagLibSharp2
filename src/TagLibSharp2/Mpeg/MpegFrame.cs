@@ -245,6 +245,15 @@ public sealed class MpegFrame
 	}
 
 	/// <summary>
+	/// Whether <paramref name="frames"/> frames of this frame's bitrate can take <paramref name="bytes"/>: no fewer than
+	/// that many unpadded frames and no more than that many padded ones (ISO/IEC 11172-3 2.4.3.1). Every size between
+	/// is possible for Layer II and III, where padding is one byte.
+	/// </summary>
+	internal bool CanFill (long frames, long bytes) =>
+		bytes >= frames * CalculateFrameSize (Version, Layer, Bitrate, SampleRate, hasPadding: false)
+		&& bytes <= frames * CalculateFrameSize (Version, Layer, Bitrate, SampleRate, hasPadding: true);
+
+	/// <summary>
 	/// Calculates the size of an MPEG frame based on its parameters.
 	/// </summary>
 	/// <remarks>

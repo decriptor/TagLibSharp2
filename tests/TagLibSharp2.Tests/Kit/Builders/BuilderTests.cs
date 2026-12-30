@@ -33,6 +33,9 @@ public sealed class BuilderTests
 		Assert.HasCount (417, TestBuilders.Mpeg.CreateAudioFrame (mpeg2: true));
 		Assert.HasCount (417, TestBuilders.Mpeg.CreateAudioFrame (sampleRate: 22050));
 		Assert.HasCount (4, TestBuilders.Mpeg.CreateAudioFrame (bitrateKbps: 0));
+		// 100 * 72 * 64000 / 22050 and 100 * 144 * 128000 / 44100, cut to whole bytes.
+		Assert.HasCount (20897, TestBuilders.Mpeg.CreateCbrFrames (100, mpeg2: true, bitrateKbps: 64));
+		Assert.HasCount (41795, TestBuilders.Mpeg.CreateCbrFrames (100, sampleRate: 22050));
 	}
 
 	[TestMethod]

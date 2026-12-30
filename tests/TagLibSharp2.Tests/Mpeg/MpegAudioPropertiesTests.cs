@@ -400,12 +400,34 @@ public class MpegAudioPropertiesTests
 	}
 
 	[TestMethod]
-	public void Duration_XingByteCountCoversTheTag_UsesFrameCount ()
+	public void Duration_XingByteCountIsTheAudioStreamSize_UsesFrameCount ()
 	{
-		// LAME stores the Xing byte count as the whole stream size, so it includes
-		// the bytes before the first audio frame. That count is past the audio that
-		// follows the frame and within the file. 100 * 1152 / 44100 = 2.612 s.
-		// Three frames are physically present; the header's frame count stands.
+		// Encoders store the size of the audio stream as the byte count: the header's own frame and the audio frames,
+		// without the tags around them. LAME 3.99r stored 9,441 in an 11,815-byte file with a 2,246-byte ID3v2 tag and
+		// a 128-byte ID3v1 tag, and ffmpeg 7 stored 12,898 in a 12,956-byte file with a 58-byte tag (#325).
+		// The frame count leaves the header's frame out. 100 * 1152 / 44100 = 2.612 s.
+		const int tagBytes = 200;
+		const int xingFrames = 100;
+		var audio = TestBuilders.Mpeg.CreateCbrFrames (xingFrames);
+		var own = TestBuilders.Mpeg.CreateXingFrame (TestBuilders.Mpeg.CreateXingHeader (xingFrames, (uint)(417 + audio.Length)));
+		byte[] file = [.. TestBuilders.Id3v2.CreateTagWithPadding (4, tagBytes - 10), .. own, .. audio];
+
+		var parsed = MpegAudioProperties.TryParse (
+			new BinaryData (file), tagBytes, file.Length, out var props, out var needsEntireFile);
+
+		Assert.IsTrue (parsed);
+		Assert.IsFalse (needsEntireFile);
+		Assert.AreEqual (100 * 1152.0 / 44100, props!.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual ((uint)xingFrames, props.FrameCount);
+	}
+
+	[TestMethod]
+	public void Duration_XingByteCountWithinTheFileButPastTheAudio_UsesFrameCount ()
+	{
+		// Compatibility: the byte count is compared with the length of the whole file, the bytes in front of the
+		// audio included. This count is larger than the audio and no larger than the file, so the header's frame
+		// count stands although three frames are present. Encoders do not normally write such a count.
+		// 100 * 1152 / 44100 = 2.612 s.
 		const int tagBytes = 200;
 		const int frameSize = 417;
 		const int framesPresent = 3;

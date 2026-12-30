@@ -87,6 +87,42 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// Creates <paramref name="count"/> Layer III frames of one bitrate. A frame is padded where ISO/IEC 11172-3
+		/// 2.4.3.1 pads one, so that the frames together come to the bitrate: 128 kbps at 44100 Hz is 417.96 bytes a frame,
+		/// and all but 1 frame in 25 is 418 bytes long.
+		/// </summary>
+		/// <param name="count">The number of frames.</param>
+		/// <inheritdoc cref="CreateFrameHeader" path="/param"/>
+		public static byte[] CreateCbrFrames (int count, bool mpeg2 = false, int bitrateKbps = 128, int sampleRate = 44100, int channelMode = 0)
+		{
+			var stream = new List<byte> ();
+			var slots = (mpeg2 ? 72L : 144L) * bitrateKbps * 1000;
+			// The rate the header encodes, as in CreateAudioFrame.
+			var rate = sampleRate == (mpeg2 ? 24000 : 48000) || sampleRate == (mpeg2 ? 16000 : 32000) ? sampleRate : mpeg2 ? 22050 : 44100;
+			for (var n = 0L; n < count; n++) {
+				var padding = ((n + 1) * slots / rate) - (n * slots / rate) > slots / rate;
+				stream.AddRange (CreateAudioFrame (mpeg2, 3, bitrateKbps, sampleRate, padding, channelMode));
+			}
+
+			return [.. stream];
+		}
+
+		/// <summary>
+		/// Creates the Layer III frame that holds a Xing or Info header in front of the audio, with zeros around the header.
+		/// The header follows the side information: 32 bytes, 17 for MPEG-1 mono and MPEG-2 stereo, 9 for MPEG-2 mono
+		/// (ISO/IEC 11172-3 2.4.1.7, ISO/IEC 13818-3 2.4.1.7).
+		/// </summary>
+		/// <param name="header">The header, as <see cref="CreateXingHeader"/> makes it.</param>
+		/// <inheritdoc cref="CreateFrameHeader" path="/param"/>
+		public static byte[] CreateXingFrame (byte[] header, bool mpeg2 = false, int bitrateKbps = 128, int sampleRate = 44100, int channelMode = 0)
+		{
+			var frame = CreateAudioFrame (mpeg2, 3, bitrateKbps, sampleRate, channelMode: channelMode);
+			var mono = channelMode == 3;
+			header.CopyTo (frame, 4 + (mpeg2 ? (mono ? 9 : 17) : (mono ? 17 : 32)));
+			return frame;
+		}
+
+		/// <summary>
 		/// Creates the VBRI header a Fraunhofer encoder writes 32 bytes into a frame: "VBRI", the version, delay and
 		/// quality (16-bit big-endian), the byte and frame counts (32-bit big-endian), then a table of contents
 		/// with 0 entries (scale 1, 2 bytes per entry, 100 frames per entry).
