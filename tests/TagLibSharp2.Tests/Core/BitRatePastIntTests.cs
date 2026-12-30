@@ -41,15 +41,15 @@ public sealed class BitRatePastIntTests
 		Assert.AreEqual (0, file.AudioProperties.Bitrate, entry);
 	}
 
-	// The public factories' sites: a file size over a one-sample duration, bits times channels past an int, and a
-	// DSD rate times channels past an int.
+	// The public factories' sites: a file size over a one-sample duration (Opus, FLAC), and a DSD rate times channels
+	// past an int.
 	[TestMethod]
 	public void FromOpus_BitRatePastInt_IsZero () =>
 		Assert.AreEqual (0, AudioProperties.FromOpus (312 + 1, 312, 48_000, 2, Filler).Bitrate);
 
 	[TestMethod]
 	public void FromFlac_BitRatePastInt_IsZero () =>
-		Assert.AreEqual (0, AudioProperties.FromFlac (1, 44_100, int.MaxValue, 8).Bitrate);
+		Assert.AreEqual (0, AudioProperties.FromFlac (1, 44_100, 16, 2, Filler).Bitrate);
 
 	[TestMethod]
 	public void FromDsf_BitRatePastInt_IsZero () =>
@@ -63,7 +63,8 @@ public sealed class BitRatePastIntTests
 	[TestMethod]
 	public void InRange_BitRatesAreKept ()
 	{
-		Assert.AreEqual (1411, AudioProperties.FromFlac (44_100, 44_100, 16, 2).Bitrate);
+		// One second, a tenth of the 154,977 bytes ffprobe lists for 10 s of ffmpeg's 44.1 kHz 16-bit stereo FLAC (#321).
+		Assert.AreEqual (123, AudioProperties.FromFlac (44_100, 44_100, 16, 2, 15_498).Bitrate);
 		Assert.AreEqual (5644, AudioProperties.FromDsf (TimeSpan.FromSeconds (1), 2_822_400, 2).Bitrate);
 		Assert.AreEqual (5644, AudioProperties.FromDff (TimeSpan.FromSeconds (1), 2_822_400, 2).Bitrate);
 	}
