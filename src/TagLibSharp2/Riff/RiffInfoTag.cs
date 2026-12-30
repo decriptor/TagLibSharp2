@@ -385,6 +385,24 @@ public class RiffInfoTag : Tag
 	}
 
 	/// <summary>
+	/// Merges a later INFO list into this tag as one list holding the fields of both reads (<see cref="Parse(BinaryData)"/>):
+	/// a field the later list holds, an empty one too, takes its value and its stored bytes, in the place of the field
+	/// already read. ffprobe and ExifTool show the last list's value (#330). Used by WAV; AVI reads with
+	/// <see cref="FillMissingFrom"/>.
+	/// </summary>
+	/// <param name="later">The later list.</param>
+	internal void MergeLater (RiffInfoTag later)
+	{
+		foreach (var (id, value) in later._fields.InOrder ()) {
+			_fields.Set (id, value);
+			if (later._stored.TryGetValue (id, out var stored))
+				_stored[id] = stored;
+			else
+				_stored.Remove (id);
+		}
+	}
+
+	/// <summary>
 	/// Clears all fields from this tag.
 	/// </summary>
 	public override void Clear ()

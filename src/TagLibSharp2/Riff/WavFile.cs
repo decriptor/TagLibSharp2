@@ -100,7 +100,8 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// <remarks>
 	/// This is the native metadata format for WAV files.
 	/// May be null if no LIST INFO chunk is present.
-	/// Every LIST INFO is merged into this tag. The first list wins, and save writes exactly one INFO list.
+	/// Every LIST INFO is merged into this tag as one list holding the fields of all of them reads: a field a later list
+	/// holds, an empty one too, replaces the earlier one. Save writes exactly one INFO list.
 	/// Save writes that merged list at the end, not in its original position.
 	/// </remarks>
 	public RiffInfoTag? InfoTag {
@@ -537,8 +538,8 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			? AviChunks.CharacterSetFromBody (csetChunk.Value.Data.Span)
 			: InfoCharacterSet.None;
 
-		// Merge every LIST INFO into one tag. The first list wins; a later list
-		// fills only fields that list left empty. Other LIST types stay in the chunk list.
+		// Merge every LIST INFO into one tag, a later list's fields over an earlier one's (#330). Other LIST types stay
+		// in the chunk list.
 		RiffInfoTag? info = null;
 		foreach (var listChunk in riff.GetChunks (ListChunkId)) {
 			if (!IsInfoList (listChunk))
@@ -552,7 +553,7 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			if (info is null)
 				info = parsed;
 			else
-				info.FillMissingFrom (parsed);
+				info.MergeLater (parsed);
 		}
 
 		wav.InfoTag = info;
