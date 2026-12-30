@@ -30,7 +30,7 @@ public sealed class MemberCapabilityContract
 
 	// Only ID3v2.4 defines a performer's role (TMCL and TIPL, ID3v2.4.0 frames section 4.2.2); no other tag has a field.
 	const string NoRole = "no role field: only ID3v2.4 defines one (TMCL/TIPL, ID3v2.4.0 frames 4.2.2)";
-	const string ApeUnmapped = "#301: APEv2 keys are free-form (APEv2 Item Key), so it has a place; not mapped";
+	const string ApeUnmapped = "#371: APEv2 keys are free-form (APEv2 Item Key), so it has a place; not mapped";
 	const string AsfUnmapped = "#302: WM/SetSubTitle and the WM/...SortOrder attributes; not mapped";
 	const string MatroskaUnmapped = "#303: a Matroska TagName may be any name (RFC 9559 5.1.8.1.2.1); not mapped";
 	const string Mp4Unmapped = "#304: ----:com.apple.iTunes:DISCSUBTITLE; not mapped";
@@ -40,7 +40,7 @@ public sealed class MemberCapabilityContract
 		["AiffTag"] = Line.Drops (),
 		["ApeTag"] = Line.Drops (
 			("AlbumArtistsSort", ApeUnmapped), ("ComposersSort", ApeUnmapped), ("PerformersSort", ApeUnmapped),
-			("TotalDiscs", ApeUnmapped), ("TotalTracks", ApeUnmapped), ("PerformersRole", NoRole))
+			("PerformersRole", NoRole))
 			.Keeping ("Pictures", CoverFileName, "an APEv2 cover item holds a file name in place of a description (APEv2 Binary item)"),
 		["AsfTag"] = Line.Drops (
 			("AlbumArtistsSort", AsfUnmapped), ("ComposersSort", AsfUnmapped), ("PerformersSort", AsfUnmapped),

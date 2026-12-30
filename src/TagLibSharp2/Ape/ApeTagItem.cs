@@ -324,6 +324,15 @@ public sealed class ApeTagItem
 	}
 
 	/// <summary>
+	/// Creates a text item of the value bytes given, which may hold bytes a file held that are no UTF-8.
+	/// </summary>
+	internal static ApeTagItem CreateText (string key, byte[] rawValue)
+	{
+		ValidateKey (key);
+		return new ApeTagItem (key, rawValue, 0);
+	}
+
+	/// <summary>
 	/// Creates a binary item (e.g., cover art).
 	/// </summary>
 	public static ApeTagItem CreateBinary (string key, string filename, byte[] data, bool isReadOnly = false)
