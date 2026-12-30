@@ -523,6 +523,26 @@ public static partial class TestBuilders
 			return Chunk (TestConstants.Aiff.CommonChunkId, data);
 		}
 
+		/// <summary>The time stamp of AIFF-C version 1, the only version: May 23, 1990, 2:40 pm, in seconds since 1904.</summary>
+		public const uint AifcVersion1 = 0xA2805140;
+
+		/// <summary>
+		/// Builds the <c>FVER</c> chunk of an AIFF-C form: the 4-byte time stamp of the format version.
+		/// </summary>
+		/// <remarks>
+		/// AIFF-C draft 08/26/91, Format Version Chunk: "The Format Version Chunk is required. One and only one Format
+		/// Version Chunk must appear in a FORM AIFC." An AIFF form has none. The draft fixes no order for the local chunks;
+		/// ffmpeg writes FVER first, before COMM (measured on <c>ffmpeg -c:a adpcm_ima_qt</c> output).
+		/// </remarks>
+		/// <param name="timestamp">The time stamp field.</param>
+		/// <returns>The chunk bytes.</returns>
+		public static byte[] FormatVersionChunk (uint timestamp = AifcVersion1)
+		{
+			var data = new byte[4];
+			BinaryPrimitives.WriteUInt32BigEndian (data, timestamp);
+			return Chunk ("FVER", data);
+		}
+
 		/// <summary>
 		/// Builds an <c>SSND</c> chunk: the offset and block size fields, both zero, then <paramref name="sampleDataSize"/> zero bytes.
 		/// </summary>

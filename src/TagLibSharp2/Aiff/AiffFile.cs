@@ -851,7 +851,12 @@ public sealed class AiffFile : IMediaFile, IPictureSkippable
 
 	void ParseCommChunk (AiffChunk chunk)
 	{
-		if (AiffAudioProperties.TryParse (chunk.Data, out var props))
+		// Only AIFF-C has the compression fields (AIFF 1.3 §"Common Chunk" ends at the sample rate): in an AIFF form,
+		// whatever follows is not a compression type, and does not change how the frames are counted.
+		var comm = FormType == "AIFF" && chunk.Data.Length > AiffAudioProperties.MinCommSize
+			? chunk.Data.Slice (0, AiffAudioProperties.MinCommSize)
+			: chunk.Data;
+		if (AiffAudioProperties.TryParse (comm, out var props))
 			Properties = props;
 	}
 

@@ -15,7 +15,7 @@ namespace TagLibSharp2.Tests.Kit.Golden;
 
 /// <summary>
 /// The MusicBrainz and AcoustID members against MusicBrainz Picard's tag mapping (Picard documentation, appendix "Tag
-/// Mapping", https://picard-docs.musicbrainz.org/en/appendices/tag_mapping.html), the names Picard writes and reads in
+/// Mapping", https://picard-docs.musicbrainz.org/en/v3.0/appendices/tag_mapping.html), the names Picard writes and reads in
 /// each format (#324, #364). Picard stores the recording ID, which <see cref="Tag.MusicBrainzTrackId"/> and
 /// <see cref="Tag.MusicBrainzRecordingId"/> both hold, in the UFID frame owned by "http://musicbrainz.org" in ID3v2
 /// and under the track ID key elsewhere.

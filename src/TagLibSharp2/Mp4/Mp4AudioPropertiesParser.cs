@@ -30,8 +30,15 @@ public static class Mp4AudioPropertiesParser
 	/// <summary>
 	/// Parses audio properties from MP4 file data.
 	/// </summary>
+	/// <remarks>
+	/// Obsolete: nothing in the library calls it, and <see cref="Mp4File"/> reads the same file better. For HE-AAC
+	/// this reports the AudioSpecificConfig's core coder values, half the output sample rate and, under parametric
+	/// stereo, one channel (ISO/IEC 14496-3 §1.6.5), where <see cref="Mp4File.Properties"/> reports the output's.
+	/// It reads sample sizes from stsz only, and what it returns is unchanged from 0.7.0 (#334).
+	/// </remarks>
 	/// <param name="data">The complete MP4 file data.</param>
 	/// <returns>Audio properties, or AudioProperties.Empty if parsing failed.</returns>
+	[Obsolete ("Use Mp4File.Read (data).File?.Properties ?? AudioProperties.Empty. This parser reports the AudioSpecificConfig's core sample rate and channels for HE-AAC, and will be removed in a future major version.")]
 	public static AudioProperties Parse (ReadOnlySpan<byte> data)
 	{
 		// Find moov box
@@ -89,7 +96,7 @@ public static class Mp4AudioPropertiesParser
 		var properties = ParseSampleDescription (stsdBox, duration);
 
 		// The bitrate is the sample bytes over the duration; the codec's declared value is the fallback
-		properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), fragments, data.Length, duration, properties.Bitrate * 1000L) };
+		properties = properties with { Bitrate = Mp4SampleTable.Kbps (FindBox (stblBox, "stsz"), compact: false, fragments, data.Length, duration, properties.Bitrate * 1000L) };
 
 		return properties;
 	}

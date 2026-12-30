@@ -38,13 +38,19 @@ public class AiffAudioProperties : IMediaProperties
 	/// </summary>
 	public const int MinAifcCommSize = 22;
 
+	// AIFF-C "ima4" (Apple IMA 4:1) stores packets of 34 bytes per channel, each holding 64 sample frames, and COMM
+	// counts the packets.
+	const int Ima4SamplesPerPacket = 64;
+	const int Ima4BytesPerPacket = 34;
+
 	/// <summary>
 	/// Gets the number of audio channels.
 	/// </summary>
 	public int Channels { get; }
 
 	/// <summary>
-	/// Gets the total number of sample frames.
+	/// Gets the COMM chunk's numSampleFrames field as stored: the total number of sample frames, except for the AIFF-C
+	/// "ima4" compression type, where it is the number of packets, each of 64 sample frames.
 	/// </summary>
 	public uint SampleFrames { get; }
 
@@ -114,14 +120,20 @@ public class AiffAudioProperties : IMediaProperties
 		CompressionName = compressionName;
 		Codec = compressionType ?? "AIFF";
 
+		var isIma4 = compressionType == "ima4";
+		var framesPerCount = isIma4 ? Ima4SamplesPerPacket : 1;
+
 		// Calculate duration
 		if (sampleRate > 0 && sampleFrames > 0)
-			Duration = Durations.FromSeconds ((double)sampleFrames / sampleRate);
+			Duration = Durations.FromSeconds ((double)sampleFrames * framesPerCount / sampleRate);
 		else
 			Duration = TimeSpan.Zero;
 
-		// Calculate bitrate: (sampleRate * bitsPerSample * channels) / 1000
-		if (sampleRate > 0)
+		// Calculate bitrate: (sampleRate * bitsPerSample * channels) / 1000. For ima4, COMM's sample size is not the
+		// stored width: the packets hold a 2-byte header besides their 4-bit samples.
+		if (isIma4)
+			Bitrate = Rates.Kbps ((double)sampleRate * channels * Ima4BytesPerPacket * 8 / Ima4SamplesPerPacket);
+		else if (sampleRate > 0)
 			Bitrate = (sampleRate * bitsPerSample * channels) / 1000;
 	}
 

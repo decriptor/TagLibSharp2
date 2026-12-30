@@ -27,10 +27,8 @@ public sealed class Mp4FragmentAndEditTests
 		var file = Mp4LayoutBuilder.HybridFragmented (48000, 960, 50, 100, 4, 50);
 
 		var read = Mp4File.Read (file).File!.Properties;
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
 
 		Assert.AreEqual (40, read.Bitrate);
-		Assert.AreEqual (40, parsed.Bitrate);
 	}
 
 	// The last chapter ends where the presentation does. Here mvhd names the 1 s in moov and the fragments add 4 s
@@ -68,27 +66,23 @@ public sealed class Mp4FragmentAndEditTests
 		var file = Mp4LayoutBuilder.HybridFragmented (48000, 960, 50, 100, 4, 50);
 
 		var read = Mp4File.Read (file).File!.Properties;
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
 
 		Assert.AreEqual (5.0, read.Duration.TotalSeconds, 0.001);
-		Assert.AreEqual (5.0, parsed.Duration.TotalSeconds, 0.001);
 	}
 
 	// Movie fragments need mvex: it is what tells a reader to scan them (ISO/IEC 14496-12 §8.8.1). ffprobe 9.1 refuses
-	// an ffmpeg fragmented file whose mvex is renamed ("trun track id unknown, no tfhd was found"), so both reads take
+	// an ffmpeg fragmented file whose mvex is renamed ("trun track id unknown, no tfhd was found"), so the read takes
 	// the moov's own samples: 1 s and (50 * 100) * 8 / 1 = 40000 bps, as for a file with no fragments.
 	[TestMethod]
-	public void FragmentsWithoutMvex_BothReads_TakeOnlyTheMoovSamples ()
+	public void FragmentsWithoutMvex_TheRead_TakesOnlyTheMoovSamples ()
 	{
 		var file = Mp4LayoutBuilder.HybridFragmented (48000, 960, 50, 100, 4, 50);
 		var mvex = file.AsSpan ().IndexOf ("mvex"u8);
 		"free"u8.CopyTo (file.AsSpan (mvex));
 
 		var read = Mp4File.Read (file).File!.Properties;
-		var parsed = Mp4AudioPropertiesParser.Parse (file);
 
 		Assert.AreEqual (1.0, read.Duration.TotalSeconds, 0.001);
-		Assert.AreEqual (1.0, parsed.Duration.TotalSeconds, 0.001);
 	}
 
 	// Each part fits a TimeSpan (6e11 s; TimeSpan holds about 9.2e11 s), but their sum does not. A duration a TimeSpan
