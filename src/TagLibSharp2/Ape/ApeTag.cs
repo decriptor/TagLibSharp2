@@ -113,6 +113,9 @@ public sealed class ApeTag : Tag
 		public const string Isrc = "ISRC";
 		public const string Barcode = "Barcode";
 		public const string CatalogNumber = "CatalogNumber";
+		// The APE key table's names for the two above (https://wiki.hydrogenaud.io/index.php?title=APE_key, #383).
+		public const string KeyTableBarcode = "EAN/UPC";
+		public const string KeyTableCatalogNumber = "Catalog";
 		public const string Language = "Language";
 		public const string CoverArtFront = "Cover Art (Front)";
 		public const string CoverArtBack = "Cover Art (Back)";
@@ -619,15 +622,31 @@ public sealed class ApeTag : Tag
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// "Barcode", the name MusicBrainz Picard writes (Picard documentation, "Tag Mapping"). An "EAN/UPC", the APE key
+	/// table's name (https://wiki.hydrogenaud.io/index.php?title=APE_key), is read when there is none or it is empty,
+	/// and is replaced on a set (#383).
+	/// </remarks>
 	public override string? Barcode {
-		get => GetValue (Keys.Barcode);
-		set => SetOrRemoveProperty (Keys.Barcode, value, Barcode);
+		get {
+			var value = GetValue (Keys.Barcode);
+			return string.IsNullOrEmpty (value) ? GetValue (Keys.KeyTableBarcode) ?? value : value;
+		}
+		set => SetOrRemoveProperty (Keys.Barcode, value, Barcode, Keys.KeyTableBarcode);
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// "CatalogNumber", the name MusicBrainz Picard writes (Picard documentation, "Tag Mapping"). A "Catalog", the APE
+	/// key table's name (https://wiki.hydrogenaud.io/index.php?title=APE_key), is read when there is none or it is
+	/// empty, and is replaced on a set (#383).
+	/// </remarks>
 	public override string? CatalogNumber {
-		get => GetValue (Keys.CatalogNumber);
-		set => SetOrRemoveProperty (Keys.CatalogNumber, value, CatalogNumber);
+		get {
+			var value = GetValue (Keys.CatalogNumber);
+			return string.IsNullOrEmpty (value) ? GetValue (Keys.KeyTableCatalogNumber) ?? value : value;
+		}
+		set => SetOrRemoveProperty (Keys.CatalogNumber, value, CatalogNumber, Keys.KeyTableCatalogNumber);
 	}
 
 	/// <inheritdoc/>
