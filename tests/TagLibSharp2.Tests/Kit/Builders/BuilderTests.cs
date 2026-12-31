@@ -173,16 +173,17 @@ public sealed class BuilderTests
 		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0x67, [1, 2]));
 	}
 
-	// ID_SAMPLE_RATE holds the rate little-endian in 3 bytes (odd size, one padding byte) or in 4; a rate the bytes asked
-	// for cannot hold is refused, so no fixture holds another rate than the one named. ID_CHANNEL_INFO holds the count in
-	// one byte.
+	// ID_SAMPLE_RATE holds the rate little-endian in 3 bytes, with the odd-size flag and a padding byte, or with a zero
+	// byte counted as data; a rate 3 bytes cannot hold is refused, so no fixture holds another rate than the one named.
+	// ID_CHANNEL_INFO holds the count in one byte.
 	[TestMethod]
 	public void WavPackCustomRateAndChannelInfo_HoldTheValuesNamed ()
 	{
-		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (100000, threeBytes: true)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (100000, oddSize: true)[32..]);
 		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (100000)[32..]);
-		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x01 }, TestBuilders.WavPack.CreateWithCustomSampleRate (0x010186A0)[32..]);
-		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (0x010186A0, threeBytes: true));
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0xFF, 0xFF, 0xFF, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (0xFFFFFF, oddSize: true)[32..]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (0x1000000));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (0x1000000, oddSize: true));
 		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (-1));
 
 		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 6, 0x3F }, TestBuilders.WavPack.CreateWithChannelInfo (6, 0x3F)[32..]);

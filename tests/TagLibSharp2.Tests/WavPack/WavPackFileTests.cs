@@ -435,14 +435,15 @@ public class WavPackFileTests
 
 	// WavPack 4 metadata sub-blocks: an ID byte, the size in 16-bit words, then the data. ID_SAMPLE_RATE is 0x27
 	// (function 7 with ID_OPTIONAL_DATA 0x20) and holds the rate in 3 bytes, so a writer sets ID_ODD_SIZE (0x40),
-	// gives a size of 2 words and pads with one byte: 100000 Hz (0x0186A0) is 67 02 A0 86 01 00. The second row is the same value
-	// in 4 bytes with no odd-size flag.
+	// gives a size of 2 words and pads with one byte: 100000 Hz (0x0186A0) is 67 02 A0 86 01 00. The second row is the
+	// same 3 bytes and a zero byte counted as data, with no odd-size flag. Whether a fourth byte can hold more of the
+	// rate is not pinned here (#386).
 	[TestMethod]
 	[DataRow (true, new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
 	[DataRow (false, new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
-	public void Parse_RateIndex15_ReadsTheRateFromTheSampleRateSubBlock (bool threeBytes, byte[] subBlock)
+	public void Parse_RateIndex15_ReadsTheRateFromTheSampleRateSubBlock (bool oddSize, byte[] subBlock)
 	{
-		var data = TestBuilders.WavPack.CreateWithCustomSampleRate (100000, threeBytes, totalSamples: 200000);
+		var data = TestBuilders.WavPack.CreateWithCustomSampleRate (100000, oddSize, totalSamples: 200000);
 		CollectionAssert.AreEqual (subBlock, data[32..], "the sub-block the builder writes after the 32-byte header");
 
 		var file = WavPackFile.Read (data).File!;

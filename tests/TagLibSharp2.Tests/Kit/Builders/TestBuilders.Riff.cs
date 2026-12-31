@@ -536,6 +536,27 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// Builds the 18 data bytes of a <c>COMM</c> chunk whose sample rate is given as the 80-bit extended number
+		/// itself: the sign and 15-bit exponent, then the 64-bit mantissa, for a rate a double does not hold exactly.
+		/// </summary>
+		/// <param name="channels">The channel count.</param>
+		/// <param name="sampleFrames">The sample frame count.</param>
+		/// <param name="bitsPerSample">The bits per sample.</param>
+		/// <param name="rateExponent">The sign bit and biased exponent of the rate (0x400E is 2^15).</param>
+		/// <param name="rateMantissa">The mantissa of the rate, with its explicit integer bit.</param>
+		/// <returns>The COMM data.</returns>
+		public static byte[] CommPayload (int channels, uint sampleFrames, int bitsPerSample, ushort rateExponent, ulong rateMantissa)
+		{
+			var data = new byte[18];
+			BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (0), (ushort)channels);
+			BinaryPrimitives.WriteUInt32BigEndian (data.AsSpan (2), sampleFrames);
+			BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (6), (ushort)bitsPerSample);
+			BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (8), rateExponent);
+			BinaryPrimitives.WriteUInt64BigEndian (data.AsSpan (10), rateMantissa);
+			return data;
+		}
+
+		/// <summary>
 		/// Builds a <c>COMM</c> chunk.
 		/// </summary>
 		/// <param name="channels">The channel count.</param>
