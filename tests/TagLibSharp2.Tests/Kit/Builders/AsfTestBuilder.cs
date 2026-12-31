@@ -143,7 +143,14 @@ public static class AsfTestBuilder
 	public static byte[] CreateFilePropertiesObject (ulong playDuration, ulong prerollMs, uint bitrate, ulong fileSize) =>
 		FilePropertiesObject (null, fileSize, playDuration, prerollMs, bitrate);
 
-	static byte[] FilePropertiesObject (AsfGuid? fileId, ulong fileSize, ulong playDuration, ulong prerollMs, uint bitrate)
+	/// <summary>
+	/// Creates a File Properties Object with a zero File ID whose Send Duration differs from its Play Duration (both
+	/// in 100-nanosecond units), so a reader that takes the wrong one of the two shows (ASF specification, section 3.2).
+	/// </summary>
+	public static byte[] CreateFilePropertiesObject (ulong playDuration, ulong sendDuration, ulong prerollMs, uint bitrate, ulong fileSize) =>
+		FilePropertiesObject (null, fileSize, playDuration, prerollMs, bitrate, sendDuration);
+
+	static byte[] FilePropertiesObject (AsfGuid? fileId, ulong fileSize, ulong playDuration, ulong prerollMs, uint bitrate, ulong? sendDuration = null)
 	{
 		const int contentSize = 80; // Fixed size per spec
 		var result = new byte[24 + contentSize];
@@ -174,7 +181,7 @@ public static class AsfTestBuilder
 		// Play duration and send duration (100-nanosecond units)
 		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), playDuration);
 		offset += 8;
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), playDuration);
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), sendDuration ?? playDuration);
 		offset += 8;
 
 		// Preroll (ms)
