@@ -53,9 +53,9 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// /abc       | null   | null  | 7/abc      | /13        | same          | gone         | gone
 /// 3/         | 3      | null  | 7/         | 3/13       | gone          | same         | same
 /// /          | null   | null  | 7/         | /13        | same          | same         | same
-/// 3/9 NUL x  | 3      | 9     | 7/9 NUL x  | 3/13 NUL x | /9 NUL x      | 3 NUL x      | same
-/// 3 NUL x    | 3      | null  | 7 NUL x    | 3/13 NUL x | gone          | same         | same
-/// NUL 3/9    | 3      | 9     | NUL 7/9    | NUL 3/13   | NUL /9        | NUL 3        | same
+/// 3/9 NUL x  | 3      | 9     | 7/9        | 3/13       | /9            | 3            | same
+/// 3 NUL x    | 3      | null  | 7          | 3/13       | gone          | same         | same
+/// NUL 3/9    | 3      | 9     | 7/9        | 3/13       | /9            | 3            | same
 /// NUL NUL    | null   | null  | 7          | /13        | same          | same         | same
 /// </code>
 /// <list type="bullet">
@@ -67,9 +67,10 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// and a null total rewrote it from the number read ("1" where there was none).</item>
 /// <item>The separator is written when the total has text, and stays when the number is set and the value had one.</item>
 /// <item>ID3v2's own: the value read is the first string of the frame that is not empty (ID3v2.4.0 frames §4.2: a
-/// text frame holds strings a NUL separates), and the strings around it stay. They go with the frame when neither
-/// part of the value read is left with text, as the next string would be read in its place (APEv2 has the same
-/// rule). A frame of only empty strings is read as its terminators (Id3v2TrailingTerminatorTests): it holds no
+/// text frame holds strings a NUL separates). A change leaves one frame holding one string, as every text setter does: the
+/// strings around the value read go, and so do a second frame of the ID and one that could not be read, so no reader
+/// finds a number or a total that was replaced or cleared. Null for a part with no text removes those other frames
+/// too, and changes nothing when there are none. A frame of only empty strings is read as its terminators (Id3v2TrailingTerminatorTests): it holds no
 /// text. The text is written in the encoding the tag's version writes, where an APEv2 item keeps its bytes. A space is part of the text, and a part with
 /// spaces around its digits reads as its number, as <see cref="uint.TryParse(string, out uint)"/> reads it.</item>
 /// </list>
@@ -160,9 +161,9 @@ public class Id3v2LoneTotalTests
 		("/abc", "7/abc", "/13", Same, Gone, Gone),
 		("3/", "7/", "3/13", Gone, Same, Same),
 		("/", "7/", "/13", Same, Same, Same),
-		("3/9\0x", "7/9\0x", "3/13\0x", "/9\0x", "3\0x", Same),
-		("3\0x", "7\0x", "3/13\0x", Gone, Same, Same),
-		("\03/9", "\07/9", "\03/13", "\0/9", "\03", Same),
+		("3/9\0x", "7/9", "3/13", "/9", "3", Same),
+		("3\0x", "7", "3/13", Gone, Same, Same),
+		("\03/9", "7/9", "3/13", "/9", "3", Same),
 		("\0\0", "7", "/13", Same, Same, Same),
 	];
 
@@ -336,6 +337,62 @@ public class Id3v2LoneTotalTests
 		TagOf (part, source, version).CopyTo (target);
 
 		AssertFrame (part, version, held, after, target);
+	}
+
+	// Two frames of one ID are outside the frames documents ("There may only be one text information frame of its kind
+	// in an tag", ID3v2.4.0 frames §4.2). The first is the one read. A set or a clear leaves one frame, so a reader
+	// that takes the second finds no number that was cleared: null on the first frame's empty number removes the
+	// second frame's 7 and keeps the first frame's total.
+	[TestMethod]
+	[DynamicData (nameof (Mp4Rows))]
+	public void TwoFramesOfTheId_ASetOrAClearLeavesOne (Part part, byte version)
+	{
+		Id3v2Tag Two () => Id3v2Tag.Read (Build.CreateTag (version,
+			Build.CreateTextFrame ("TIT2", "Song", version),
+			Build.CreateTextFrame (part.Frame, "/12", version),
+			Build.CreateTextFrame (part.Frame, "7/15", version))).Tag!;
+
+		var cleared = Two ();
+		Assert.IsNull (part.Number (cleared), "the first frame is the one read");
+		part.SetNumber (cleared, null);
+		AssertFrame (part, version, "/12", "/12", cleared);
+
+		var set = Two ();
+		part.SetTotal (set, 13);
+		AssertFrame (part, version, "/12", "/13", set);
+
+		var noTotal = Two ();
+		part.SetTotal (noTotal, null);
+		AssertFrame (part, version, "/12", Gone, noTotal);
+	}
+
+	// A CopyTo replaces what the target holds: the strings behind the target's first value go, as they do for a set.
+	[TestMethod]
+	[DynamicData (nameof (Mp4Rows))]
+	public void CopyTo_OverATargetOfSeveralStrings_LeavesOneValue (Part part, byte version)
+	{
+		var target = TagOf (part, "03/09\07/12", version);
+
+		TagOf (part, "3/9", version).CopyTo (target);
+
+		AssertFrame (part, version, "03/09\07/12", "3/9", target);
+	}
+
+	// A UTF-16 frame of three empty strings, each a byte-order mark and a terminator, holds no text: a total set on it
+	// is the frame's only string, with no empty string in front of it for a reader that stops at the first terminator.
+	[TestMethod]
+	[DynamicData (nameof (Mp4Rows))]
+	public void Utf16FrameOfEmptyStrings_ATotalSet_IsTheOnlyString (Part part, byte version)
+	{
+		byte[] body = [0x01, 0xFF, 0xFE, 0x00, 0x00, 0xFF, 0xFE, 0x00, 0x00, 0xFF, 0xFE];
+		var tag = Id3v2Tag.Read (Build.CreateTag (version,
+			Build.CreateTextFrame ("TIT2", "Song", version), Build.CreateFrame (part.Frame, body, version))).Tag!;
+		Assert.IsNull (part.Number (tag));
+		Assert.IsNull (part.Total (tag));
+
+		part.SetTotal (tag, 13);
+
+		AssertFrame (part, version, null, "/13", tag);
 	}
 
 	public static IEnumerable<object[]> Mp4Rows =>

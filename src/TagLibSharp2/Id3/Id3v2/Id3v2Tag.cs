@@ -862,10 +862,11 @@ public sealed partial class Id3v2Tag : Tag
 
 	// Writes one part of TRCK or TPOS: the text in front of the first '/' of the value read, or the text behind it. The
 	// rule is the one the APEv2 "Track" item has (ApeTag.NumberAndTotal). The other part keeps its text, a number or
-	// not, and so do the values around the one read. A total with no number is "/total": the ID3v2 frames documents
-	// define the total only as an extension of the number, and a number nobody set is not written. Setting a part to
-	// the number it reads changes nothing, except in a CopyTo, which writes the digits. Null removes the text of its
-	// part, and changes nothing when the part has none.
+	// not. A total with no number is "/total": the ID3v2 frames documents define the total only as an extension of the
+	// number, and a number nobody set is not written. Setting a part to the number it reads changes nothing, except in
+	// a CopyTo, which writes the digits. Null removes the text of its part. A change leaves one frame holding one
+	// value, as every text setter does: a second frame of the ID, one that could not be read, and the strings around
+	// the value read all go. Null for a part with no text changes nothing only when there is no other frame to remove.
 	void SetNumberOrTotal (string frameId, bool total, uint? value, uint? current)
 	{
 		var raw = GetRawTextFrame (frameId) ?? "";
@@ -884,7 +885,7 @@ public sealed partial class Id3v2Tag : Tag
 #endif
 		var number = slash < 0 ? read : read.Substring (0, slash);
 		var rest = slash < 0 ? "" : read.Substring (slash + 1);
-		if (value is null ? (total ? rest : number).Length == 0 : IsWriteBack (value, current))
+		if (value is null ? (total ? rest : number).Length == 0 && HoldsNoOtherFrame (frameId) : IsWriteBack (value, current))
 			return;
 
 		var part = value?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "";
@@ -892,15 +893,27 @@ public sealed partial class Id3v2Tag : Tag
 			rest = part;
 		else
 			number = part;
-		// Nothing left of the value read: the frame goes, as the value behind it would be read in its place.
-		if (number.Length == 0 && rest.Length == 0) {
-			SetTextFrame (frameId, null);
-			return;
+		// A total has a separator in front of it. One with no total behind it stays when only the number is set.
+		// With nothing left of the value read the frame goes (SetTextFrame removes it for an empty text).
+		var separator = rest.Length > 0 || (!total && slash >= 0 && number.Length > 0);
+		SetTextFrame (frameId, number + (separator ? "/" : "") + rest);
+	}
+
+	// Whether the tag holds at most one text frame of this ID and none of it that could not be read.
+	bool HoldsNoOtherFrame (string frameId)
+	{
+		var frames = 0;
+		for (var i = 0; i < _frames.Count; i++) {
+			if (_frames[i].Id == frameId)
+				frames++;
 		}
 
-		// A total has a separator in front of it. One with no total behind it stays when only the number is set.
-		var separator = rest.Length > 0 || (!total && slash >= 0);
-		SetTextFrame (frameId, raw.Substring (0, start) + number + (separator ? "/" : "") + rest + raw.Substring (end));
+		for (var i = 0; i < _unreadFrames.Count; i++) {
+			if (_unreadFrames[i].Id == frameId)
+				return false;
+		}
+
+		return frames <= 1;
 	}
 
 	/// <inheritdoc/>
