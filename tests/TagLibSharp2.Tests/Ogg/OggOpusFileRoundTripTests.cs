@@ -3,6 +3,7 @@
 
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
+using TagLibSharp2.Tests.Xiph;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Ogg;
@@ -228,6 +229,8 @@ public class OggOpusFileRoundTripTests
 		Assert.IsTrue (
 			Math.Abs (size3 - size2) <= maxDelta,
 			$"Size grew unexpectedly from {size2} to {size3}");
+		// A save of a saved file that changes nothing writes the same bytes.
+		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray (), $"the second save's {size2} bytes and the third's {size3}");
 	}
 
 	[TestMethod]
@@ -241,10 +244,10 @@ public class OggOpusFileRoundTripTests
 		var tag = file.VorbisComment!;
 
 		// Set metadata with various Unicode characters
-		tag.Title = "Titulo";
-		tag.Artist = "Artist Name";
-		tag.Album = "Album Name";
-		tag.Comment = "Unicode test";
+		tag.Title = XiphSpec.LatinAndKanji;
+		tag.Artist = XiphSpec.GreekAndCyrillic;
+		tag.Album = XiphSpec.HebrewAndArabic;
+		tag.Comment = XiphSpec.NoteAndHangul;
 
 		// Act
 		var written = file.Render (original);
@@ -253,9 +256,15 @@ public class OggOpusFileRoundTripTests
 		var reloaded = result2.File!.VorbisComment!;
 
 		// Assert
-		Assert.AreEqual ("Titulo", reloaded.Title);
-		Assert.AreEqual ("Artist Name", reloaded.Artist);
-		Assert.AreEqual ("Album Name", reloaded.Album);
-		Assert.AreEqual ("Unicode test", reloaded.Comment);
+		Assert.AreEqual (XiphSpec.LatinAndKanji, reloaded.Title);
+		Assert.AreEqual (XiphSpec.GreekAndCyrillic, reloaded.Artist);
+		Assert.AreEqual (XiphSpec.HebrewAndArabic, reloaded.Album);
+		Assert.AreEqual (XiphSpec.NoteAndHangul, reloaded.Comment);
+
+		// The bytes written, decoded as strict UTF-8 without the library (XiphSpec): the four values, and no other.
+		var (_, comments, _) = XiphSpec.OggCommentHeader (written.Span, 8);
+		Assert.AreEqual (
+			XiphSpec.Values ([XiphSpec.LatinAndKanji, XiphSpec.GreekAndCyrillic, XiphSpec.HebrewAndArabic, XiphSpec.NoteAndHangul]),
+			XiphSpec.Values (comments));
 	}
 }

@@ -154,10 +154,10 @@ public class FlacFileRoundTripTests
 		var tag = file.VorbisComment!;
 
 		// Set metadata with various Unicode characters
-		tag.Title = "Titulo";
-		tag.Artist = "Artist Name";
-		tag.Album = "Album Name";
-		tag.Comment = "Unicode test";
+		tag.Title = XiphSpec.LatinAndKanji;
+		tag.Artist = XiphSpec.GreekAndCyrillic;
+		tag.Album = XiphSpec.HebrewAndArabic;
+		tag.Comment = XiphSpec.NoteAndHangul;
 
 		// Act
 		var written = file.Render (original);
@@ -166,10 +166,16 @@ public class FlacFileRoundTripTests
 		var reloaded = result2.File!.VorbisComment!;
 
 		// Assert
-		Assert.AreEqual ("Titulo", reloaded.Title);
-		Assert.AreEqual ("Artist Name", reloaded.Artist);
-		Assert.AreEqual ("Album Name", reloaded.Album);
-		Assert.AreEqual ("Unicode test", reloaded.Comment);
+		Assert.AreEqual (XiphSpec.LatinAndKanji, reloaded.Title);
+		Assert.AreEqual (XiphSpec.GreekAndCyrillic, reloaded.Artist);
+		Assert.AreEqual (XiphSpec.HebrewAndArabic, reloaded.Album);
+		Assert.AreEqual (XiphSpec.NoteAndHangul, reloaded.Comment);
+
+		// The bytes written, decoded as strict UTF-8 without the library (XiphSpec): the four values, and no other.
+		var (_, comments, _) = XiphSpec.CommentHeader (XiphSpec.FlacBlocks (written.Span).Blocks.Single (block => block.Type == 4).Body);
+		Assert.AreEqual (
+			XiphSpec.Values ([XiphSpec.LatinAndKanji, XiphSpec.GreekAndCyrillic, XiphSpec.HebrewAndArabic, XiphSpec.NoteAndHangul]),
+			XiphSpec.Values (comments));
 	}
 
 	[TestMethod]
@@ -255,6 +261,14 @@ public class FlacFileRoundTripTests
 		Assert.AreEqual (originalSampleRate, file2.Properties.SampleRate);
 		Assert.AreEqual (originalChannels, file2.Properties.Channels);
 		Assert.AreEqual ("Modified Title", file2.VorbisComment?.Title);
+
+		// The STREAMINFO block's 34 bytes, taken from each file without the library (XiphSpec.FlacBlocks): a tag edit
+		// changes none of them (RFC 9639 §8.2 describes the stream, not its tags).
+		var before = XiphSpec.FlacBlocks (original).Blocks[0];
+		var after = XiphSpec.FlacBlocks (written.Span).Blocks[0];
+		Assert.AreEqual (0, after.Type);
+		Assert.HasCount (34, after.Body);
+		CollectionAssert.AreEqual (before.Body, after.Body);
 	}
 
 	[TestMethod]
@@ -290,5 +304,7 @@ public class FlacFileRoundTripTests
 		Assert.IsTrue (
 			Math.Abs (size3 - size2) <= maxDelta,
 			$"Size grew unexpectedly from {size2} to {size3}");
+		// A save of a saved file that changes nothing writes the same bytes.
+		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray (), $"the second save's {size2} bytes and the third's {size3}");
 	}
 }

@@ -136,6 +136,44 @@ public class FlacPictureTests
 		Assert.AreEqual (24u, result.Picture.ColorDepth);
 		Assert.AreEqual (0u, result.Picture.ColorCount);
 		CollectionAssert.AreEqual (imageData, result.Picture.PictureData.ToArray ());
+
+		// The bytes of RFC 9639 §8.8, every number 32 bits big-endian, written out by hand.
+		byte[] expected = [
+			0x00, 0x00, 0x00, 0x03, // picture type 3, front cover
+			0x00, 0x00, 0x00, 0x0A, .. "image/jpeg"u8, // the media type's length, 10, and the media type
+			0x00, 0x00, 0x00, 0x08, .. "My Cover"u8, // the description's length, 8, and the description
+			0x00, 0x00, 0x02, 0x80, // width 640
+			0x00, 0x00, 0x01, 0xE0, // height 480
+			0x00, 0x00, 0x00, 0x18, // colour depth 24 bits per pixel
+			0x00, 0x00, 0x00, 0x00, // number of colours: 0, not an indexed picture
+			0x00, 0x00, 0x00, 0x04, 0xFF, 0xD8, 0xFF, 0xE0]; // the picture's length, 4, and the picture
+		CollectionAssert.AreEqual (expected, rendered.ToArray (), $"rendered {Convert.ToHexString (rendered.ToArray ())}");
+	}
+
+	// A PICTURE block body written out by hand from RFC 9639 §8.8, each field with a value no other field has (the
+	// existing read test gives width and height the same 500): type 4 (back cover), "image/png", a description of
+	// 6 UTF-8 bytes ("é" is C3 A9, a space, "日" is E6 97 A5), 800 × 600, 8 bits per pixel, 256 colours, 5 bytes.
+	[TestMethod]
+	public void Read_APictureWithEveryFieldDifferent_ReadsEachFromItsOwnBytes ()
+	{
+		byte[] data = [
+			0x00, 0x00, 0x00, 0x04,
+			0x00, 0x00, 0x00, 0x09, .. "image/png"u8,
+			0x00, 0x00, 0x00, 0x06, 0xC3, 0xA9, 0x20, 0xE6, 0x97, 0xA5,
+			0x00, 0x00, 0x03, 0x20, // 800
+			0x00, 0x00, 0x02, 0x58, // 600
+			0x00, 0x00, 0x00, 0x08,
+			0x00, 0x00, 0x01, 0x00, // 256
+			0x00, 0x00, 0x00, 0x05, 0x89, 0x50, 0x4E, 0x47, 0x0D];
+
+		var result = FlacPicture.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		var picture = result.Picture!;
+		Assert.AreEqual (
+			"BackCover image/png '\u00E9 \u65E5' 800x600 depth 8 colours 256 data 89504E470D",
+			$"{picture.PictureType} {picture.MimeType} '{picture.Description}' {picture.Width}x{picture.Height} depth {picture.ColorDepth} colours {picture.ColorCount} data {Convert.ToHexString (picture.PictureData.ToArray ())}");
+		Assert.AreEqual (data.Length, result.BytesConsumed, "the read takes the whole block");
 	}
 
 	[TestMethod]

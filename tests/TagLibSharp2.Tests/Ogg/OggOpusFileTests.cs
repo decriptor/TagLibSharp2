@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit.Contracts;
+using TagLibSharp2.Tests.Xiph;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Ogg;
@@ -245,6 +247,9 @@ public class OggOpusFileTests
 		var actualDuration = result.File!.Properties.Duration;
 		Assert.IsTrue (Math.Abs ((expectedDuration - actualDuration).TotalMilliseconds) < 10,
 			$"Expected ~10 seconds, got {actualDuration.TotalSeconds} seconds");
+		// RFC 7845 §4.3: 'PCM sample position' = 'granule position' - 'pre-skip': (480312 - 312) / 48000 is 10 s
+		// exactly. The 312 samples of pre-skip are 6.5 ms, inside the 10 ms above.
+		Assert.AreEqual (expectedDuration, actualDuration);
 	}
 
 	[TestMethod]
@@ -326,6 +331,29 @@ public class OggOpusFileTests
 		// Re-parse should succeed (no framing bit validation issues)
 		var rereadResult = OggOpusFile.Read (rendered.Span);
 		Assert.IsTrue (rereadResult.IsSuccess);
+
+		// RFC 7845 §5.2: the comment header is "OpusTags", the vendor string and the user comments; the framing bit
+		// of a Vorbis comment header is not part of it. Decoded without the library (XiphSpec), the second packet ends
+		// with its last comment.
+		var pages = XiphSpec.OggPages (rendered.Span);
+		var tags = XiphSpec.OggPackets (pages, pages[0].Serial)[1];
+		var (_, comments, length) = XiphSpec.CommentHeader (tags.AsSpan (8));
+		Assert.AreEqual ("ARTIST=Artist | TITLE=Test", string.Join (" | ", comments.Order (StringComparer.Ordinal)));
+		Assert.AreEqual (tags.Length, 8 + length, $"{tags.Length - 8 - length} byte(s) follow the last comment");
+
+		// RFC 7845 §3: the ID header "is placed alone (without any other packet data) on the first page", and "The
+		// comment header packet MUST finish the page on which it completes", so the audio starts a page of its own.
+		// Three pages: the 19-byte OpusHead, the comment header and nothing after it, and the source's audio page as
+		// it was, which ends the stream (header type 0x04: not continued, RFC 3533 §6).
+		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (pages, headerPackets: 2, audioPages: 1);
+		Assert.HasCount (3, pages);
+		Assert.AreEqual ("13", Convert.ToHexString (pages[0].Lacing), "the first page: the 19 bytes of OpusHead");
+		Assert.AreEqual (Convert.ToHexString (TestBuilders.Ogg.CreateSegmentTable (tags.Length)), Convert.ToHexString (pages[1].Lacing), "the second page: the comment header alone");
+		var sourceAudio = XiphSpec.OggPages (data)[^1];
+		Assert.AreEqual (0x04, pages[2].Flags, "the audio page's header type");
+		Assert.AreEqual (480000ul, pages[2].Granule, "the audio page's granule position, the source's");
+		Assert.AreEqual (Convert.ToHexString (sourceAudio.Lacing), Convert.ToHexString (pages[2].Lacing), "the audio page's lacing values, the source's");
+		Assert.AreEqual (Convert.ToHexString (sourceAudio.Body), Convert.ToHexString (pages[2].Body), "the audio page's packets, the source's");
 	}
 
 	[TestMethod]
@@ -482,6 +510,8 @@ public class OggOpusFileTests
 	[DataRow (254)]
 	public void Read_ReservedChannelMappingFamily_FailsWithError (int mappingFamily)
 	{
+		// This pins what main does, which #323 reports as a bug: Read_AChannelMappingFamilyRfc7845Reserves_ReadsAsFamily255
+		// below holds what RFC 7845 §5.1.1.4 and RFC 8486 say instead, and the fix of #323 changes this test.
 		// RFC 7845 §5.1.1.2: Families 2-254 are reserved and SHOULD NOT be used
 		var data = TestBuilders.Opus.CreateFileWithChannelMapping (channels: 4, mappingFamily: (byte)mappingFamily);
 
@@ -489,6 +519,69 @@ public class OggOpusFileTests
 
 		Assert.IsFalse (result.IsSuccess);
 		StringAssert.Contains (result.Error, "reserves families 2-254");
+	}
+
+	// RFC 7845 §5.1.1.4: "The remaining channel mapping families (2...254) are reserved. A demuxer implementation
+	// encountering a reserved 'channel mapping family' value SHOULD act as though the value is 255." RFC 8486 §3 has
+	// since defined families 2 and 3 for ambisonics. So a file of any of them opens, with the channel count its
+	// OpusHead gives and the length its granule positions give. Each row's OpusHead is valid for its family:
+	// - 2 (RFC 8486 §3.1): 4 channels are first-order ambisonics; the table is that of family 1 (RFC 7845 §5.1.1):
+	//   the stream count 4, the coupled count 0, then one stream index a channel.
+	// - 3 (RFC 8486 §3.2): the stream count 4, the coupled count 0, then a demixing matrix of (4 + 0) × 4 16-bit
+	//   little-endian values; here the identity in Q15 (0x7FFF on the diagonal).
+	// - 100 and 254, read as family 255 (RFC 7845 §5.1.1.3): the table of family 1.
+	// The audio is valid for the four streams each header declares (FourStreamFile below).
+	[ContractTestMethod]
+	[DataRow (2)]
+	[DataRow (3)]
+	[DataRow (100)]
+	[DataRow (254)]
+	[KnownFailure (323, "2", Why = "family 2 is refused", Expect = "family 2 is refused: Unsupported channel mapping family 2. RFC 7845 reserves families 2-254.")]
+	[KnownFailure (323, "3", Why = "family 3 is refused", Expect = "family 3 is refused: Unsupported channel mapping family 3. RFC 7845 reserves families 2-254.")]
+	[KnownFailure (323, "100", Why = "a reserved family is refused", Expect = "family 100 is refused: Unsupported channel mapping family 100. RFC 7845 reserves families 2-254.")]
+	[KnownFailure (323, "254", Why = "a reserved family is refused", Expect = "family 254 is refused: Unsupported channel mapping family 254. RFC 7845 reserves families 2-254.")]
+	public void Read_AChannelMappingFamilyRfc7845Reserves_ReadsAsFamily255 (int mappingFamily)
+	{
+		byte[] table = mappingFamily == 3
+			? [4, 0, .. Enumerable.Range (0, 16).SelectMany (i => i % 5 == 0 ? new byte[] { 0xFF, 0x7F } : new byte[] { 0x00, 0x00 })]
+			: [4, 0, 0, 1, 2, 3];
+		var data = FourStreamFile ((byte)mappingFamily, table);
+
+		var result = OggOpusFile.Read (data);
+
+		if (!result.IsSuccess)
+			Assert.Fail ($"family {mappingFamily} is refused: {result.Error}");
+		Assert.AreEqual (4, result.File!.Properties.Channels);
+		// RFC 7845 §4.3: 'PCM sample position' = 'granule position' - 'pre-skip': (96000 - 312) / 48000 s is 1.9935 s,
+		// 19935000 ticks of 100 ns.
+		Assert.AreEqual (TimeSpan.FromTicks (19_935_000), result.File.Properties.Duration);
+	}
+
+	// An Ogg Opus file of 4 channels in 4 uncoupled streams, whose OpusHead names mappingFamily and ends with table,
+	// laid out as RFC 7845 §3 requires: the ID header alone on the first page, the comment header alone on the second,
+	// then the audio. Each audio packet holds one Opus packet for each of the N streams, the first N - 1 in the
+	// self-delimiting framing of RFC 6716 Appendix B and the last undelimited: here three packets of F8 (TOC:
+	// configuration 31, a 20 ms CELT frame; mono, which an uncoupled stream is; code 0, one frame), the frame's
+	// length 2, and its two bytes, then F8 and the two bytes: 15 bytes, one lacing value. The four packets have the
+	// same duration, 20 ms, as §3 requires of the packets in one Ogg packet. The granule position counts PCM sample
+	// positions (§4), so the 960 samples of a packet once, not once a stream: 100 packets end at 96000, on one page
+	// that ends the stream.
+	//
+	// Checked with ffmpeg 9.1: FourStreamFile (255, [4, 0, 0, 1, 2, 3]) written to a file decodes with
+	// `ffmpeg -v error -i x.opus -f null -` printing nothing and exiting 0; ffprobe -count_packets reads 100 packets
+	// of 4 channels at 48000 Hz from it; and `-f s16le -c:a pcm_s16le` gives 765504 bytes, 95688 samples of 4
+	// channels of 2 bytes, which is 96000 - 312. Families 1 and 2 with the same table decode to the same 765504
+	// bytes (as "quad" and "ambisonic 1"); for 3, 100 and 254 ffmpeg 9.1 opens no decoder ("Not yet implemented in
+	// FFmpeg"), so those rows' packets are the ones it decodes under 255. With the library changed locally to read
+	// the reserved families as family 255, the four rows of the test above pass.
+	static byte[] FourStreamFile (byte mappingFamily, byte[] table)
+	{
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 4, preSkip: 312, mappingFamily: mappingFamily, channelMappingTable: table);
+		var packet = TestBuilders.Opus.MultistreamPacket (streams: 4, frameBytes: 2);
+		return [
+			.. TestBuilders.Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream),
+			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. XiphSpec.CommentHeader ("Encoder")], 1, OggPageFlags.None),
+			.. TestBuilders.Ogg.CreatePageOfPackets ([.. Enumerable.Repeat (packet, 100)], 2, OggPageFlags.EndOfStream, granulePosition: 96000)];
 	}
 
 	// ==========================================================================
@@ -1079,6 +1172,50 @@ public class OggOpusFileTests
 		Assert.IsTrue (reread.IsSuccess, $"Failed to re-read rendered file: {reread.Error}");
 		Assert.AreEqual ("Modified Title After Large Padding", reread.File!.Title);
 		Assert.AreEqual ("Original Artist", reread.File.Artist);
+
+		// The pages and packets, walked without the library (XiphSpec: RFC 3533 §6, each checksum recomputed, each
+		// continued flag checked against the lacing values). The comment header is longer than the 255 × 255 = 65025
+		// bytes a page holds, so its first page has 255 lacing values of 255 and the page after it is continued.
+		var pages = XiphSpec.OggPages (rendered.Span);
+		var packets = XiphSpec.OggPackets (pages, pages[0].Serial);
+		Assert.HasCount (3, packets);
+		Assert.IsGreaterThan (65025, packets[1].Length);
+		Assert.AreEqual (string.Concat (Enumerable.Repeat ("FF", 255)), Convert.ToHexString (pages[1].Lacing), "the comment header's first page");
+		Assert.IsTrue (pages[2].Continued, "the comment header's second page is continued");
+		CollectionAssert.AreEqual ("OpusTags"u8.ToArray (), packets[1][..8]);
+		var (vendor, comments, length) = XiphSpec.CommentHeader (packets[1].AsSpan (8));
+		Assert.AreEqual (TestConstants.Vendors.TagLibSharp2, vendor);
+		Assert.AreEqual (
+			$"ARTIST=Original Artist | PADDING={new string ('X', 70000)} | TITLE=Modified Title After Large Padding",
+			string.Join (" | ", comments.Order (StringComparer.Ordinal)));
+		Assert.AreEqual (packets[1].Length, 8 + length, "nothing follows the last comment");
+		// The source's audio page: its ten bytes, on the last page, at the granule position the source gave it.
+		CollectionAssert.AreEqual (new byte[10], packets[2]);
+		Assert.AreEqual (480000ul, pages[^1].Granule);
+
+		// Which page each packet is on. RFC 7845 §3: the ID header "is placed alone (without any other packet data) on
+		// the first page", and "The comment header packet MUST finish the page on which it completes"; §4: "The granule
+		// position MUST be zero for the ID header page and the page where the comment header completes." So there are
+		// four pages, numbered 0 to 3: OpusHead's 19 bytes; the comment header's first 65025 bytes, a page no packet
+		// finishes on, whose granule position is therefore -1 (RFC 3533 §6: "A special value of '-1' (in two's
+		// complement) indicates that no packets finish on this page"); the rest of the comment header, laced to its
+		// end with nothing after; and the audio page, which is not a continuation, ends the stream (header type 0x04,
+		// RFC 3533 §6) and holds one packet, the source's ten bytes, at the source's granule position. Every checksum
+		// was recomputed by XiphSpec.OggPages.
+		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (pages, headerPackets: 2, audioPages: 1);
+		Assert.HasCount (4, pages);
+		Assert.AreEqual ("13", Convert.ToHexString (pages[0].Lacing), "the first page: the 19 bytes of OpusHead");
+		Assert.AreEqual (0ul, pages[0].Granule, "the ID header page: its granule position");
+		Assert.AreEqual (ulong.MaxValue, pages[1].Granule, "the comment header's first page, which no packet finishes on: its granule position");
+		Assert.AreEqual (
+			Convert.ToHexString (TestBuilders.Ogg.CreateSegmentTable (packets[1].Length - 65025)),
+			Convert.ToHexString (pages[2].Lacing),
+			"the comment header's second page: the rest of the packet, and no other");
+		Assert.AreEqual (0ul, pages[2].Granule, "the page the comment header completes on: its granule position");
+		Assert.AreEqual (0x04, pages[3].Flags, "the audio page's header type: end of stream, not continued");
+		Assert.AreEqual ("0A", Convert.ToHexString (pages[3].Lacing), "the audio page: one packet of ten bytes");
+		Assert.AreEqual (Convert.ToHexString (new byte[10]), Convert.ToHexString (pages[3].Body), "the audio page's body");
+		Assert.AreEqual (480000ul, pages[3].Granule, "the audio page's granule position");
 	}
 
 	// ==========================================================================
