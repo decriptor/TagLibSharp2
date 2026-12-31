@@ -537,16 +537,27 @@ public static partial class TestBuilders
 
 		/// <summary>
 		/// Builds the 18 data bytes of a <c>COMM</c> chunk whose sample rate is given as the 80-bit extended number
-		/// itself: the sign and 15-bit exponent, then the 64-bit mantissa, for a rate a double does not hold exactly.
+		/// itself, for a rate a double does not hold exactly: a positive, finite, normal number.
 		/// </summary>
-		/// <param name="channels">The channel count.</param>
+		/// <param name="channels">The channel count, 0 to 32767 (AIFF 1.3: a signed 16-bit number).</param>
 		/// <param name="sampleFrames">The sample frame count.</param>
-		/// <param name="bitsPerSample">The bits per sample.</param>
-		/// <param name="rateExponent">The sign bit and biased exponent of the rate (0x400E is 2^15).</param>
-		/// <param name="rateMantissa">The mantissa of the rate, with its explicit integer bit.</param>
+		/// <param name="bitsPerSample">The bits per sample, 0 to 32767 (a signed 16-bit number).</param>
+		/// <param name="rateExponent">The biased exponent of the rate, 1 to 0x7FFE (0x400E is 2^15), with no sign bit.</param>
+		/// <param name="rateMantissa">The mantissa of the rate, with its explicit integer bit (bit 63) set.</param>
 		/// <returns>The COMM data.</returns>
 		public static byte[] CommPayload (int channels, uint sampleFrames, int bitsPerSample, ushort rateExponent, ulong rateMantissa)
 		{
+			// A value the 16 bits written cannot hold as the number asked for is refused, as is an exponent or a mantissa
+			// that would make the rate negative, zero, infinite, not a number or not normal.
+			if (channels is < 0 or > short.MaxValue)
+				throw new ArgumentOutOfRangeException (nameof (channels), channels, "The channel count is a signed 16-bit number.");
+			if (bitsPerSample is < 0 or > short.MaxValue)
+				throw new ArgumentOutOfRangeException (nameof (bitsPerSample), bitsPerSample, "The sample size is a signed 16-bit number.");
+			if (rateExponent is 0 or >= 0x7FFF)
+				throw new ArgumentOutOfRangeException (nameof (rateExponent), rateExponent, "The exponent is 1 to 0x7FFE, with no sign bit.");
+			if ((rateMantissa & 0x8000000000000000) == 0)
+				throw new ArgumentOutOfRangeException (nameof (rateMantissa), rateMantissa, "A normal extended number has its integer bit set.");
+
 			var data = new byte[18];
 			BinaryPrimitives.WriteUInt16BigEndian (data.AsSpan (0), (ushort)channels);
 			BinaryPrimitives.WriteUInt32BigEndian (data.AsSpan (2), sampleFrames);

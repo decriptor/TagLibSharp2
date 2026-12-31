@@ -103,8 +103,8 @@ public static partial class TestBuilders
 		/// padding byte, as the format says; data of an even number is written as it is, with the ID as given. At most
 		/// 510 bytes, what a one-byte size counts.
 		/// </summary>
-		/// <param name="id">The ID byte, the function in the low 6 bits and flags in the top 2 plus the optional bit 0x20.</param>
-		/// <param name="data">The sub-block data.</param>
+		/// <param name="id">The function in the low 5 bits and ID_OPTIONAL_DATA (0x20); the two size flags above them are refused.</param>
+		/// <param name="data">The sub-block data, at most 510 bytes.</param>
 		public static byte[] CreateSubBlock (byte id, byte[] data)
 		{
 			// One size byte counts up to 255 words. A longer sub-block needs ID_LARGE and a 3-byte count, which this
@@ -125,11 +125,10 @@ public static partial class TestBuilders
 		/// Builds one WavPack block whose metadata holds a custom sample rate: ID_SAMPLE_RATE, 0x27 (function 7 with
 		/// ID_OPTIONAL_DATA 0x20), with the rate little-endian. The sample rate index is 15, stereo, 16-bit.
 		/// </summary>
-		/// <param name="sampleRate">The rate in Hz.</param>
+		/// <param name="sampleRate">The rate in Hz, at most 0xFFFFFF: the 3 bytes written hold no more.</param>
 		/// <param name="oddSize">The 3 rate bytes as a writer stores them, so the sub-block has the odd-size flag (0x67)
 		/// and a padding byte; otherwise the same 3 bytes and a zero byte counted as data, with no flag.</param>
-		/// <param name="totalSamples">The total samples field and the block samples field.</param>
-		public static byte[] CreateWithCustomSampleRate (int sampleRate, bool oddSize = false, uint totalSamples = 44100)
+		public static byte[] CreateWithCustomSampleRate (int sampleRate, bool oddSize = false)
 		{
 			// The rate is 3 bytes in either form: one it does not fit is refused, so no fixture holds another rate.
 			if (sampleRate is < 0 or > 0xFFFFFF)
@@ -137,7 +136,7 @@ public static partial class TestBuilders
 
 			byte[] rate = [(byte)sampleRate, (byte)(sampleRate >> 8), (byte)(sampleRate >> 16)];
 			var subBlock = CreateSubBlock (0x27, oddSize ? rate : [.. rate, 0]);
-			return CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, totalSamples: totalSamples, payload: subBlock);
+			return CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, payload: subBlock);
 		}
 
 		/// <summary>
@@ -145,10 +144,18 @@ public static partial class TestBuilders
 		/// <paramref name="channelCount"/> in the first byte and <paramref name="channelMask"/> in the second. The
 		/// block header is 44100 Hz, stereo, 16-bit.
 		/// </summary>
-		public static byte[] CreateWithChannelInfo (int channelCount, byte channelMask = 0) =>
-			channelCount is < 0 or > 255
-				? throw new ArgumentOutOfRangeException (nameof (channelCount), channelCount, "The count is one byte.")
-				: CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x0D, [(byte)channelCount, channelMask]));
+		/// <param name="channelCount">The channel count, 0 to 255: the one byte written holds no more.</param>
+		/// <param name="channelMask">The speaker bits, at most one for each channel; 0 names no speaker.</param>
+		public static byte[] CreateWithChannelInfo (int channelCount, byte channelMask = 0)
+		{
+			if (channelCount is < 0 or > 255)
+				throw new ArgumentOutOfRangeException (nameof (channelCount), channelCount, "The count is one byte.");
+			// A mask that names more speakers than there are channels would not describe the count beside it.
+			if (System.Numerics.BitOperations.PopCount (channelMask) > channelCount)
+				throw new ArgumentOutOfRangeException (nameof (channelMask), channelMask, "The mask names more speakers than the count has channels.");
+
+			return CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x0D, [(byte)channelCount, channelMask]));
+		}
 
 		/// <summary>
 		/// Builds a RIFF/WAVE file (44100 Hz, 16-bit, <paramref name="channels"/> channels) whose data chunk holds a
