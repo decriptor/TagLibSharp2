@@ -194,6 +194,28 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
+	public async Task SaveToFileAsync_NewTagOnAnUntaggedFile_ReadsBack ()
+	{
+		var data = TestBuilders.WavPack.CreateBlock ();
+		var mockFs = new MockFileSystem ();
+		mockFs.AddFile ("/test.wv", data);
+
+		var readResult = await WavPackFile.ReadFromFileAsync ("/test.wv", mockFs);
+		Assert.IsTrue (readResult.IsSuccess);
+
+		var file = readResult.File!;
+		file.EnsureApeTag ().Title = "Async Title";
+
+		var saveResult = await file.SaveToFileAsync ("/output.wv", mockFs);
+		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
+
+		// Re-read and verify
+		var verifyResult = await WavPackFile.ReadFromFileAsync ("/output.wv", mockFs);
+		Assert.IsTrue (verifyResult.IsSuccess);
+		Assert.AreEqual ("Async Title", verifyResult.File!.ApeTag!.Title);
+	}
+
+	[TestMethod]
 	public void SaveToFile_WithoutPath_UsesSourcePath ()
 	{
 		var data = TestBuilders.WavPack.CreateBlock ();

@@ -162,6 +162,27 @@ public class RiffInfoTagTests
 	}
 
 	[TestMethod]
+	public void Render_RoundTrip_PreservesData ()
+	{
+		var original = new RiffInfoTag {
+			Title = "Test Song",
+			Artist = "Test Artist",
+			Album = "Test Album",
+			Year = "2024",
+			Track = 7,
+			Genre = "Rock"
+		};
+
+		var rendered = original.Render ();
+		var roundTripped = RiffInfoTag.Parse (rendered.Slice (8));
+
+		Assert.IsNotNull (roundTripped);
+		Assert.AreEqual (original.Title, roundTripped.Title);
+		Assert.AreEqual (original.Artist, roundTripped.Artist);
+		Assert.AreEqual (original.Album, roundTripped.Album);
+	}
+
+	[TestMethod]
 	public void Parse_FieldSizeAboveIntMax_DoesNotThrow ()
 	{
 		// INFO plus one field whose size does not fit the buffer and does not fit in an int.

@@ -42,6 +42,105 @@ public class AiffFileRoundTripTests
 	}
 
 	[TestMethod]
+	public void AllMetadataFields_SurviveRoundTrip ()
+	{
+		// Arrange
+		var original = CreateMinimalAiff ();
+		Assert.IsTrue (AiffFile.TryRead (original, out var file));
+
+		// Set all standard metadata fields via Id3v2Tag
+		file!.Id3v2Tag = new Id3v2Tag {
+			Title = "Round Trip Title",
+			Artist = "Round Trip Artist",
+			Album = "Round Trip Album",
+			Year = "2025",
+			Genre = "Rock",
+			Track = 5,
+			TotalTracks = 12,
+			DiscNumber = 1,
+			TotalDiscs = 2,
+			Composer = "Composer Name",
+			Comment = "This is a comment"
+		};
+
+		// Act
+		var written = file.Render ();
+		Assert.IsTrue (AiffFile.TryRead (written, out var reloaded));
+
+		// Assert
+		Assert.IsNotNull (reloaded?.Tag);
+		Assert.AreEqual ("Round Trip Title", reloaded.Tag.Title);
+		Assert.AreEqual ("Round Trip Artist", reloaded.Tag.Artist);
+		Assert.AreEqual ("Round Trip Album", reloaded.Tag.Album);
+		Assert.AreEqual ("2025", reloaded.Tag.Year);
+		Assert.AreEqual ("Rock", reloaded.Tag.Genre);
+		Assert.AreEqual (5u, reloaded.Tag.Track);
+		Assert.AreEqual (12u, reloaded.Tag.TotalTracks);
+		Assert.AreEqual (1u, reloaded.Tag.DiscNumber);
+		Assert.AreEqual (2u, reloaded.Tag.TotalDiscs);
+		Assert.AreEqual ("Composer Name", reloaded.Tag.Composer);
+		Assert.AreEqual ("This is a comment", reloaded.Tag.Comment);
+	}
+
+	[TestMethod]
+	public void CoverArt_PreservesBinaryData ()
+	{
+		// Arrange: Create minimal JPEG header bytes
+		var jpegData = new byte[] {
+			0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,
+			0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
+			0x01, 0x00, 0x00, 0x01, 0x00, 0x01,
+			0x00, 0x00, 0xFF, 0xD9
+		};
+
+		var original = CreateMinimalAiff ();
+		Assert.IsTrue (AiffFile.TryRead (original, out var file));
+
+		// Add picture via Id3v2Tag
+		var tag = new Id3v2Tag { Title = "With Art" };
+		var picture = new PictureFrame ("image/jpeg", PictureType.FrontCover, "Cover", new BinaryData (jpegData));
+		tag.AddPicture (picture);
+		file!.Id3v2Tag = tag;
+
+		// Act
+		var written = file.Render ();
+		Assert.IsTrue (AiffFile.TryRead (written, out var reloaded));
+
+		// Assert
+		var pictures = reloaded!.Id3v2Tag!.PictureFrames;
+		Assert.AreEqual (1, pictures.Count);
+		CollectionAssert.AreEqual (jpegData, pictures[0].PictureData.ToArray ());
+	}
+
+	[TestMethod]
+	public void AudioProperties_PreservedAfterMetadataChange ()
+	{
+		// Arrange
+		var original = CreateMinimalAiff ();
+		Assert.IsTrue (AiffFile.TryRead (original, out var file));
+		Assert.IsNotNull (file?.Properties);
+
+		// Store original audio properties
+		var originalSampleRate = file.Properties.SampleRate;
+		var originalChannels = file.Properties.Channels;
+		var originalBitDepth = file.Properties.BitsPerSample;
+
+		// Modify metadata
+		file.Id3v2Tag = new Id3v2Tag { Title = "Modified Title" };
+
+		// Act
+		var written = file.Render ();
+		Assert.IsTrue (AiffFile.TryRead (written, out var reloaded));
+		Assert.IsNotNull (reloaded?.Properties);
+
+		// Assert: Audio properties unchanged
+		Assert.AreEqual (originalSampleRate, reloaded.Properties.SampleRate);
+		Assert.AreEqual (originalChannels, reloaded.Properties.Channels);
+		Assert.AreEqual (originalBitDepth, reloaded.Properties.BitsPerSample);
+		Assert.AreEqual ("Modified Title", reloaded.Tag?.Title);
+	}
+
+	[TestMethod]
 	public void RenderOfARenderedFile_WithNoEdit_IsByteIdentical ()
 	{
 		// Arrange
@@ -61,6 +160,57 @@ public class AiffFileRoundTripTests
 		// A file this library wrote, read and written again with no edit, is the same bytes.
 		CollectionAssert.AreEqual (written1.ToArray (), written2.ToArray ());
 		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray ());
+	}
+
+	[TestMethod]
+	public void MusicBrainzIds_SurviveRoundTrip ()
+	{
+		// Arrange
+		var original = CreateMinimalAiff ();
+		Assert.IsTrue (AiffFile.TryRead (original, out var file));
+
+		var mbTrackId = "12345678-1234-1234-1234-123456789012";
+		var mbReleaseId = "87654321-4321-4321-4321-210987654321";
+
+		file!.Id3v2Tag = new Id3v2Tag {
+			Title = "With MB IDs",
+			MusicBrainzTrackId = mbTrackId,
+			MusicBrainzReleaseId = mbReleaseId
+		};
+
+		// Act
+		var written = file.Render ();
+		Assert.IsTrue (AiffFile.TryRead (written, out var reloaded));
+
+		// Assert
+		Assert.AreEqual (mbTrackId, reloaded!.Tag!.MusicBrainzTrackId);
+		Assert.AreEqual (mbReleaseId, reloaded.Tag.MusicBrainzReleaseId);
+	}
+
+	[TestMethod]
+	public void ReplayGain_SurvivesRoundTrip ()
+	{
+		// Arrange
+		var original = CreateMinimalAiff ();
+		Assert.IsTrue (AiffFile.TryRead (original, out var file));
+
+		file!.Id3v2Tag = new Id3v2Tag {
+			Title = "With ReplayGain",
+			ReplayGainTrackGain = "-6.50 dB",
+			ReplayGainTrackPeak = "0.988547",
+			ReplayGainAlbumGain = "-7.25 dB",
+			ReplayGainAlbumPeak = "1.0"
+		};
+
+		// Act
+		var written = file.Render ();
+		Assert.IsTrue (AiffFile.TryRead (written, out var reloaded));
+
+		// Assert
+		Assert.AreEqual ("-6.50 dB", reloaded!.Tag!.ReplayGainTrackGain);
+		Assert.AreEqual ("0.988547", reloaded.Tag.ReplayGainTrackPeak);
+		Assert.AreEqual ("-7.25 dB", reloaded.Tag.ReplayGainAlbumGain);
+		Assert.AreEqual ("1.0", reloaded.Tag.ReplayGainAlbumPeak);
 	}
 
 	[TestMethod]

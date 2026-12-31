@@ -279,6 +279,28 @@ public class MusepackFileTests
 	}
 
 	[TestMethod]
+	public async Task SaveToFileAsync_NewTagOnAnUntaggedFile_ReadsBack ()
+	{
+		var data = TestBuilders.Musepack.CreateSv7 ();
+		var mockFs = new MockFileSystem ();
+		mockFs.AddFile ("/test.mpc", data);
+
+		var readResult = await MusepackFile.ReadFromFileAsync ("/test.mpc", mockFs);
+		Assert.IsTrue (readResult.IsSuccess);
+
+		var file = readResult.File!;
+		file.EnsureApeTag ().Title = "Async Title";
+
+		var saveResult = await file.SaveToFileAsync ("/output.mpc", mockFs);
+		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
+
+		// Re-read and verify
+		var verifyResult = await MusepackFile.ReadFromFileAsync ("/output.mpc", mockFs);
+		Assert.IsTrue (verifyResult.IsSuccess);
+		Assert.AreEqual ("Async Title", verifyResult.File!.ApeTag!.Title);
+	}
+
+	[TestMethod]
 	public void SaveToFile_WithoutPath_UsesSourcePath ()
 	{
 		var data = TestBuilders.Musepack.CreateSv7 ();

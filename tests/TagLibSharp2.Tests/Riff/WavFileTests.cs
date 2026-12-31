@@ -192,6 +192,7 @@ public class WavFileTests
 
 		var rendered = wav.Render ().ToArray ();
 
+		Assert.IsTrue (WavFile.Read (rendered).IsSuccess, "the rendered file does not read");
 		var after = 0;
 		foreach (var chunk in kept) {
 			var id = System.Text.Encoding.ASCII.GetString (chunk, 0, 4);
