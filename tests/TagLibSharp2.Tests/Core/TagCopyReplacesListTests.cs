@@ -10,6 +10,7 @@ using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Mpeg;
 using TagLibSharp2.Tests.Asf;
+using TagLibSharp2.Tests.Kit;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Core;
@@ -370,7 +371,10 @@ public class TagCopyReplacesListTests
 		ape.CopyTo (ape, TagCopyOptions.All);
 		Assert.AreEqual ("P1|P2", string.Join ("|", ape.Performers));
 		Assert.AreEqual ("Rock|Pop", string.Join ("|", ape.Genres));
-		Assert.AreEqual ("Lab1, Lab2", ape.GetValue ("Publisher"));
+		// Publisher has no list member, so its two values are checked where they are stored: an APEv2 item holds a
+		// list as UTF-8 strings separated by one zero byte (APE Tags Item Value, "a list of values ... separated
+		// by 0x00"), which is what SetValue was given.
+		Assert.AreEqual (1, Bytes.Count (ape.RenderWithOptions (includeHeader: true).ToArray (), "Lab1\0Lab2"u8));
 	}
 
 	[TestMethod]

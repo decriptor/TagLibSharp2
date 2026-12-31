@@ -191,18 +191,32 @@ public class CustomFieldFileRoundTripTests
 		Assert.AreEqual ("t", reopened.Id3v1Tag!.Title);
 	}
 
+	// ID3v2.3 has no multiple-value text. A TXXX body is "Text encoding $xx, Description <text string> $00 (00),
+	// Value <text string>" (ID3v2.3 §4.2.2), and in a text frame "if the textstring is followed by a termination
+	// ($00 (00)) all the following information should be ignored and not be displayed" (§4.2). The library stores the
+	// values NUL-joined all the same (SetCustomField's remarks), so the saved frame is checked byte for byte, and what
+	// a v2.3 reader shows is the text up to the first terminator. Measured on this saved file: ExifTool 13.71 and
+	// MediaInfo 26.12 show "a" alone, and so does ffprobe 9.1 (TAG:MY_CUSTOM_FIELD=a) once the one audio frame is
+	// repeated twenty times so that it opens the file.
 	[TestMethod]
-	public void Mp3_Id3v23Tag_RoundTripsSeveralValues ()
+	public void Mp3_Id3v23Tag_SeveralValues_AreStoredNulJoined_AndAV23ReaderShowsTheFirst ()
 	{
 		var original = CreateMinimalMp3 (version: 3);
 		var file = Mp3File.Read (original).File!;
 		Assert.AreEqual (3, file.Id3v2Tag!.Version);
 
 		Assert.IsTrue (file.Tag!.SetCustomField (Name, "a", "b"));
-		var reopened = Mp3File.Read (file.Render (original).Span).File!;
+		var saved = file.Render (original).ToArray ();
 
-		Assert.AreEqual (3, reopened.Id3v2Tag!.Version);
-		AssertValues (reopened.Tag!.GetCustomField (Name), "a", "b");
+		Assert.AreEqual (3, saved[3], "the tag is still ID3v2.3");
+		var txxx = Id3.Id3v2.Id3v2WrittenEncodingTests.WrittenFrames (saved).Single (f => f.Id == "TXXX").Body;
+		byte[] expected = [0x00, .. "MY_CUSTOM_FIELD"u8, 0x00, (byte)'a', 0x00, (byte)'b'];
+		CollectionAssert.AreEqual (expected, txxx);
+		var value = txxx.AsSpan (1 + Name.Length + 1);
+		Assert.AreEqual ("a", System.Text.Encoding.Latin1.GetString (value.Slice (0, value.IndexOf ((byte)0))), "what a v2.3 reader shows");
+
+		// This library reads its own list back.
+		AssertValues (Mp3File.Read (saved).File!.Tag!.GetCustomField (Name), "a", "b");
 	}
 
 	[TestMethod]

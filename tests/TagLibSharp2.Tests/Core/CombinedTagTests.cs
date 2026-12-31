@@ -242,14 +242,21 @@ public class CombinedTagTests
 	}
 
 	/// <summary>
-	/// ID3v2 TCMP is the compilation flag. False is a real value, not "missing",
-	/// so a later tag must not override it.
+	/// The compilation flag of the first tag is the view's, whether that tag stores the flag as 0 or does not store
+	/// it: the rule <see cref="CombinedTag"/> documents ("IsCompilation uses the first tag's value, including
+	/// false"). TCMP is iTunes' frame, a text frame holding "1" or "0"; it is in no ID3v2 specification.
 	/// </summary>
 	[TestMethod]
-	public void IsCompilation_PrimaryFalseWins ()
+	[DataRow ("0", DisplayName = "TCMP of 0 in the first tag")]
+	[DataRow (null, DisplayName = "no TCMP in the first tag")]
+	public void IsCompilation_FirstTagFalse_IsNotReplacedByALaterTag (string? tcmp)
 	{
-		var primary = new Id3v2Tag { IsCompilation = false };
+		var primary = tcmp is null
+			? new Id3v2Tag ()
+			: Id3v2Tag.Read (TestBuilders.Id3v2.CreateTagWithTextFrame ("TCMP", tcmp, version: 4)).Tag!;
+		Assert.AreEqual (tcmp, primary.GetTextFrame ("TCMP"), "the fixture stores the flag as the row says");
 		var secondary = new Id3v2Tag { IsCompilation = true };
+		Assert.AreEqual ("1", secondary.GetTextFrame ("TCMP"));
 
 		Assert.IsFalse (new CombinedTag (primary, secondary).IsCompilation);
 	}
