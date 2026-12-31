@@ -17,13 +17,54 @@ namespace TagLibSharp2.Tests.Mp4;
 [TestCategory ("Mp4")]
 public class Mp4PreservationTests
 {
-	// Reads must stay linear in the number of ilst children, whatever their kind, because the file
-	// is untrusted. Each shape compares one read of a 16n-child file with 16 reads of an n-child
-	// file: the same number of children, so a linear parser costs about the same (1x to 3x with
-	// cache and GC), while a quadratic one costs about 16x. Process CPU time is used instead of
-	// wall time so other load on the machine does not count, and the cheapest of several rounds
-	// is kept.
+	// A read must stay linear in the number of ilst children, whatever their kind, because the file is untrusted. The
+	// bytes a read allocates are compared at n, 2n and 4n children (Bounds.AssertLinearAllocation): a read that copies
+	// what it has kept so far for every child allocates four times as much from 2n to 4n as from n to 2n, linear work
+	// twice. The count does not depend on the clock or on other load (#382). A walk that allocates nothing is seen only
+	// by a clock: Read_ManyIlstChildren_ScalesLinearly, which runs nightly.
 	[TestMethod]
+	[DoNotParallelize] // compares allocations: see Bounds.LeastAllocated
+	[DataRow ("unknown-then-title")]
+	[DataRow ("malformed-title-alternating")]
+	[DataRow ("malformed-cover-alternating")]
+	[DataRow ("distinct-unknown-types")]
+	[DataRow ("distinct-freeforms")]
+	[DataRow ("invalid-then-valid-freeforms")]
+	[DataRow ("quicktime-items-one-key")]
+	[DataRow ("quicktime-distinct-unmapped-keys")]
+	public void Read_ManyIlstChildren_AllocatesLinearly (string shape) =>
+		Kit.Bounds.AssertLinearAllocation (
+			count => ShapeFile (shape, count),
+			data => Assert.IsTrue (Mp4File.Read (data).IsSuccess),
+			2000,
+			runs: 3);
+
+	// Replacing the tag reads the file's tag again and walks its kept items, so it must stay linear too. The same
+	// measurement, with a read, a replacement and a render per step.
+	[TestMethod]
+	[DoNotParallelize] // compares allocations: see Bounds.LeastAllocated
+	[DataRow ("unknown-then-title", "assign")]
+	[DataRow ("distinct-unknown-types", "assign")]
+	[DataRow ("distinct-unknown-types", "copy")]
+	[DataRow ("distinct-freeforms", "clear")]
+	[DataRow ("malformed-title-alternating", "null")]
+	[DataRow ("quicktime-distinct-unmapped-keys", "assign")]
+	[DataRow ("quicktime-distinct-unmapped-keys", "copy")]
+	public void ReplacingTheTag_ManyIlstChildren_AllocatesLinearly (string shape, string operation) =>
+		Kit.Bounds.AssertLinearAllocation (
+			count => ShapeFile (shape, count),
+			data => ReplaceTheTag (data, operation),
+			1000,
+			runs: 3);
+
+	// The same shapes by the clock, for work that allocates nothing and makes no call a test can count: a walk over
+	// every kept item for each item read. Each shape compares one read of a 16n-child file with 16 reads of an n-child
+	// file: the same number of children, so a linear parser costs about the same (1x to 3x with cache and GC), while a
+	// quadratic one costs about 16x. Process CPU time is used instead of wall time, and the cheapest of several rounds
+	// is kept. The time still depends on the machine and on what the process ran before (a collection's cost grows
+	// with the heap), so this runs nightly and not on a pull request (#382).
+	[TestMethod]
+	[TestCategory ("Nightly")]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title")]
 	[DataRow ("malformed-title-alternating")]
@@ -65,9 +106,9 @@ public class Mp4PreservationTests
 			$"{reps} reads of {small * factor} took {largeCost.TotalMilliseconds:F0} ms (ratio {ratio:F2})");
 	}
 
-	// Replacing the tag reads the file's tag again and walks its kept items, so it must stay
-	// linear too. Same measurement as above, with a read, a replacement and a render per step.
+	// Replacing the tag, by the clock: the same measurement, with a read, a replacement and a render per step.
 	[TestMethod]
+	[TestCategory ("Nightly")]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title", "assign")]
 	[DataRow ("distinct-unknown-types", "assign")]
@@ -84,31 +125,7 @@ public class Mp4PreservationTests
 		const int reps = 2;
 		var smallFile = ShapeFile (shape, small);
 		var largeFile = ShapeFile (shape, small * factor);
-		var plain = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
-		void Replace (byte[] data)
-		{
-			var file = Mp4File.Read (data).File!;
-			var target = file;
-			var bytes = data;
-			switch (operation) {
-				case "assign":
-					file.Tag = new Mp4Tag { Title = "x" };
-					break;
-				case "clear":
-					file.Tag!.Clear ();
-					break;
-				case "null":
-					file.Tag = null;
-					break;
-				default:
-					target = Mp4File.Read (plain).File!;
-					target.Tag = file.Tag;
-					bytes = plain;
-					break;
-			}
-
-			Assert.IsFalse (target.Render (bytes).IsEmpty);
-		}
+		void Replace (byte[] data) => ReplaceTheTag (data, operation);
 
 		CpuTimeOf (smallFile, 2, Replace);
 		var smallCost = TimeSpan.MaxValue;
@@ -126,6 +143,34 @@ public class Mp4PreservationTests
 
 		Assert.IsLessThan (limit, ratio,
 			$"{shape} {operation}: small {smallCost.TotalMilliseconds:F0} ms, large {largeCost.TotalMilliseconds:F0} ms (ratio {ratio:F2})");
+	}
+
+	static readonly byte[] PlainFile = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
+
+	// Reads the file, replaces its tag the way the operation names, and renders.
+	static void ReplaceTheTag (byte[] data, string operation)
+	{
+		var file = Mp4File.Read (data).File!;
+		var target = file;
+		var bytes = data;
+		switch (operation) {
+			case "assign":
+				file.Tag = new Mp4Tag { Title = "x" };
+				break;
+			case "clear":
+				file.Tag!.Clear ();
+				break;
+			case "null":
+				file.Tag = null;
+				break;
+			default:
+				target = Mp4File.Read (PlainFile).File!;
+				target.Tag = file.Tag;
+				bytes = PlainFile;
+				break;
+		}
+
+		Assert.IsFalse (target.Render (bytes).IsEmpty);
 	}
 
 	[TestMethod]
