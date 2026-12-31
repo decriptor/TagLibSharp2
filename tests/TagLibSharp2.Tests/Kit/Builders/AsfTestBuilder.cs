@@ -143,7 +143,15 @@ public static class AsfTestBuilder
 	public static byte[] CreateFilePropertiesObject (ulong playDuration, ulong prerollMs, uint bitrate, ulong fileSize) =>
 		FilePropertiesObject (null, fileSize, playDuration, prerollMs, bitrate);
 
-	static byte[] FilePropertiesObject (AsfGuid? fileId, ulong fileSize, ulong playDuration, ulong prerollMs, uint bitrate)
+	/// <summary>
+	/// Creates a File Properties Object whose File ID is the Header Object GUID, as <see cref="CreateDataObject"/>
+	/// writes it, and whose Send Duration differs from its Play Duration (both in 100-nanosecond units), so a reader
+	/// that takes the wrong one of the two shows (ASF specification, section 3.2).
+	/// </summary>
+	public static byte[] CreateFilePropertiesObject (ulong playDuration, ulong sendDuration, ulong prerollMs, uint bitrate, ulong fileSize) =>
+		FilePropertiesObject (AsfGuids.HeaderObject, fileSize, playDuration, prerollMs, bitrate, sendDuration);
+
+	static byte[] FilePropertiesObject (AsfGuid? fileId, ulong fileSize, ulong playDuration, ulong prerollMs, uint bitrate, ulong? sendDuration = null)
 	{
 		const int contentSize = 80; // Fixed size per spec
 		var result = new byte[24 + contentSize];
@@ -174,7 +182,7 @@ public static class AsfTestBuilder
 		// Play duration and send duration (100-nanosecond units)
 		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), playDuration);
 		offset += 8;
-		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), playDuration);
+		BinaryPrimitives.WriteUInt64LittleEndian (result.AsSpan (offset), sendDuration ?? playDuration);
 		offset += 8;
 
 		// Preroll (ms)
@@ -360,6 +368,51 @@ public static class AsfTestBuilder
 		}
 
 		return data.ToArray ();
+	}
+
+	/// <summary>
+	/// Creates one content descriptor from its fields, with no use of the library's descriptor type (ASF specification,
+	/// section 3.11): the Descriptor Name Length WORD, <paramref name="name"/> in UTF-16LE with its terminator, the
+	/// Descriptor Value Data Type WORD (0 Unicode string, 1 BYTE array, 2 BOOL, 3 DWORD, 4 QWORD, 5 WORD), the
+	/// Descriptor Value Length WORD and <paramref name="value"/> as given. Refuses a name or a value longer than its
+	/// 16-bit length field counts.
+	/// </summary>
+	public static byte[] CreateRawDescriptor (string name, ushort type, byte[] value)
+	{
+		var nameBytes = Encoding.Unicode.GetBytes (name + "\0");
+		if (nameBytes.Length > ushort.MaxValue)
+			throw new ArgumentOutOfRangeException (nameof (name), nameBytes.Length, "The Descriptor Name Length is a WORD.");
+		if (value.Length > ushort.MaxValue)
+			throw new ArgumentOutOfRangeException (nameof (value), value.Length, "The Descriptor Value Length is a WORD.");
+
+		var descriptor = new byte[2 + nameBytes.Length + 2 + 2 + value.Length];
+		BinaryPrimitives.WriteUInt16LittleEndian (descriptor, (ushort)nameBytes.Length);
+		nameBytes.CopyTo (descriptor, 2);
+		BinaryPrimitives.WriteUInt16LittleEndian (descriptor.AsSpan (2 + nameBytes.Length), type);
+		BinaryPrimitives.WriteUInt16LittleEndian (descriptor.AsSpan (4 + nameBytes.Length), (ushort)value.Length);
+		value.CopyTo (descriptor, 6 + nameBytes.Length);
+		return descriptor;
+	}
+
+	/// <summary>
+	/// Creates the content of an Extended Content Description Object from descriptors already encoded
+	/// (<see cref="CreateRawDescriptor"/>): the Content Descriptors Count WORD, then the descriptors (ASF
+	/// specification, section 3.11). Refuses more descriptors than the WORD counts.
+	/// </summary>
+	public static byte[] CreateRawExtendedContentDescriptionData (params byte[][] descriptors)
+	{
+		if (descriptors.Length > ushort.MaxValue)
+			throw new ArgumentOutOfRangeException (nameof (descriptors), descriptors.Length, "The Content Descriptors Count is a WORD.");
+
+		var data = new byte[2 + descriptors.Sum (d => d.Length)];
+		BinaryPrimitives.WriteUInt16LittleEndian (data, (ushort)descriptors.Length);
+		var offset = 2;
+		foreach (var descriptor in descriptors) {
+			descriptor.CopyTo (data, offset);
+			offset += descriptor.Length;
+		}
+
+		return data;
 	}
 
 	/// <summary>

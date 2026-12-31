@@ -12,13 +12,16 @@ public partial class MatroskaFileTests
 {
 	static readonly byte[] Cluster = Master (0x1F43B675, new byte[] { 0x55, 0x66 });
 
-	static MatroskaFile Reopen (MatroskaFile file, byte[] original)
+	static MatroskaFile Reopen (MatroskaFile file, byte[] original) => Reopen (file, original, out _);
+
+	// Saves the file and reads what the save wrote: the result, and in <paramref name="bytes"/> the bytes it was read from.
+	static MatroskaFile Reopen (MatroskaFile file, byte[] original, out byte[] bytes)
 	{
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/f.mkv", original);
 		var saved = file.SaveToFile ("/f.mkv", original, fs);
 		Assert.IsTrue (saved.IsSuccess, saved.Error);
-		var bytes = fs.ReadAllBytes ("/f.mkv");
+		bytes = fs.ReadAllBytes ("/f.mkv");
 		Assert.AreEqual (1, CountOf (bytes, Cluster), "the cluster is copied once");
 		var again = MatroskaFile.Read (bytes);
 		Assert.IsTrue (again.IsSuccess, again.Error);
@@ -37,8 +40,13 @@ public partial class MatroskaFileTests
 		var file = MatroskaFile.Read (original).File!;
 
 		Assert.IsTrue (file.Tag.SetCustomField ("MY_FIELD", "a", "b"));
-		var again = Reopen (file, original);
+		var again = Reopen (file, original, out var saved);
 
+		// In the file the save wrote, the two values are SimpleTags of the target-30 Tag, after its TITLE, and the
+		// target-50 Tag is as it was.
+		CollectionAssert.AreEqual (
+			Kit.Nesting.Concat (TagElement (50, SimpleTag ("TITLE", "Album")), TagElement (30, SimpleTag ("TITLE", "Track"), SimpleTag ("MY_FIELD", "a"), SimpleTag ("MY_FIELD", "b"))),
+			TagsBody (saved));
 		AssertCustom (again.Tag.GetCustomField ("MY_FIELD"), "a", "b");
 		Assert.AreEqual ("Album", again.Tag.Album);
 		Assert.AreEqual ("Track", again.Tag.Title);
@@ -101,7 +109,11 @@ public partial class MatroskaFileTests
 	public void CustomField_TitleOnAlbumOnlyFile_IsTheAlbumTitleAndTheSegmentTitleStays ()
 	{
 		// A segment title and only album-level (50) tags: the item level is 50, so TITLE is the album title,
-		// and Title still reads the segment title (RFC 9559 §5.1.2.4, Info\Title).
+		// and Title still reads the segment title (RFC 9559 §5.1.2.12, Info\Title). The readers do not agree on the
+		// title of this layout (Info\Title "SegTitle", TITLE "Custom" at target 50, in a file ffmpeg 9.1 wrote):
+		// exiftool 13.71 prints "Title: SegTitle" and then, under "Target Type Value: Movie/Album", "Title: Custom";
+		// MediaInfo 26.12 prints "Title: SegTitle / Custom"; ffprobe 9.1 prints only TAG:TITLE=Custom. This test
+		// pins the reading exiftool gives.
 		var info = SegmentInfo ("SegTitle");
 		var original = DocumentWithSegment (info, TagsElement (TagElement (50, SimpleTag ("ARTIST", "A"))), Cluster);
 		var file = MatroskaFile.Read (original).File!;

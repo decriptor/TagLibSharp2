@@ -706,6 +706,57 @@ public class AsfTagTests
 		Assert.AreEqual ("5 stars", newTag.Rating);
 	}
 
+	// AsfTag.Render gives the data of the Extended Content Description Object (ASF specification rev. 01.20.03 §3.11):
+	// the Content Descriptors Count WORD, then each descriptor as its name length, name, value type, value length and
+	// value. AsfAttributeNameTests checks the same bytes in a saved file, for every member.
+	[TestMethod]
+	public void Render_EmptyTag_IsAZeroDescriptorCount ()
+	{
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x00 }, new AsfTag ().Render ().ToArray ());
+	}
+
+	[TestMethod]
+	public void Render_AStringAndAFlag_WritesTwoDescriptorsInTheOrderSet ()
+	{
+		var tag = new AsfTag ();
+		tag.Genre = "Rock";
+		tag.IsCompilation = true;
+
+		byte[] expected = [
+			0x02, 0x00,                                           // Content Descriptors Count
+			0x12, 0x00,                                           // name length: 18
+			.. System.Text.Encoding.Unicode.GetBytes ("WM/Genre\0"),
+			0x00, 0x00,                                           // type 0: Unicode string
+			0x0A, 0x00,                                           // value length: 10
+			.. System.Text.Encoding.Unicode.GetBytes ("Rock\0"),
+			0x22, 0x00,                                           // name length: 34
+			.. System.Text.Encoding.Unicode.GetBytes ("WM/IsCompilation\0"),
+			0x02, 0x00,                                           // type 2: BOOL
+			0x04, 0x00,                                           // value length: 4 (a BOOL is 32 bits in this object)
+			0x01, 0x00, 0x00, 0x00,
+		];
+		CollectionAssert.AreEqual (expected, tag.Render ().ToArray ());
+	}
+
+	// AsfTag.RenderContentDescription gives the data of the Content Description Object (§3.10): the five length
+	// WORDs, then Title, Author, Copyright, Description and Rating, each terminated.
+	[TestMethod]
+	public void RenderContentDescription_WritesTheFiveFieldsInTheirOrder ()
+	{
+		var tag = new AsfTag ();
+		tag.Title = "Ti";
+		tag.Artist = "Ar";
+		tag.Copyright = "Co";
+		tag.Comment = "De";
+		tag.Rating = "Ra";
+
+		byte[] expected = [
+			0x06, 0x00, 0x06, 0x00, 0x06, 0x00, 0x06, 0x00, 0x06, 0x00,
+			.. System.Text.Encoding.Unicode.GetBytes ("Ti\0Ar\0Co\0De\0Ra\0"),
+		];
+		CollectionAssert.AreEqual (expected, tag.RenderContentDescription ().ToArray ());
+	}
+
 	// ═══════════════════════════════════════════════════════════════
 	// Property Accessor Tests
 	// ═══════════════════════════════════════════════════════════════

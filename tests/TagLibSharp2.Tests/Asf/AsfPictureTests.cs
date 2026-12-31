@@ -65,6 +65,70 @@ public class AsfPictureTests
 		CollectionAssert.AreEqual (original.PictureData.ToArray (), parsed.PictureData.ToArray ());
 	}
 
+	// A WM/Picture value as it is stored: the picture type byte, the data length DWORD, the MIME type and the
+	// description as terminated UTF-16LE strings, then the data. The members are those of WM_PICTURE (Windows Media
+	// Format 11 SDK: bPictureType, dwDataLen, pwszMIMEType, pwszDescription, pbData; type 3 is the front album
+	// cover, 4 the back). Their stored order is measured: with this value in a WM/Picture descriptor of a WMA that
+	// ffmpeg 9.1 wrote, exiftool 13.71 prints "Picture Type: Back Cover", "Picture MIME Type: image/png",
+	// "Picture Description: Verso" and four bytes of data; ffprobe 9.1 lists a png stream titled "Verso" with
+	// comment "Cover (back)"; MediaInfo 26.12 prints "Cover description: Verso", "Cover MIME: image/png".
+	static readonly byte[] BackPng = [
+		0x04,                                           // picture type: back album cover
+		0x04, 0x00, 0x00, 0x00,                         // data length: 4
+		0x69, 0x00, 0x6D, 0x00, 0x61, 0x00, 0x67, 0x00, // i m a g
+		0x65, 0x00, 0x2F, 0x00, 0x70, 0x00, 0x6E, 0x00, // e / p n
+		0x67, 0x00, 0x00, 0x00,                         // g, terminator
+		0x56, 0x00, 0x65, 0x00, 0x72, 0x00, 0x73, 0x00, // V e r s
+		0x6F, 0x00, 0x00, 0x00,                         // o, terminator
+		0x89, 0x50, 0x4E, 0x47,                         // the data
+	];
+
+	[TestMethod]
+	public void Parse_StoredValue_ReadsEachFieldFromItsPlace ()
+	{
+		var parsed = AsfPicture.Parse (BackPng);
+
+		Assert.IsNotNull (parsed);
+		Assert.AreEqual (PictureType.BackCover, parsed.PictureType);
+		Assert.AreEqual ("image/png", parsed.MimeType);
+		Assert.AreEqual ("Verso", parsed.Description);
+		CollectionAssert.AreEqual (new byte[] { 0x89, 0x50, 0x4E, 0x47 }, parsed.PictureData.ToArray ());
+	}
+
+	[TestMethod]
+	public void Render_WritesTheStoredValue ()
+	{
+		var picture = new AsfPicture ("image/png", PictureType.BackCover, "Verso", new BinaryData ([0x89, 0x50, 0x4E, 0x47]));
+
+		CollectionAssert.AreEqual (BackPng, picture.Render ().ToArray ());
+	}
+
+	// A JPEG front cover of six bytes, in the same layout: the type and the data length differ from BackPng.
+	[TestMethod]
+	public void RenderAndParse_AFrontCoverOfSixBytes ()
+	{
+		byte[] stored = [
+			0x03,                                           // picture type: front album cover
+			0x06, 0x00, 0x00, 0x00,                         // data length: 6
+			0x69, 0x00, 0x6D, 0x00, 0x61, 0x00, 0x67, 0x00, // i m a g
+			0x65, 0x00, 0x2F, 0x00, 0x6A, 0x00, 0x70, 0x00, // e / j p
+			0x65, 0x00, 0x67, 0x00, 0x00, 0x00,             // e g, terminator
+			0x46, 0x00, 0x72, 0x00, 0x6F, 0x00, 0x6E, 0x00, // F r o n
+			0x74, 0x00, 0x20, 0x00, 0x43, 0x00, 0x6F, 0x00, // t, space, C o
+			0x76, 0x00, 0x65, 0x00, 0x72, 0x00, 0x00, 0x00, // v e r, terminator
+			0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,             // the data
+		];
+		var picture = new AsfPicture ("image/jpeg", PictureType.FrontCover, "Front Cover", new BinaryData ([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]));
+
+		CollectionAssert.AreEqual (stored, picture.Render ().ToArray ());
+		var parsed = AsfPicture.Parse (stored);
+		Assert.IsNotNull (parsed);
+		Assert.AreEqual (PictureType.FrontCover, parsed.PictureType);
+		Assert.AreEqual ("image/jpeg", parsed.MimeType);
+		Assert.AreEqual ("Front Cover", parsed.Description);
+		CollectionAssert.AreEqual (new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 }, parsed.PictureData.ToArray ());
+	}
+
 	[TestMethod]
 	public void Parse_ReturnsNull_ForDataTooShort ()
 	{

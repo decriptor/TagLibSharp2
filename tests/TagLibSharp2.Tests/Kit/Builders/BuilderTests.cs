@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using TagLibSharp2.Musepack;
+using TagLibSharp2.Tests.Asf;
 using TagLibSharp2.Tests.Mp4;
 
 namespace TagLibSharp2.Tests;
@@ -386,5 +387,71 @@ public sealed class BuilderTests
 			0, 0, 0, 1, 0x2A, 0x05, 0xF2, 0x00, 0, 0, 0, 0, 0, 0, 0x04, 0x00, 0, 1, 0, 0,
 			0, 0, 0, 0, 0, 0, 0, 7, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0,
 		}, box);
+	}
+
+	// ASF specification rev. 01.20.03 section 3.11, the Extended Content Description Object: a Content Descriptors Count
+	// WORD, then per descriptor a Descriptor Name Length WORD, the name in UTF-16LE with its terminator, a Descriptor
+	// Value Data Type WORD, a Descriptor Value Length WORD and the value. Every WORD is little-endian.
+	[TestMethod]
+	public void AsfRawDescriptor_WritesEachFieldAsGiven_ForEveryValueType ()
+	{
+		// One descriptor of each value type: 0 Unicode string, 1 BYTE array, 2 BOOL, 3 DWORD, 4 QWORD, 5 WORD.
+		CollectionAssert.AreEqual (
+			new byte[] {
+				0x06, 0x00,                                     // Content Descriptors Count
+				0x04, 0x00, 0x53, 0x00, 0x00, 0x00,             // name length 4, "S"
+				0x00, 0x00, 0x04, 0x00, 0x61, 0x00, 0x00, 0x00, // type 0, value length 4, "a" and its terminator
+				0x04, 0x00, 0x42, 0x00, 0x00, 0x00,             // "B"
+				0x01, 0x00, 0x02, 0x00, 0xDE, 0xAD,             // type 1, value length 2
+				0x04, 0x00, 0x46, 0x00, 0x00, 0x00,             // "F"
+				0x02, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, // type 2, value length 4
+				0x04, 0x00, 0x44, 0x00, 0x00, 0x00,             // "D"
+				0x03, 0x00, 0x04, 0x00, 0x2C, 0x01, 0x00, 0x00, // type 3, value length 4
+				0x04, 0x00, 0x51, 0x00, 0x00, 0x00,             // "Q"
+				0x04, 0x00, 0x08, 0x00, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // type 4, value length 8
+				0x04, 0x00, 0x57, 0x00, 0x00, 0x00,             // "W"
+				0x05, 0x00, 0x02, 0x00, 0x34, 0x12,             // type 5, value length 2
+			},
+			AsfTestBuilder.CreateRawExtendedContentDescriptionData (
+				AsfTestBuilder.CreateRawDescriptor ("S", 0, [0x61, 0x00, 0x00, 0x00]),
+				AsfTestBuilder.CreateRawDescriptor ("B", 1, [0xDE, 0xAD]),
+				AsfTestBuilder.CreateRawDescriptor ("F", 2, [0x01, 0x00, 0x00, 0x00]),
+				AsfTestBuilder.CreateRawDescriptor ("D", 3, [0x2C, 0x01, 0x00, 0x00]),
+				AsfTestBuilder.CreateRawDescriptor ("Q", 4, [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]),
+				AsfTestBuilder.CreateRawDescriptor ("W", 5, [0x34, 0x12])));
+
+		// A name of two UTF-16 code units outside the Basic Multilingual Plane and a value longer than 255 bytes: each
+		// length is the byte count, in both bytes of its WORD. U+1F3B5 is D83C DFB5.
+		var value = new byte[0x0102];
+		value[0] = 0xAA;
+		value[^1] = 0xBB;
+		var descriptor = AsfTestBuilder.CreateRawDescriptor ("\uD83C\uDFB5", 1, value);
+		CollectionAssert.AreEqual (new byte[] { 0x06, 0x00, 0x3C, 0xD8, 0xB5, 0xDF, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0xAA }, descriptor[..13]);
+		Assert.AreEqual (12 + 0x0102, descriptor.Length);
+		Assert.AreEqual ((byte)0xBB, descriptor[^1]);
+	}
+
+	[TestMethod]
+	public void AsfRawDescriptor_WritesTheCountAsAWord_AndRefusesWhatAWordCannotCount ()
+	{
+		// 256 descriptors: the count is 00 01, not the 00 00 its low byte alone would give.
+		var one = AsfTestBuilder.CreateRawDescriptor ("", 5, []);
+		CollectionAssert.AreEqual (new byte[] { 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00 }, one);
+		var many = AsfTestBuilder.CreateRawExtendedContentDescriptionData ([.. Enumerable.Repeat (one, 256)]);
+		Assert.AreEqual (2 + 256 * 8, many.Length);
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x01, 0x02, 0x00, 0x00, 0x00 }, many[..6]);
+		CollectionAssert.AreEqual (one, many[^8..]);
+
+		// The most a WORD counts, and one more.
+		var most = AsfTestBuilder.CreateRawExtendedContentDescriptionData ([.. Enumerable.Repeat (Array.Empty<byte> (), 65535)]);
+		CollectionAssert.AreEqual (new byte[] { 0xFF, 0xFF }, most);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => AsfTestBuilder.CreateRawExtendedContentDescriptionData ([.. Enumerable.Repeat (Array.Empty<byte> (), 65536)]));
+
+		// A value of 65,535 bytes fits its length WORD and one of 65,536 does not; a name of 32,766 characters and its
+		// terminator is 65,534 bytes, and one more character is 65,536.
+		CollectionAssert.AreEqual (new byte[] { 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0xFF, 0xFF }, AsfTestBuilder.CreateRawDescriptor ("", 1, new byte[65535])[..8]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => AsfTestBuilder.CreateRawDescriptor ("", 1, new byte[65536]));
+		CollectionAssert.AreEqual (new byte[] { 0xFE, 0xFF, 0x6E, 0x00 }, AsfTestBuilder.CreateRawDescriptor (new string ('n', 32766), 1, [])[..4]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => AsfTestBuilder.CreateRawDescriptor (new string ('n', 32767), 1, []));
 	}
 }
