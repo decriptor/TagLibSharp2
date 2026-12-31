@@ -16,38 +16,40 @@ public class MpegAudioPropertiesTests
 	public void Duration_VbrWithXingHeader_AccurateCalculation ()
 	{
 		// A Xing frame count of 4096, MPEG-1 Layer III (1152 samples a frame, ISO/IEC 11172-3 §2.4.2.1) at 44100 Hz:
-		// 4096 x 1152 = 4,718,592 samples, / 44100 = 106.99755 s. One frame more or less is 0.026 s.
+		// 4096 x 1152 = 4,718,592 samples, / 44100 = 106.9975510204 s: 1,069,975,510.2 ticks of 100 ns, so
+		// 1,069,975,510 cut off or to the nearest. One sample more or less is 226 ticks.
 		var data = CreateMp3WithXingHeader (4096, 44100, 1152);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsNotNull (props);
-		Assert.AreEqual (106.99755, props.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (1_069_975_510, props.Duration.Ticks);
 	}
 
 	[TestMethod]
 	public void Duration_VbrWithVbriHeader_AccurateCalculation ()
 	{
-		// A VBRI frame count of 8192: 8192 x 1152 = 9,437,184 samples, / 44100 = 213.99510 s.
+		// A VBRI frame count of 8192: 8192 x 1152 = 9,437,184 samples, / 44100 = 213.9951020408 s: 2,139,951,020.4
+		// ticks of 100 ns, so 2,139,951,020 cut off or to the nearest. One sample more or less is 226 ticks.
 		var data = CreateMp3WithVbriHeader (8192, 5000000, 44100, 1152);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsNotNull (props);
-		Assert.AreEqual (213.99510, props.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (2_139_951_020, props.Duration.Ticks);
 	}
 
 	[TestMethod]
 	public void Duration_CbrNoVbrHeader_EstimatedFromFileSize ()
 	{
 		// No Xing or VBRI header: 1,048,576 bytes of audio at a constant 128,000 bits a second is
-		// 1,048,576 x 8 / 128,000 = 65.536 s.
+		// 1,048,576 x 8 / 128,000 = 65.536 s, 655,360,000 ticks of 100 ns exactly. One byte more or less is 625 ticks.
 		var data = CreateCbrMp3 (128, 44100, 1024 * 1024);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsNotNull (props);
-		Assert.AreEqual (65.536, props.Duration.TotalSeconds, 0.001);
+		Assert.AreEqual (655_360_000, props.Duration.Ticks);
 	}
 
 	[TestMethod]
@@ -330,8 +332,9 @@ public class MpegAudioPropertiesTests
 		Assert.AreEqual (22050, props.SampleRate);
 		Assert.AreEqual (2000u, props.FrameCount);
 		// MPEG-2 Layer III has 576 samples a frame (ISO/IEC 13818-3 §2.4.2.1): 2000 x 576 = 1,152,000 samples,
-		// / 22050 = 52.24490 s.
-		Assert.AreEqual (52.24490, props.Duration.TotalSeconds, 0.001);
+		// / 22050 = 52.2448979592 s: 522,448,979.6 ticks of 100 ns, so 522,448,979 cut off or 522,448,980 to the nearest;
+		// no specification says which, so either passes. One sample more or less is 453 ticks.
+		Assert.IsTrue (props.Duration.Ticks is 522_448_979 or 522_448_980, $"{props.Duration.Ticks} ticks");
 	}
 
 	[TestMethod]

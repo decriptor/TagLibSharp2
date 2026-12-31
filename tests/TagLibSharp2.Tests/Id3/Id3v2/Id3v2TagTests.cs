@@ -466,16 +466,22 @@ public class Id3v2TagTests
 
 
 	// A frame of 128 bytes or more is where the two size encodings differ. ID3v2.3.0 §3.3 gives the frame size as a
-	// 32-bit big-endian integer: 200 is 00 00 00 C8. A second frame follows, found only when the first size is right.
+	// 32-bit big-endian integer: 385 is 00 00 01 81. A second frame follows, found only when the first size is right.
+	// Read seven bits a byte those bytes say 1 x 128 + 1 = 129, or 1 x 128 + 129 = 257 with the high bit left in; both
+	// fit the tag too, and a reader that took either finds a shorter title and, where the next frame would start, the
+	// rest of the title.
 	[TestMethod]
 	public void Read_V23_UsesBigEndianFrameSize ()
 	{
-		var title = new string ('A', 199);
+		var title = new string ('A', 384);
 		byte[] frames = [
-			.. "TIT2"u8, 0x00, 0x00, 0x00, 0xC8, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (title),
+			.. "TIT2"u8, 0x00, 0x00, 0x01, 0x81, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (title),
 			.. "TALB"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, (byte)'B',
 		];
-		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version3, (uint)frames.Length), .. frames];
+		Assert.HasCount (407, frames);
+		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version3, 407), .. frames];
+		// The tag's own size is syncsafe in v2.3 as well (§3.1): 407 is 3 x 128 + 23, 00 00 03 17.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x03, 0x17], data[..10]);
 
 		var result = Id3v2Tag.Read (data);
 
@@ -485,7 +491,9 @@ public class Id3v2TagTests
 	}
 
 	// id3v2.4.0-structure §4 gives the frame size as a syncsafe integer, seven bits a byte: 200 is 00 00 01 48. Read
-	// as a big-endian integer those bytes say 328, more than the tag holds.
+	// as a big-endian integer those bytes say 328. The tag ends in 128 bytes of padding (§3.3), so the 328 bytes fit as
+	// well (the frames are 222 bytes, and 10 + 328 = 338 of the body's 350): a reader that took the big-endian size, at
+	// once or as a fallback, would read the album frame and the padding as the title's text and find no album.
 	[TestMethod]
 	public void Read_V24_UsesSyncsafeFrameSize ()
 	{
@@ -494,7 +502,11 @@ public class Id3v2TagTests
 			.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (title),
 			.. "TALB"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, (byte)'B',
 		];
-		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version4, (uint)frames.Length), .. frames];
+		Assert.HasCount (222, frames);
+		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version4, 350), .. frames, .. new byte[128]];
+		// The tag's own size, syncsafe: 350 is 2 x 128 + 94, 00 00 02 5E.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x5E], data[..10]);
+		Assert.HasCount (360, data);
 
 		var result = Id3v2Tag.Read (data);
 

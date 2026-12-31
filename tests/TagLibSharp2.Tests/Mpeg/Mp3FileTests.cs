@@ -402,8 +402,9 @@ public sealed class Mp3FileTests
 		Assert.AreEqual (44100, result.File.Properties.SampleRate);
 		Assert.AreEqual (2, result.File.Properties.Channels);
 		Assert.IsTrue (result.File.Properties.IsVbr);
-		// 4717 frames x 1152 samples = 5,433,984 samples, / 44100 = 123.21959 s.
-		Assert.AreEqual (123.21959, result.File.Duration!.Value.TotalSeconds, 0.001);
+		// 4717 frames x 1152 samples = 5,433,984 samples, / 44100 = 123.2195918367 s: 1,232,195,918.37 ticks of 100 ns,
+		// so 1,232,195,918 cut off or to the nearest. One sample more or less is 226 ticks.
+		Assert.AreEqual (1_232_195_918, result.File.Duration!.Value.Ticks);
 	}
 
 	[TestMethod]
@@ -435,8 +436,9 @@ public sealed class Mp3FileTests
 		Assert.AreEqual (44100, result.File.Properties.SampleRate);
 		Assert.AreEqual (128, result.File.Properties.Bitrate);
 		Assert.IsFalse (result.File.Properties.IsVbr);
-		// 50,000 bytes at a constant 128,000 bits a second: 50,000 x 8 / 128,000 = 3.125 s.
-		Assert.AreEqual (3.125, result.File.Duration!.Value.TotalSeconds, 0.001);
+		// 50,000 bytes at a constant 128,000 bits a second: 50,000 x 8 / 128,000 = 3.125 s, 31,250,000 ticks of 100 ns
+		// exactly. One byte more or less is 625 ticks.
+		Assert.AreEqual (31_250_000, result.File.Duration!.Value.Ticks);
 	}
 
 	[TestMethod]

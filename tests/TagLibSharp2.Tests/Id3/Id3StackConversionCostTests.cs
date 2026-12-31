@@ -49,6 +49,8 @@ public sealed class Id3StackConversionCostTests
 			others.Select (f => (f.Body[0] << 8) | f.Body[1]).ToList ());
 		// The outer tag's title is the one other frame: no RVAD (it is not a v2.4 frame, id3v2.4.0-changes).
 		var title = frames.Single (f => f.Id == "TIT2").Body;
+		// ASCII text is the same bytes in ISO-8859-1 (encoding 0) and UTF-8 (encoding 3), the two a v2.4 tag may use.
+		Assert.IsTrue (title[0] is 0 or 3, $"TIT2 encoding {title[0]}");
 		Assert.AreEqual ("Outer", System.Text.Encoding.ASCII.GetString (title, 1, title.Length - 1));
 	}
 

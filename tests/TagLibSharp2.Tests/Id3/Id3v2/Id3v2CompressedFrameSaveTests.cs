@@ -187,11 +187,16 @@ public sealed class Id3v2CompressedFrameSaveTests
 
 		var rendered = tag.Render ().ToArray ();
 
-		// The merged tag is v2.3, as the first tag is: 10 header bytes, then frames with big-endian sizes (§3.3).
-		Assert.AreEqual (3, rendered[3]);
+		// The merged tag is v2.3, as the first tag is: 10 header bytes (§3.1: the identifier, version 3 revision 0, no
+		// flag, so no unsynchronisation and no extended header, and a syncsafe size), then frames with big-endian sizes
+		// (§3.3), then padding of zero bytes to the end of the tag, which is the end of the render.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00], rendered[..6]);
+		Assert.IsTrue (rendered[6..10].All (b => b < 0x80), "a syncsafe size has no high bit set");
 		var end = 10 + ((rendered[6] << 21) | (rendered[7] << 14) | (rendered[8] << 7) | rendered[9]);
+		Assert.HasCount (end, rendered);
 		var titles = new List<byte[]> ();
-		for (var at = 10; at + 10 <= end && rendered[at] != 0;) {
+		var at = 10;
+		while (at + 10 <= end && rendered[at] != 0) {
 			var size = (rendered[at + 4] << 24) | (rendered[at + 5] << 16) | (rendered[at + 6] << 8) | rendered[at + 7];
 			// CHAP with no flags; its body is the element ID, a terminator and four 32-bit fields (Chapter Frame
 			// Addendum §3.1: 1000 ms is 00 00 03 E8), then the embedded frame, which is the rest of the body.
@@ -202,6 +207,7 @@ public sealed class Id3v2CompressedFrameSaveTests
 			at += 10 + size;
 		}
 
+		Assert.AreEqual (-1, rendered.AsSpan (at).IndexOfAnyExcept ((byte)0), "padding after the last frame");
 		Assert.HasCount (StackedTags, titles);
 		var writtenAgain = titles.Where (title => !title.AsSpan ().SequenceEqual (storedTit3)).ToList ();
 		Assert.HasCount (1, writtenAgain, $"{StackedTags - writtenAgain.Count} of {StackedTags} embedded frames are as stored");
@@ -210,12 +216,15 @@ public sealed class Id3v2CompressedFrameSaveTests
 		CollectionAssert.AreEqual ((byte[])[.. "TIT3"u8], again[..4]);
 		Assert.AreEqual (again.Length - 10, (again[4] << 24) | (again[5] << 16) | (again[6] << 8) | again[7]);
 		Assert.AreEqual (0, again[8] | again[9], "TIT3 flags");
-		var text = again[10] switch {
-			0 => Encoding.Latin1.GetString (again, 11, again.Length - 11),
-			1 => Encoding.Unicode.GetString (again, 13, again.Length - 13),
+		// ID3v2.3.0 §3.3: encoding 0 is ISO-8859-1; encoding 1 is UTF-16 that starts with its byte order mark, FF FE
+		// for little-endian text and FE FF for big-endian. Any other encoding or mark is not v2.3 text.
+		var text = (again[10], again[11], again[12]) switch {
+			(0, _, _) => Encoding.Latin1.GetString (again, 11, again.Length - 11),
+			(1, 0xFF, 0xFE) => Encoding.Unicode.GetString (again, 13, again.Length - 13),
+			(1, 0xFE, 0xFF) => Encoding.BigEndianUnicode.GetString (again, 13, again.Length - 13),
 			_ => null,
 		};
-		Assert.AreEqual (16 * MiB - 1, text?.Length, $"TIT3 encoding {again[10]}");
+		Assert.AreEqual (16 * MiB - 1, text?.Length, $"TIT3 encoding {again[10]}, then {again[11]:X2} {again[12]:X2}");
 		Assert.AreEqual (-1, text.AsSpan ().IndexOfAnyExcept ('a'));
 	}
 

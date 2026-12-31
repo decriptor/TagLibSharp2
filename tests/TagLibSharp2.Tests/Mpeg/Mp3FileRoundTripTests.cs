@@ -93,15 +93,26 @@ public class Mp3FileRoundTripTests
 		Assert.AreEqual ("This is a comment", System.Text.Encoding.ASCII.GetString (comment, 5, comment.Length - 5));
 		Assert.HasCount (expected.Length + 1, frames, string.Join (" ", frames.Select (f => f.Id)));
 
-		// The whole file is accounted for (id3v2.4.0-structure §3.1, §3.3, §3.4): a v2.4 tag is its 10 header bytes and
-		// the bytes its syncsafe size counts, the frames (10 header bytes and a body each) and then padding of zero
-		// bytes, and a 10-byte footer when flag bit 4 says so. The audio starts where the tag ends and runs to the end
-		// of the file: nothing lies between them, and nothing after.
-		Assert.AreEqual (4, written[3]);
-		var framesEnd = 10 + frames.Sum (f => 10 + f.Body.Length);
-		var paddingEnd = 10 + ((written[6] << 21) | (written[7] << 14) | (written[8] << 7) | written[9]);
-		var audioStart = paddingEnd + ((written[5] & 0x10) != 0 ? 10 : 0);
-		Assert.AreEqual (-1, written.AsSpan (framesEnd, paddingEnd - framesEnd).IndexOfAnyExcept ((byte)0), "padding");
+		// The whole file is accounted for (id3v2.4.0-structure §3.1, §3.3): a v2.4 tag with no flag set is its 10 header
+		// bytes and the bytes its syncsafe size counts, which are the frames (10 header bytes and a body each) and then
+		// padding of zero bytes. The audio starts where the tag ends and runs to the end of the file: nothing lies
+		// between them, and nothing after. The header's bytes are each checked: the identifier, version 4 revision 0,
+		// and no flag, so the body is not unsynchronised, the frames start at byte 10 with no extended header before
+		// them, and no footer follows the tag (§3.4: bit 4, a footer, would be ten more bytes and allow no padding).
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00], written[..6], "the identifier, the version and no flags");
+		Assert.IsTrue (written[6..10].All (b => b < 0x80), "a syncsafe size has no high bit set");
+		// Each frame header (§4): the ID, the syncsafe size of the body read above, and two flag bytes, none set, so
+		// each body is the frame's content as it is (§4.1: no compression, encryption, grouping byte,
+		// unsynchronisation or data length indicator before it).
+		var framesEnd = 10;
+		foreach (var (id, body) in frames) {
+			byte[] header = [.. System.Text.Encoding.ASCII.GetBytes (id), 0, 0, (byte)(body.Length >> 7), (byte)(body.Length & 0x7F), 0, 0];
+			CollectionAssert.AreEqual (header, written[framesEnd..(framesEnd + 10)], $"{id} header");
+			framesEnd += 10 + body.Length;
+		}
+
+		var audioStart = 10 + ((written[6] << 21) | (written[7] << 14) | (written[8] << 7) | written[9]);
+		Assert.AreEqual (-1, written.AsSpan (framesEnd, audioStart - framesEnd).IndexOfAnyExcept ((byte)0), "padding");
 		CollectionAssert.AreEqual (audio, written[audioStart..], "the audio, from the end of the tag to the end of the file");
 
 		var reloaded = Mp3File.Read (written).File!;
