@@ -1387,9 +1387,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		uint defaultDuration = 0;
 		uint defaultSize = 0;
+		// A track has one trex (§8.8.3). Of two, the first gives the defaults, as ffprobe 9.1 reads such a file and as
+		// the chapter reader does (#402).
 		foreach (var trex in mvex.Children) {
-			if (trex.Type == "trex")
-				Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
+			if (trex.Type == "trex" && Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize))
+				break;
 		}
 
 		return Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, fileLength);
