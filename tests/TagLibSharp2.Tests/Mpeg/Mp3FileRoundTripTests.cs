@@ -51,7 +51,12 @@ public class Mp3FileRoundTripTests
 	[TestMethod]
 	public void StandardFields_AreWrittenAsTheFramesTheSpecificationNames ()
 	{
-		byte[] original = [.. TestBuilders.Id3v2.CreateTagWithFrames (4, ("TIT2", "Original")), .. AacTestBuilder.Mp3Frames (100)];
+		// 100 MPEG frames, each with its number in its main data (past the 4 header bytes and the 32 of side
+		// information), so no frame is like another and a frame lost, repeated or moved shows.
+		var audio = AacTestBuilder.Mp3Frames (100);
+		for (var frame = 0; frame < 100; frame++)
+			audio[frame * (audio.Length / 100) + 40] = (byte)(frame + 1);
+		byte[] original = [.. TestBuilders.Id3v2.CreateTagWithFrames (4, ("TIT2", "Original")), .. audio];
 		var file = Mp3File.Read (original).File!;
 
 		file.Title = "Round Trip Title";
@@ -83,10 +88,21 @@ public class Mp3FileRoundTripTests
 
 		var comment = frames.Single (f => f.Id == "COMM").Body;
 		Assert.IsTrue (comment[0] is 0 or 3, $"COMM encoding {comment[0]}");
+		Assert.IsTrue (comment[1..4].All (b => char.IsAsciiLetter ((char)b)), "the language is three letters (§4.10: ISO-639-2, or XXX when it is not known)");
 		Assert.AreEqual (0, comment[4], "an empty description: its terminator follows the three language bytes");
 		Assert.AreEqual ("This is a comment", System.Text.Encoding.ASCII.GetString (comment, 5, comment.Length - 5));
 		Assert.HasCount (expected.Length + 1, frames, string.Join (" ", frames.Select (f => f.Id)));
-		CollectionAssert.AreEqual (AacTestBuilder.Mp3Frames (100), written[^(100 * TestBuilders.Mpeg.CreateAudioFrame ().Length)..], "the audio is unchanged");
+
+		// The whole file is accounted for (id3v2.4.0-structure §3.1, §3.3, §3.4): a v2.4 tag is its 10 header bytes and
+		// the bytes its syncsafe size counts, the frames (10 header bytes and a body each) and then padding of zero
+		// bytes, and a 10-byte footer when flag bit 4 says so. The audio starts where the tag ends and runs to the end
+		// of the file: nothing lies between them, and nothing after.
+		Assert.AreEqual (4, written[3]);
+		var framesEnd = 10 + frames.Sum (f => 10 + f.Body.Length);
+		var paddingEnd = 10 + ((written[6] << 21) | (written[7] << 14) | (written[8] << 7) | written[9]);
+		var audioStart = paddingEnd + ((written[5] & 0x10) != 0 ? 10 : 0);
+		Assert.AreEqual (-1, written.AsSpan (framesEnd, paddingEnd - framesEnd).IndexOfAnyExcept ((byte)0), "padding");
+		CollectionAssert.AreEqual (audio, written[audioStart..], "the audio, from the end of the tag to the end of the file");
 
 		var reloaded = Mp3File.Read (written).File!;
 		Assert.AreEqual ("Round Trip Title", reloaded.Title);

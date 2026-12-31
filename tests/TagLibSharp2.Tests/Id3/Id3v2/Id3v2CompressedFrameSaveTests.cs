@@ -154,32 +154,92 @@ public sealed class Id3v2CompressedFrameSaveTests
 		Assert.AreEqual (Text, Id3v2Tag.Read (saved).Tag!.GetTextFrame (id));
 	}
 
-	// A read of a stack renders the merged tag once, and that render re-encodes the frames a CHAP embeds within one save
-	// budget, 16 MiB, however many tags the stack holds (#275): forty stacked tags, each a compressed CHAP holding a
-	// compressed 16 MiB UTF-8 TIT3, which v2.3 does not define and a render writes again (#255).
-	// The bound is what the forty frames inflate to, 40 x 16 MiB = 640 MiB. Inflated content is a new array, never a
-	// pooled one, so a read that inflated every frame allocates at least that whatever the shared array pool holds
-	// (measured with the render's budget removed: 5,372 MB). One budget's worth measures 155 MB with every pooled rent
-	// a hit and 205 MB with every rent a miss (an empty pool), so the pool's state cannot move the read across the bound.
-	[TestMethod]
-	public void Read_StackOfCompressedChapters_InflatesWithinOneBudget ()
+	const int StackedTags = 40;
+	const int MiB = 1024 * 1024;
+
+	// Forty stacked v2.3 tags, each one compressed CHAP ("c0" to "c39") that embeds a compressed TIT3 of 16 MiB: the
+	// encoding byte 3 (UTF-8, which v2.3 does not define, §3.3) and 16 MiB - 1 letters. The TIT3 is returned as each
+	// chapter holds it.
+	static (byte[] File, byte[] StoredTit3) StackOfCompressedChapters ()
 	{
-		const int Tags = 40;
-		const int TextBytes = 16 * 1024 * 1024;
-		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', TextBytes - 1)];
+		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 16 * MiB - 1)];
 		var tit3 = TestBuilders.Id3v2.CreateCompressedFrame ("TIT3", TestBuilders.Id3v2.CompressZlib (text), text.Length, 3);
 		var bytes = new List<byte> ();
-		for (var i = 0; i < Tags; i++) {
+		for (var i = 0; i < StackedTags; i++) {
 			var chap = TestBuilders.Id3v2.CreateChapterBody ("c" + i, 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, tit3);
 			bytes.AddRange (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateCompressedFrame ("CHAP", TestBuilders.Id3v2.CompressZlib (chap), chap.Length, 3)));
 		}
 		bytes.AddRange (AacTestBuilder.Mp3Frames (4));
-		byte[] stack = [.. bytes];
-		Assert.HasCount (Tags, Mp3File.Read (stack).File!.Id3v2Tag!.ChapterFrames);
+		return ([.. bytes], tit3);
+	}
+
+	// A render re-encodes the frames a CHAP embeds within one save budget, 16 MiB, however many frames ask (#275). Each
+	// TIT3 here is UTF-8 in a v2.3 tag, so a render writes it again in an encoding v2.3 defines (#255), which means
+	// inflating its 16 MiB: the whole budget. So exactly one of the forty is written again, uncompressed, in
+	// ISO-8859-1 or UTF-16; the other thirty-nine cannot be inflated and are written as stored, byte for byte. A second
+	// budget granted anywhere in the render writes a second TIT3 again. Each CHAP is itself written again, uncompressed,
+	// as Save_CompressedV23ChapterEmbeddingAUtf8Frame_IsWrittenAgain shows, so its TIT3 lies open in the tag.
+	[TestMethod]
+	public void Render_StackOfCompressedChapters_WritesOneTitleAgainAndKeepsTheOthersAsStored ()
+	{
+		var (stack, storedTit3) = StackOfCompressedChapters ();
+		var tag = Mp3File.Read (stack).File!.Id3v2Tag!;
+
+		var rendered = tag.Render ().ToArray ();
+
+		// The merged tag is v2.3, as the first tag is: 10 header bytes, then frames with big-endian sizes (§3.3).
+		Assert.AreEqual (3, rendered[3]);
+		var end = 10 + ((rendered[6] << 21) | (rendered[7] << 14) | (rendered[8] << 7) | rendered[9]);
+		var titles = new List<byte[]> ();
+		for (var at = 10; at + 10 <= end && rendered[at] != 0;) {
+			var size = (rendered[at + 4] << 24) | (rendered[at + 5] << 16) | (rendered[at + 6] << 8) | rendered[at + 7];
+			// CHAP with no flags; its body is the element ID, a terminator and four 32-bit fields (Chapter Frame
+			// Addendum §3.1: 1000 ms is 00 00 03 E8), then the embedded frame, which is the rest of the body.
+			byte[] head = [.. "CHAP"u8, .. rendered[(at + 4)..(at + 8)], 0, 0, .. Encoding.ASCII.GetBytes ("c" + titles.Count), 0,
+				0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+			CollectionAssert.AreEqual (head, rendered[at..(at + head.Length)], $"chapter {titles.Count}");
+			titles.Add (rendered[(at + head.Length)..(at + 10 + size)]);
+			at += 10 + size;
+		}
+
+		Assert.HasCount (StackedTags, titles);
+		var writtenAgain = titles.Where (title => !title.AsSpan ().SequenceEqual (storedTit3)).ToList ();
+		Assert.HasCount (1, writtenAgain, $"{StackedTags - writtenAgain.Count} of {StackedTags} embedded frames are as stored");
+		// The one written again: TIT3, a big-endian size, no flags, an encoding v2.3 defines and all its text.
+		var again = writtenAgain[0];
+		CollectionAssert.AreEqual ((byte[])[.. "TIT3"u8], again[..4]);
+		Assert.AreEqual (again.Length - 10, (again[4] << 24) | (again[5] << 16) | (again[6] << 8) | again[7]);
+		Assert.AreEqual (0, again[8] | again[9], "TIT3 flags");
+		var text = again[10] switch {
+			0 => Encoding.Latin1.GetString (again, 11, again.Length - 11),
+			1 => Encoding.Unicode.GetString (again, 13, again.Length - 13),
+			_ => null,
+		};
+		Assert.AreEqual (16 * MiB - 1, text?.Length, $"TIT3 encoding {again[10]}");
+		Assert.AreEqual (-1, text.AsSpan ().IndexOfAnyExcept ('a'));
+	}
+
+	// A read of a stack renders the merged tag once, to know later whether a save changes it, so the read re-encodes
+	// within one save budget too (#275): one TIT3 of the forty. The bound separates one re-encoded frame from two
+	// whatever the shared array pool holds. Measured on .NET 8 and .NET 10, in megabytes of 1,000,000 bytes:
+	//   one frame re-encoded, every pooled rent a hit            154.6   (this read, alone)
+	//   one frame re-encoded, every pooled rent a miss           204.9   (the pool empty, as the CI runs in #382 show)
+	//   one frame re-encoded, no pool: every rent a new array    222.9   (the rents replaced by new arrays)
+	//   two frames re-encoded, every pooled rent a hit           305.6   (a second budget granted at the 21st chapter)
+	//   forty frames re-encoded                                5,372.6   (the render's budget removed)
+	// A second frame adds 151 MB, none of it pooled: its 16 MiB inflated, the 32 MiB string that decodes to, and the
+	// copies a render makes of the text on its way into the tag. The bound is 256 MiB, 268.4 MB: 45 MB over the most
+	// one frame costs and 37 MB under the least two cost. It also fails a read that inflates seven or more of the
+	// other thirty-nine frames without writing them again (16.8 MB each).
+	[TestMethod]
+	public void Read_StackOfCompressedChapters_InflatesWithinOneBudget ()
+	{
+		var (stack, _) = StackOfCompressedChapters ();
+		Assert.HasCount (StackedTags, Mp3File.Read (stack).File!.Id3v2Tag!.ChapterFrames);
 
 		var cost = Bounds.AllocatedBytes (() => Mp3File.Read (stack));
 
-		Assert.IsLessThan ((long)Tags * TextBytes, cost, $"a read of {Tags} stacked tags allocated {cost} bytes");
+		Assert.IsLessThan (256L * MiB, cost, $"a read of {StackedTags} stacked tags allocated {cost} bytes");
 	}
 
 	// Only compression keeps a frame as stored. A frame with other format flags and no compression is written again with

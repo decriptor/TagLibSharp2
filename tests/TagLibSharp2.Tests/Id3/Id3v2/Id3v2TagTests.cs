@@ -517,19 +517,34 @@ public class Id3v2TagTests
 		Assert.IsGreaterThanOrEqualTo (3, result.Tag!.Frames.Count);
 	}
 
-	// The same sizes written: a v2.4 frame of 200 bytes has the size 00 00 01 48, a v2.3 one 00 00 00 C8.
+	// The same sizes written: a v2.4 frame of 200 bytes has the size 00 00 01 48, a v2.3 one 00 00 00 C8. The tag's own
+	// size is syncsafe in both versions (ID3v2.3.0 §3.1): the 210 bytes of the frame are 1 x 128 + 82, 00 00 01 52.
+	// The text is one byte a letter in ISO-8859-1 (encoding 0) and in UTF-8 (3), which only v2.4 defines.
 	[TestMethod]
-	[DataRow (Id3v2Version.V24, new byte[] { 0x00, 0x00, 0x01, 0x48 })]
-	[DataRow (Id3v2Version.V23, new byte[] { 0x00, 0x00, 0x00, 0xC8 })]
-	public void Render_FrameOfTwoHundredBytes_WritesTheSizeItsVersionDefines (Id3v2Version version, byte[] size)
+	[DataRow (Id3v2Version.V24, (byte)4, new byte[] { 0x00, 0x00, 0x01, 0x48 })]
+	[DataRow (Id3v2Version.V23, (byte)3, new byte[] { 0x00, 0x00, 0x00, 0xC8 })]
+	public void Render_FrameOfTwoHundredBytes_WritesTheSizeItsVersionDefines (Id3v2Version version, byte major, byte[] size)
 	{
 		var tag = new Id3v2Tag (version) { Title = new string ('A', 199) };
 
 		var data = tag.Render (paddingSize: 0).ToArray ();
 
-		CollectionAssert.AreEqual ("TIT2"u8.ToArray (), data[10..14]);
-		CollectionAssert.AreEqual (size, data[14..18]);
 		Assert.AreEqual (10 + 10 + 200, data.Length);
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, major, 0x00, 0x00, 0x00, 0x00, 0x01, 0x52], data[..10]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, .. size, 0x00, 0x00], data[10..20]);
+		Assert.IsTrue (data[20] == 0 || (data[20] == 3 && major == 4), $"encoding {data[20]}");
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..]);
+	}
+
+	[TestMethod]
+	public void GetTextFrame_ExistingFrame_ReturnsValue ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Title, TestConstants.Metadata.Title, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Title, result.Tag!.GetTextFrame (TestConstants.FrameIds.Title));
 	}
 
 	[TestMethod]
@@ -683,7 +698,9 @@ public class Id3v2TagTests
 
 		Assert.AreEqual (10 + 12 + 100, data.Length);
 		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70], data[..10]);
-		CollectionAssert.AreEqual ("TIT2"u8.ToArray (), data[10..14]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00], data[10..20]);
+		Assert.IsTrue (data[20] is 0 or 3, "ISO-8859-1 or UTF-8: one byte for X in either");
+		Assert.AreEqual ((byte)'X', data[21]);
 		CollectionAssert.AreEqual (new byte[100], data[22..]);
 	}
 

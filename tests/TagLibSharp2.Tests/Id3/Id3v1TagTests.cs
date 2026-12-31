@@ -181,7 +181,8 @@ public class Id3v1TagTests
 	}
 
 	// ID3v1.0: with no track the comment has all 30 bytes, 97 to 126. A field longer than its space is cut to it:
-	// 50 X's leave 30 at 3 to 32, and the artist at 33 is untouched.
+	// 50 X's leave 30 at 3 to 32, and the artist at 33 is untouched. A field with no value is zero bytes, and no genre
+	// is index 255.
 	[TestMethod]
 	public void Render_NoTrackAndLongFields_FillTheirSpaceAndNoMore ()
 	{
@@ -192,11 +193,12 @@ public class Id3v1TagTests
 
 		var data = tag.Render ().ToArray ();
 
-		Assert.AreEqual (128, data.Length);
-		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'X', 30).ToArray (), data[3..33]);
-		CollectionAssert.AreEqual (new byte[60], data[33..93], "the artist and the album");
-		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'c', 30).ToArray (), data[97..127]);
-		Assert.AreEqual (255, data[127], "no genre is index 255");
+		var expected = new byte[128];
+		"TAG"u8.CopyTo (expected);
+		expected.AsSpan (3, 30).Fill ((byte)'X');
+		expected.AsSpan (97, 30).Fill ((byte)'c');
+		expected[127] = 255;
+		CollectionAssert.AreEqual (expected, data);
 	}
 
 	[TestMethod]

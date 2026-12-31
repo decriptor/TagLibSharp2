@@ -74,6 +74,8 @@ public class UniqueFileIdFrameTests
 
 		byte[] expected = [.. "http://musicbrainz.org"u8, 0x00, .. "f47ac10b-58cc-4372-a567-0e02b2c3d479"u8];
 		CollectionAssert.AreEqual (expected, body);
+		Assert.AreEqual ("UFID", UniqueFileIdFrame.FrameId);
+		Assert.AreEqual ("http://musicbrainz.org", UniqueFileIdFrame.MusicBrainzOwner);
 	}
 
 	[TestMethod]

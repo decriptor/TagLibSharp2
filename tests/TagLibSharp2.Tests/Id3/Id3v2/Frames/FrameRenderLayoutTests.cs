@@ -51,8 +51,8 @@ public sealed class FrameRenderLayoutTests
 	// (structure §4: "Strings ... terminated with $00 00" for UTF-16).
 	[TestMethod]
 	public void UserText_Utf16_HasABomBeforeEachStringAndATwoByteTerminator () =>
-		AssertBody ([0x01, 0xFF, 0xFE, 0x44, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65],
-			new UserTextFrame ("D", "\u65E5", TextEncodingType.Utf16WithBom).RenderContent ());
+		AssertBody ([0x01, 0xFF, 0xFE, 0x44, 0x00, 0x65, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65],
+			new UserTextFrame ("De", "\u65E5", TextEncodingType.Utf16WithBom).RenderContent ());
 
 	// §4.2.6 with encoding 3: one terminator byte after the description.
 	[TestMethod]
@@ -75,8 +75,8 @@ public sealed class FrameRenderLayoutTests
 	// §4.10 with encoding 1: the language stays three ISO-8859-1 bytes; each string has its own BOM.
 	[TestMethod]
 	public void Comment_Utf16_HasABomBeforeEachString () =>
-		AssertBody ([0x01, .. "eng"u8, 0xFF, 0xFE, 0x44, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x54, 0x00],
-			new CommentFrame ("T", "eng", "D", TextEncodingType.Utf16WithBom).RenderContent ());
+		AssertBody ([0x01, .. "eng"u8, 0xFF, 0xFE, 0x44, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x54, 0x00, 0xE5, 0x65],
+			new CommentFrame ("T\u65E5", "eng", "D", TextEncodingType.Utf16WithBom).RenderContent ());
 
 	// §4.8 USLT: text encoding, language, content descriptor, 00, the lyrics. A line break is 0A (structure §4).
 	[TestMethod]
@@ -87,8 +87,8 @@ public sealed class FrameRenderLayoutTests
 	// §4.8 with encoding 1: a BOM before the descriptor and before the lyrics, and a 16-bit terminator between them.
 	[TestMethod]
 	public void Lyrics_Utf16_HasABomBeforeEachString () =>
-		AssertBody ([0x01, .. "eng"u8, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65],
-			new LyricsFrame ("\u65E5", "eng", "d", TextEncodingType.Utf16WithBom).RenderContent ());
+		AssertBody ([0x01, .. "eng"u8, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65, 0x4C, 0x00],
+			new LyricsFrame ("\u65E5L", "eng", "d", TextEncodingType.Utf16WithBom).RenderContent ());
 
 	// §4.8: an empty content descriptor is its terminator alone.
 	[TestMethod]
@@ -124,14 +124,14 @@ public sealed class FrameRenderLayoutTests
 	// terminator.
 	[TestMethod]
 	public void GeneralObject_Utf16_HasABomBeforeTheFileNameAndTheDescription () =>
-		AssertBody ([0x01, .. "a/b"u8, 0x00, 0xFF, 0xFE, 0x66, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65, 0x00, 0x00, 0x07],
-			new GeneralObjectFrame ("a/b", "f", "\u65E5", new BinaryData ([0x07]), TextEncodingType.Utf16WithBom).RenderContent ());
+		AssertBody ([0x01, .. "a/b"u8, 0x00, 0xFF, 0xFE, 0x66, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65, 0x44, 0x00, 0x00, 0x00, 0x07],
+			new GeneralObjectFrame ("a/b", "f", "\u65E5D", new BinaryData ([0x07]), TextEncodingType.Utf16WithBom).RenderContent ());
 
-	// Structure §4: encoding 2 is UTF-16BE without a BOM: 'f' is 00 66, U+65E5 is 65 E5.
+	// Structure §4: encoding 2 is UTF-16BE without a BOM: 'f' is 00 66, U+65E5 is 65 E5, 'D' is 00 44.
 	[TestMethod]
 	public void GeneralObject_Utf16BigEndian_HasNoBom () =>
-		AssertBody ([0x02, .. "a/b"u8, 0x00, 0x00, 0x66, 0x00, 0x00, 0x65, 0xE5, 0x00, 0x00, 0x07],
-			new GeneralObjectFrame ("a/b", "f", "\u65E5", new BinaryData ([0x07]), TextEncodingType.Utf16BE).RenderContent ());
+		AssertBody ([0x02, .. "a/b"u8, 0x00, 0x00, 0x66, 0x00, 0x00, 0x65, 0xE5, 0x00, 0x44, 0x00, 0x00, 0x07],
+			new GeneralObjectFrame ("a/b", "f", "\u65E5D", new BinaryData ([0x07]), TextEncodingType.Utf16BE).RenderContent ());
 
 	// §4.17 POPM: email, 00, rating (1 byte), counter.
 	// §4.17: "If no personal counter is wanted it may be omitted."
@@ -205,9 +205,9 @@ public sealed class FrameRenderLayoutTests
 			ContentType = SyncLyricsType.Lyrics,
 			Encoding = TextEncodingType.Utf16WithBom,
 		};
-		frame.AddSyncItem ("\u65E5", 258);
+		frame.AddSyncItem ("\u65E5A", 258);
 
-		AssertBody ([0x01, .. "eng"u8, 0x02, 0x01, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02],
+		AssertBody ([0x01, .. "eng"u8, 0x02, 0x01, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02],
 			frame.RenderContent ());
 	}
 
@@ -268,21 +268,21 @@ public sealed class FrameRenderLayoutTests
 	[TestMethod]
 	public void Read_Utf16Comment_TakesTheLanguageAndBothStrings ()
 	{
-		var frame = CommentFrame.Read ([0x01, .. "fra"u8, 0xFF, 0xFE, 0x44, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65], Id3v2Version.V24).Frame!;
+		var frame = CommentFrame.Read ([0x01, .. "fra"u8, 0xFF, 0xFE, 0x44, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0x54, 0x00, 0xE5, 0x65], Id3v2Version.V24).Frame!;
 
 		Assert.AreEqual ("fra", frame.Language);
 		Assert.AreEqual ("D", frame.Description);
-		Assert.AreEqual ("\u65E5", frame.Text);
+		Assert.AreEqual ("T\u65E5", frame.Text);
 	}
 
 	[TestMethod]
 	public void Read_Utf16Lyrics_TakesTheLanguageAndBothStrings ()
 	{
-		var frame = LyricsFrame.Read ([0x01, .. "deu"u8, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65], Id3v2Version.V24).Frame!;
+		var frame = LyricsFrame.Read ([0x01, .. "deu"u8, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xE5, 0x65, 0x4C, 0x00], Id3v2Version.V24).Frame!;
 
 		Assert.AreEqual ("deu", frame.Language);
 		Assert.AreEqual ("d", frame.Description);
-		Assert.AreEqual ("\u65E5", frame.Text);
+		Assert.AreEqual ("\u65E5L", frame.Text);
 	}
 
 	[TestMethod]
@@ -310,17 +310,17 @@ public sealed class FrameRenderLayoutTests
 	public void Read_Utf16SyncLyrics_TakesTheHeaderAndEachItem ()
 	{
 		var frame = SyncLyricsFrame.Read ([0x01, .. "fra"u8, 0x02, 0x01, 0xFF, 0xFE, 0x64, 0x00, 0x00, 0x00,
-			0xFF, 0xFE, 0xE5, 0x65, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
-			0xFF, 0xFE, 0x41, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00], Id3v2Version.V24).Frame!;
+			0xFF, 0xFE, 0xE5, 0x65, 0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
+			0xFF, 0xFE, 0x42, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00], Id3v2Version.V24).Frame!;
 
 		Assert.AreEqual ("fra", frame.Language);
 		Assert.AreEqual (TimestampFormat.Milliseconds, frame.TimestampFormat);
 		Assert.AreEqual (SyncLyricsType.Lyrics, frame.ContentType);
 		Assert.AreEqual ("d", frame.Description);
 		Assert.HasCount (2, frame.SyncItems);
-		Assert.AreEqual ("\u65E5", frame.SyncItems[0].Text);
+		Assert.AreEqual ("\u65E5A", frame.SyncItems[0].Text);
 		Assert.AreEqual (258u, frame.SyncItems[0].Timestamp);
-		Assert.AreEqual ("A", frame.SyncItems[1].Text);
+		Assert.AreEqual ("B", frame.SyncItems[1].Text);
 		Assert.AreEqual (65536u, frame.SyncItems[1].Timestamp);
 	}
 
