@@ -137,15 +137,16 @@ public sealed class OracleTests
 		Assert.IsEmpty (ReadBackContract.SamplesIn ([.. FormatRegistry.Named ("mp3.v24").Bytes, .. "Title 2021 eng Rock v-Moo"u8], "ascii"));
 
 	// "v-Mood" is the ASCII sample of Mood, "Ünï-日本-Mood" its unicode one and "Ünï-Mood" its Latin-1 one
-	// (TagMemberSamples). The encoding named is the first that gives the bytes: UTF-8 for ASCII text in Latin-1.
+	// (TagMemberSamples). The encoding named is the first that gives the bytes: UTF-8 for ASCII text in Latin-1, and
+	// UTF-16 for either byte order.
 	[TestMethod]
 	[DataRow ("ascii", "v-Mood", "utf-8", "utf-8")]
 	[DataRow ("ascii", "v-Mood", "iso-8859-1", "utf-8")]
 	[DataRow ("ascii", "v-Mood", "utf-16", "utf-16")]
-	[DataRow ("ascii", "v-Mood", "utf-16BE", "utf-16BE")]
+	[DataRow ("ascii", "v-Mood", "utf-16BE", "utf-16")]
 	[DataRow ("unicode", "Ünï-日本-Mood", "utf-8", "utf-8")]
 	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16", "utf-16")]
-	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16BE", "utf-16BE")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16BE", "utf-16")]
 	[DataRow ("latin1", "Ünï-Mood", "utf-8", "utf-8")]
 	[DataRow ("latin1", "Ünï-Mood", "iso-8859-1", "iso-8859-1")]
 	public void SamplesIn_ASampleInTheBytes_IsFoundOnce (string samples, string text, string encoding, string named)
@@ -158,6 +159,25 @@ public sealed class OracleTests
 
 		Assert.HasCount (1, found, string.Join ("; ", found));
 		Assert.AreEqual (("Mood", $"\"{text}\" ({named})"), found[0]);
+	}
+
+	// The sample of Album starts those of AlbumArtist and AlbumArtistSort: text is the sample of the longest that is
+	// there, and of a shorter one only where that stands by itself.
+	[TestMethod]
+	[DataRow ("v-AlbumArtistSort", "AlbumArtistSort")]
+	[DataRow ("v-AlbumArtist.", "AlbumArtist")]
+	[DataRow ("v-Album and more", "Album")]
+	[DataRow ("v-AlbumArtistSort v-Album and more", "Album,AlbumArtistSort")]
+	[DataRow ("v-Album v-AlbumArtist v-AlbumArtistSort", "Album,AlbumArtist,AlbumArtistSort")]
+	public void SamplesIn_ASampleThatStartsALongerOne_IsFoundOnlyWhereItStandsByItself (string held, string members)
+	{
+		foreach (var encoding in new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode }) {
+			var found = ReadBackContract.SamplesIn ([1, .. encoding.GetBytes (held), 2], "ascii");
+
+			var named = encoding == System.Text.Encoding.UTF8 ? "utf-8" : "utf-16";
+			Assert.AreEqual (members, string.Join (",", found.Select (sample => sample.Member)), encoding.WebName);
+			Assert.IsTrue (found.All (sample => sample.Text == $"\"v-{sample.Member}\" ({named})"), encoding.WebName + ": " + string.Join ("; ", found));
+		}
 	}
 
 	[TestMethod]

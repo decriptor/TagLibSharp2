@@ -31,9 +31,18 @@ public sealed class ReadBackContract
 {
 	static readonly IReadOnlyList<PropertyInfo> Members = TagMemberSamples.Settable;
 
-	// What the cleared step says where the disc number outlives a null (#370 in ID3v2, #384 in MP4).
-	// The value is followed by the rest of the sentence, so the text is in no line that reports 12 or 1.5.
-	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 1 after it was set to <null>";
+	// What the cleared step says of the disc number after a null: ID3v2 invents a 1 when the total is cleared (#370), and
+	// MP4 keeps the number that was set (#384). The number set is 2, so a number that is kept is not taken for the 1 that
+	// is invented. The value is followed by the rest of the sentence, so the text is in no line that reports 12 or 1.5.
+	const string DiscNumberInvented = "cleared DiscNumber: the tag still reports 1 after it was set to <null>";
+	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 2 after it was set to <null>";
+
+	// The value a member is set to: its TagMemberSamples value, but a disc number of 2 of 3 (there 1 of 2).
+	internal static object Sample (PropertyInfo member, string samples) => member.Name switch {
+		nameof (Tag.DiscNumber) => 2u,
+		nameof (Tag.TotalDiscs) => 3u,
+		_ => TagMemberSamples.Sample (member, samples),
+	};
 
 	// The built fixtures whose view writes its numbers to an ID3v2 tag, and those that take an ID3v2 tag, which are
 	// these and four more. Each is named, so no entry matches a corpus row: the cleared step that shows the failure
@@ -70,9 +79,9 @@ public sealed class ReadBackContract
 	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
 		Expect = "has a character Latin-1 cannot hold", Why = "an MP3 with only an ID3v1 tag refuses a save of a value ID3v1 cannot hold")]
 	[KnownFailure (370, Id3v2Fixtures, "Id3v2Tag|Id3v2Tag.v3|Id3v2Tag.v4",
-		Expect = DiscNumberKept, Why = "TotalDiscs = null on an ID3v2 tag with no TPOS writes TPOS \"1\"; the members are cleared by name, DiscNumber before TotalDiscs")]
+		Expect = DiscNumberInvented, Why = "TotalDiscs = null on an ID3v2 tag with no TPOS writes TPOS \"1\"; the members are cleared by name, DiscNumber before TotalDiscs")]
 	[KnownFailure (370, Id3v2Views, "view",
-		Expect = DiscNumberKept, Why = "the same, through the view of a file whose view writes an ID3v2 tag")]
+		Expect = DiscNumberInvented, Why = "the same, through the view of a file whose view writes an ID3v2 tag")]
 	[KnownFailure (384, "m4a|m4a.*", "*",
 		Expect = DiscNumberKept, Why = "DiscNumber = null on an MP4 tag whose disk atom holds a total keeps the number")]
 	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples) =>
@@ -80,10 +89,11 @@ public sealed class ReadBackContract
 
 	/// <summary>
 	/// The row of <see cref="EverySetValue_ReadsBackAsTheObjectReportsIt"/> on <paramref name="fixture"/>.
-	/// <paramref name="clearedFile"/>, for the Kit's own tests, stands in for the file the cleared save of a built
-	/// fixture wrote.
+	/// For the Kit's own tests, <paramref name="clearedFile"/> stands in for the file the cleared save of a built
+	/// fixture wrote, and <paramref name="cleared"/> for the value a member is cleared with.
 	/// </summary>
-	internal static void Check (ContractFixture fixture, string variantName, string saveName, string readName, string samples, Func<byte[], byte[]>? clearedFile = null)
+	internal static void Check (ContractFixture fixture, string variantName, string saveName, string readName, string samples,
+		Func<byte[], byte[]>? clearedFile = null, Func<PropertyInfo, object?>? cleared = null)
 	{
 		// Any sample in the cleared file is taken for a leftover, so a built fixture must hold none to begin with.
 		if (!fixture.FromCorpus && SamplesIn (fixture.Bytes, samples) is [var held, ..])
@@ -97,8 +107,8 @@ public sealed class ReadBackContract
 			Assert.IsNotNull (tag, $"{fixture.Name} has no {variantName} tag to write through");
 
 			var problems = new List<string> ();
-			SetAndReadBack (file, files, fixture, variant, save, tag, member => TagMemberSamples.Sample (member, samples), "set", problems);
-			var saved = SetAndReadBack (file, files, fixture, variant, save, variant.ReadBack (file) ?? tag, TagMemberSamples.Cleared, "cleared", problems);
+			SetAndReadBack (file, files, fixture, variant, save, tag, member => Sample (member, samples), "set", problems);
+			var saved = SetAndReadBack (file, files, fixture, variant, save, variant.ReadBack (file) ?? tag, cleared ?? TagMemberSamples.Cleared, "cleared", problems);
 			// Every file the cleared save of a built fixture wrote is looked through, whatever else the row found, so a
 			// known failure in a row does not keep this from its file.
 			if (saved && !fixture.FromCorpus) {
@@ -232,13 +242,16 @@ public sealed class ReadBackContract
 	/// <summary>
 	/// The text samples of <paramref name="samples"/> that <paramref name="file"/> holds, found on the bytes and not
 	/// through the library: each free-text sample (one that names its member) is looked for in UTF-8, in UTF-16 of either
-	/// byte order and in Latin-1, and reported once, with the first of those encodings it is found in. Encodings that
+	/// byte order and in Latin-1, and reported once, with the first of those encodings it is found in (UTF-16 without
+	/// its byte order: text in one order holds most of the same text in the other, a byte on). Encodings that
 	/// give a sample the same bytes (an ASCII sample in UTF-8 and in Latin-1) are looked for once. A sample Latin-1
 	/// cannot hold is looked for there with <c>?</c> for each character it cannot, as a writer that substitutes leaves it.
+	/// One sample may be the start of another (<c>v-Album</c> of <c>v-AlbumArtist</c>), so an occurrence that lies
+	/// inside an occurrence of a longer sample is the longer one's, and is not counted.
 	/// </summary>
 	internal static List<(string Member, string Text)> SamplesIn (byte[] file, string samples)
 	{
-		var found = new List<(string, string)> ();
+		var matches = new List<(int Start, int End, string Member, string Sample, string Text)> ();
 		foreach (var member in Members) {
 			var texts = TagMemberSamples.Sample (member, samples) switch {
 				string text => [text],
@@ -246,16 +259,35 @@ public sealed class ReadBackContract
 				_ => Array.Empty<string> (),
 			};
 			foreach (var text in texts.Where (text => text.Contains (member.Name, StringComparison.Ordinal))) {
-				var patterns = TextEncodings.Select (encoding => (encoding.WebName, Bytes: encoding.GetBytes (text))).DistinctBy (pattern => Convert.ToHexString (pattern.Bytes));
-				if (patterns.FirstOrDefault (pattern => file.AsSpan ().IndexOf (pattern.Bytes) >= 0) is { Bytes: not null } pattern)
-					found.Add ((member.Name, $"\"{text}\" ({pattern.WebName})"));
+				var patterns = TextEncodings.Select (encoding => (encoding.Name, Bytes: encoding.Encoding.GetBytes (text))).DistinctBy (pattern => Convert.ToHexString (pattern.Bytes));
+				foreach (var (encoding, bytes) in patterns) {
+					for (var from = 0; file.AsSpan (from).IndexOf (bytes) is >= 0 and var at; from += at + 1)
+						matches.Add ((from + at, from + at + bytes.Length, member.Name, text, $"\"{text}\" ({encoding})"));
+				}
 			}
 		}
 
-		return found;
+		return [.. matches
+			.Where (match => !matches.Any (longer => longer.Start <= match.Start && match.End <= longer.End && longer.End - longer.Start > match.End - match.Start))
+			.DistinctBy (match => (match.Member, match.Sample))
+			.Select (match => (match.Member, match.Text))];
 	}
 
-	static readonly System.Text.Encoding[] TextEncodings = [System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode, System.Text.Encoding.Latin1];
+	/// <summary>
+	/// What <paramref name="tag"/> still holds after every member was cleared, one line a member, judged on the member's
+	/// value and not on its description: a list of one empty string is described as an empty list is.
+	/// </summary>
+	internal static List<string> StillHeld (Tag tag) =>
+		[.. from member in Members
+			let value = member.GetValue (tag)
+			where !TagMemberSamples.IsNothing (value)
+			let held = value is string[] list ? $"{list.Length} value(s) " + TagMemberSamples.Describe (value) : TagMemberSamples.Describe (value)
+			select $"cleared {member.Name}: the tag still reports {held} after it was set to {TagMemberSamples.Describe (TagMemberSamples.Cleared (member))}"];
+
+	static readonly (string Name, System.Text.Encoding Encoding)[] TextEncodings = [
+		("utf-8", System.Text.Encoding.UTF8), ("utf-16", System.Text.Encoding.Unicode), ("utf-16", System.Text.Encoding.BigEndianUnicode),
+		("iso-8859-1", System.Text.Encoding.Latin1),
+	];
 
 	// Whether the step's save wrote a file.
 	static bool SetAndReadBack (IMediaFile file, MockFileSystem files, ContractFixture fixture, TagVariant variant, SaveEntry save,
@@ -280,8 +312,7 @@ public sealed class ReadBackContract
 		// A cleared member of a built fixture holds nothing. The object's report is not taken for this: a setter that
 		// ignores null would report the value it kept, and the file would agree with it.
 		if (step == "cleared" && !fixture.FromCorpus)
-			problems.AddRange (Members.Where (member => !TagMemberSamples.IsNothing (reported[member.Name]))
-				.Select (member => $"cleared {member.Name}: the tag still reports {reported[member.Name]} after it was set to {TagMemberSamples.Describe (TagMemberSamples.Cleared (member))}"));
+			problems.AddRange (StillHeld (tag));
 		var result = save.Save (file, fixture.SourcePath, files, outputProblems: problems);
 		if (result is not { IsSuccess: true }) {
 			if (step == "set" && !fixture.MustSave && SaveAgreementContract.Reference (fixture) is { Result.IsSuccess: false } refused)
