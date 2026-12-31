@@ -99,34 +99,38 @@ public static partial class TestBuilders
 
 		/// <summary>
 		/// Builds one WavPack metadata sub-block (WavPack block format): the ID byte, the data size in 16-bit words,
-		/// then the data. <paramref name="data"/> must be an even number of bytes, so no odd-size flag is set.
+		/// then the data. Data of an odd number of bytes sets ID_ODD_SIZE (0x40) in the ID and is followed by one
+		/// padding byte, as the format says; data of an even number is written as it is, with the ID as given.
 		/// </summary>
 		/// <param name="id">The ID byte, the function in the low 6 bits and flags in the top 2 plus the optional bit 0x20.</param>
-		/// <param name="data">The sub-block data, an even number of bytes.</param>
-		public static byte[] CreateSubBlock (byte id, byte[] data)
-		{
-			if ((data.Length & 1) != 0)
-				throw new ArgumentException ("A sub-block without the odd-size flag holds a whole number of words.", nameof (data));
+		/// <param name="data">The sub-block data.</param>
+		public static byte[] CreateSubBlock (byte id, byte[] data) =>
+			(data.Length & 1) == 0
+				? [id, (byte)(data.Length / 2), .. data]
+				: [(byte)(id | 0x40), (byte)((data.Length + 1) / 2), .. data, 0];
 
-			return [id, (byte)(data.Length / 2), .. data];
+		/// <summary>
+		/// Builds one WavPack block whose metadata holds a custom sample rate: ID_SAMPLE_RATE, 0x27 (function 7 with
+		/// ID_OPTIONAL_DATA 0x20), with the rate little-endian. The sample rate index is 15, stereo, 16-bit.
+		/// </summary>
+		/// <param name="sampleRate">The rate in Hz.</param>
+		/// <param name="threeBytes">The rate in 3 bytes, as a writer stores it, so the sub-block has the odd-size flag
+		/// (0x67) and a padding byte; otherwise in 4 bytes with no flag.</param>
+		/// <param name="totalSamples">The total samples field and the block samples field.</param>
+		public static byte[] CreateWithCustomSampleRate (int sampleRate, bool threeBytes = false, uint totalSamples = 44100)
+		{
+			byte[] rate = [(byte)(sampleRate & 0xFF), (byte)((sampleRate >> 8) & 0xFF), (byte)((sampleRate >> 16) & 0xFF)];
+			var subBlock = CreateSubBlock (0x27, threeBytes ? rate : [.. rate, 0]);
+			return CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, totalSamples: totalSamples, payload: subBlock);
 		}
 
 		/// <summary>
-		/// Builds one WavPack block whose metadata holds a custom sample rate (sub-block 0x07, optional) as a 3-byte
-		/// little-endian value padded to a whole word. The sample rate index is 15, stereo, 16-bit.
+		/// Builds one WavPack block whose metadata holds a channel info sub-block, ID_CHANNEL_INFO (0x0D), with
+		/// <paramref name="channelCount"/> in the first byte and <paramref name="channelMask"/> in the second. The
+		/// block header is 44100 Hz, stereo, 16-bit.
 		/// </summary>
-		public static byte[] CreateWithCustomSampleRate (int sampleRate)
-		{
-			var subBlock = CreateSubBlock (0x27, [(byte)(sampleRate & 0xFF), (byte)((sampleRate >> 8) & 0xFF), (byte)((sampleRate >> 16) & 0xFF), 0]);
-			return CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, payload: subBlock);
-		}
-
-		/// <summary>
-		/// Builds one WavPack block whose metadata holds a multi-channel info sub-block (0x0D, optional) with
-		/// <paramref name="channelCount"/> in the first byte and a padding byte. The block is 44100 Hz, stereo, 16-bit.
-		/// </summary>
-		public static byte[] CreateWithChannelInfo (int channelCount) =>
-			CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x2D, [(byte)channelCount, 0]));
+		public static byte[] CreateWithChannelInfo (int channelCount, byte channelMask = 0) =>
+			CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x0D, [(byte)channelCount, channelMask]));
 
 		/// <summary>
 		/// Builds a RIFF/WAVE file (44100 Hz, 16-bit, <paramref name="channels"/> channels) whose data chunk holds a

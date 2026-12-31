@@ -438,11 +438,12 @@ public class WavPackFileTests
 	// gives a size of 2 words and pads with one byte: 100000 Hz (0x0186A0) is 67 02 A0 86 01 00. The second row is the same value
 	// in 4 bytes with no odd-size flag.
 	[TestMethod]
-	[DataRow (new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
-	[DataRow (new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
-	public void Parse_RateIndex15_ReadsTheRateFromTheSampleRateSubBlock (byte[] subBlock)
+	[DataRow (true, new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
+	[DataRow (false, new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
+	public void Parse_RateIndex15_ReadsTheRateFromTheSampleRateSubBlock (bool threeBytes, byte[] subBlock)
 	{
-		var data = TestBuilders.WavPack.CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, totalSamples: 200000, payload: subBlock);
+		var data = TestBuilders.WavPack.CreateWithCustomSampleRate (100000, threeBytes, totalSamples: 200000);
+		CollectionAssert.AreEqual (subBlock, data[32..], "the sub-block the builder writes after the 32-byte header");
 
 		var file = WavPackFile.Read (data).File!;
 
@@ -455,8 +456,8 @@ public class WavPackFileTests
 	[TestMethod]
 	public void Parse_ChannelInfoSubBlock_ReadsTheChannelCount ()
 	{
-		byte[] subBlock = [0x0D, 0x01, 6, 0x3F];
-		var data = TestBuilders.WavPack.CreateBlock (blockSize: (uint)(24 + subBlock.Length), payload: subBlock);
+		var data = TestBuilders.WavPack.CreateWithChannelInfo (6, channelMask: 0x3F);
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 6, 0x3F }, data[32..], "the sub-block the builder writes after the 32-byte header");
 
 		var file = WavPackFile.Read (data).File!;
 
