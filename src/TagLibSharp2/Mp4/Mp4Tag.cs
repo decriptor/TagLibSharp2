@@ -1093,13 +1093,16 @@ public sealed class Mp4Tag : Tag
 
 	internal string? GetFreeform (string mean, string name) => FirstText (FreeformId (mean, name));
 
-	// The first non-empty text of the freeform field with this id (see FreeformId), or null.
+	// The first non-empty text of the freeform field with this id (see FreeformId), or null. A data atom that is not
+	// text is passed over, as GetCustomField passes over it (#405).
 	string? FirstText (string id)
 	{
 		if (!_freeform.TryGetValue (id, out var field) || field.Atoms.Count == 0)
 			return null;
 
 		foreach (var atom in field.Atoms) {
+			if (!IsText (atom))
+				continue;
 			var text = atom.ToUtf8String ();
 			if (!string.IsNullOrEmpty (text))
 				return text;
@@ -1107,6 +1110,11 @@ public sealed class Mp4Tag : Tag
 
 		return null;
 	}
+
+	// The data atoms a freeform field's text is read from: type 1 is UTF-8, and type 0, which states no type, is read as
+	// UTF-8. Every other type is a number, an image or another encoding (Apple, QuickTime File Format, "Well-known
+	// types").
+	static bool IsText (Mp4DataAtom atom) => atom.TypeIndicator is Mp4AtomMapping.TypeBinary or Mp4AtomMapping.TypeUtf8;
 
 	internal void SetFreeform (string mean, string name, string? value)
 	{
@@ -1301,7 +1309,7 @@ public sealed class Mp4Tag : Tag
 
 		var values = new List<string> (field.Atoms.Count);
 		foreach (var dataAtom in field.Atoms) {
-			if (dataAtom.TypeIndicator is not (Mp4AtomMapping.TypeBinary or Mp4AtomMapping.TypeUtf8))
+			if (!IsText (dataAtom))
 				continue;
 			var text = dataAtom.ToUtf8String ();
 			if (!string.IsNullOrEmpty (text))

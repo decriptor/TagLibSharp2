@@ -569,17 +569,31 @@ public static partial class TestBuilders
 		/// <summary>
 		/// Creates ---- (freeform) atom: a mean box, a name box and a text data box with the given locale.
 		/// </summary>
-		public static byte[] CreateFreeformAtom (string domain, string name, string value, uint locale = 0)
+		public static byte[] CreateFreeformAtom (string domain, string name, string value, uint locale = 0) =>
+			CreateFreeformAtom (domain, name, 1, Encoding.UTF8.GetBytes (value), locale);
+
+		/// <summary>
+		/// Creates ---- (freeform) atom: a mean box, a name box and one data box of the given type.
+		/// </summary>
+		/// <param name="domain">The mean.</param>
+		/// <param name="name">The name.</param>
+		/// <param name="typeIndicator">Data-atom type code, which has three bytes: 1 is UTF-8, 21 a signed integer.</param>
+		/// <param name="payload">Bytes after the locale field.</param>
+		/// <param name="locale">Locale field. Zero is the usual value.</param>
+		public static byte[] CreateFreeformAtom (string domain, string name, int typeIndicator, byte[] payload, uint locale = 0)
 		{
+			if (typeIndicator is < 0 or > 0xFFFFFF)
+				throw new ArgumentOutOfRangeException (nameof (typeIndicator), typeIndicator, "A data atom's type has three bytes.");
+
 			using var builder = new BinaryDataBuilder ();
 
 			builder.Add (CreateFreeformMeanAndName (domain, name));
 
 			// data box
 			using var dataContent = new BinaryDataBuilder ();
-			dataContent.AddUInt32BE (1); // Text
+			dataContent.AddUInt32BE ((uint)typeIndicator);
 			dataContent.AddUInt32BE (locale);
-			dataContent.Add (Encoding.UTF8.GetBytes (value));
+			dataContent.Add (payload);
 			builder.Add (CreateBox ("data", dataContent.ToArray ()));
 
 			return CreateBox ("----", builder.ToArray ());
