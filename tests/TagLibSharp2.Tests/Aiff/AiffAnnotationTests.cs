@@ -91,6 +91,25 @@ public partial class AiffAnnotationTests
 		Assert.IsNull (empty.Tag.Comment);
 	}
 
+	// The library's choice: every file comment is kept, one per line, in file order, and an empty one adds no line.
+	// AIFF 1.3 allows any number of ANNO chunks and of comments in a COMT chunk and gives no way to join them, and the
+	// readers differ. Two ANNO chunks: ffprobe 9.1 shows the last ("Take 2"), MediaInfo 26.12 "Creator: Logic / Take 2",
+	// ExifTool 13.71 (-a) both. Comments in COMT: ExifTool lists each; ffprobe and MediaInfo show none.
+	[TestMethod]
+	[DataRow ("three comments in one COMT, the middle one empty", "Take 2\nTake 3")]
+	[DataRow ("two ANNO chunks", "Creator: Logic\nTake 2")]
+	[DataRow ("two COMT chunks", "Take 1\nTake 2")]
+	public void Read_SeveralFileComments_JoinsThemWithLineFeedsInOrder (string layout, string expected)
+	{
+		var file = ReadAiff (layout switch {
+			"three comments in one COMT, the middle one empty" => Form (Comt ("Take 2", "", "Take 3"), Comm ()),
+			"two ANNO chunks" => Form (Text ("ANNO", "Creator: Logic"), Text ("ANNO", "Take 2"), Comm ()),
+			_ => Form (Comt ("Take 1"), Comt ("Take 2"), Comm ()),
+		});
+
+		Assert.AreEqual (expected, file.Tag!.Comment);
+	}
+
 	[TestMethod]
 	public void Read_TwoAnnoChunks_KeepsBoth ()
 	{
@@ -120,6 +139,10 @@ public partial class AiffAnnotationTests
 		Assert.AreEqual (" Creator: Logic", anno.Tag!.Comment);
 	}
 
+	// The library's choice: a COMT comment for marker 0 (AIFF 1.3: a comment "not linked to a marker") is the file
+	// comment ahead of ANNO, which the AIFF-C draft discourages in favour of the Comments chunk. ExifTool 13.71
+	// agrees (Comment "Take 2", Annotation "Creator: Logic"); ffprobe 9.1 and MediaInfo 26.12 do not read COMT and
+	// show the ANNO text.
 	[TestMethod]
 	public void Read_AnnoAndComt_PrefersMarkerZero ()
 	{
@@ -721,6 +744,10 @@ public partial class AiffAnnotationTests
 		Assert.AreEqual ("Take 2", file.Tag!.Comment);
 	}
 
+	// The library's choice: the ID3 chunk is the store the library writes, so its value is read ahead of the native
+	// chunk's, in either chunk order. The readers differ: for these bytes ffprobe 9.1 shows both (comment and
+	// comment-eng), ExifTool 13.71 both groups, and MediaInfo 26.12 the ANNO text with a note that the ID3v2 comment
+	// does not match.
 	[TestMethod]
 	public void Read_Id3Comment_WinsOverAnno ()
 	{
@@ -777,6 +804,11 @@ public partial class AiffAnnotationTests
 		Assert.IsNull (file.Tag.Comment);
 	}
 
+	// The library's choice, as for the comment: the ID3 chunk's value is read ahead of NAME and AUTH. The readers
+	// differ: for these bytes ffprobe 9.1 shows title=Song (with From Id3 as a second title when the ID3 chunk comes
+	// later), MediaInfo 26.12 Title "Song" and Performer "A Person", and ExifTool 13.71 both groups. A title or artist
+	// edit drops the native chunk (SetTitleArtistCopyright_WriteId3AndDropOverriddenNative), so those readers show the
+	// new value after a save.
 	[TestMethod]
 	public void Read_Id3Title_WinsOverName ()
 	{
