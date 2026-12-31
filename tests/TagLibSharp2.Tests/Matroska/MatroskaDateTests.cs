@@ -50,7 +50,7 @@ public partial class MatroskaFileTests
 	[KnownFailure (328, "read", Why = "DATE_RECORDED is read as the original release date",
 		Expect = "OriginalReleaseDate reads \"2017\", the DATE_RECORDED, where the nested \"1970\" is expected")]
 	[KnownFailure (328, "write", Why = "the original release date is written as DATE_RECORDED",
-		Expect = "OriginalReleaseDate = 2001 wrote [30: TITLE=T, DATE_RECORDED=2001], a DATE_RECORDED")]
+		Expect = "OriginalReleaseDate = 2001 wrote [Tag(Targets(TargetTypeValue=30), SimpleTag(TagName=TITLE, TagString=T), SimpleTag(TagName=DATE_RECORDED, TagString=2001))], a DATE_RECORDED")]
 	public void OriginalReleaseDate_IsTheDateReleasedInOriginal_NotTheRecordingDate (string what)
 	{
 		var nested = Master (0x67C8, Element (0x45A3, "ORIGINAL"u8), SimpleTag ("DATE_RELEASED", "1970"));
@@ -70,32 +70,24 @@ public partial class MatroskaFileTests
 		file.Tag.OriginalReleaseDate = "2001";
 		var saved = file.Render (plain).ToArray ();
 
-		// The message lists every Tag written, so the known failure is that one file and no other.
-		if (HasTagName (saved, "DATE_RECORDED"))
-			Assert.Fail ($"OriginalReleaseDate = 2001 wrote [{TagsAsText (saved)}], a DATE_RECORDED");
-		// The date is a SimpleTag nested in the ORIGINAL SimpleTag, as the tagging spec nests tags.
-		Assert.IsTrue (TrySegmentBody (saved, out var body, out _));
-		var inOriginal = Children (body, MatroskaIds.Tags).SelectMany (tags => Children (tags, MatroskaIds.Tag))
-			.SelectMany (tag => Children (tag, MatroskaIds.SimpleTag))
-			.Where (simple => System.Text.Encoding.UTF8.GetString (Children (simple, MatroskaIds.TagName)[0]) == "ORIGINAL")
-			.SelectMany (simple => Children (simple, MatroskaIds.SimpleTag))
-			.Select (simple => System.Text.Encoding.UTF8.GetString (Children (simple, MatroskaIds.TagName)[0]) + "=" + System.Text.Encoding.UTF8.GetString (Children (simple, MatroskaIds.TagString)[0]));
-		Assert.AreEqual ("DATE_RELEASED=2001", string.Join (",", inOriginal));
-	}
+		// The message is every element the Tags element holds, so the known failure is that one file and no other: the
+		// one Tag, still the file's own (a TargetTypeValue of 30 and no UID), its TITLE as it was, then DATE_RECORDED.
+		var tags = Elements (TagsBody (saved));
+		var written = string.Join (", ", tags.Select (AsText));
+		if (written.Contains ("TagName=DATE_RECORDED", StringComparison.Ordinal))
+			Assert.Fail ($"OriginalReleaseDate = 2001 wrote [{written}], a DATE_RECORDED");
 
-	// Every Tag of the file as "level: NAME=text, ..." (no level for an empty Targets), a SimpleTag's nested SimpleTags
-	// in braces after it, the Tags separated by " | ".
-	static string TagsAsText (byte[] file)
-	{
-		static string Simple (byte[] simple) =>
-			string.Join ("", Children (simple, MatroskaIds.TagName).Select (System.Text.Encoding.UTF8.GetString))
-			+ string.Join ("", Children (simple, MatroskaIds.TagString).Select (text => "=" + System.Text.Encoding.UTF8.GetString (text)))
-			+ (Children (simple, MatroskaIds.SimpleTag) is { Count: > 0 } nested ? "{" + string.Join (", ", nested.Select (Simple)) + "}" : "");
-
-		Assert.IsTrue (TrySegmentBody (file, out var body, out _));
-		return string.Join (" | ", Children (body, MatroskaIds.Tags).SelectMany (tags => Children (tags, MatroskaIds.Tag)).Select (tag =>
-			string.Join ("", Children (tag, MatroskaIds.Targets).SelectMany (targets => Children (targets, MatroskaIds.TargetTypeValue)).Select (level => level[^1] + ": "))
-			+ string.Join (", ", Children (tag, MatroskaIds.SimpleTag).Select (Simple))));
+		// That Tag, with the same Targets and the TITLE as it was, then ORIGINAL: the date is a SimpleTag nested in the
+		// ORIGINAL SimpleTag, as the tagging spec nests tags.
+		Assert.AreEqual (1, tags.Count, written);
+		var children = Elements (tags[0].Data);
+		Assert.AreEqual (3, children.Count, written);
+		Assert.AreEqual ("Targets(TargetTypeValue=30)", AsText (children[0]), written);
+		Assert.AreEqual ("SimpleTag(TagName=TITLE, TagString=T)", AsText (children[1]), written);
+		Assert.AreEqual (MatroskaIds.SimpleTag, children[2].Id, written);
+		var inOriginal = Elements (children[2].Data);
+		Assert.AreEqual ("TagName=ORIGINAL", AsText (inOriginal[0]), written);
+		Assert.AreEqual ("SimpleTag(TagName=DATE_RELEASED, TagString=2001)", string.Join (", ", inOriginal.Where (element => element.Id == MatroskaIds.SimpleTag).Select (AsText)), written);
 	}
 
 	// The Tag as ffmpeg 9.1 orders it: `ffmpeg -f lavfi -i sine=duration=1 -c:a libopus -metadata artist=Old
@@ -124,6 +116,10 @@ public partial class MatroskaFileTests
 		});
 
 		Assert.AreEqual ("ARTIST,DATE,ALBUM,ENCODER", TagShapes (saved), edit);
+		// The whole Tags element: the one Tag, untargeted as it was, with the new value where the old one was.
+		CollectionAssert.AreEqual (
+			FfmpegOrderedTag (SimpleTag ("ARTIST", edit is "artist" or "performers" ? "New" : "Old"), SimpleTag ("DATE", edit == "year" ? "2024" : "1999"), SimpleTag ("ALBUM", edit == "album" ? "New" : "Alb")),
+			TagsBody (saved), edit);
 		var (name, old, replaced) = edit switch {
 			"year" => ("DATE", "1999", "2024"),
 			"album" => ("ALBUM", "Alb", "New"),

@@ -41,8 +41,9 @@ public partial class MatroskaFileTests
 
 		// The two values are SimpleTags of the target-30 Tag, after its TITLE, and the target-50 Tag is as it was.
 		var saved = file.Render (original).ToArray ();
-		Assert.AreEqual (1, Kit.Bytes.Count (saved, TagElement (30, SimpleTag ("TITLE", "Track"), SimpleTag ("MY_FIELD", "a"), SimpleTag ("MY_FIELD", "b"))));
-		Assert.AreEqual (1, Kit.Bytes.Count (saved, TagElement (50, SimpleTag ("TITLE", "Album"))));
+		CollectionAssert.AreEqual (
+			Kit.Nesting.Concat (TagElement (50, SimpleTag ("TITLE", "Album")), TagElement (30, SimpleTag ("TITLE", "Track"), SimpleTag ("MY_FIELD", "a"), SimpleTag ("MY_FIELD", "b"))),
+			TagsBody (saved));
 		AssertCustom (again.Tag.GetCustomField ("MY_FIELD"), "a", "b");
 		Assert.AreEqual ("Album", again.Tag.Album);
 		Assert.AreEqual ("Track", again.Tag.Title);

@@ -809,7 +809,7 @@ public partial class MatroskaFileTests
 		// The album is an ALBUM beside the TITLE, in the one untargeted Tag, and no second TITLE is written. On that Tag
 		// ffprobe 9.1 prints TAG:TITLE=KeepTitle and TAG:ALBUM=NewAlbum, exiftool 13.71 "Title: KeepTitle" and
 		// "Album: NewAlbum", and MediaInfo 26.12 "Title: KeepTitle" and "ALBUM: NewAlbum".
-		Assert.AreEqual (1, Kit.Bytes.Count (bytes, Master (0x7373, Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("TITLE", "KeepTitle"), SimpleTag ("ALBUM", "NewAlbum"))));
+		CollectionAssert.AreEqual (Master (0x7373, Master (0x63C0, Array.Empty<byte> ()), SimpleTag ("TITLE", "KeepTitle"), SimpleTag ("ALBUM", "NewAlbum")), TagsBody (bytes));
 		Assert.AreEqual (1, Kit.Bytes.Count (bytes, Element (0x45A3, "TITLE"u8)), "TITLE SimpleTags in the file");
 	}
 

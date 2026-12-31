@@ -363,6 +363,51 @@ public static class AsfTestBuilder
 	}
 
 	/// <summary>
+	/// Creates one content descriptor from its fields, with no use of the library's descriptor type (ASF specification,
+	/// section 3.11): the Descriptor Name Length WORD, <paramref name="name"/> in UTF-16LE with its terminator, the
+	/// Descriptor Value Data Type WORD (0 Unicode string, 1 BYTE array, 2 BOOL, 3 DWORD, 4 QWORD, 5 WORD), the
+	/// Descriptor Value Length WORD and <paramref name="value"/> as given. Refuses a name or a value longer than its
+	/// 16-bit length field counts.
+	/// </summary>
+	public static byte[] CreateRawDescriptor (string name, ushort type, byte[] value)
+	{
+		var nameBytes = Encoding.Unicode.GetBytes (name + "\0");
+		if (nameBytes.Length > ushort.MaxValue)
+			throw new ArgumentOutOfRangeException (nameof (name), nameBytes.Length, "The Descriptor Name Length is a WORD.");
+		if (value.Length > ushort.MaxValue)
+			throw new ArgumentOutOfRangeException (nameof (value), value.Length, "The Descriptor Value Length is a WORD.");
+
+		var descriptor = new byte[2 + nameBytes.Length + 2 + 2 + value.Length];
+		BinaryPrimitives.WriteUInt16LittleEndian (descriptor, (ushort)nameBytes.Length);
+		nameBytes.CopyTo (descriptor, 2);
+		BinaryPrimitives.WriteUInt16LittleEndian (descriptor.AsSpan (2 + nameBytes.Length), type);
+		BinaryPrimitives.WriteUInt16LittleEndian (descriptor.AsSpan (4 + nameBytes.Length), (ushort)value.Length);
+		value.CopyTo (descriptor, 6 + nameBytes.Length);
+		return descriptor;
+	}
+
+	/// <summary>
+	/// Creates the content of an Extended Content Description Object from descriptors already encoded
+	/// (<see cref="CreateRawDescriptor"/>): the Content Descriptors Count WORD, then the descriptors (ASF
+	/// specification, section 3.11). Refuses more descriptors than the WORD counts.
+	/// </summary>
+	public static byte[] CreateRawExtendedContentDescriptionData (params byte[][] descriptors)
+	{
+		if (descriptors.Length > ushort.MaxValue)
+			throw new ArgumentOutOfRangeException (nameof (descriptors), descriptors.Length, "The Content Descriptors Count is a WORD.");
+
+		var data = new byte[2 + descriptors.Sum (d => d.Length)];
+		BinaryPrimitives.WriteUInt16LittleEndian (data, (ushort)descriptors.Length);
+		var offset = 2;
+		foreach (var descriptor in descriptors) {
+			descriptor.CopyTo (data, offset);
+			offset += descriptor.Length;
+		}
+
+		return data;
+	}
+
+	/// <summary>
 	/// Creates a minimal Data Object.
 	/// </summary>
 	public static byte[] CreateDataObject (ulong packetCount)
