@@ -312,7 +312,10 @@ public sealed class ContractKitTests
 			var saves = SaveEntry.All.Where (save => save.IsOn (type)).ToList ();
 			var edits = Edit.For (type).Select (edit => edit.Name).ToList ();
 
-			if (rows.Count != edits.Count * edits.Count || rows.Select (row => (row.First, row.Second)).Distinct ().Count () != rows.Count)
+			// A fixture no edit changes keeps one row for each save and read its pairs met, checked below with the rest.
+			var noEdit = SaveAfterSaveContract.TakesNoEdit (fixture);
+			if (noEdit ? rows.Select (row => (row.Save, row.Read)).Distinct ().Count () != rows.Count
+				: rows.Count != edits.Count * edits.Count || rows.Select (row => (row.First, row.Second)).Distinct ().Count () != rows.Count)
 				problems.Add ($"{fixture.Name}: {rows.Count} rows for {edits.Count} edits");
 			problems.AddRange (rows.Where (row => ContractRows.Expected (type, row.Read, row.Save).Outcome != SaveOutcome.Writes)
 				.Select (row => $"{fixture.Name}: {row.First} then {row.Second} is not compared: {row.Save} must refuse after {row.Read}"));
@@ -323,7 +326,7 @@ public sealed class ContractKitTests
 				problems.AddRange (ContractRows.ReadsThatRefuse (save, type).Where (read => !refusals.Contains ((save.Name, read.Name)))
 					.Select (read => $"{fixture.Name}: no refusal row for {save} after {read}"));
 			}
-			foreach (var read in ReadEntry.All.Where (read => saves.All (save => ContractRows.Expected (type, read, save).Outcome == SaveOutcome.Writes))) {
+			foreach (var read in ReadEntry.All.Where (read => !noEdit && saves.All (save => ContractRows.Expected (type, read, save).Outcome == SaveOutcome.Writes))) {
 				if (!rows.Where (row => row.Read == read).Select (row => row.First).ToHashSet ().SetEquals (edits))
 					problems.Add ($"{fixture.Name}: {read} misses a first edit");
 				if (!rows.Where (row => row.Read == read).Select (row => row.Second).ToHashSet ().SetEquals (edits))
