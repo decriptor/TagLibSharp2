@@ -22,25 +22,29 @@ public class AudibleTagTests
 		return parsed.Tag!;
 	}
 
+	// The keys are the ones a real .aa file's dictionary holds, as ffprobe and ExifTool list them for one (measured
+	// for the audit in #350): title, author, narrator, provider, pubdate, description, long_description, keywords,
+	// copyright, short_title, parent_title, parent_short_title, product_id, title_id. They are written out here, not
+	// taken from the library's constants, so a renamed key fails.
 	[TestMethod]
 	public void EveryNamedProperty_RoundTripsUnderItsKey ()
 	{
 		var setters = new (string Key, Action<AudibleTag, string?> Set, Func<AudibleTag, string?> Get)[] {
-			(AudibleTag.TitleKey, (t, v) => t.Title = v, t => t.Title),
-			(AudibleTag.AuthorKey, (t, v) => t.Artist = v, t => t.Artist),
-			(AudibleTag.AuthorKey, (t, v) => t.Author = v, t => t.Author),
-			(AudibleTag.NarratorKey, (t, v) => t.Narrator = v, t => t.Narrator),
-			(AudibleTag.ProviderKey, (t, v) => t.Provider = v, t => t.Provider),
-			(AudibleTag.PublishDateKey, (t, v) => t.PublishDate = v, t => t.PublishDate),
-			(AudibleTag.DescriptionKey, (t, v) => t.Description = v, t => t.Description),
-			(AudibleTag.LongDescriptionKey, (t, v) => t.LongDescription = v, t => t.LongDescription),
-			(AudibleTag.KeywordsKey, (t, v) => t.Keywords = v, t => t.Keywords),
-			(AudibleTag.CopyrightKey, (t, v) => t.Copyright = v, t => t.Copyright),
-			(AudibleTag.ShortTitleKey, (t, v) => t.ShortTitle = v, t => t.ShortTitle),
-			(AudibleTag.ParentTitleKey, (t, v) => t.ParentTitle = v, t => t.ParentTitle),
-			(AudibleTag.ParentShortTitleKey, (t, v) => t.ParentShortTitle = v, t => t.ParentShortTitle),
-			(AudibleTag.ProductIdKey, (t, v) => t.ProductId = v, t => t.ProductId),
-			(AudibleTag.TitleIdKey, (t, v) => t.TitleId = v, t => t.TitleId),
+			("title", (t, v) => t.Title = v, t => t.Title),
+			("author", (t, v) => t.Artist = v, t => t.Artist),
+			("author", (t, v) => t.Author = v, t => t.Author),
+			("narrator", (t, v) => t.Narrator = v, t => t.Narrator),
+			("provider", (t, v) => t.Provider = v, t => t.Provider),
+			("pubdate", (t, v) => t.PublishDate = v, t => t.PublishDate),
+			("description", (t, v) => t.Description = v, t => t.Description),
+			("long_description", (t, v) => t.LongDescription = v, t => t.LongDescription),
+			("keywords", (t, v) => t.Keywords = v, t => t.Keywords),
+			("copyright", (t, v) => t.Copyright = v, t => t.Copyright),
+			("short_title", (t, v) => t.ShortTitle = v, t => t.ShortTitle),
+			("parent_title", (t, v) => t.ParentTitle = v, t => t.ParentTitle),
+			("parent_short_title", (t, v) => t.ParentShortTitle = v, t => t.ParentShortTitle),
+			("product_id", (t, v) => t.ProductId = v, t => t.ProductId),
+			("title_id", (t, v) => t.TitleId = v, t => t.TitleId),
 		};
 
 		foreach (var (key, set, get) in setters) {
