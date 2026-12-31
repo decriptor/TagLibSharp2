@@ -124,8 +124,7 @@ public class Id3v1GenreTests
 	// whose ID3v1 tag holds that genre byte (192 files of MPEG frames and a tag, one for each index). The three agree
 	// on 186 names. They differ on six, which are null here and not checked: 40 (AlternRock, Alt. Rock), 59 (Gangsta,
 	// Gangsta Rap), 84 (Fast Fusion, Fast-Fusion), 129 (Hardcore Techno, Hardcore), 133 (Negerpunk, Afro-Punk) and
-	// 146 (Jpop, JPop). Two more are null because this library spells them as the first Winamp list did and no
-	// decision is made: 67 (the readers show Psychedelic, this library Psychadelic) and 123 (A Cappella, A capella).
+	// 146 (Jpop, JPop).
 	static readonly string?[] ReaderNames = [
 		"Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age",
 		"Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska",
@@ -133,13 +132,13 @@ public class Id3v1GenreTests
 		"Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise", null, "Bass",
 		"Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic", "Darkwave",
 		"Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", null,
-		"Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", null, "Rave",
+		"Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave",
 		"Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll",
 		"Hard Rock", "Folk", "Folk-Rock", "National Folk", "Swing", null, "Bebop", "Latin", "Revival", "Celtic",
 		"Bluegrass", "Avantgarde", "Gothic Rock", "Progressive Rock", "Psychedelic Rock", "Symphonic Rock", "Slow Rock",
 		"Big Band", "Chorus", "Easy Listening", "Acoustic", "Humour", "Speech", "Chanson", "Opera", "Chamber Music",
 		"Sonata", "Symphony", "Booty Bass", "Primus", "Porn Groove", "Satire", "Slow Jam", "Club", "Tango", "Samba",
-		"Folklore", "Ballad", "Power Ballad", "Rhythmic Soul", "Freestyle", "Duet", "Punk Rock", "Drum Solo", null,
+		"Folklore", "Ballad", "Power Ballad", "Rhythmic Soul", "Freestyle", "Duet", "Punk Rock", "Drum Solo", "A Cappella",
 		"Euro-House", "Dance Hall", "Goa", "Drum & Bass", "Club-House", null, "Terror", "Indie", "BritPop", null,
 		"Polsk Punk", "Beat", "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover", "Contemporary Christian",
 		"Christian Rock", "Merengue", "Salsa", "Thrash Metal", "Anime", null, "Synthpop", "Abstract", "Art Rock",
@@ -154,7 +153,7 @@ public class Id3v1GenreTests
 	public void GetName_EveryIndexTheReadersAgreeOn_IsTheirName ()
 	{
 		Assert.HasCount (192, ReaderNames);
-		Assert.AreEqual (184, ReaderNames.Count (name => name is not null));
+		Assert.AreEqual (186, ReaderNames.Count (name => name is not null));
 		var wrong = new List<string> ();
 		for (var index = 0; index < ReaderNames.Length; index++) {
 			if (ReaderNames[index] is { } name && Id3v1Genre.GetName ((byte)index) != name)
@@ -176,6 +175,28 @@ public class Id3v1GenreTests
 
 		Assert.IsEmpty (wrong, string.Join ("; ", wrong));
 	}
+
+	// Until 0.8.0 this library named 67 and 123 as the first Winamp list spelled them, so tags and callers hold those
+	// spellings: each still finds its index, without case as every name does, and so is still stored in an ID3v1 tag.
+	[TestMethod]
+	[DataRow ("Psychadelic", (byte)67)]
+	[DataRow ("PSYCHADELIC", (byte)67)]
+	[DataRow ("psychadelic", (byte)67)]
+	[DataRow ("psychedelic", (byte)67)]
+	[DataRow ("A capella", (byte)123)]
+	[DataRow ("A CAPELLA", (byte)123)]
+	[DataRow ("a capella", (byte)123)]
+	[DataRow ("a cappella", (byte)123)]
+	public void GetIndex_EarlierSpellingOf67And123_IsStillItsIndex (string name, byte index) =>
+		Assert.AreEqual (index, Id3v1Genre.GetIndex (name));
+
+	// Only those two spellings are added: a name near them that neither list holds finds nothing.
+	[TestMethod]
+	[DataRow ("Psychadelic Rock")]
+	[DataRow ("Acapella")]
+	[DataRow ("A capella ")]
+	public void GetIndex_NameNearAnEarlierSpelling_IsNotFound (string name) =>
+		Assert.AreEqual ((byte)255, Id3v1Genre.GetIndex (name));
 
 	// As on main: the tests the layout and table tests above also cover, kept beside them.
 	[TestMethod]
