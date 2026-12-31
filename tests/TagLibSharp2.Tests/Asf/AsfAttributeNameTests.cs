@@ -44,6 +44,10 @@ public class AsfAttributeNameTests
 	// two UTF-16 code units) and a line break: UTF-16LE holds each as it is.
 	const string Value = "Zo\u00EB \u4E2D\u6587 \uD83C\uDFB5\nline 2";
 
+	// A descriptor's value length and value for that text, in hex: 34 bytes, the sixteen UTF-16LE code units and the
+	// terminator. Album_Al_IsTheDescriptorFfmpegWrites checks the encoder that the messages below are compared with.
+	const string SampleValueHex = "2200" + "5A006F00EB002000" + "2D4E87652000" + "3CD8B5DF" + "0A00" + "6C0069006E0065002000" + "3200" + "0000";
+
 	/// <summary>Members stored as one Unicode string descriptor, and the attribute that holds each.</summary>
 	public static IEnumerable<object[]> StringAttributes => [
 		// WMF and Picard (album, albumartist, date, genre, composer, conductor, label, lyrics, isrc, subtitle,
@@ -86,7 +90,9 @@ public class AsfAttributeNameTests
 	[ContractTestMethod]
 	[DynamicData (nameof (StringAttributes))]
 	[KnownFailure (327, "OriginalReleaseDate", Why = "written as WM/OriginalReleaseDate, which no reader knows",
-		Expect = "OriginalReleaseDate wrote [WM/OriginalReleaseDate (type 0, the sample text)] where [WM/OriginalReleaseTime (type 0, the sample text)] is expected")]
+		// The data in hex: one descriptor, the name "WM/OriginalReleaseDate" (46 bytes with its terminator), type 0, and
+		// the 34 bytes of the sample text.
+		Expect = "OriginalReleaseDate wrote 0100" + "2E00" + "57004D002F004F0072006900670069006E0061006C00520065006C006500610073006500440061007400650000000000" + SampleValueHex + " where ")]
 	public void StringMember_Set_WritesItsAttributeAsOneUnicodeStringDescriptor (string property, string attribute)
 	{
 		var original = AsfTestBuilder.CreateMinimalWma ();
@@ -97,10 +103,10 @@ public class AsfAttributeNameTests
 		Assert.AreEqual (Value, p.GetValue (file.Tag), $"{property}, read from the tag it was set on");
 		var written = ExtendedContentDescription (file.Render (original));
 
-		// The message says what was written, descriptor by descriptor, so a known failure is one exact outcome.
+		// The message is the object's data, every byte, so a known failure is one exact outcome.
 		var expected = Descriptors (Descriptor (attribute, 0, Text (Value)));
 		if (!written.AsSpan ().SequenceEqual (expected))
-			Assert.Fail ($"{property} wrote {Describe (written)} where {Describe (expected)} is expected");
+			Assert.Fail ($"{property} wrote {Convert.ToHexString (written)} where {Convert.ToHexString (expected)} is expected");
 	}
 
 	[ContractTestMethod]
@@ -113,13 +119,14 @@ public class AsfAttributeNameTests
 
 		var read = (string?)typeof (AsfTag).GetProperty (property)!.GetValue (file.Tag);
 		if (read != Value)
-			Assert.Fail ($"{property} reads {(read is null ? "nothing" : $"\"{read}\"")} from {attribute}, where the sample text is expected");
+			Assert.Fail ($"{property} reads {(read is null ? "nothing" : "UTF-16 " + Convert.ToHexString (Encoding.BigEndianUnicode.GetBytes (read)))} from {attribute}, where the sample text is expected");
 	}
 
 	[ContractTestMethod]
 	[DynamicData (nameof (StringAttributes))]
 	[KnownFailure (327, "OriginalReleaseDate", Why = "a clear leaves WM/OriginalReleaseTime",
-		Expect = "OriginalReleaseDate = null left [Kept (type 0, 6B000000), WM/OriginalReleaseTime (type 0, the sample text)] where [Kept (type 0, 6B000000)] is expected")]
+		// The data in hex: two descriptors, "Kept" as it was (type 0, "k"), then "WM/OriginalReleaseTime" as it was.
+		Expect = "OriginalReleaseDate = null left 0200" + "0A004B006500700074000000000004006B000000" + "2E00" + "57004D002F004F0072006900670069006E0061006C00520065006C006500610073006500540069006D00650000000000" + SampleValueHex + " where ")]
 	public void StringMember_SetNull_RemovesItsDescriptor (string property, string attribute)
 	{
 		var original = FileHolding (Descriptor ("Kept", 0, Text ("k")), Descriptor (attribute, 0, Text (Value)));
@@ -132,7 +139,7 @@ public class AsfAttributeNameTests
 
 		var expected = Descriptors (Descriptor ("Kept", 0, Text ("k")));
 		if (!written.AsSpan ().SequenceEqual (expected))
-			Assert.Fail ($"{property} = null left {Describe (written)} where {Describe (expected)} is expected");
+			Assert.Fail ($"{property} = null left {Convert.ToHexString (written)} where {Convert.ToHexString (expected)} is expected");
 	}
 
 	/// <summary>
@@ -208,7 +215,7 @@ public class AsfAttributeNameTests
 		var asString = Descriptors (Descriptor ("WM/TrackNumber", 0, String300));
 		var asDword = Descriptors (Descriptor ("WM/TrackNumber", 3, Dword300));
 		if (!written.AsSpan ().SequenceEqual (asString) && !written.AsSpan ().SequenceEqual (asDword))
-			Assert.Fail ($"Track = 300 wrote {Describe (written)} where {Describe (asString)} or {Describe (asDword)} is expected");
+			Assert.Fail ($"Track = 300 wrote {Convert.ToHexString (written)} where {Convert.ToHexString (asString)} or {Convert.ToHexString (asDword)} is expected");
 	}
 
 	/// <summary>
@@ -218,7 +225,9 @@ public class AsfAttributeNameTests
 	[ContractTestMethod]
 	[DataRow ("WM/BeatsPerMinute")]
 	[KnownFailure (389, "WM/BeatsPerMinute", Why = "written as a DWORD, where the WMF list types it as a string",
-		Expect = "BeatsPerMinute = 300 wrote [WM/BeatsPerMinute (type 3, 2C010000)] where [WM/BeatsPerMinute (type 0, 3300300030000000)] is expected")]
+		// The data in hex: one descriptor, the name "WM/BeatsPerMinute" (36 bytes with its terminator), type 3, four
+		// bytes, 300.
+		Expect = "BeatsPerMinute = 300 wrote 0100" + "2400" + "57004D002F00420065006100740073005000650072004D0069006E0075007400650000000300" + "0400" + "2C010000" + " where ")]
 	public void BeatsPerMinute_Set_WritesTheIntegerAsAString (string attribute)
 	{
 		var original = AsfTestBuilder.CreateMinimalWma ();
@@ -230,7 +239,7 @@ public class AsfAttributeNameTests
 
 		var expected = Descriptors (Descriptor (attribute, 0, String300));
 		if (!written.AsSpan ().SequenceEqual (expected))
-			Assert.Fail ($"BeatsPerMinute = 300 wrote {Describe (written)} where {Describe (expected)} is expected");
+			Assert.Fail ($"BeatsPerMinute = 300 wrote {Convert.ToHexString (written)} where {Convert.ToHexString (expected)} is expected");
 	}
 
 	[TestMethod]
@@ -472,31 +481,6 @@ public class AsfAttributeNameTests
 
 	// A descriptor laid out as §3.11 gives it, by the Kit's encoder (pinned in BuilderTests).
 	static byte[] Descriptor (string name, ushort type, byte[] value) => AsfTestBuilder.CreateRawDescriptor (name, type, value);
-
-	// The data of an Extended Content Description Object as text: "[name (type N, value), ...]", the value as its
-	// bytes in hex, or "the sample text" for the bytes of Value. Data that is not exactly the descriptors shown (a
-	// count that disagrees, a name with no terminator or two, bytes left over) is shown whole, in hex.
-	static string Describe (byte[] data)
-	{
-		var shown = new List<string> ();
-		var again = new List<byte[]> ();
-		for (var at = 2; at + 2 <= data.Length;) {
-			var nameLength = BinaryPrimitives.ReadUInt16LittleEndian (data.AsSpan (at));
-			if (at + 6 + nameLength > data.Length)
-				break;
-			var name = Encoding.Unicode.GetString (data, at + 2, nameLength).TrimEnd ('\0');
-			var type = BinaryPrimitives.ReadUInt16LittleEndian (data.AsSpan (at + 2 + nameLength));
-			var valueLength = BinaryPrimitives.ReadUInt16LittleEndian (data.AsSpan (at + 4 + nameLength));
-			if (at + 6 + nameLength + valueLength > data.Length)
-				break;
-			var value = data[(at + 6 + nameLength)..(at + 6 + nameLength + valueLength)];
-			shown.Add ($"{name} (type {type}, {(value.AsSpan ().SequenceEqual (Text (Value)) ? "the sample text" : Convert.ToHexString (value))})");
-			again.Add (Descriptor (name, type, value));
-			at += 6 + nameLength + valueLength;
-		}
-
-		return data.AsSpan ().SequenceEqual (Descriptors ([.. again])) ? $"[{string.Join (", ", shown)}]" : Convert.ToHexString (data);
-	}
 
 	// UTF-16LE text with its two-byte terminator.
 	static byte[] Text (string text) => AsfTestBuilder.CreateUtf16String (text);

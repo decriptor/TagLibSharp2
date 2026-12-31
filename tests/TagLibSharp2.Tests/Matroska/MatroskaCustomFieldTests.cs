@@ -12,13 +12,16 @@ public partial class MatroskaFileTests
 {
 	static readonly byte[] Cluster = Master (0x1F43B675, new byte[] { 0x55, 0x66 });
 
-	static MatroskaFile Reopen (MatroskaFile file, byte[] original)
+	static MatroskaFile Reopen (MatroskaFile file, byte[] original) => Reopen (file, original, out _);
+
+	// Saves the file and reads what the save wrote: the result, and in <paramref name="bytes"/> the bytes it was read from.
+	static MatroskaFile Reopen (MatroskaFile file, byte[] original, out byte[] bytes)
 	{
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/f.mkv", original);
 		var saved = file.SaveToFile ("/f.mkv", original, fs);
 		Assert.IsTrue (saved.IsSuccess, saved.Error);
-		var bytes = fs.ReadAllBytes ("/f.mkv");
+		bytes = fs.ReadAllBytes ("/f.mkv");
 		Assert.AreEqual (1, CountOf (bytes, Cluster), "the cluster is copied once");
 		var again = MatroskaFile.Read (bytes);
 		Assert.IsTrue (again.IsSuccess, again.Error);
@@ -37,10 +40,10 @@ public partial class MatroskaFileTests
 		var file = MatroskaFile.Read (original).File!;
 
 		Assert.IsTrue (file.Tag.SetCustomField ("MY_FIELD", "a", "b"));
-		var again = Reopen (file, original);
+		var again = Reopen (file, original, out var saved);
 
-		// The two values are SimpleTags of the target-30 Tag, after its TITLE, and the target-50 Tag is as it was.
-		var saved = file.Render (original).ToArray ();
+		// In the file the save wrote, the two values are SimpleTags of the target-30 Tag, after its TITLE, and the
+		// target-50 Tag is as it was.
 		CollectionAssert.AreEqual (
 			Kit.Nesting.Concat (TagElement (50, SimpleTag ("TITLE", "Album")), TagElement (30, SimpleTag ("TITLE", "Track"), SimpleTag ("MY_FIELD", "a"), SimpleTag ("MY_FIELD", "b"))),
 			TagsBody (saved));

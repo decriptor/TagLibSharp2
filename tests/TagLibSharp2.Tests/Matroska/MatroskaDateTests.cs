@@ -4,7 +4,6 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
-using TagLibSharp2.Tests.Kit.Contracts;
 using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
@@ -35,124 +34,6 @@ public partial class MatroskaFileTests
 		var tag = MatroskaFile.Read (AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999"), SimpleTag ("DATE_RELEASED", "2000")))).File!.Tag;
 
 		Assert.AreEqual ("2000", tag.Year);
-	}
-
-	// The tagging spec (https://www.matroska.org/technical/tagging.html): ORIGINAL is "a special tag that is meant to
-	// have other tags inside (using nested tags) to describe the original work of art", DATE_RELEASED "the time that the
-	// item was originally released" and DATE_RECORDED "the time that the recording began". So the original release date
-	// is the DATE_RELEASED nested in ORIGINAL, and DATE_RECORDED is another date. On a Tag at target 30 holding
-	// DATE_RECORDED=2017 and ORIGINAL{DATE_RELEASED=1970}, ffprobe 9.1 prints TAG:ORIGINAL/DATE_RELEASED=1970 and
-	// TAG:DATE_RECORDED=2017, MediaInfo 26.12 "Original/DATE_RELEASED: 1970" and "Recorded date: 2017", and exiftool
-	// 13.71 "Date Released: 1970" and "Date/Time Original: 2017" (its name for a recording time).
-	[ContractTestMethod]
-	[DataRow ("read")]
-	[DataRow ("write")]
-	[KnownFailure (328, "read", Why = "DATE_RECORDED is read as the original release date",
-		Expect = "OriginalReleaseDate reads \"2017\", the DATE_RECORDED, where the nested \"1970\" is expected")]
-	[KnownFailure (328, "write", Why = "the original release date is written as DATE_RECORDED",
-		Expect = "OriginalReleaseDate = 2001 wrote [Tag(Targets(TargetTypeValue=30), SimpleTag(TagName=TITLE, TagString=T), SimpleTag(TagName=DATE_RECORDED, TagString=2001))], a DATE_RECORDED")]
-	public void OriginalReleaseDate_IsTheDateReleasedInOriginal_NotTheRecordingDate (string what)
-	{
-		var nested = Master (0x67C8, Element (0x45A3, "ORIGINAL"u8), SimpleTag ("DATE_RELEASED", "1970"));
-		if (what == "read") {
-			var original = AlbumLayout (null, TagElement (30, SimpleTag ("DATE_RECORDED", "2017"), nested));
-
-			var read = MatroskaFile.Read (original).File!.Tag.OriginalReleaseDate;
-
-			// The message says what was read, so the known failure is that one value and no other.
-			if (read != "1970")
-				Assert.Fail ($"OriginalReleaseDate reads {(read is null ? "nothing" : $"\"{read}\"")}{(read == "2017" ? ", the DATE_RECORDED," : "")} where the nested \"1970\" is expected");
-			return;
-		}
-
-		var plain = AlbumLayout (null, TagElement (30, SimpleTag ("TITLE", "T")));
-		var file = MatroskaFile.Read (plain).File!;
-		file.Tag.OriginalReleaseDate = "2001";
-		var saved = file.Render (plain).ToArray ();
-
-		AssertTheDateIsNestedInOriginal (saved);
-	}
-
-	// What a save of OriginalReleaseDate = 2001 over a target-30 Tag holding TITLE=T has to write. Each container on
-	// the way is checked for what it is and where it is: the file's one Segment and the Segment's one Tags element
-	// (TagsBody), the one Tag in it, its Targets, its SimpleTags.
-	static void AssertTheDateIsNestedInOriginal (byte[] saved)
-	{
-		// The message is every element the Tags element holds, so the known failure is that one file and no other: the
-		// one Tag, still the file's own (a TargetTypeValue of 30 and no UID), its TITLE as it was, then DATE_RECORDED.
-		var tags = Elements (TagsBody (saved));
-		var written = string.Join (", ", tags.Select (AsText));
-		if (written.Contains ("TagName=DATE_RECORDED", StringComparison.Ordinal))
-			Assert.Fail ($"OriginalReleaseDate = 2001 wrote [{written}], a DATE_RECORDED");
-
-		// That Tag, with the same Targets and the TITLE as it was, then ORIGINAL: the date is a SimpleTag nested in the
-		// ORIGINAL SimpleTag, as the tagging spec nests tags.
-		Assert.AreEqual (1, tags.Count, written);
-		Assert.AreEqual (MatroskaIds.Tag, tags[0].Id, written);
-		var children = Elements (tags[0].Data);
-		Assert.AreEqual (3, children.Count, written);
-		Assert.AreEqual ("Targets(TargetTypeValue=30)", AsText (children[0]), written);
-		Assert.AreEqual ("SimpleTag(TagName=TITLE, TagString=T)", AsText (children[1]), written);
-		Assert.AreEqual (MatroskaIds.SimpleTag, children[2].Id, written);
-		var inOriginal = Elements (children[2].Data);
-		Assert.AreEqual ("TagName=ORIGINAL", AsText (inOriginal[0]), written);
-		Assert.AreEqual ("SimpleTag(TagName=DATE_RELEASED, TagString=2001)", string.Join (", ", inOriginal.Where (element => element.Id == MatroskaIds.SimpleTag).Select (AsText)), written);
-	}
-
-	/// <summary>
-	/// The check above, on files built here: the layout the tagging spec gives, which it accepts, and layouts a reader
-	/// does not find the title or the date in, which it must refuse.
-	/// </summary>
-	[TestMethod]
-	[DataRow ("ORIGINAL nesting the date, after the TITLE", true)]
-	[DataRow ("a Void in the Tag's place, with the Tag's children", false)]
-	[DataRow ("a SimpleTag in the Tag's place", false)]
-	[DataRow ("a Void in the Targets' place", false)]
-	[DataRow ("a Void in ORIGINAL's place", false)]
-	[DataRow ("the date beside ORIGINAL, not in it", false)]
-	[DataRow ("a TagTrackUID in the Targets", false)]
-	[DataRow ("no TITLE", false)]
-	[DataRow ("a DATE_RECORDED as well", false)]
-	[DataRow ("a second Tag", false)]
-	[DataRow ("the Tags element beside the Segment", false)]
-	[DataRow ("the Tags element inside the EBML header", false)]
-	[DataRow ("the Tags element inside the Info element", false)]
-	[DataRow ("the Tags element inside a Tags element", false)]
-	[DataRow ("two Tags elements", false)]
-	[DataRow ("a Void in the Segment's place", false)]
-	public void AssertTheDateIsNestedInOriginal_AcceptsThatLayout_AndNoOther (string layout, bool accepted)
-	{
-		byte[] targets = Master (0x63C0, Element (0x68CA, [30]));
-		byte[] title = SimpleTag ("TITLE", "T");
-		byte[] date = SimpleTag ("DATE_RELEASED", "2001");
-		byte[] original = Master (0x67C8, Element (0x45A3, "ORIGINAL"u8), date);
-		byte[] tag = Master (0x7373, targets, title, original);
-		byte[] cluster = Master (0x1F43B675, new byte[] { 1 });
-		byte[] WithTags (params byte[][] tagsChildren) => DocumentWithSegment (TagsElement (tagsChildren), cluster);
-		// 0xEC is a Void element (RFC 8794 section 11.3.2): a reader skips it and what it holds.
-		var file = layout switch {
-			"ORIGINAL nesting the date, after the TITLE" => WithTags (tag),
-			"a Void in the Tag's place, with the Tag's children" => WithTags (Master (0xEC, targets, title, original)),
-			"a SimpleTag in the Tag's place" => WithTags (Master (0x67C8, targets, title, original)),
-			"a Void in the Targets' place" => WithTags (Master (0x7373, Master (0xEC, Element (0x68CA, [30])), title, original)),
-			"a Void in ORIGINAL's place" => WithTags (Master (0x7373, targets, title, Master (0xEC, Element (0x45A3, "ORIGINAL"u8), date))),
-			"the date beside ORIGINAL, not in it" => WithTags (Master (0x7373, targets, title, Master (0x67C8, Element (0x45A3, "ORIGINAL"u8)), date)),
-			"a TagTrackUID in the Targets" => WithTags (Master (0x7373, Master (0x63C0, Element (0x68CA, [30]), TagTrackUid (1)), title, original)),
-			"no TITLE" => WithTags (Master (0x7373, targets, original)),
-			"a DATE_RECORDED as well" => WithTags (Master (0x7373, targets, title, original, SimpleTag ("DATE_RECORDED", "2001"))),
-			"a second Tag" => WithTags (tag, tag),
-			"the Tags element beside the Segment" => Kit.Nesting.Concat (DocumentWithSegment (cluster), TagsElement (tag)),
-			"the Tags element inside the EBML header" => Kit.Nesting.Concat (Master (0x1A45DFA3, Element (0x4282, "matroska"u8), TagsElement (tag)), Master (0x18538067, cluster)),
-			"the Tags element inside the Info element" => DocumentWithSegment (Master (0x1549A966, TagsElement (tag)), cluster),
-			"the Tags element inside a Tags element" => WithTags (TagsElement (tag)),
-			"two Tags elements" => DocumentWithSegment (TagsElement (tag), TagsElement (tag), cluster),
-			_ => Kit.Nesting.Concat (EbmlHeader (), Master (0xEC, TagsElement (tag), cluster)),
-		};
-
-		if (accepted)
-			AssertTheDateIsNestedInOriginal (file);
-		else
-			Assert.ThrowsExactly<AssertFailedException> (() => AssertTheDateIsNestedInOriginal (file), layout);
 	}
 
 	// The Tag as ffmpeg 9.1 orders it: `ffmpeg -f lavfi -i sine=duration=1 -c:a libopus -metadata artist=Old

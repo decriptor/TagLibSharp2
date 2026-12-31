@@ -89,36 +89,4 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (1, tags.Count, "Tags elements in the Segment");
 		return tags[0].Data;
 	}
-
-	// An element of a Tags element as text, with every element it holds, in order: "Name(child, child)" for a master
-	// element and "Name=value" for the others, by the names and types of RFC 9559 section 5.1.8 (a string as its
-	// text, an unsigned integer in decimal). TagBinary, and any element not named there (a Void, a CRC-32), is
-	// "0xID=" and its bytes in hex, so no element is left out of the text.
-	static string AsText (Found element)
-	{
-		var (name, kind) = element.Id switch {
-			0x7373 => ("Tag", 'm'),
-			0x63C0 => ("Targets", 'm'),
-			0x68CA => ("TargetTypeValue", 'u'),
-			0x63CA => ("TargetType", 's'),
-			0x63C5 => ("TagTrackUID", 'u'),
-			0x63C9 => ("TagEditionUID", 'u'),
-			0x63C4 => ("TagChapterUID", 'u'),
-			0x63C6 => ("TagAttachmentUID", 'u'),
-			0x67C8 => ("SimpleTag", 'm'),
-			0x45A3 => ("TagName", 's'),
-			0x4487 => ("TagString", 's'),
-			0x447A => ("TagLanguage", 's'),
-			0x447B => ("TagLanguageBCP47", 's'),
-			0x4484 => ("TagDefault", 'u'),
-			_ => ($"0x{element.Id:X}", 'b'),
-		};
-		return kind switch {
-			'm' => $"{name}({string.Join (", ", Elements (element.Data).Select (AsText))})",
-			's' => $"{name}={System.Text.Encoding.UTF8.GetString (element.Data)}",
-			// An unsigned integer is up to eight octets, big-endian (RFC 8794 section 7.2); a longer one is shown in hex.
-			'u' when element.Data.Length <= 8 => $"{name}={element.Data.Aggregate (0UL, (value, octet) => value << 8 | octet)}",
-			_ => $"{name}=0x{Convert.ToHexString (element.Data)}",
-		};
-	}
 }
