@@ -64,7 +64,6 @@ public class Mp4PreservationTests
 	// is kept. The time still depends on the machine and on what the process ran before (a collection's cost grows
 	// with the heap), so this runs nightly and not on a pull request (#382).
 	[TestMethod]
-	[TestCategory ("Nightly")]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title")]
 	[DataRow ("malformed-title-alternating")]
@@ -108,7 +107,6 @@ public class Mp4PreservationTests
 
 	// Replacing the tag, by the clock: the same measurement, with a read, a replacement and a render per step.
 	[TestMethod]
-	[TestCategory ("Nightly")]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title", "assign")]
 	[DataRow ("distinct-unknown-types", "assign")]
