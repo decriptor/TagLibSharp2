@@ -252,6 +252,67 @@ public sealed class OggChainedPropertiesTests
 		}
 	}
 
+	// A Vorbis stream of 3000 samples at 44100 Hz, written from the Vorbis I specification with no page from the
+	// library's writer: the identification header alone on the first page, the comment and setup headers on the
+	// second, then two audio pages whose granule positions count the samples (§A.2). An audio packet's first bit is 0
+	// (§4.3.1); with block sizes of 256 and 2048 (the byte 0xB8, §4.2.2) a packet returns at most 1024 samples and
+	// the first returns none (§1.3.2), so the first page's two packets end at 1024 and the last page, which may cut
+	// its last packet short, at 3000.
+	static byte[] SpecVorbisLink (uint serial)
+	{
+		byte[][] audio = [[0x00, 1, 1], [0x02, 2, 2, 2], [0x04, 3], [0x06, 4, 4, 4, 4]];
+		return [
+			.. TestBuilders.Ogg.CreatePage (TestBuilders.Ogg.CreateIdentificationPacket (44100, 2, 128000), 0, OggPageFlags.BeginOfStream, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (
+				[[0x03, .. "vorbis"u8, .. Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=Link"), 0x01], TestBuilders.Ogg.CreateSetupPacket (20)],
+				1, OggPageFlags.None, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[..2], 2, OggPageFlags.None, serial, 1024),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[2..], 3, OggPageFlags.EndOfStream, serial, 3000)];
+	}
+
+	// An Ogg FLAC stream of 9000 samples at 44100 Hz, written from the Ogg FLAC mapping
+	// (https://xiph.org/flac/ogg_mapping.html) with no page from the library's writer: the first packet (0x7F, "FLAC",
+	// version 1.0, one header packet to follow, "fLaC", STREAMINFO with that total and a block size of 4096), a
+	// VORBIS_COMMENT block flagged last, then two audio pages of frames (sync code 0xFF 0xF8, RFC 9639 §9.1) whose
+	// granule positions count the samples: two frames end at 8192, the third at 9000.
+	static byte[] SpecOggFlacLink (uint serial)
+	{
+		var streamInfo = TestBuilders.Flac.CreateMetadataBlock (0, TestBuilders.Flac.CreateStreamInfoBody (44100, 2, 16, 9000));
+		byte[][] audio = [[0xFF, 0xF8, 1, 1], [0xFF, 0xF8, 2, 2, 2], [0xFF, 0xF8, 3]];
+		return [
+			.. TestBuilders.Ogg.CreatePage ([0x7F, .. "FLAC"u8, 0x01, 0x00, 0x00, 0x01, .. "fLaC"u8, .. streamInfo], 0, OggPageFlags.BeginOfStream, serial),
+			.. TestBuilders.Ogg.CreatePage (TestBuilders.Flac.CreateMetadataBlock (4, Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=Link"), last: true), 1, OggPageFlags.None, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[..2], 2, OggPageFlags.None, serial, 8192),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[2..], 3, OggPageFlags.EndOfStream, serial, 9000)];
+	}
+
+	// `cat a.ogg a.ogg` gives a chain whose two links share a serial number. RFC 3533 §4 wants the serial numbers of a
+	// chain's links to differ, but readers play such a file whole: ffmpeg 9.1 decodes 538952 samples of two copies of
+	// the corpus's vorbis/Example.ogg (269188 samples each) and 1920000 of two copies of
+	// oggflac/tearsofsteel-24bit-20s.oga (960000 each), as #351 measured. Two Vorbis links of 3000 samples are 6000,
+	// and two Ogg FLAC links of 9000 are 18000, at 44100 Hz; a reader that takes the file for one stream reports half.
+	[TestMethod]
+	[DataRow ("vorbis", "data", false, 6000)]
+	[DataRow ("vorbis", "data", true, 6000)]
+	[DataRow ("vorbis", "stream", true, 6000)]
+	[DataRow ("flac", "data", false, 18000)]
+	[DataRow ("flac", "data", true, 18000)]
+	[DataRow ("flac", "stream", true, 18000)]
+	public void TwoLinks_SharingASerialOrNot_Duration_SumsBoth (string codec, string entry, bool sameSerial, int samples)
+	{
+		var second = sameSerial ? 0x6001u : 0x6002u;
+		byte[] chain = codec == "vorbis"
+			? [.. SpecVorbisLink (0x6001), .. SpecVorbisLink (second)]
+			: [.. SpecOggFlacLink (0x6001), .. SpecOggFlacLink (second)];
+		var name = codec == "vorbis" ? "/x.ogg" : "/x.oga";
+
+		var file = entry == "data" ? MediaFile.ReadFromData (chain, name).File! : MediaFile.Read (new MemoryStream (chain), name).File!;
+
+		Assert.IsInstanceOfType (file, codec == "vorbis" ? typeof (OggVorbisFile) : typeof (OggFlacFile));
+		// To the 100 ns a TimeSpan holds; one sample is 22.7 µs.
+		Assert.AreEqual (samples / 44100.0, ((IMediaFile)file).AudioProperties!.Duration.TotalSeconds, 1e-7);
+	}
+
 	[TestMethod]
 	public void MultiplexedOpusWithTrailingNonAudioStream_KeepsAudioDuration ()
 	{
