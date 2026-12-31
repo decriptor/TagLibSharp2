@@ -210,8 +210,10 @@ public sealed class ContainerSizesTests
 		Assert.AreEqual (wellFormed, problems.Count == 0, string.Join ("; ", problems));
 	}
 
+	// The timeout is a watchdog, not a bound on the work: a cursor that wraps walks the same boxes for ever, and a
+	// minute is far from the milliseconds the check takes, so a loaded machine does not fail it (#382).
 	[TestMethod]
-	[Timeout (2_000)]
+	[Timeout (60_000)]
 	public void Check_A64BitBoxSizeThatWrapsTheCursor_IsTooLong ()
 	{
 		// A 12-byte ftyp, then a largesize that makes at + size wrap to 0 in ulong arithmetic.
