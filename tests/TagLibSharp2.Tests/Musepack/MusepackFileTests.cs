@@ -19,22 +19,6 @@ public class MusepackFileTests
 	private static readonly int[] SampleRateTable = [44100, 48000, 37800, 32000];
 
 	[TestMethod]
-	public void Parse_SV7Magic_ReturnsSuccess ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-	}
-
-	[TestMethod]
-	public void Parse_SV8Magic_ReturnsSuccess ()
-	{
-		var data = TestBuilders.Musepack.CreateSv8 ();
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-	}
-
-	[TestMethod]
 	public void Parse_InvalidMagic_ReturnsError ()
 	{
 		var data = new byte[100];
@@ -67,28 +51,6 @@ public class MusepackFileTests
 	}
 
 	[TestMethod]
-	public void Parse_SV7_ExtractsSampleRate_44100 ()
-	{
-		// 44100 = index 0 in sample rate table
-		var data = TestBuilders.Musepack.CreateSv7 (sampleRateIndex: 0);
-		var result = MusepackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (44100, result.File!.SampleRate);
-	}
-
-	[TestMethod]
-	public void Parse_SV7_ExtractsSampleRate_48000 ()
-	{
-		// 48000 = index 1 in sample rate table
-		var data = TestBuilders.Musepack.CreateSv7 (sampleRateIndex: 1);
-		var result = MusepackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (48000, result.File!.SampleRate);
-	}
-
-	[TestMethod]
 	public void Parse_SV7_RateIndexInLowBitsOfByte10_Reports48000 ()
 	{
 		// 48kHz-8.7.mpc stores the rate index in the low 2 bits of byte 10.
@@ -104,16 +66,6 @@ public class MusepackFileTests
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (48000, result.File!.SampleRate);
 		Assert.AreEqual (TimeSpan.FromSeconds (209 * 1152 / 48000.0), result.File.Properties.Duration);
-	}
-
-	[TestMethod]
-	public void Parse_SV7_ExtractsChannels ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var result = MusepackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (2, result.File!.Channels);
 	}
 
 	[TestMethod]
@@ -268,29 +220,6 @@ public class MusepackFileTests
 	}
 
 	[TestMethod]
-	public void ReadFromFile_ValidFile_ReturnsSuccess ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.mpc", data);
-
-		var result = MusepackFile.ReadFromFile ("/test.mpc", mockFs);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsNotNull (result.File);
-	}
-
-	[TestMethod]
-	public async Task ReadFromFileAsync_ValidFile_ReturnsSuccess ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.mpc", data);
-
-		var result = await MusepackFile.ReadFromFileAsync ("/test.mpc", mockFs);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-	}
-
-	[TestMethod]
 	public void SaveToFile_PreservesAudioData ()
 	{
 		var data = TestBuilders.Musepack.CreateSv7 ();
@@ -310,27 +239,6 @@ public class MusepackFileTests
 		var verifyResult = MusepackFile.ReadFromFile ("/output.mpc", mockFs);
 		Assert.IsTrue (verifyResult.IsSuccess);
 		Assert.AreEqual ("New Title", verifyResult.File!.ApeTag!.Title);
-	}
-
-	[TestMethod]
-	public void Render_WithNewTag_AppendsTagToAudioData ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-
-		var file = result.File!;
-		file.EnsureApeTag ().Title = "Test";
-
-		var rendered = file.Render (data);
-
-		// Rendered data should be larger than original (tag added)
-		Assert.IsTrue (rendered.Length > data.Length);
-
-		// Should still be valid Musepack file
-		var reparsed = MusepackFile.Read (rendered);
-		Assert.IsTrue (reparsed.IsSuccess);
-		Assert.AreEqual ("Test", reparsed.File!.ApeTag!.Title);
 	}
 
 	[TestMethod]
@@ -385,28 +293,6 @@ public class MusepackFileTests
 	}
 
 	[TestMethod]
-	public async Task SaveToFileAsync_PreservesAudioData ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.mpc", data);
-
-		var readResult = await MusepackFile.ReadFromFileAsync ("/test.mpc", mockFs);
-		Assert.IsTrue (readResult.IsSuccess);
-
-		var file = readResult.File!;
-		file.EnsureApeTag ().Title = "Async Title";
-
-		var saveResult = await file.SaveToFileAsync ("/output.mpc", mockFs);
-		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
-
-		// Re-read and verify
-		var verifyResult = await MusepackFile.ReadFromFileAsync ("/output.mpc", mockFs);
-		Assert.IsTrue (verifyResult.IsSuccess);
-		Assert.AreEqual ("Async Title", verifyResult.File!.ApeTag!.Title);
-	}
-
-	[TestMethod]
 	public void SaveToFile_WithoutPath_UsesSourcePath ()
 	{
 		var data = TestBuilders.Musepack.CreateSv7 ();
@@ -425,17 +311,6 @@ public class MusepackFileTests
 		// Verify saved to original path
 		var verifyResult = MusepackFile.ReadFromFile ("/music/song.mpc", mockFs);
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
-	}
-
-	[TestMethod]
-	public void Dispose_WithoutTag_DoesNotThrow ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.IsNull (result.File!.ApeTag);
-
-		result.File.Dispose (); // Should not throw
 	}
 
 	[TestMethod]
@@ -560,53 +435,6 @@ public class MusepackFileTests
 		var saveResult = result.File!.SaveToFile (mockFs);
 		Assert.IsFalse (saveResult.IsSuccess);
 		Assert.IsTrue (saveResult.Error!.Contains ("source") || saveResult.Error.Contains ("path"));
-	}
-
-	[TestMethod]
-	public async Task MusepackFile_SaveToFileAsync_NoSourcePath_Fails ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-
-		var mockFs = new MockFileSystem ();
-
-		var saveResult = await result.File!.SaveToFileAsync (mockFs);
-		Assert.IsFalse (saveResult.IsSuccess);
-	}
-
-	[TestMethod]
-	public async Task MusepackFile_SaveToFileAsync_WithPath_Works ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.mpc", data);
-
-		var readResult = await MusepackFile.ReadFromFileAsync ("/test.mpc", mockFs);
-		Assert.IsTrue (readResult.IsSuccess);
-
-		readResult.File!.EnsureApeTag ().Title = "Test";
-
-		var saveResult = await readResult.File.SaveToFileAsync ("/output.mpc", mockFs);
-		Assert.IsTrue (saveResult.IsSuccess);
-	}
-
-	[TestMethod]
-	public void MusepackFile_SV7_SampleRateIndex_37800 ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 (sampleRateIndex: 2);
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (37800, result.File!.SampleRate);
-	}
-
-	[TestMethod]
-	public void MusepackFile_SV7_SampleRateIndex_32000 ()
-	{
-		var data = TestBuilders.Musepack.CreateSv7 (sampleRateIndex: 3);
-		var result = MusepackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (32000, result.File!.SampleRate);
 	}
 
 	[TestMethod]

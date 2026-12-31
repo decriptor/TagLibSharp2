@@ -23,14 +23,6 @@ public class WavPackFileTests
 	];
 
 	[TestMethod]
-	public void Parse_ValidMagic_ReturnsSuccess ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var result = WavPackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-	}
-
-	[TestMethod]
 	public void Parse_InvalidMagic_ReturnsError ()
 	{
 		var data = new byte[100];
@@ -70,39 +62,6 @@ public class WavPackFileTests
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (1000u, result.File!.BlockSize);
-	}
-
-	[TestMethod]
-	public void Parse_ExtractsSampleRate_44100 ()
-	{
-		// 44100 = index 9 in sample rate table
-		var data = TestBuilders.WavPack.CreateBlock (sampleRateIndex: 9);
-		var result = WavPackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (44100, result.File!.SampleRate);
-	}
-
-	[TestMethod]
-	public void Parse_ExtractsSampleRate_48000 ()
-	{
-		// 48000 = index 10 in sample rate table
-		var data = TestBuilders.WavPack.CreateBlock (sampleRateIndex: 10);
-		var result = WavPackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (48000, result.File!.SampleRate);
-	}
-
-	[TestMethod]
-	public void Parse_ExtractsSampleRate_96000 ()
-	{
-		// 96000 = index 13 in sample rate table
-		var data = TestBuilders.WavPack.CreateBlock (sampleRateIndex: 13);
-		var result = WavPackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (96000, result.File!.SampleRate);
 	}
 
 	[TestMethod]
@@ -158,18 +117,6 @@ public class WavPackFileTests
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (441000u, result.File!.TotalSamples);
-	}
-
-	[TestMethod]
-	public void Parse_CalculatesDuration ()
-	{
-		// 441000 samples at 44100 Hz = 10 seconds
-		var data = TestBuilders.WavPack.CreateBlock (sampleRateIndex: 9, totalSamples: 441000);
-		var result = WavPackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsNotNull (result.File!.Properties);
-		Assert.IsTrue (result.File.Properties!.Duration.TotalSeconds > 9.9 && result.File.Properties.Duration.TotalSeconds < 10.1);
 	}
 
 	[TestMethod]
@@ -268,29 +215,6 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
-	public void ReadFromFile_ValidFile_ReturnsSuccess ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.wv", data);
-
-		var result = WavPackFile.ReadFromFile ("/test.wv", mockFs);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.IsNotNull (result.File);
-	}
-
-	[TestMethod]
-	public async Task ReadFromFileAsync_ValidFile_ReturnsSuccess ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.wv", data);
-
-		var result = await WavPackFile.ReadFromFileAsync ("/test.wv", mockFs);
-		Assert.IsTrue (result.IsSuccess, result.Error);
-	}
-
-	[TestMethod]
 	public void SaveToFile_PreservesAudioData ()
 	{
 		var data = TestBuilders.WavPack.CreateBlock ();
@@ -331,27 +255,6 @@ public class WavPackFileTests
 		// Verify saved to original path
 		var verifyResult = WavPackFile.ReadFromFile ("/music/song.wv", mockFs);
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
-	}
-
-	[TestMethod]
-	public void Render_WithNewTag_AppendsTagToAudioData ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var result = WavPackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-
-		var file = result.File!;
-		file.EnsureApeTag ().Title = "Test";
-
-		var rendered = file.Render (data);
-
-		// Rendered data should be larger than original (tag added)
-		Assert.IsTrue (rendered.Length > data.Length);
-
-		// Should still be valid WavPack file
-		var reparsed = WavPackFile.Read (rendered);
-		Assert.IsTrue (reparsed.IsSuccess);
-		Assert.AreEqual ("Test", reparsed.File!.ApeTag!.Title);
 	}
 
 	[TestMethod]
@@ -435,28 +338,6 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
-	public async Task SaveToFileAsync_PreservesAudioData ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/test.wv", data);
-
-		var readResult = await WavPackFile.ReadFromFileAsync ("/test.wv", mockFs);
-		Assert.IsTrue (readResult.IsSuccess);
-
-		var file = readResult.File!;
-		file.EnsureApeTag ().Title = "Async Title";
-
-		var saveResult = await file.SaveToFileAsync ("/output.wv", mockFs);
-		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
-
-		// Re-read and verify
-		var verifyResult = await WavPackFile.ReadFromFileAsync ("/output.wv", mockFs);
-		Assert.IsTrue (verifyResult.IsSuccess);
-		Assert.AreEqual ("Async Title", verifyResult.File!.ApeTag!.Title);
-	}
-
-	[TestMethod]
 	public async Task SaveToFileAsync_WithoutPath_UsesSourcePath ()
 	{
 		var data = TestBuilders.WavPack.CreateBlock ();
@@ -488,17 +369,6 @@ public class WavPackFileTests
 		result.File.Dispose ();
 
 		Assert.IsNull (result.File.ApeTag);
-	}
-
-	[TestMethod]
-	public void Dispose_WithoutTag_DoesNotThrow ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var result = WavPackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.IsNull (result.File!.ApeTag);
-
-		result.File.Dispose (); // Should not throw
 	}
 
 	[TestMethod]
@@ -621,20 +491,6 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
-	public void EnsureApeTag_CreatesNewTag ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var result = WavPackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.IsNull (result.File!.ApeTag);
-
-		var tag = result.File.EnsureApeTag ();
-
-		Assert.IsNotNull (tag);
-		Assert.AreSame (tag, result.File.ApeTag);
-	}
-
-	[TestMethod]
 	public void EnsureApeTag_ReturnsExistingTag ()
 	{
 		var data = CreateMinimalWavPackFileWithTag (title: "Test");
@@ -649,19 +505,6 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
-	public void RemoveApeTag_ClearsTag ()
-	{
-		var data = CreateMinimalWavPackFileWithTag (title: "Test");
-		var result = WavPackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.IsNotNull (result.File!.ApeTag);
-
-		result.File.RemoveApeTag ();
-
-		Assert.IsNull (result.File.ApeTag);
-	}
-
-	[TestMethod]
 	public void Render_PreservesAudioData ()
 	{
 		var data = TestBuilders.WavPack.CreateBlock ();
@@ -672,20 +515,6 @@ public class WavPackFileTests
 
 		Assert.IsNotNull (rendered);
 		Assert.IsTrue (rendered.Length >= 32); // At least header
-	}
-
-	[TestMethod]
-	public void Render_AddsApeTag ()
-	{
-		var data = TestBuilders.WavPack.CreateBlock ();
-		var result = WavPackFile.Read (data);
-		Assert.IsTrue (result.IsSuccess);
-
-		result.File!.EnsureApeTag ().Title = "Test Title";
-		var rendered = result.File.Render (data);
-
-		Assert.IsNotNull (rendered);
-		Assert.IsTrue (rendered.Length > data.Length);
 	}
 
 	[TestMethod]

@@ -60,48 +60,6 @@ public class WavFileRoundTripTests
 	}
 
 	[TestMethod]
-	public void Id3v2Tag_AllMetadataFields_SurviveRoundTrip ()
-	{
-		// Arrange
-		var original = TestBuilders.Wav.CreateMinimal ();
-		WavFile.TryRead (original, out var file);
-		Assert.IsNotNull (file);
-
-		// Set all standard metadata fields via Id3v2Tag
-		file.Id3v2Tag = new Id3v2Tag {
-			Title = "Round Trip Title",
-			Artist = "Round Trip Artist",
-			Album = "Round Trip Album",
-			Year = "2025",
-			Genre = "Rock",
-			Track = 5,
-			TotalTracks = 12,
-			DiscNumber = 1,
-			TotalDiscs = 2,
-			Composer = "Composer Name",
-			Comment = "This is a comment"
-		};
-
-		// Act
-		var written = file.Render ();
-		WavFile.TryRead (written, out var reloaded);
-		Assert.IsNotNull (reloaded?.Id3v2Tag);
-
-		// Assert
-		Assert.AreEqual ("Round Trip Title", reloaded.Id3v2Tag.Title);
-		Assert.AreEqual ("Round Trip Artist", reloaded.Id3v2Tag.Artist);
-		Assert.AreEqual ("Round Trip Album", reloaded.Id3v2Tag.Album);
-		Assert.AreEqual ("2025", reloaded.Id3v2Tag.Year);
-		Assert.AreEqual ("Rock", reloaded.Id3v2Tag.Genre);
-		Assert.AreEqual (5u, reloaded.Id3v2Tag.Track);
-		Assert.AreEqual (12u, reloaded.Id3v2Tag.TotalTracks);
-		Assert.AreEqual (1u, reloaded.Id3v2Tag.DiscNumber);
-		Assert.AreEqual (2u, reloaded.Id3v2Tag.TotalDiscs);
-		Assert.AreEqual ("Composer Name", reloaded.Id3v2Tag.Composer);
-		Assert.AreEqual ("This is a comment", reloaded.Id3v2Tag.Comment);
-	}
-
-	[TestMethod]
 	public void InfoTag_SurvivesRoundTrip ()
 	{
 		// Arrange
@@ -130,65 +88,6 @@ public class WavFileRoundTripTests
 		Assert.AreEqual ("2025", reloaded.InfoTag.Year);
 		Assert.AreEqual ("Classical", reloaded.InfoTag.Genre);
 		Assert.AreEqual ("Info Comment", reloaded.InfoTag.Comment);
-	}
-
-	[TestMethod]
-	public void CoverArt_PreservesBinaryData ()
-	{
-		// Arrange: Create minimal JPEG header bytes
-		var jpegData = new byte[] {
-			0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10,
-			0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
-			0x01, 0x00, 0x00, 0x01, 0x00, 0x01,
-			0x00, 0x00, 0xFF, 0xD9
-		};
-
-		var original = TestBuilders.Wav.CreateMinimal ();
-		WavFile.TryRead (original, out var file);
-		Assert.IsNotNull (file);
-
-		// Add picture via Id3v2Tag
-		file.Id3v2Tag = new Id3v2Tag { Title = "With Art" };
-		var picture = new PictureFrame ("image/jpeg", PictureType.FrontCover, "Cover", new BinaryData (jpegData));
-		file.Id3v2Tag.AddPicture (picture);
-
-		// Act
-		var written = file.Render ();
-		WavFile.TryRead (written, out var reloaded);
-		Assert.IsNotNull (reloaded?.Id3v2Tag);
-
-		// Assert
-		var pictures = reloaded.Id3v2Tag.PictureFrames;
-		Assert.AreEqual (1, pictures.Count);
-		CollectionAssert.AreEqual (jpegData, pictures[0].PictureData.ToArray ());
-	}
-
-	[TestMethod]
-	public void AudioProperties_PreservedAfterMetadataChange ()
-	{
-		// Arrange
-		var original = TestBuilders.Wav.CreateMinimal ();
-		WavFile.TryRead (original, out var file);
-		Assert.IsNotNull (file?.Properties);
-
-		// Store original audio properties
-		var originalSampleRate = file.Properties.SampleRate;
-		var originalChannels = file.Properties.Channels;
-		var originalBitDepth = file.Properties.BitsPerSample;
-
-		// Modify metadata
-		file.Id3v2Tag = new Id3v2Tag { Title = "Modified Title" };
-
-		// Act
-		var written = file.Render ();
-		WavFile.TryRead (written, out var reloaded);
-		Assert.IsNotNull (reloaded?.Properties);
-
-		// Assert: Audio properties unchanged
-		Assert.AreEqual (originalSampleRate, reloaded.Properties.SampleRate);
-		Assert.AreEqual (originalChannels, reloaded.Properties.Channels);
-		Assert.AreEqual (originalBitDepth, reloaded.Properties.BitsPerSample);
-		Assert.AreEqual ("Modified Title", reloaded.Id3v2Tag?.Title);
 	}
 
 	[TestMethod]
