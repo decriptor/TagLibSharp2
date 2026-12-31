@@ -429,7 +429,7 @@ public class ApeTagExtendedTests
 	{
 		var tag = new ApeTag ();
 
-		// When both exist, prefer "Album Artist" (with space) per APE spec
+		// When both exist, "Album Artist" wins: it is the name MusicBrainz Picard writes (tag mapping, APEv2 column)
 		tag.SetValue ("Album Artist", "Preferred Artist");
 		tag.SetValue ("ALBUMARTIST", "Fallback Artist");
 
