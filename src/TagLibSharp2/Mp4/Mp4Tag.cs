@@ -1171,6 +1171,7 @@ public sealed class Mp4Tag : Tag
 			DropPreservedFreeform (mean, legacy);
 			DropFreeformTwins (mean, legacy);
 			var legacyId = FreeformId (mean, legacy);
+			TakeOverFrom (legacyId, id);
 			if (legacyId != alias)
 				_freeform.Remove (legacyId);
 		}
@@ -1190,6 +1191,19 @@ public sealed class Mp4Tag : Tag
 			_freeform.Set (id, field);
 		else
 			_freeform.Set (id, field, alias);
+	}
+
+	// The field written under id in the place of the one read under legacyId takes what that one has and it has none
+	// of: being written to the second meta too, and the slot in each keyed list (#404). It does not take the key index:
+	// a keyed item is named by its key, so the new name gets a key of its own, which RenderOrdered finds or adds.
+	void TakeOverFrom (string legacyId, string id)
+	{
+		if (_movieFields.Contains (legacyId))
+			_movieFields.Add (id);
+		if (!_slotByField.ContainsKey (id) && _slotByField.TryGetValue (legacyId, out var slot))
+			_slotByField[id] = slot;
+		if (!_movieSlotByField.ContainsKey (id) && _movieSlotByField.TryGetValue (legacyId, out slot))
+			_movieSlotByField[id] = slot;
 	}
 
 	// The id of the first of these freeform fields the tag holds, or null.
