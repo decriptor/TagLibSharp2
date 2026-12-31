@@ -244,6 +244,8 @@ public sealed class MatroskaTag : Tag
 	/// numerically smaller TargetTypeValues"), so before it changes or goes, the title shown is kept at target
 	/// 30, and the Tags with a narrower <c>TITLE</c> are moved after the album's. A clear removes every album
 	/// source, after keeping the title the same way; ffmpeg's untargeted <c>TITLE</c> is no album source, and stays.
+	/// That includes one with no text that leaves the file untitled: removed, a broader <c>TITLE</c> would become
+	/// the title.
 	/// </para>
 	/// </remarks>
 	public override string? Album {
@@ -258,7 +260,9 @@ public sealed class MatroskaTag : Tag
 				// Only an explicit target-50 TITLE is an album TITLE; ffmpeg's untargeted one is the title (#221).
 				if (hasExplicit) {
 					KeepTrackTitle ();
+					var untitled = UntargetedTagsLeavingNoTitle ();
 					SetValue (AlbumLevel, "TITLE", null, [], ["ALBUM_SORT"], shadows: false);
+					KeepUntargetedTitles (untitled);
 				}
 
 				WriteFlatAlbum (null);
@@ -2280,6 +2284,45 @@ public sealed class MatroskaTag : Tag
 		var shown = FirstOf (TitlesRead ());
 		if (!string.IsNullOrEmpty (shown))
 			SetValue (TrackLevel, "TITLE", shown, [], ["TITLE_SORT"], shadows: false);
+	}
+
+	/// <summary>
+	/// The untargeted Tags, each with its SimpleTags as they are, when the TITLEs at 50 are still the nearest after
+	/// <see cref="KeepTrackTitle"/>, which keeps a title they give at 30: so they read as no title. That is an
+	/// untargeted TITLE that holds no text and is the default (RFC 9559 §5.1.8.1.2.4), beside an album TITLE that is
+	/// not. It is not the album's, and it is what stops a broader TITLE from being the title, so a clear of the album
+	/// leaves it (<see cref="KeepUntargetedTitles"/>). Otherwise none.
+	/// </summary>
+	List<(TagBlock Block, SimpleTag[] Tags)> UntargetedTagsLeavingNoTitle ()
+	{
+		var held = new List<(TagBlock, SimpleTag[])> ();
+		if (MostSpecificFileTitle () != AlbumLevel)
+			return held;
+		foreach (var block in _blocks) {
+			if (IsUntargeted (block))
+				held.Add ((block, block.Tags.ToArray ()));
+		}
+
+		return held;
+	}
+
+	// Puts back the TITLEs a clear of the album took from the untargeted Tags, each where it was: the clear only
+	// removes SimpleTags, so what is left of a Tag is in the order it had.
+	static void KeepUntargetedTitles (List<(TagBlock Block, SimpleTag[] Tags)> held)
+	{
+		foreach (var (block, tags) in held) {
+			var merged = new List<SimpleTag> (tags.Length);
+			var left = 0;
+			foreach (var tag in tags) {
+				if (tag.Name == "TITLE")
+					merged.Add (tag);
+				else if (left < block.Tags.Count && ReferenceEquals (block.Tags[left], tag))
+					merged.Add (block.Tags[left++]);
+			}
+
+			block.Tags.Clear ();
+			block.Tags.AddRange (merged);
+		}
 	}
 
 	/// <summary>
