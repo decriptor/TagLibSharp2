@@ -324,29 +324,44 @@ public sealed class FormatRegistryTests
 		Assert.IsEmpty (duplicates, string.Join (", ", duplicates));
 	}
 
+	/// <summary>
+	/// Every read entry reads the fixture, and reads the same file: the tag and the audio properties a path read reports
+	/// are what every other entry that loads the pictures reports, and what a path read that leaves them out reports is
+	/// what every other such entry reports. What a read without pictures leaves out of a whole read is
+	/// <see cref="TagLibSharp2.Tests.Core.SkipPicturesPropertyTests"/>.
+	/// </summary>
 	[TestMethod]
 	[DynamicData (nameof (ContractRows.Fixtures), typeof (ContractRows))]
-	public void Fixture_ReadsOnEveryEntryThatLoadsIt (string fixtureName)
+	public void Fixture_ReadsTheSameOnEveryEntry (string fixtureName)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
-
-		var failed = ReadEntry.All.Where (entry => {
-			var (file, _) = entry.Read (fixture.Bytes, fixture.SourcePath, fixture.NewFileSystem (), fixture.FileType ?? typeof (object));
-			using (file)
-				return file is null;
-		}).Select (entry => entry.Name).ToList ();
-
 		Assert.IsNotNull (fixture.FileType, $"{fixtureName} does not read");
-		Assert.IsEmpty (failed, $"{fixtureName} does not read on " + string.Join (", ", failed));
+
+		// Each reference is read and described once: a description holds every picture's bytes as text.
+		var whole = Describe (fixture, ReadEntry.PathRead);
+		var withoutPictures = Describe (fixture, ReadEntry.SkipPath);
+		var problems = new List<string> ();
+		foreach (var entry in ReadEntry.All) {
+			var reference = entry.SkipsPictures ? ReadEntry.SkipPath : ReadEntry.PathRead;
+			var expected = entry.SkipsPictures ? withoutPictures : whole;
+			var actual = entry == reference ? expected : Describe (fixture, entry);
+			if (actual is null)
+				problems.Add ($"{entry}: does not read");
+			else if (expected is not null && actual != expected)
+				problems.Add ($"{entry}: differs from the {reference} read {Facts.FirstDifference (expected, actual).Replace ("\n", " /", StringComparison.Ordinal)}");
+		}
+
+		ContractRows.AssertNone (problems, fixtureName);
 	}
 
-	[TestMethod]
-	[DynamicData (nameof (ContractRows.Fixtures), typeof (ContractRows))]
-	public void Fixture_HasAPathSave (string fixtureName)
+	// The tag and the audio properties a read on entry reports, or null when it fails.
+	internal static string? Describe (ContractFixture fixture, ReadEntry entry)
 	{
-		var type = FormatRegistry.Named (fixtureName).FileType!;
-
-		Assert.IsTrue (SaveEntry.Path.IsOn (type) && SaveEntry.PathOther.IsOn (type), $"{type.Name} has no SaveToFile (path, fileSystem)");
+		var (file, _) = entry.Read (fixture.Bytes, fixture.SourcePath, fixture.NewFileSystem (), fixture.FileType!);
+		if (file is null)
+			return null;
+		using (file)
+			return "tag " + Facts.Of (file.Tag, withoutPictures: false) + "\naudio " + Facts.Of (file.AudioProperties, withoutPictures: false);
 	}
 
 	// The save entries a format lacks, and why. A format that loses an entry fails here rather than leaving the contracts

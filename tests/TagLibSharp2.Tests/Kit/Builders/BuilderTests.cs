@@ -49,6 +49,18 @@ public sealed class BuilderTests
 		Assert.AreEqual (TimeSpan.FromSeconds (1), read.File.Properties.Duration);
 	}
 
+	// The first page of an Ogg Opus file ffmpeg 9.1 wrote (ffmpeg -f lavfi -i anullsrc=r=48000:cl=mono -t 0.1 -c:a
+	// libopus -bitexact): 27 header bytes, one lacing value and the 19-byte OpusHead packet. Its checksum field, bytes
+	// 22 to 25, holds E3 AF 38 00, so the checksum of the page with that field zeroed is 0x0038AFE3 (RFC 3533 §6).
+	[TestMethod]
+	public void PageCrc_IsTheChecksumFfmpegWroteOnARealPage ()
+	{
+		var page = Convert.FromHexString ("4F676753000200000000000000002E67901C00000000E3AF380001134F707573486561640101380180BB0000000000");
+		page.AsSpan (22, 4).Clear ();
+
+		Assert.AreEqual (0x0038AFE3u, TestBuilders.Ogg.PageCrc (page));
+	}
+
 	// RFC 3533 §4: each later page's granule position is greater than the page it follows. Opus already ends on an
 	// audio page at granule 480000, so the page appended for a built fixture must not go back to 4096.
 	[TestMethod]

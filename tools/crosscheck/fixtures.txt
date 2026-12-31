@@ -32,6 +32,7 @@ mkv.picture
 mp3.bare
 mp3.v1
 mp3.v23
+mp3.v23.other
 mp3.v24
 mp3.v24+v1
 mpc

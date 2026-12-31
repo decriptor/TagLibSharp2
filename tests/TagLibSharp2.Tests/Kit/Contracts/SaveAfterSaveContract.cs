@@ -23,7 +23,8 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 public sealed class SaveAfterSaveContract
 {
 	/// <summary>
-	/// Every ordered pair of edits on a built fixture. A corpus file takes one pair per first edit, the second chosen by
+	/// Every ordered pair of edits on a built fixture; on a built fixture no edit changes (an image with no tag), where
+	/// every pair is two saves with no edit, one row for each save and read the pairs meet. A corpus file takes one pair per first edit, the second chosen by
 	/// the file's place in the corpus, so the corpus as a whole meets every pair without the square of its size. The save
 	/// entry rotates with the first place plus twice the second, and the read entry the object starts from, among those
 	/// after which that save must write, with their difference, so on each built fixture every pair is compared on a
@@ -40,16 +41,27 @@ public sealed class SaveAfterSaveContract
 			// The reads every save writes after come first, so the pair whose difference is a read's place meets that read
 			// whatever its save: each of them meets every first and every second edit.
 			var everySave = ReadEntry.All.Where (read => saves.All (save => ContractRows.Expected (type, read, save).Outcome == SaveOutcome.Writes)).ToList ();
+			// On a file no edit changes, two rows with the same save and read run the same thing: one of them is kept.
+			var entries = !fixture.FromCorpus && TakesNoEdit (fixture) ? new HashSet<(string, string)> () : null;
 			for (var i = 0; i < edits.Count; i++) {
 				var seconds = fixture.FromCorpus ? [(i + offset) % edits.Count] : Enumerable.Range (0, edits.Count);
 				foreach (var j in seconds) {
 					var save = saves[(i + 2 * j) % saves.Count];
 					var reads = everySave.Concat (ContractRows.ReadsThatWrite (save, type).Except (everySave)).ToList ();
-					yield return [fixture.Name, edits[i].Name, edits[j].Name, save.Name, reads[(j - i + edits.Count) % edits.Count % reads.Count].Name];
+					var read = reads[(j - i + edits.Count) % edits.Count % reads.Count];
+					if (entries is null || entries.Add ((save.Name, read.Name)))
+						yield return [fixture.Name, edits[i].Name, edits[j].Name, save.Name, read.Name];
 				}
 			}
 		}
 	}
+
+	/// <summary>
+	/// Whether no edit changes <paramref name="fixture"/>: its file has no tag (<see cref="Edit"/> leaves such a file as it
+	/// is) and its type stores none an edit could drop or replace. Every pair of edits on it is two saves with no edit.
+	/// </summary>
+	internal static bool TakesNoEdit (ContractFixture fixture) =>
+		Edit.For (fixture.FileType!).Count == Edit.Common.Count && !fixture.Peek (file => file.Tag is not null);
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
