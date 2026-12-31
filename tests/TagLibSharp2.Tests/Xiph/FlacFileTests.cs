@@ -503,8 +503,8 @@ public class FlacFileTests
 		AssertKeepsBlocks (data, rendered.Span, 3, 2);
 	}
 
-	// The blocks of the given types (2 APPLICATION, 3 SEEKTABLE; RFC 9639 §8.4, §8.5), which a tag edit has no
-	// reason to touch, are in the saved file byte for byte and in the source's order. Both files are walked without
+	// The blocks of the given types (2 APPLICATION, 3 SEEKTABLE; RFC 9639 §8.4, §8.5), named in the order the source
+	// holds them, which a tag edit has no reason to touch, are in the saved file byte for byte and in that order. Both files are walked without
 	// the library (XiphSpec.FlacBlocks).
 	static void AssertKeepsBlocks (ReadOnlySpan<byte> source, ReadOnlySpan<byte> saved, params byte[] types)
 	{
@@ -513,7 +513,13 @@ public class FlacFileTests
 
 		var before = Describe (XiphSpec.FlacBlocks (source).Blocks, types);
 		var after = Describe (XiphSpec.FlacBlocks (saved).Blocks, types);
-		Assert.AreEqual (types.Length, before.Split (" | ").Length, "the source holds one block of each type");
+		// The source holds exactly these blocks of these types, in this order: one of each type named, so a second
+		// block of one type cannot stand in for a missing block of another.
+		Assert.AreEqual (
+			string.Join (",", types),
+			string.Join (",", XiphSpec.FlacBlocks (source).Blocks.Select (block => block.Type).Where (type => types.Contains (type))),
+			"the source's blocks of the types named, in order");
+		Assert.AreEqual (types.Length, types.Distinct ().Count (), "each type is named once");
 		Assert.AreEqual (before, after);
 	}
 
