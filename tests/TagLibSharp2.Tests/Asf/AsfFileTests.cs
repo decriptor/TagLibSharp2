@@ -105,7 +105,7 @@ public class AsfFileTests
 		var properties = AsfTestBuilder.CreateFilePropertiesObject (1_837_500_000UL, 1_790_000_000UL, 3750, 128000, 0);
 		// The object is its GUID and size (24 bytes), then File ID (16), File Size, Creation Date and Data Packets
 		// Count (8 each): Play Duration is at 64, Send Duration at 72 and Preroll at 80, 64 bits little-endian each.
-		Assert.AreEqual ("6066866D00000000", Convert.ToHexString (properties, 64, 8), "Play Duration, 1,837,500,000");
+		Assert.AreEqual ("6006866D00000000", Convert.ToHexString (properties, 64, 8), "Play Duration, 1,837,500,000");
 		Assert.AreEqual ("803BB16A00000000", Convert.ToHexString (properties, 72, 8), "Send Duration, 1,790,000,000");
 		Assert.AreEqual ("A60E000000000000", Convert.ToHexString (properties, 80, 8), "Preroll, 3,750");
 		var data = AsfTestBuilder.WithFileSize ([
