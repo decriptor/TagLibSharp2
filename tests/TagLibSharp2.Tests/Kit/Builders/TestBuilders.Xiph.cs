@@ -327,7 +327,7 @@ public static partial class TestBuilders
 			var lastLength = file.Length - last;
 			file[last + 5] = (byte)(file[last + 5] & ~(byte)OggPageFlags.EndOfStream);
 			file.AsSpan (last + 22, 4).Clear ();
-			BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (last + 22), OggCrc.Calculate (file.AsSpan (last, lastLength)));
+			BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (last + 22), PageCrc (file.AsSpan (last, lastLength)));
 			var serial = BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (last + 14));
 			var sequence = BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (last + 18));
 			// RFC 3533 §4: a later page's granule position is greater than the one it follows.
@@ -352,10 +352,29 @@ public static partial class TestBuilders
 				var length = PageLength (file, at);
 				BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (at + 14), serial);
 				file.AsSpan (at + 22, 4).Clear ();
-				BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (at + 22), OggCrc.Calculate (file.AsSpan (at, length)));
+				BinaryPrimitives.WriteUInt32LittleEndian (file.AsSpan (at + 22), PageCrc (file.AsSpan (at, length)));
 				at += length;
 			}
 			return file;
+		}
+
+		/// <summary>
+		/// The checksum of a page whose checksum field holds zeros (RFC 3533 §6): a CRC-32 with the generator polynomial
+		/// 0x04C11DB7, an initial value and a final XOR of zero, and no bit reflection. Computed here and not by the
+		/// library, so a page the builders make does not inherit the library's arithmetic.
+		/// </summary>
+		/// <param name="page">The whole page, its four checksum bytes zero.</param>
+		/// <returns>The value the checksum field takes, stored little-endian.</returns>
+		public static uint PageCrc (ReadOnlySpan<byte> page)
+		{
+			var crc = 0u;
+			foreach (var value in page) {
+				crc ^= (uint)value << 24;
+				for (var bit = 0; bit < 8; bit++)
+					crc = (crc & 0x8000_0000) != 0 ? (crc << 1) ^ 0x04C1_1DB7 : crc << 1;
+			}
+
+			return crc;
 		}
 
 		// The page that starts at at, header plus segment table plus body (RFC 3533 §6).
@@ -409,7 +428,7 @@ public static partial class TestBuilders
 			var page = builder.ToArray ();
 
 			if (calculateCrc) {
-				var crc = OggCrc.Calculate (page);
+				var crc = PageCrc (page);
 				page[22] = (byte)(crc & 0xFF);
 				page[23] = (byte)((crc >> 8) & 0xFF);
 				page[24] = (byte)((crc >> 16) & 0xFF);

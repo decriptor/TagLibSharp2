@@ -5,10 +5,8 @@ using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Dff;
-using TagLibSharp2.Id3;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Matroska;
-using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Aac;
 using TagLibSharp2.Tests.Asf;
 using TagLibSharp2.Tests.Audible;
@@ -54,15 +52,15 @@ public static class FormatRegistry
 		new ("opus.chained", ".opus", () => [.. WithAudio (TestBuilders.Opus.CreateMinimalFile ()), .. TestBuilders.Ogg.WithSerial (WithAudio (TestBuilders.Opus.CreateMinimalFile (title: "Second", artist: "Link")), 0x5EC0)]),
 		new ("oga", ".oga", () => WithFlacAudio (TestBuilders.OggFlac.CreateMinimal ())),
 		// MPEG audio: more frames than the read's 32 KB audio probe, so a stream read takes the prefix and tail windows.
-		new ("mp3.v24", ".mp3", () => [.. new Id3v2Tag (Id3v2Version.V24) { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100)]),
-		new ("mp3.v23", ".mp3", () => [.. new Id3v2Tag (Id3v2Version.V23) { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100)]),
-		new ("mp3.v24+v1", ".mp3", () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. AacTestBuilder.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
+		new ("mp3.v24", ".mp3", () => [.. Id3v2Title (4), .. AacTestBuilder.Mp3Frames (100)]),
+		new ("mp3.v23", ".mp3", () => [.. Id3v2Title (3), .. AacTestBuilder.Mp3Frames (100)]),
+		new ("mp3.v24+v1", ".mp3", () => [.. Id3v2Title (4), .. AacTestBuilder.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
 		new ("mp3.v1", ".mp3", () => [.. AacTestBuilder.Mp3Frames (100), .. TestBuilders.Id3v1.CreateTag (title: "Title")]),
 		new ("mp3.bare", ".mp3", () => AacTestBuilder.Mp3Frames (100)),
-		new ("aac", ".aac", () => [.. AacTestBuilder.Id3v2Bytes ("Title"), .. AacTestBuilder.Adts (8)]),
+		new ("aac", ".aac", () => [.. Id3v2Title (4), .. AacTestBuilder.Adts (8)]),
 		new ("aac.bare", ".aac", () => AacTestBuilder.Adts (8)),
 		new ("aac.ape", ".aac", () => [.. AacTestBuilder.Adts (8), .. TestBuilders.Ape.CreateTag ("Title")]),
-		new ("mpg", ".mpg", () => [.. new Id3v2Tag { Title = "Title" }.Render ().Span, .. ProgramStream ()]),
+		new ("mpg", ".mpg", () => [.. Id3v2Title (4), .. ProgramStream ()]),
 		new ("mpg.bare", ".mpg", ProgramStream),
 		// APEv2 carriers
 		new ("ape", ".ape", () => TestBuilders.MonkeysAudio.CreateWithMetadata (title: "Title")),
@@ -77,10 +75,10 @@ public static class FormatRegistry
 		new ("wv.riff", ".wv", () => [.. PlantChunk (TestBuilders.WavPack.CreateLegacyRiff (3, 44100, 4096), "data"), .. TestBuilders.Ape.CreateTag ("Title")]),
 		// RIFF and IFF
 		new ("wav", ".wav", () => PlantChunk (TestBuilders.Wav.CreateMinimal (soundBytes: 4096), "data")),
-		new ("wav.info", ".wav", () => PlantChunk (Edited (".wav", () => TestBuilders.Wav.CreateMinimal (soundBytes: 4096), file => ((WavFile)file).InfoTag = new RiffInfoTag { Title = "Title" }), "data")),
-		new ("wav.id3v23", ".wav", () => PlantChunk (Edited (".wav", () => TestBuilders.Wav.CreateMinimal (soundBytes: 4096), file => ((WavFile)file).Id3v2Tag = new Id3v2Tag (Id3v2Version.V23) { Title = "Title" }), "data")),
+		new ("wav.info", ".wav", () => PlantChunk (TestBuilders.Riff.AppendChunk (TestBuilders.Wav.CreateMinimal (soundBytes: 4096), TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (("INAM", "Title")))), "data")),
+		new ("wav.id3v23", ".wav", () => PlantChunk (TestBuilders.Riff.AppendChunk (TestBuilders.Wav.CreateMinimal (soundBytes: 4096), TestBuilders.Riff.Chunk ("id3 ", Id3v2Title (3))), "data")),
 		new ("aif", ".aif", () => PlantChunk (TestBuilders.Aiff.CreateMinimal (soundBytes: 4096), "SSND", bigEndian: true)),
-		new ("aif.id3", ".aif", () => PlantChunk (Edited (".aif", () => TestBuilders.Aiff.CreateMinimal (soundBytes: 4096), file => file.Tag!.Title = "Title"), "SSND", bigEndian: true)),
+		new ("aif.id3", ".aif", () => PlantChunk (TestBuilders.Aiff.AppendChunk (TestBuilders.Aiff.CreateMinimal (soundBytes: 4096), TestBuilders.Aiff.Chunk ("ID3 ", Id3v2Title (4))), "SSND", bigEndian: true)),
 		new ("avi", ".avi", () => PlantChunk (new AviTestBuilder ().Build (), "01wb")),
 		// DSD
 		new ("dsf", ".dsf", () => PlantFill (TestBuilders.Dsf.CreateWithMetadata (title: "Title", artist: "Artist"), 0x69)),
@@ -130,6 +128,13 @@ public static class FormatRegistry
 		// end of the last frame.
 		new ("wav.fact", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.CompressedFmtPayload (0x11, 1, 44100, 22125, 1024, 4, 2041), 60417, new byte[30720]), "data")),
 		new ("wav.fact.nobyterate", ".wav", () => PlantChunk (CompressedWav (TestBuilders.Wav.Mp3FmtPayload (2, 44100, 0, 1152, 417), 20 * 1152, AacTestBuilder.Mp3Frames (20)), "data")),
+		// An ID3v2.3 tag as other taggers write it (#346): a title in UTF-16 with a byte order mark, and the date as
+		// TYER and TDAT (ID3v2.3.0 §4.2.1).
+		new ("mp3.v23.other", ".mp3", () => [.. Id3v2 (3,
+			TestBuilders.Id3v2.CreateTextFrame ("TIT2", "Title", 3, TextEncodingType.Utf16WithBom),
+			TestBuilders.Id3v2.CreateTextFrame ("TPE1", "Artist", 3),
+			TestBuilders.Id3v2.CreateTextFrame ("TYER", "2019", 3),
+			TestBuilders.Id3v2.CreateTextFrame ("TDAT", "0605", 3)), .. AacTestBuilder.Mp3Frames (100)]),
 	];
 
 	/// <summary>The corpus files under <see cref="Corpus.Variable"/>'s roots that read, or none when it is not set.</summary>
@@ -218,6 +223,17 @@ public static class FormatRegistry
 	// An Ogg FLAC audio packet opens with a FLAC frame's sync code (FLAC format, FRAME_HEADER), so the header walk ends.
 	static byte[] WithFlacAudio (byte[] headerPages) =>
 		TestBuilders.Ogg.AppendAudioPage (headerPages, [0xFF, 0xF8, .. SpanSaveKit.Sound (254)], 4096);
+
+	// An ID3v2 tag of one Latin-1 TIT2 frame, laid out here and not by the library's writer.
+	static byte[] Id3v2Title (byte version) => Id3v2 (version, TestBuilders.Id3v2.CreateTextFrame ("TIT2", "Title", version));
+
+	// An ID3v2 tag of frames and 1,024 bytes of padding (ID3v2.4.0 structure §3.3), the padding a save by the library
+	// leaves, so a no-edit save has nothing to lay out again.
+	static byte[] Id3v2 (byte version, params byte[][] frames)
+	{
+		var body = Nesting.Concat (frames);
+		return TestBuilders.Id3v2.CreateTagWithBody (version, body.Length + 1024, body, 0);
+	}
 
 	static byte[] CompressedWav (byte[] fmt, uint samples, byte[] data) =>
 		TestBuilders.Riff.Form ("WAVE",
