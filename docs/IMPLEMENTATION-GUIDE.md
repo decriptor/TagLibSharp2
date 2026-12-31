@@ -177,7 +177,8 @@ Four further rules come up in nearly every review:
   the bug, so the contract would have caught it, and removes the `[KnownFailure]` entry its issue had. When a
   contract finds a bug outside your change, file it and mark the rows `[KnownFailure (issue, ...) { Expect = ... }]`,
   where `Expect` is what the failure says, so the entry cannot hide a second bug in the same rows; never narrow the
-  contract to make it pass. Every save of a built fixture must succeed.
+  contract to make it pass. An entry for one format's files takes its corpus rows by the type the file reads as
+  (`CorpusReadsAs = "Mp4File"`), not by its extension: a file is read by its signature, whatever it is called. Every save of a built fixture must succeed.
   *Past example:* a picture set on an ID3v2.3 tag did not read back through this library (#255) for a year,
   because no test wrote every value through every tag version and read it back. The read-back contract finds
   it in every carrier at once.

@@ -149,6 +149,9 @@ public static class FormatRegistry
 	/// <summary>The fixture named <paramref name="name"/>.</summary>
 	public static ContractFixture Named (string name) => ByName.Value[name];
 
+	/// <summary>The fixture named <paramref name="name"/>, or null when there is none.</summary>
+	public static ContractFixture? Find (string name) => ByName.Value.GetValueOrDefault (name);
+
 	/// <summary>
 	/// The bytes a path save writes after <paramref name="edit"/>, of the file <paramref name="build"/> makes: a fixture
 	/// for a variant the shared builders do not make, written by the library's own writer.

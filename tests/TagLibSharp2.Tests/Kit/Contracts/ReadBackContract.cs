@@ -13,8 +13,10 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 /// every save entry. Each settable <see cref="Tag"/> member is given its <see cref="TagMemberSamples"/> value on the
 /// variant's tag, the file is saved, and a path read of the saved file reports each member as the object did after the
 /// set. The object's own report is the oracle, so a tag that cannot hold a member (an ID3v1 title past 30 characters, a
-/// RIFF INFO list's MusicBrainz IDs) is held to what it says it holds. Then every member is cleared, saved again from
-/// the same object, and read back the same way. A corpus file is saved on the path and span entries only: the other
+/// RIFF INFO list's MusicBrainz IDs) is held to what it says it holds, and a writer and a reader that agree on a wrong
+/// key pass. Then every member is
+/// cleared, saved again from the same object, and read back: every member then holds nothing, and the text that was set
+/// is gone from the saved bytes: no sample occurs in them more often than in the file as it was. A corpus file is saved on the path and span entries only: the other
 /// entries reach the same writers, and the built fixtures run them all. The object that is set and saved is read on a
 /// read entry after which the save must write, rotating through them; the read-back is always a path read.
 /// </summary>
@@ -23,15 +25,31 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 public sealed class ReadBackContract
 {
 	static readonly IReadOnlyList<PropertyInfo> Members = TagMemberSamples.Settable;
+
+	// What the cleared step says where the disc number outlives a null (#370 in ID3v2, #384 in MP4).
+	// The value is followed by the rest of the sentence, so the text is in no line that reports 12 or 1.5.
+	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 1 after it was set to <null>";
+
+	// The built fixtures whose view writes its numbers to an ID3v2 tag, and every corpus file: a corpus file is taken by
+	// the type it reads as (Id3v2ViewTypes), whatever its name.
+	const string Id3v2Views = "aac|aac.bare|aif|aif.id3|aifc.ima4|dff|dff.bare|dsf|dsf.bare|mp3.bare|mp3.v23|mp3.v23.other|mp3.v24|mp3.v24+v1|mpg|mpg.bare"
+		+ "|wav|wav.fact|wav.fact.nobyterate|wav.id3v23|corpus:*";
+
+	// The file types of those built fixtures, and AVI, whose view writes to an ID3v2 tag when the file has an "id3 "
+	// chunk (no built fixture has one).
+	const string Id3v2ViewTypes = "AacFile|AiffFile|AviFile|DffFile|DsfFile|Mp3File|MpegPsFile|WavFile";
 	static readonly string[] CustomValue = ["c1"];
 
 	/// <summary>
 	/// Every fixture × every variant × every save entry, the object read on a read entry after which that save must
 	/// write, rotating with the variant and the save so a fixture's rows start from each of them.
 	/// </summary>
-	public static IEnumerable<object[]> Rows ()
+	public static IEnumerable<object[]> Rows () => RowsOf (FormatRegistry.All);
+
+	/// <summary>The rows of <paramref name="fixtures"/>, as <see cref="Rows"/> gives them for every fixture.</summary>
+	internal static IEnumerable<object[]> RowsOf (IEnumerable<ContractFixture> fixtures)
 	{
-		foreach (var fixture in FormatRegistry.All.Where (fixture => fixture.FileType is not null)) {
+		foreach (var fixture in fixtures.Where (fixture => fixture.FileType is not null)) {
 			var variants = TagVariant.Of (fixture.FileType!).Where (variant => fixture.Peek (variant.AppliesTo)).ToList ();
 			var saves = SaveEntry.All.Where (save => save.IsOn (fixture.FileType!) && (!fixture.FromCorpus || save == SaveEntry.Path || save == SaveEntry.Span)).ToList ();
 			for (var variantIndex = 0; variantIndex < variants.Count; variantIndex++) {
@@ -49,22 +67,42 @@ public sealed class ReadBackContract
 
 	[ContractTestMethod]
 	[DynamicData (nameof (Rows))]
-	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
+	[KnownFailure (306, "mp3.v1|corpus:*", "view", "*", "*", "unicode", CorpusReadsAs = "Mp3File",
 		Expect = "has a character Latin-1 cannot hold", Why = "an MP3 with only an ID3v1 tag refuses a save of a value ID3v1 cannot hold")]
-	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples)
+	[KnownFailure (370, "*", "Id3v2Tag|Id3v2Tag.v3|Id3v2Tag.v4",
+		Expect = DiscNumberKept, Why = "TotalDiscs = null on an ID3v2 tag with no TPOS writes TPOS \"1\"; the members are cleared by name, DiscNumber before TotalDiscs")]
+	[KnownFailure (370, Id3v2Views, "view", CorpusReadsAs = Id3v2ViewTypes,
+		Expect = DiscNumberKept, Why = "the same, through the view of a file whose view writes an ID3v2 tag")]
+	[KnownFailure (384, "m4a|m4a.*|corpus:*", "*", CorpusReadsAs = "Mp4File",
+		Expect = DiscNumberKept, Why = "DiscNumber = null on an MP4 tag whose disk atom holds a total keeps the number")]
+	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples) =>
+		Check (FormatRegistry.Named (fixtureName), variantName, saveName, readName, samples);
+
+	/// <summary>
+	/// The row of <see cref="EverySetValue_ReadsBackAsTheObjectReportsIt"/> on <paramref name="fixture"/>.
+	/// <paramref name="clearedFile"/>, for the Kit's own tests, stands in for the file the cleared save wrote.
+	/// </summary>
+	internal static void Check (ContractFixture fixture, string variantName, string saveName, string readName, string samples, Func<byte[], byte[]>? clearedFile = null)
 	{
-		var fixture = FormatRegistry.Named (fixtureName);
 		var variant = TagVariant.Named (fixture.FileType!, variantName);
 		var save = SaveEntry.Named (saveName);
 		var (file, files) = fixture.Open (ReadEntry.Named (readName));
 		using (file) {
 			var tag = variant.Select (file);
-			Assert.IsNotNull (tag, $"{fixtureName} has no {variantName} tag to write through");
+			Assert.IsNotNull (tag, $"{fixture.Name} has no {variantName} tag to write through");
 
 			var problems = new List<string> ();
 			SetAndReadBack (file, files, fixture, variant, save, tag, member => TagMemberSamples.Sample (member, samples), "set", problems);
-			SetAndReadBack (file, files, fixture, variant, save, variant.ReadBack (file) ?? tag, TagMemberSamples.Cleared, "cleared", problems);
-			ContractRows.AssertNone (problems, $"{fixtureName} through {variantName}, saved on {saveName}");
+			var saved = SetAndReadBack (file, files, fixture, variant, save, variant.ReadBack (file) ?? tag, TagMemberSamples.Cleared, "cleared", problems);
+			// The cleared step is not left to the object's report: the text that was set is in the saved file no more
+			// often than it was in the file before the set. Every file the cleared save wrote is looked through, whatever
+			// else the row found, so a known failure in a row does not keep this from its file.
+			if (saved) {
+				var written = files.ReadAllBytes (save.Destination (fixture.SourcePath));
+				problems.AddRange (SamplesLeft (fixture.Bytes, clearedFile is null ? written : clearedFile (written), samples));
+			}
+
+			ContractRows.AssertNone (problems, $"{fixture.Name} through {variantName}, saved on {saveName}");
 		}
 	}
 
@@ -186,7 +224,53 @@ public sealed class ReadBackContract
 				id3.Genre = "Rock";
 	}
 
-	static void SetAndReadBack (IMediaFile file, MockFileSystem files, ContractFixture fixture, TagVariant variant, SaveEntry save,
+	/// <summary>
+	/// The text samples of <paramref name="samples"/> that setting put into the file and clearing did not take out,
+	/// found on the bytes and not through the library: each free-text sample (one that names its member) is counted in
+	/// UTF-8, in UTF-16 of either byte order and in Latin-1, in <paramref name="original"/> (the file before anything was
+	/// set) and in <paramref name="written"/> (the file the cleared save wrote). A sample that occurs in the cleared file
+	/// no more often than in the original was there already (in a field no member maps to, or in the audio) and is
+	/// not a leftover.
+	/// </summary>
+	internal static List<string> SamplesLeft (byte[] original, byte[] written, string samples)
+	{
+		var problems = new List<string> ();
+		foreach (var member in Members) {
+			var texts = TagMemberSamples.Sample (member, samples) switch {
+				string text => [text],
+				string[] list => list,
+				_ => Array.Empty<string> (),
+			};
+			foreach (var text in texts.Where (text => text.Contains (member.Name, StringComparison.Ordinal))) {
+				foreach (var encoding in TextEncodings) {
+					var bytes = encoding.GetBytes (text);
+					if (Count (written, bytes) <= Count (original, bytes))
+						continue;
+					problems.Add ($"cleared {member.Name}: the saved file still holds \"{text}\" ({encoding.WebName})");
+					break;
+				}
+			}
+		}
+
+		return problems;
+	}
+
+	// How many times text occurs in file, counting occurrences that do not overlap.
+	static int Count (ReadOnlySpan<byte> file, ReadOnlySpan<byte> text)
+	{
+		var count = 0;
+		for (var at = file.IndexOf (text); at >= 0; at = file.IndexOf (text)) {
+			count++;
+			file = file[(at + text.Length)..];
+		}
+
+		return count;
+	}
+
+	static readonly System.Text.Encoding[] TextEncodings = [System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode, System.Text.Encoding.Latin1];
+
+	// Whether the step's save wrote a file.
+	static bool SetAndReadBack (IMediaFile file, MockFileSystem files, ContractFixture fixture, TagVariant variant, SaveEntry save,
 		Tag tag, Func<PropertyInfo, object?> value, string step, List<string> problems)
 	{
 		foreach (var member in Members) {
@@ -205,12 +289,17 @@ public sealed class ReadBackContract
 		// without one.
 		Func<PropertyInfo, Tag?, string> describe = file is TagLibSharp2.Mp4.Mp4File ? TagMemberSamples.DescribeWithoutPictureDescriptions : TagMemberSamples.Describe;
 		var reported = Members.ToDictionary (member => member.Name, member => describe (member, tag));
+		// A cleared member holds nothing. The object's report is not taken for this: a setter that ignores null would
+		// report the value it kept, and the file would agree with it.
+		if (step == "cleared")
+			problems.AddRange (Members.Where (member => !TagMemberSamples.IsNothing (reported[member.Name]))
+				.Select (member => $"cleared {member.Name}: the tag still reports {reported[member.Name]} after it was set to {TagMemberSamples.Describe (TagMemberSamples.Cleared (member))}"));
 		var result = save.Save (file, fixture.SourcePath, files, outputProblems: problems);
 		if (result is not { IsSuccess: true }) {
 			if (step == "set" && !fixture.MustSave && SaveAgreementContract.Reference (fixture) is { Result.IsSuccess: false } refused)
 				Assert.Inconclusive ($"the library does not save {fixture.Name}: {refused.Result.Error}");
 			problems.Add ($"{step}: the save {ContractRows.Describe (result)}");
-			return;
+			return false;
 		}
 
 		var after = Members.Where (member => describe (member, tag) != reported[member.Name]).Select (member => member.Name).ToList ();
@@ -221,7 +310,7 @@ public sealed class ReadBackContract
 		var back = MediaFile.Read (destination, files);
 		if (!back.IsSuccess) {
 			problems.Add ($"{step}: the saved file does not read: {back.Error}");
-			return;
+			return true;
 		}
 
 		using var reread = (IMediaFile)back.File!;
@@ -234,5 +323,7 @@ public sealed class ReadBackContract
 				problems.Add ($"{step} {member.Name}: the object reported {reported[member.Name]}, the saved file reads {got}{cleared}");
 			}
 		}
+
+		return true;
 	}
 }
