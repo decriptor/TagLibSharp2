@@ -4,6 +4,7 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit.Contracts;
 using static TagLibSharp2.Tests.TestBuilders.Matroska;
 
 namespace TagLibSharp2.Tests.Matroska;
@@ -34,6 +35,83 @@ public partial class MatroskaFileTests
 		var tag = MatroskaFile.Read (AlbumLayout (null, Untargeted (SimpleTag ("DATE", "1999"), SimpleTag ("DATE_RELEASED", "2000")))).File!.Tag;
 
 		Assert.AreEqual ("2000", tag.Year);
+	}
+
+	// The tagging spec (https://www.matroska.org/technical/tagging.html): ORIGINAL is "a special tag that is meant to
+	// have other tags inside (using nested tags) to describe the original work of art", DATE_RELEASED "the time that the
+	// item was originally released" and DATE_RECORDED "the time that the recording began". So the original release date
+	// is the DATE_RELEASED nested in ORIGINAL, and DATE_RECORDED is another date. On a Tag at target 30 holding
+	// DATE_RECORDED=2017 and ORIGINAL{DATE_RELEASED=1970}, ffprobe 9.1 prints TAG:ORIGINAL/DATE_RELEASED=1970 and
+	// TAG:DATE_RECORDED=2017, MediaInfo 26.12 "Original/DATE_RELEASED: 1970" and "Recorded date: 2017", and exiftool
+	// 13.71 "Date Released: 1970" and "Date/Time Original: 2017" (its name for a recording time).
+	[ContractTestMethod]
+	[DataRow ("read")]
+	[DataRow ("write")]
+	[KnownFailure (328, "read", Why = "DATE_RECORDED is read as the original release date", Expect = "reads 2017")]
+	[KnownFailure (328, "write", Why = "the original release date is written as DATE_RECORDED", Expect = "wrote DATE_RECORDED")]
+	public void OriginalReleaseDate_IsTheDateReleasedInOriginal_NotTheRecordingDate (string what)
+	{
+		var nested = Master (0x67C8, Element (0x45A3, "ORIGINAL"u8), SimpleTag ("DATE_RELEASED", "1970"));
+		if (what == "read") {
+			var original = AlbumLayout (null, TagElement (30, SimpleTag ("DATE_RECORDED", "2017"), nested));
+
+			var read = MatroskaFile.Read (original).File!.Tag.OriginalReleaseDate;
+
+			if (read != "1970")
+				Assert.Fail ($"OriginalReleaseDate reads {read ?? "nothing"}, not the nested 1970");
+			return;
+		}
+
+		var plain = AlbumLayout (null, TagElement (30, SimpleTag ("TITLE", "T")));
+		var file = MatroskaFile.Read (plain).File!;
+		file.Tag.OriginalReleaseDate = "2001";
+		var saved = file.Render (plain).ToArray ();
+
+		if (HasTagName (saved, "DATE_RECORDED"))
+			Assert.Fail ("OriginalReleaseDate = 2001 wrote DATE_RECORDED");
+		// The date is a SimpleTag nested in the ORIGINAL SimpleTag, as the tagging spec nests tags.
+		Assert.IsTrue (TrySegmentBody (saved, out var body, out _));
+		var inOriginal = Children (body, MatroskaIds.Tags).SelectMany (tags => Children (tags, MatroskaIds.Tag))
+			.SelectMany (tag => Children (tag, MatroskaIds.SimpleTag))
+			.Where (simple => System.Text.Encoding.UTF8.GetString (Children (simple, MatroskaIds.TagName)[0]) == "ORIGINAL")
+			.SelectMany (simple => Children (simple, MatroskaIds.SimpleTag))
+			.Select (simple => System.Text.Encoding.UTF8.GetString (Children (simple, MatroskaIds.TagName)[0]) + "=" + System.Text.Encoding.UTF8.GetString (Children (simple, MatroskaIds.TagString)[0]));
+		Assert.AreEqual ("DATE_RELEASED=2001", string.Join (",", inOriginal));
+	}
+
+	// The Tag as ffmpeg 9.1 orders it: `ffmpeg -f lavfi -i sine=duration=1 -c:a libopus -metadata artist=Old
+	// -metadata date=1999 x.mka` writes an empty Targets, the values in the order given, then ENCODER last (the file's
+	// Tags element holds a CRC-32 and a second Tag for the track as well). With the muxer name after the values, a value
+	// replaced in place stays before ENCODER and one removed and added again lands after it.
+	static byte[] FfmpegOrderedTag (params byte[][] simpleTags) =>
+		Master (0x7373, [Master (0x63C0, Array.Empty<byte> ()), .. simpleTags, SimpleTag ("ENCODER", "Lavf63.16.100")]);
+
+	[TestMethod]
+	[DataRow ("year")]
+	[DataRow ("artist")]
+	[DataRow ("performers")]
+	[DataRow ("album")]
+	public async Task FfmpegOrderedTag_ANewValueTakesTheOldOnesPlace (string edit)
+	{
+		var original = AlbumLayout (null, FfmpegOrderedTag (SimpleTag ("ARTIST", "Old"), SimpleTag ("DATE", "1999"), SimpleTag ("ALBUM", "Alb")));
+
+		var saved = await EditAndSave (original, "path", tag => {
+			switch (edit) {
+				case "year": tag.Year = "2024"; break;
+				case "artist": tag.Artist = "New"; break;
+				case "performers": tag.Performers = ["New"]; break;
+				default: tag.Album = "New"; break;
+			}
+		});
+
+		Assert.AreEqual ("ARTIST,DATE,ALBUM,ENCODER", TagShapes (saved), edit);
+		var (name, old, replaced) = edit switch {
+			"year" => ("DATE", "1999", "2024"),
+			"album" => ("ALBUM", "Alb", "New"),
+			_ => ("ARTIST", "Old", "New"),
+		};
+		CollectionAssert.AreEqual (new[] { replaced }, FileLevelTexts (saved, name), edit);
+		Assert.AreEqual (0, Kit.Bytes.Count (saved, SimpleTag (name, old)), $"{edit}: the old {name} is still in the file");
 	}
 
 	public static IEnumerable<object[]> DateEditCases ()

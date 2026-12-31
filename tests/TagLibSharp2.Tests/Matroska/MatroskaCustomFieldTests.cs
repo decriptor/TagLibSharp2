@@ -39,6 +39,10 @@ public partial class MatroskaFileTests
 		Assert.IsTrue (file.Tag.SetCustomField ("MY_FIELD", "a", "b"));
 		var again = Reopen (file, original);
 
+		// The two values are SimpleTags of the target-30 Tag, after its TITLE, and the target-50 Tag is as it was.
+		var saved = file.Render (original).ToArray ();
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, TagElement (30, SimpleTag ("TITLE", "Track"), SimpleTag ("MY_FIELD", "a"), SimpleTag ("MY_FIELD", "b"))));
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, TagElement (50, SimpleTag ("TITLE", "Album"))));
 		AssertCustom (again.Tag.GetCustomField ("MY_FIELD"), "a", "b");
 		Assert.AreEqual ("Album", again.Tag.Album);
 		Assert.AreEqual ("Track", again.Tag.Title);
@@ -101,7 +105,11 @@ public partial class MatroskaFileTests
 	public void CustomField_TitleOnAlbumOnlyFile_IsTheAlbumTitleAndTheSegmentTitleStays ()
 	{
 		// A segment title and only album-level (50) tags: the item level is 50, so TITLE is the album title,
-		// and Title still reads the segment title (RFC 9559 §5.1.2.4, Info\Title).
+		// and Title still reads the segment title (RFC 9559 §5.1.2.12, Info\Title). The readers do not agree on the
+		// title of this layout (Info\Title "SegTitle", TITLE "Custom" at target 50, in a file ffmpeg 9.1 wrote):
+		// exiftool 13.71 prints "Title: SegTitle" and then, under "Target Type Value: Movie/Album", "Title: Custom";
+		// MediaInfo 26.12 prints "Title: SegTitle / Custom"; ffprobe 9.1 prints only TAG:TITLE=Custom. This test
+		// pins the reading exiftool gives.
 		var info = SegmentInfo ("SegTitle");
 		var original = DocumentWithSegment (info, TagsElement (TagElement (50, SimpleTag ("ARTIST", "A"))), Cluster);
 		var file = MatroskaFile.Read (original).File!;

@@ -1469,12 +1469,19 @@ public partial class MatroskaFileTests
 		Assert.IsNull (result.File!.Duration);
 	}
 
+	// RFC 9559 §5.1.2.10: Duration is the "Duration of the Segment, expressed in Segment Ticks, which are based on
+	// TimestampScale", and §5.1.2.9: TimestampScale is the "Base unit for Segment Ticks and Track Ticks, in nanoseconds".
+	// So 1,008 ticks are 1.008 s at 1,000,000 ns (0x0F4240) and 0.1008 s at 100,000 ns (0x0186A0). ffmpeg 9.1 wrote the
+	// first pair for `ffmpeg -f lavfi -i sine=duration=1 -c:a libopus x.mka` (ffprobe 9.1: duration=1.008000); with the
+	// scale of that file changed to 0x0186A0, ffprobe 9.1 prints duration=0.100800, MediaInfo 26.12 101 ms and exiftool
+	// 13.71 0.10 s.
 	[TestMethod]
-	public void Read_Duration_UsesTimestampScale ()
+	[DataRow (new byte[] { 0x0F, 0x42, 0x40 }, 1008.0)]
+	[DataRow (new byte[] { 0x01, 0x86, 0xA0 }, 100.8)]
+	public void Read_Duration_UsesTimestampScale (byte[] nanosecondsPerTick, double milliseconds)
 	{
-		// 1500 segment ticks at 1 ms per tick is 1.5 seconds.
-		var scale = Element (0x2AD7B1, new byte[] { 0x0F, 0x42, 0x40 });
-		var duration = Element (0x4489, FloatData4 (1500f));
+		var scale = Element (0x2AD7B1, nanosecondsPerTick);
+		var duration = Element (0x4489, FloatData4 (1008f));
 		var info = Master (0x1549A966, Nesting.Concat (scale, duration));
 		var audio = TracksElement (Master (0xAE, Element (0x83, new byte[] { 2 })));
 		var video = TracksElement (Master (0xAE, Element (0x83, new byte[] { 1 })));
@@ -1483,7 +1490,7 @@ public partial class MatroskaFileTests
 		var result = MatroskaFile.Read (file);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (TimeSpan.FromSeconds (1.5), result.File!.Duration);
+		Assert.AreEqual (TimeSpan.FromMilliseconds (milliseconds), result.File!.Duration);
 		Assert.AreEqual (MediaTypes.Audio | MediaTypes.Video, result.File.MediaTypes);
 		Assert.AreEqual ("Drama", result.File.Tag.Genre);
 	}

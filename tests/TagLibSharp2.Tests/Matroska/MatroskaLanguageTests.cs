@@ -152,6 +152,32 @@ public partial class MatroskaFileTests
 		CollectionAssert.AreEqual (OldAndSecond, GetList (MatroskaFile.Read (original).File!.Tag, property));
 	}
 
+	// The French value stored first, in ffmpeg's untargeted Tag and at an explicit target 30. For each of TITLE, ARTIST,
+	// GENRE, COMPOSER and ALBUM_ARTIST in an untargeted Tag ([NAME[fre]=Vieux, NAME=Old]) ffprobe 9.1 prints
+	// TAG:NAME-fre=Vieux and TAG:NAME=Old, and exiftool 13.71 "Name (fre): Vieux" and "Name: Old": the value with no
+	// language is the field (#292).
+	[TestMethod]
+	[DataRow ("Title", "TITLE", false)]
+	[DataRow ("Title", "TITLE", true)]
+	[DataRow ("Artist", "ARTIST", false)]
+	[DataRow ("Artist", "ARTIST", true)]
+	[DataRow ("Genre", "GENRE", false)]
+	[DataRow ("Genre", "GENRE", true)]
+	[DataRow ("Composer", "COMPOSER", false)]
+	[DataRow ("Composer", "COMPOSER", true)]
+	[DataRow ("AlbumArtist", "ALBUM_ARTIST", false)]
+	public void Getter_FrenchValueStoredFirst_ReadsTheUndeterminedValue (string property, string name, bool targeted)
+	{
+		byte[][] values = [SimpleInLanguage (name, "Vieux", "fre"), SimpleTag (name, "Old")];
+		var original = AlbumLayout (null, targeted ? TagElement (30, values) : Untargeted (values));
+
+		var tag = MatroskaFile.Read (original).File!.Tag;
+
+		Assert.AreEqual ("Old", typeof (MatroskaTag).GetProperty (property)!.GetValue (tag));
+		if (property != "Title")
+			CollectionAssert.AreEqual (OldOnly, GetList (tag, property == "Artist" ? "Performers" : property + "s"));
+	}
+
 	// The language read is the first default value's that holds text, whichever it is; a BCP 47 tag names it when present.
 	[TestMethod]
 	[DataRow ("fre first")]
@@ -167,9 +193,14 @@ public partial class MatroskaFileTests
 			_ => AlbumLayout (null, Untargeted (SimpleTag ("ARTIST", "Vieux", isDefault: false), SimpleTag ("ARTIST", "Old"))),
 		};
 
-		// ffmpeg -metadata artist-fre=Vieux -metadata artist=Old writes ARTIST[fre] then an ARTIST with no
-		// language. ffprobe 9.1 (`ffprobe -show_entries format_tags`), exiftool 13.55 and MediaInfo v26.10
-		// all show Artist = Old. The undetermined value is the one a getter reads, whichever is stored first.
+		// "fre first" is what ffmpeg -metadata artist-fre=Vieux -metadata artist=Old writes: ARTIST[fre], then an ARTIST
+		// with no language. On that Tag ffprobe 9.1 prints TAG:ARTIST-fre=Vieux and TAG:ARTIST=Old, and exiftool 13.71
+		// "Artist (fre): Vieux" and "Artist: Old", so the undetermined value is the artist, whichever is stored
+		// first (MediaInfo 26.12 joins them: "Performer: Vieux / Old"). "empty first" and "not default" follow from
+		// RFC 9559: an empty value is no value, and TagDefault 0 marks a value that is not the default for the tag.
+		// "bcp47" is this library's rule, the language of the first value, and the readers do not agree on it: for
+		// ARTIST[en]=Old then ARTIST[fr]=Vieux exiftool 13.71 lists "Artist: Old" first and MediaInfo 26.12 prints
+		// "Performer: Old / Vieux", but ffprobe 9.1, which does not read TagLanguageBCP47, prints TAG:ARTIST=Vieux.
 		CollectionAssert.AreEqual (OldOnly, MatroskaFile.Read (original).File!.Tag.Performers, shape);
 	}
 
@@ -209,9 +240,9 @@ public partial class MatroskaFileTests
 		Assert.IsEmpty (FileLevelTexts (saved, name));
 	}
 
-	// ARTIST[fre]=Vieux stored first, then ARTIST with no language = Old. Readers show Artist = Old
-	// (ffprobe 9.1 format tag ARTIST=Old, exiftool 13.55 Artist : Old, MediaInfo v26.10 Performer = Old,
-	// on `ffmpeg -f lavfi -i sine=duration=1 -c:a libopus -metadata artist-fre=Vieux -metadata artist=Old`).
+	// ARTIST[fre]=Vieux stored first, then ARTIST with no language = Old. ffprobe 9.1 prints TAG:ARTIST=Old beside
+	// TAG:ARTIST-fre=Vieux and exiftool 13.71 "Artist: Old" beside "Artist (fre): Vieux"; MediaInfo 26.12 joins the
+	// two as "Performer: Vieux / Old".
 	[TestMethod]
 	public void Artist_FrenchValueStoredFirst_ReadsTheUndeterminedValue ()
 	{
