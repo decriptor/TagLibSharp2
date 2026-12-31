@@ -24,6 +24,58 @@ public class AsfTagPictureTests
 	}
 
 	[TestMethod]
+	public void Pictures_Set_AddsSinglePicture ()
+	{
+		// Arrange
+		var tag = new AsfTag ();
+		var imageData = new BinaryData ([0xFF, 0xD8, 0xFF, 0xE0]);
+		var picture = new AsfPicture ("image/jpeg", PictureType.FrontCover, "Front", imageData);
+
+		// Act
+		tag.Pictures = [picture];
+
+		// Assert
+		Assert.AreEqual (1, tag.Pictures.Length);
+		Assert.AreEqual ("image/jpeg", tag.Pictures[0].MimeType);
+		Assert.AreEqual (PictureType.FrontCover, tag.Pictures[0].PictureType);
+	}
+
+	[TestMethod]
+	public void Pictures_Set_AddsMultiplePictures ()
+	{
+		// Arrange
+		var tag = new AsfTag ();
+		var front = new AsfPicture ("image/jpeg", PictureType.FrontCover, "Front", new BinaryData ([0xFF, 0xD8]));
+		var back = new AsfPicture ("image/png", PictureType.BackCover, "Back", new BinaryData ([0x89, 0x50]));
+
+		// Act
+		tag.Pictures = [front, back];
+
+		// Assert
+		Assert.AreEqual (2, tag.Pictures.Length);
+		Assert.AreEqual (PictureType.FrontCover, tag.Pictures[0].PictureType);
+		Assert.AreEqual (PictureType.BackCover, tag.Pictures[1].PictureType);
+	}
+
+	[TestMethod]
+	public void Pictures_Set_ReplacesExisting ()
+	{
+		// Arrange
+		var tag = new AsfTag ();
+		var old = new AsfPicture ("image/gif", PictureType.Other, "Old", new BinaryData ([0x47, 0x49]));
+		tag.Pictures = [old];
+
+		var @new = new AsfPicture ("image/jpeg", PictureType.FrontCover, "New", new BinaryData ([0xFF, 0xD8]));
+
+		// Act
+		tag.Pictures = [@new];
+
+		// Assert
+		Assert.AreEqual (1, tag.Pictures.Length);
+		Assert.AreEqual ("New", tag.Pictures[0].Description);
+	}
+
+	[TestMethod]
 	public void Pictures_Set_Null_ClearsPictures ()
 	{
 		// Arrange
@@ -59,5 +111,37 @@ public class AsfTagPictureTests
 		Assert.AreEqual (PictureType.FrontCover, retrieved[0].PictureType);
 		Assert.AreEqual ("Album artwork", retrieved[0].Description);
 		CollectionAssert.AreEqual (imageData, retrieved[0].PictureData.ToArray ());
+	}
+
+	[TestMethod]
+	public void Pictures_AcceptsNonAsfPicture ()
+	{
+		// Arrange
+		var tag = new AsfTag ();
+		var genericPicture = new GenericPicture ("image/png", PictureType.BackCover, "Generic", new BinaryData ([0x89, 0x50]));
+
+		// Act
+		tag.Pictures = [genericPicture];
+
+		// Assert
+		Assert.AreEqual (1, tag.Pictures.Length);
+		Assert.AreEqual ("image/png", tag.Pictures[0].MimeType);
+	}
+
+	// Simple IPicture implementation for testing
+	sealed class GenericPicture : IPicture
+	{
+		public GenericPicture (string mimeType, PictureType pictureType, string description, BinaryData data)
+		{
+			MimeType = mimeType;
+			PictureType = pictureType;
+			Description = description;
+			PictureData = data;
+		}
+
+		public string MimeType { get; }
+		public PictureType PictureType { get; }
+		public string Description { get; }
+		public BinaryData PictureData { get; }
 	}
 }

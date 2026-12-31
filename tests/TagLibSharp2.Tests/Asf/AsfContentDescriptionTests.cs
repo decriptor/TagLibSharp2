@@ -151,6 +151,28 @@ public class AsfContentDescriptionTests
 	// Rendering Tests
 	// ═══════════════════════════════════════════════════════════════
 
+	[TestMethod]
+	public void Render_AllFields_WritesCorrectFormat ()
+	{
+		var desc = new AsfContentDescription (
+			"Title",
+			"Author",
+			"Copyright",
+			"Description",
+			"Rating");
+
+		var rendered = desc.Render ();
+
+		// Parse it back to verify
+		var result = AsfContentDescription.Parse (rendered.Span);
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual ("Title", result.Value.Title);
+		Assert.AreEqual ("Author", result.Value.Author);
+		Assert.AreEqual ("Copyright", result.Value.Copyright);
+		Assert.AreEqual ("Description", result.Value.Description);
+		Assert.AreEqual ("Rating", result.Value.Rating);
+	}
+
 	// The data of the Content Description Object ffmpeg 9.1 wrote for
 	// `ffmpeg -f lavfi -i sine=duration=1 -c:a wmav2 -metadata title=Ti -metadata artist=Ar a.wma`, copied from
 	// the file. ASF specification rev. 01.20.03 §3.10: five length WORDs (Title, Author, Copyright, Description,

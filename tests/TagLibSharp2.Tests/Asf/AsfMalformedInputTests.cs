@@ -67,7 +67,7 @@ public class AsfMalformedInputTests
 	}
 
 	[TestMethod]
-	public void ObjectSizeExceedsRemaining_StopsTheWalkThere ()
+	public void ObjectSizeExceedsRemaining_StopsParsing ()
 	{
 		// The builder's header holds File Properties (104 bytes, at offset 30), Stream Properties (at 134) and the
 		// Content Description. The second object's size is made larger than the file.
@@ -102,7 +102,7 @@ public class AsfMalformedInputTests
 	// ═══════════════════════════════════════════════════════════════
 
 	[TestMethod]
-	public void OddLengthTitle_ReadsAReplacementCharacterForTheOrphanByte ()
+	public void InvalidUtf16_DoesNotCrash ()
 	{
 		// Create content description with odd-length string (invalid UTF-16)
 		using var ms = new MemoryStream ();

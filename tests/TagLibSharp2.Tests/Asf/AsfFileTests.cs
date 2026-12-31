@@ -85,6 +85,18 @@ public class AsfFileTests
 	}
 
 	[TestMethod]
+	public void Parse_ExtractsDuration ()
+	{
+		var data = AsfTestBuilder.CreateMinimalWma (durationMs: 180000); // 3 minutes
+
+		var result = AsfFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		// Play Duration 1,800,000,000 units of 100 ns, no preroll (ASF specification §3.2): exactly 180 s.
+		Assert.AreEqual (TimeSpan.FromSeconds (180), result.File!.Properties.Duration);
+	}
+
+	[TestMethod]
 	public void Parse_Duration_IsThePlayDurationLessThePreroll ()
 	{
 		// ASF specification §3.2: Play Duration is in 100-nanosecond units and includes the Preroll, which is in

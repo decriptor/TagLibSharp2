@@ -6,14 +6,7 @@ using TagLibSharp2.Asf;
 namespace TagLibSharp2.Tests.Asf;
 
 /// <summary>
-/// Members whose attribute name this library chose and no outside source lists: WM/TrackTotal, WM/Description,
-/// WM/DateTagged, WM/PodcastFeedUrl, WM/Movement, WM/MovementNumber and WM/MovementTotal are in neither the Windows
-/// Media Format 11 SDK's attribute list nor Picard's tag mapping (which has no ASF name for totaltracks, podcasturl or
-/// the movement tags), and exiftool 13.71 (<c>-listx -ASF:All</c>) lists none of them. So these tests can only say that
-/// a value set reads back; <see cref="AsfAttributeNameTests"/> holds the members whose attribute has a source, and
-/// <c>PicardTagMappingTests</c> the MusicBrainz, AcoustID, ASIN, barcode and catalogue number rows. The original
-/// release date is here for the same reason: the name it is stored under today is the subject of #327, and the name
-/// the sources give is the known-failure row of <see cref="AsfAttributeNameTests"/>.
+/// TDD tests for ASF extended metadata gaps.
 /// </summary>
 [TestClass]
 public class AsfTagExtendedMetadataTests
@@ -21,6 +14,48 @@ public class AsfTagExtendedMetadataTests
 	// ═══════════════════════════════════════════════════════════════
 	// Extended Metadata Fields
 	// ═══════════════════════════════════════════════════════════════
+
+	[TestMethod]
+	public void Subtitle_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Subtitle = "Live at Madison Square Garden";
+
+		Assert.AreEqual ("Live at Madison Square Garden", tag.Subtitle);
+	}
+
+	[TestMethod]
+	public void Subtitle_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Subtitle = "Test";
+
+		tag.Subtitle = null;
+
+		Assert.IsNull (tag.Subtitle);
+	}
+
+	[TestMethod]
+	public void Language_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Language = "English";
+
+		Assert.AreEqual ("English", tag.Language);
+	}
+
+	[TestMethod]
+	public void Language_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Language = "French";
+
+		tag.Language = null;
+
+		Assert.IsNull (tag.Language);
+	}
 
 	[TestMethod]
 	public void OriginalReleaseDate_GetSet ()
@@ -44,6 +79,48 @@ public class AsfTagExtendedMetadataTests
 	}
 
 	[TestMethod]
+	public void Barcode_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Barcode = "0123456789012";
+
+		Assert.AreEqual ("0123456789012", tag.Barcode);
+	}
+
+	[TestMethod]
+	public void Barcode_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Barcode = "9876543210123";
+
+		tag.Barcode = null;
+
+		Assert.IsNull (tag.Barcode);
+	}
+
+	[TestMethod]
+	public void CatalogNumber_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.CatalogNumber = "CAT-2024-001";
+
+		Assert.AreEqual ("CAT-2024-001", tag.CatalogNumber);
+	}
+
+	[TestMethod]
+	public void CatalogNumber_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.CatalogNumber = "ABC-123";
+
+		tag.CatalogNumber = null;
+
+		Assert.IsNull (tag.CatalogNumber);
+	}
+
+	[TestMethod]
 	public void TotalTracks_GetSet ()
 	{
 		var tag = new AsfTag ();
@@ -62,6 +139,153 @@ public class AsfTagExtendedMetadataTests
 		tag.TotalTracks = null;
 
 		Assert.IsNull (tag.TotalTracks);
+	}
+
+	[TestMethod]
+	public void Grouping_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Grouping = "Summer Hits 2024";
+
+		Assert.AreEqual ("Summer Hits 2024", tag.Grouping);
+	}
+
+	[TestMethod]
+	public void Grouping_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Grouping = "Test";
+
+		tag.Grouping = null;
+
+		Assert.IsNull (tag.Grouping);
+	}
+
+	[TestMethod]
+	public void Remixer_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Remixer = "DJ Shadow";
+
+		Assert.AreEqual ("DJ Shadow", tag.Remixer);
+	}
+
+	[TestMethod]
+	public void Remixer_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Remixer = "Test";
+
+		tag.Remixer = null;
+
+		Assert.IsNull (tag.Remixer);
+	}
+
+	[TestMethod]
+	public void InitialKey_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.InitialKey = "Am";
+
+		Assert.AreEqual ("Am", tag.InitialKey);
+	}
+
+	[TestMethod]
+	public void InitialKey_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.InitialKey = "F#m";
+
+		tag.InitialKey = null;
+
+		Assert.IsNull (tag.InitialKey);
+	}
+
+	[TestMethod]
+	public void Mood_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Mood = "Energetic";
+
+		Assert.AreEqual ("Energetic", tag.Mood);
+	}
+
+	[TestMethod]
+	public void Mood_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Mood = "Melancholic";
+
+		tag.Mood = null;
+
+		Assert.IsNull (tag.Mood);
+	}
+
+	[TestMethod]
+	public void MediaType_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MediaType = "CD";
+
+		Assert.AreEqual ("CD", tag.MediaType);
+	}
+
+	[TestMethod]
+	public void MediaType_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MediaType = "Vinyl";
+
+		tag.MediaType = null;
+
+		Assert.IsNull (tag.MediaType);
+	}
+
+	[TestMethod]
+	public void EncodedBy_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.EncodedBy = "LAME Encoder";
+
+		Assert.AreEqual ("LAME Encoder", tag.EncodedBy);
+	}
+
+	[TestMethod]
+	public void EncodedBy_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.EncodedBy = "Test";
+
+		tag.EncodedBy = null;
+
+		Assert.IsNull (tag.EncodedBy);
+	}
+
+	[TestMethod]
+	public void EncoderSettings_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.EncoderSettings = "320kbps CBR";
+
+		Assert.AreEqual ("320kbps CBR", tag.EncoderSettings);
+	}
+
+	[TestMethod]
+	public void EncoderSettings_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.EncoderSettings = "VBR Q5";
+
+		tag.EncoderSettings = null;
+
+		Assert.IsNull (tag.EncoderSettings);
 	}
 
 	[TestMethod]
@@ -107,6 +331,27 @@ public class AsfTagExtendedMetadataTests
 	}
 
 	[TestMethod]
+	public void AmazonId_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.AmazonId = "B000002UAL";
+
+		Assert.AreEqual ("B000002UAL", tag.AmazonId);
+	}
+
+	[TestMethod]
+	public void AmazonId_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.AmazonId = "B123456789";
+
+		tag.AmazonId = null;
+
+		Assert.IsNull (tag.AmazonId);
+	}
+
+	[TestMethod]
 	public void PodcastFeedUrl_GetSet ()
 	{
 		var tag = new AsfTag ();
@@ -128,8 +373,96 @@ public class AsfTagExtendedMetadataTests
 	}
 
 	// ═══════════════════════════════════════════════════════════════
+	// MusicBrainz Extended IDs
+	// ═══════════════════════════════════════════════════════════════
+
+	[TestMethod]
+	public void MusicBrainzReleaseGroupId_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzReleaseGroupId = "89ad4ac3-39f7-470e-963a-56509c546377";
+
+		Assert.AreEqual ("89ad4ac3-39f7-470e-963a-56509c546377", tag.MusicBrainzReleaseGroupId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseGroupId_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzReleaseGroupId = "test-guid";
+
+		tag.MusicBrainzReleaseGroupId = null;
+
+		Assert.IsNull (tag.MusicBrainzReleaseGroupId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzWorkId_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzWorkId = "b1a9c0e8-5c0f-4a0b-9c0d-1e2f3a4b5c6d";
+
+		Assert.AreEqual ("b1a9c0e8-5c0f-4a0b-9c0d-1e2f3a4b5c6d", tag.MusicBrainzWorkId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzWorkId_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzWorkId = "test-guid";
+
+		tag.MusicBrainzWorkId = null;
+
+		Assert.IsNull (tag.MusicBrainzWorkId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzDiscId_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzDiscId = "XzPS7vW.HPHsYemQh0HBUGr8vuU-";
+
+		Assert.AreEqual ("XzPS7vW.HPHsYemQh0HBUGr8vuU-", tag.MusicBrainzDiscId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzDiscId_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzDiscId = "test-disc-id";
+
+		tag.MusicBrainzDiscId = null;
+
+		Assert.IsNull (tag.MusicBrainzDiscId);
+	}
+
+	// ═══════════════════════════════════════════════════════════════
 	// Classical Music Fields
 	// ═══════════════════════════════════════════════════════════════
+
+	[TestMethod]
+	public void Work_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.Work = "Symphony No. 9 in D minor, Op. 125";
+
+		Assert.AreEqual ("Symphony No. 9 in D minor, Op. 125", tag.Work);
+	}
+
+	[TestMethod]
+	public void Work_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.Work = "Test Work";
+
+		tag.Work = null;
+
+		Assert.IsNull (tag.Work);
+	}
 
 	[TestMethod]
 	public void Movement_GetSet ()
@@ -271,6 +604,140 @@ public class AsfTagExtendedMetadataTests
 		Assert.AreEqual ("I. Allegro con brio", reparsed.File!.Tag.Movement);
 		Assert.AreEqual (1u, reparsed.File!.Tag.MovementNumber);
 		Assert.AreEqual (4u, reparsed.File!.Tag.MovementTotal);
+	}
+
+	// ═══════════════════════════════════════════════════════════════
+	// MusicBrainz Extended IDs (Recording, Status, Type, Country)
+	// ═══════════════════════════════════════════════════════════════
+
+	[TestMethod]
+	public void MusicBrainzRecordingId_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzRecordingId = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
+
+		Assert.AreEqual ("a1b2c3d4-e5f6-7890-abcd-ef1234567890", tag.MusicBrainzRecordingId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzRecordingId_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzRecordingId = "test-guid";
+
+		tag.MusicBrainzRecordingId = null;
+
+		Assert.IsNull (tag.MusicBrainzRecordingId);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseStatus_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzReleaseStatus = "Official";
+
+		Assert.AreEqual ("Official", tag.MusicBrainzReleaseStatus);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseStatus_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzReleaseStatus = "Bootleg";
+
+		tag.MusicBrainzReleaseStatus = null;
+
+		Assert.IsNull (tag.MusicBrainzReleaseStatus);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseType_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzReleaseType = "Album";
+
+		Assert.AreEqual ("Album", tag.MusicBrainzReleaseType);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseType_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzReleaseType = "Single";
+
+		tag.MusicBrainzReleaseType = null;
+
+		Assert.IsNull (tag.MusicBrainzReleaseType);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseCountry_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.MusicBrainzReleaseCountry = "US";
+
+		Assert.AreEqual ("US", tag.MusicBrainzReleaseCountry);
+	}
+
+	[TestMethod]
+	public void MusicBrainzReleaseCountry_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.MusicBrainzReleaseCountry = "GB";
+
+		tag.MusicBrainzReleaseCountry = null;
+
+		Assert.IsNull (tag.MusicBrainzReleaseCountry);
+	}
+
+	// ═══════════════════════════════════════════════════════════════
+	// AcoustId Fields
+	// ═══════════════════════════════════════════════════════════════
+
+	[TestMethod]
+	public void AcoustIdId_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.AcoustIdId = "f1e2d3c4-b5a6-7890-1234-567890abcdef";
+
+		Assert.AreEqual ("f1e2d3c4-b5a6-7890-1234-567890abcdef", tag.AcoustIdId);
+	}
+
+	[TestMethod]
+	public void AcoustIdId_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.AcoustIdId = "test-id";
+
+		tag.AcoustIdId = null;
+
+		Assert.IsNull (tag.AcoustIdId);
+	}
+
+	[TestMethod]
+	public void AcoustIdFingerprint_GetSet ()
+	{
+		var tag = new AsfTag ();
+
+		tag.AcoustIdFingerprint = "AQADtNQSJUmSJEkS";
+
+		Assert.AreEqual ("AQADtNQSJUmSJEkS", tag.AcoustIdFingerprint);
+	}
+
+	[TestMethod]
+	public void AcoustIdFingerprint_SetNull_Clears ()
+	{
+		var tag = new AsfTag ();
+		tag.AcoustIdFingerprint = "test-fingerprint";
+
+		tag.AcoustIdFingerprint = null;
+
+		Assert.IsNull (tag.AcoustIdFingerprint);
 	}
 
 	// ═══════════════════════════════════════════════════════════════

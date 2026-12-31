@@ -1480,12 +1480,13 @@ public partial class MatroskaFileTests
 	// scale of that file changed to 0x0186A0, ffprobe 9.1 prints duration=0.100800, MediaInfo 26.12 101 ms and exiftool
 	// 13.71 0.10 s.
 	[TestMethod]
-	[DataRow (new byte[] { 0x0F, 0x42, 0x40 }, 1008.0)]
-	[DataRow (new byte[] { 0x01, 0x86, 0xA0 }, 100.8)]
-	public void Read_Duration_UsesTimestampScale (byte[] nanosecondsPerTick, double milliseconds)
+	[DataRow (new byte[] { 0x0F, 0x42, 0x40 }, 1500f, 1500.0)]
+	[DataRow (new byte[] { 0x0F, 0x42, 0x40 }, 1008f, 1008.0)]
+	[DataRow (new byte[] { 0x01, 0x86, 0xA0 }, 1008f, 100.8)]
+	public void Read_Duration_UsesTimestampScale (byte[] nanosecondsPerTick, float ticks, double milliseconds)
 	{
 		var scale = Element (0x2AD7B1, nanosecondsPerTick);
-		var duration = Element (0x4489, FloatData4 (1008f));
+		var duration = Element (0x4489, FloatData4 (ticks));
 		var info = Master (0x1549A966, Nesting.Concat (scale, duration));
 		var audio = TracksElement (Master (0xAE, Element (0x83, new byte[] { 2 })));
 		var video = TracksElement (Master (0xAE, Element (0x83, new byte[] { 1 })));

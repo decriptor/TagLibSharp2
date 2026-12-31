@@ -25,6 +25,46 @@ public class AsfPictureTests
 		Assert.AreEqual (4, picture.PictureData.Length);
 	}
 
+	[TestMethod]
+	public void Render_ProducesValidBinaryFormat ()
+	{
+		// Arrange
+		var imageData = new byte[] { 0x89, 0x50, 0x4E, 0x47 }; // PNG header
+		var picture = new AsfPicture ("image/png", PictureType.BackCover, "Back", new BinaryData (imageData));
+
+		// Act
+		var rendered = picture.Render ();
+
+		// Assert
+		Assert.IsTrue (rendered.Length > 9); // Minimum size
+
+		// First byte should be picture type (4 = BackCover)
+		Assert.AreEqual (4, rendered[0]);
+
+		// Bytes 1-4 should be image data length (4 bytes, little-endian)
+		var dataLength = BitConverter.ToUInt32 (rendered.ToArray (), 1);
+		Assert.AreEqual (4u, dataLength);
+	}
+
+	[TestMethod]
+	public void Parse_RecoversOriginalData ()
+	{
+		// Arrange
+		var imageData = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
+		var original = new AsfPicture ("image/jpeg", PictureType.FrontCover, "Front Cover", new BinaryData (imageData));
+
+		// Act
+		var rendered = original.Render ();
+		var parsed = AsfPicture.Parse (rendered.Span);
+
+		// Assert
+		Assert.IsNotNull (parsed);
+		Assert.AreEqual (original.MimeType, parsed.MimeType);
+		Assert.AreEqual (original.PictureType, parsed.PictureType);
+		Assert.AreEqual (original.Description, parsed.Description);
+		CollectionAssert.AreEqual (original.PictureData.ToArray (), parsed.PictureData.ToArray ());
+	}
+
 	// A WM/Picture value as it is stored: the picture type byte, the data length DWORD, the MIME type and the
 	// description as terminated UTF-16LE strings, then the data. The members are those of WM_PICTURE (Windows Media
 	// Format 11 SDK: bPictureType, dwDataLen, pwszMIMEType, pwszDescription, pbData; type 3 is the front album
