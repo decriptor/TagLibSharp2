@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Text;
 using TagLibSharp2.Asf;
 
 namespace TagLibSharp2.Tests.Asf;
@@ -150,26 +151,64 @@ public class AsfContentDescriptionTests
 	// Rendering Tests
 	// ═══════════════════════════════════════════════════════════════
 
+	// The data of the Content Description Object ffmpeg 9.1 wrote for
+	// `ffmpeg -f lavfi -i sine=duration=1 -c:a wmav2 -metadata title=Ti -metadata artist=Ar a.wma`, copied from
+	// the file. ASF specification rev. 01.20.03 §3.10: five length WORDs (Title, Author, Copyright, Description,
+	// Rating), then the five strings in that order, UTF-16LE, each length counting its terminator.
+	static readonly byte[] FfmpegTiAr = [
+		0x06, 0x00,                         // Title Length
+		0x06, 0x00,                         // Author Length
+		0x00, 0x00,                         // Copyright Length
+		0x00, 0x00,                         // Description Length
+		0x00, 0x00,                         // Rating Length
+		0x54, 0x00, 0x69, 0x00, 0x00, 0x00, // T i, terminator
+		0x41, 0x00, 0x72, 0x00, 0x00, 0x00, // A r, terminator
+	];
+
 	[TestMethod]
-	public void Render_AllFields_WritesCorrectFormat ()
+	public void Parse_TheObjectFfmpegWrote_ReadsTitleAndAuthor ()
 	{
-		var desc = new AsfContentDescription (
-			"Title",
-			"Author",
-			"Copyright",
-			"Description",
-			"Rating");
+		var result = AsfContentDescription.Parse (FfmpegTiAr);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("Ti", result.Value.Title);
+		Assert.AreEqual ("Ar", result.Value.Author);
+		Assert.AreEqual ("", result.Value.Copyright);
+		Assert.AreEqual ("", result.Value.Description);
+		Assert.AreEqual ("", result.Value.Rating);
+		Assert.AreEqual (FfmpegTiAr.Length, result.BytesConsumed);
+	}
+
+	[TestMethod]
+	public void Render_AllFields_WritesFiveLengthsThenFiveTerminatedStrings ()
+	{
+		var desc = new AsfContentDescription ("Title", "Author", "Copyright", "Description", "Rating");
 
 		var rendered = desc.Render ();
 
-		// Parse it back to verify
-		var result = AsfContentDescription.Parse (rendered.Span);
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual ("Title", result.Value.Title);
-		Assert.AreEqual ("Author", result.Value.Author);
-		Assert.AreEqual ("Copyright", result.Value.Copyright);
-		Assert.AreEqual ("Description", result.Value.Description);
-		Assert.AreEqual ("Rating", result.Value.Rating);
+		// §3.10. Each length is two bytes a character plus the two-byte terminator: Title 5 characters, 12 bytes;
+		// Author 6, 14; Copyright 9, 20; Description 11, 24; Rating 6, 14.
+		byte[] expected = [
+			12, 0, 14, 0, 20, 0, 24, 0, 14, 0,
+			.. Encoding.Unicode.GetBytes ("Title\0Author\0Copyright\0Description\0Rating\0"),
+		];
+		CollectionAssert.AreEqual (expected, rendered.ToArray ());
+	}
+
+	[TestMethod]
+	public void Render_Ti_WritesItsLengthAndItsTerminator ()
+	{
+		var rendered = new AsfContentDescription ("Ti", "Ar", "Co", "De", "Ra").Render ();
+
+		byte[] expected = [
+			0x06, 0x00, 0x06, 0x00, 0x06, 0x00, 0x06, 0x00, 0x06, 0x00,
+			0x54, 0x00, 0x69, 0x00, 0x00, 0x00, // T i, terminator
+			0x41, 0x00, 0x72, 0x00, 0x00, 0x00, // A r
+			0x43, 0x00, 0x6F, 0x00, 0x00, 0x00, // C o
+			0x44, 0x00, 0x65, 0x00, 0x00, 0x00, // D e
+			0x52, 0x00, 0x61, 0x00, 0x00, 0x00, // R a
+		];
+		CollectionAssert.AreEqual (expected, rendered.ToArray ());
 	}
 
 	[TestMethod]

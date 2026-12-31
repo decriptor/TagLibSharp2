@@ -67,34 +67,20 @@ public class AsfMalformedInputTests
 	}
 
 	[TestMethod]
-	public void ObjectSizeExceedsRemaining_StopsParsing ()
+	public void ObjectSizeExceedsRemaining_StopsTheWalkThere ()
 	{
-		// Create minimal WMA with a child object that claims huge size
-		var data = AsfTestBuilder.CreateMinimalWma ();
+		// The builder's header holds File Properties (104 bytes, at offset 30), Stream Properties (at 134) and the
+		// Content Description. The second object's size is made larger than the file.
+		var data = AsfTestBuilder.CreateMinimalWma (title: "After", durationMs: 2500);
+		BitConverter.GetBytes (0x7FFFFFFFUL).CopyTo (data, 134 + 16);
 
-		// Modify the file properties object size to be huge
-		// File properties starts after header (30 bytes)
-		// Find file properties object and corrupt its size
-		var pos = 30; // After header
-		while (pos + 24 < data.Length) {
-			var guid = new byte[16];
-			Array.Copy (data, pos, guid, 0, 16);
-			if (guid.SequenceEqual (AsfGuids.FilePropertiesObject.Render ().ToArray ())) {
-				// Found it - write a huge size
-				BitConverter.GetBytes (0x7FFFFFFFUL).CopyTo (data, pos + 16);
-				break;
-			}
-			// Read current size and skip to next object
-			var objSize = BitConverter.ToUInt64 (data, pos + 16);
-			if (objSize == 0 || objSize > (ulong)data.Length)
-				break;
-			pos += (int)objSize;
-		}
-
-		// Should not crash - parsing stops gracefully
 		var result = AsfFile.Read (data);
-		// May succeed or fail, but should not crash
-		Assert.IsNotNull (result);
+
+		// The object before the bad one is read, and the one after it is not reached.
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (TimeSpan.FromMilliseconds (2500), result.File!.Properties.Duration, "File Properties, before the bad object");
+		Assert.AreEqual (0, result.File.Properties.SampleRate, "Stream Properties, the bad object");
+		Assert.IsNull (result.File.Tag.Title, "Content Description, after the bad object");
 	}
 
 	// ═══════════════════════════════════════════════════════════════
@@ -102,23 +88,13 @@ public class AsfMalformedInputTests
 	// ═══════════════════════════════════════════════════════════════
 
 	[TestMethod]
-	public void DescriptorCountHuge_DoesNotAllocateExcessively ()
+	public void DescriptorCountWithNoDescriptors_ReturnsFailure ()
 	{
-		// Create extended content description with huge descriptor count
-		// but truncated data
-		using var ms = new MemoryStream ();
+		// The Content Descriptors Count is a WORD (ASF specification §3.11): the largest count, and no descriptor.
+		var result = AsfExtendedContentDescription.Parse ([0xFF, 0xFF]);
 
-		// Descriptor count = 1 billion
-		ms.Write (BitConverter.GetBytes (0x3B9ACA00U), 0, 4); // 1 billion
-															  // No actual descriptors
-
-		var result = AsfExtendedContentDescription.Parse (ms.ToArray ());
-
-		// Should return failure or empty list, not allocate 1 billion items
-		// This test passes if it completes quickly without OOM
-		if (result.IsSuccess)
-			Assert.IsTrue (result.Value.Descriptors.Count < 1000000);
-		// If parsing failed, that's also acceptable - we just shouldn't OOM
+		Assert.IsFalse (result.IsSuccess);
+		Assert.AreEqual ("Truncated at descriptor 0 name length", result.Error);
 	}
 
 	// ═══════════════════════════════════════════════════════════════
@@ -126,7 +102,7 @@ public class AsfMalformedInputTests
 	// ═══════════════════════════════════════════════════════════════
 
 	[TestMethod]
-	public void InvalidUtf16_DoesNotCrash ()
+	public void OddLengthTitle_ReadsAReplacementCharacterForTheOrphanByte ()
 	{
 		// Create content description with odd-length string (invalid UTF-16)
 		using var ms = new MemoryStream ();
@@ -145,8 +121,9 @@ public class AsfMalformedInputTests
 
 		var result = AsfContentDescription.Parse (ms.ToArray ());
 
-		// Should not crash - returns something
-		Assert.IsNotNull (result);
+		// The whole code unit is read and the orphan byte becomes U+FFFD, the Unicode replacement character.
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("A\uFFFD", result.Value.Title);
 	}
 
 	[TestMethod]
