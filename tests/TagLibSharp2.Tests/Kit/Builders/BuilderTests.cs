@@ -334,6 +334,20 @@ public sealed class BuilderTests
 		Assert.AreEqual ((long)Half + 1, both.ActualValue);
 	}
 
+	// A version 1 edit list (ISO/IEC 14496-12 section 8.6.6): version 1 and no flags, the entry count, then per entry a
+	// 64-bit segment duration, a 64-bit media time (-1, all ones, for an empty edit) and the rate 1.0 as 00 01 00 00.
+	[TestMethod]
+	public void Mp4EditListBox64_WritesSixtyFourBitDurationsAndTimes ()
+	{
+		var box = TestBuilders.Mp4.CreateEditListBox64 ((5_000_000_000, 1024), (7, -1));
+
+		CollectionAssert.AreEqual (new byte[] {
+			0, 0, 0, 56, (byte)'e', (byte)'l', (byte)'s', (byte)'t', 1, 0, 0, 0, 0, 0, 0, 2,
+			0, 0, 0, 1, 0x2A, 0x05, 0xF2, 0x00, 0, 0, 0, 0, 0, 0, 0x04, 0x00, 0, 1, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 7, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 1, 0, 0,
+		}, box);
+	}
+
 	// ASF specification rev. 01.20.03 section 3.11, the Extended Content Description Object: a Content Descriptors Count
 	// WORD, then per descriptor a Descriptor Name Length WORD, the name in UTF-16LE with its terminator, a Descriptor
 	// Value Data Type WORD, a Descriptor Value Length WORD and the value. Every WORD is little-endian.
