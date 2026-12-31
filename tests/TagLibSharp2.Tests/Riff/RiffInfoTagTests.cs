@@ -230,4 +230,23 @@ public class RiffInfoTagTests
 		Assert.IsNotNull (tag);
 		Assert.IsNull (tag.Title);
 	}
+	// Every way of giving no value clears a field, padded and empty ones too (Tag.SetCustomField: "no values" removes).
+	public static IEnumerable<object?[]> NoValues () => [
+		[null], [Array.Empty<string> ()], [new string[] { null! }], [new string[] { null!, null! }], [new[] { "", null! }],
+	];
+
+	[TestMethod]
+	[DynamicData (nameof (NoValues))]
+	public void SetCustomField_NoValues_RemovesTheField (string[]? values)
+	{
+		foreach (var stored in new[] { "Engineer\0\0\0", "\0\0" }) {
+			var data = new BinaryData ([.. "INFOIENG"u8, (byte)stored.Length, 0, 0, 0, .. System.Text.Encoding.ASCII.GetBytes (stored)]);
+			var tag = RiffInfoTag.Parse (data)!;
+
+			Assert.IsTrue (tag.SetCustomField ("IENG", values!));
+
+			Assert.IsFalse (tag.FieldIds.Any ());
+			Assert.IsTrue (tag.Render ().IsEmpty);
+		}
+	}
 }

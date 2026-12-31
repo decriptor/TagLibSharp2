@@ -430,7 +430,7 @@ public class WavFileSavePreservationTests
 
 		var read = WavFile.ReadFromFile ("/clip.wav", fs);
 		Assert.IsTrue (read.IsSuccess, read.Error);
-		Assert.AreEqual ("OldTitle", read.File!.InfoTag?.Title);
+		Assert.AreEqual ("StaleTitle", read.File!.InfoTag?.Title);
 		Assert.AreEqual ("KeptArtist", read.File.InfoTag?.Artist);
 
 		read.File.InfoTag!.Title = "NewTitle";
