@@ -21,7 +21,7 @@ public class Mp4PreservationTests
 	// bytes a read allocates are compared at n, 2n and 4n children (Bounds.AssertLinearAllocation): a read that copies
 	// what it has kept so far for every child allocates four times as much from 2n to 4n as from n to 2n, linear work
 	// twice. The count does not depend on the clock or on other load (#382). A walk that allocates nothing is seen only
-	// by a clock: Read_ManyIlstChildren_ScalesLinearly, which runs nightly.
+	// by a clock: Read_ManyIlstChildren_ScalesLinearly.
 	[TestMethod]
 	[DoNotParallelize] // compares allocations: see Bounds.LeastAllocated
 	[DataRow ("unknown-then-title")]
@@ -62,7 +62,7 @@ public class Mp4PreservationTests
 	// file: the same number of children, so a linear parser costs about the same (1x to 3x with cache and GC), while a
 	// quadratic one costs about 16x. Process CPU time is used instead of wall time, and the cheapest of several rounds
 	// is kept. The time still depends on the machine and on what the process ran before (a collection's cost grows
-	// with the heap), so this runs nightly and not on a pull request (#382).
+	// with the heap), so it can fail under load (#382).
 	[TestMethod]
 	[DoNotParallelize]
 	[DataRow ("unknown-then-title")]
