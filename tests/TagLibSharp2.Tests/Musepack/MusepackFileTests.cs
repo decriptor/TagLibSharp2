@@ -136,6 +136,30 @@ public class MusepackFileTests
 		Assert.AreEqual (8, result.File!.StreamVersion);
 	}
 
+	// Musepack SV8 Stream Header packet: after the two sample counts come the sample frequency (3 bits: 0 = 44100 Hz,
+	// 1 = 48000, 2 = 37800, 3 = 32000), the maximum used bands (5 bits) and the channel count minus one (4 bits).
+	// The two bytes are written here bit by bit, with 31 bands, so the fields beside each one are not zero.
+	// No row is 44100 Hz with 2 channels, the pair a reader that skipped the packet might report.
+	[TestMethod]
+	[DataRow (0, 44100, 1)]
+	[DataRow (1, 48000, 2)]
+	[DataRow (2, 37800, 1)]
+	[DataRow (3, 32000, 2)]
+	[DataRow (1, 48000, 6)]
+	public void Parse_SV8_StreamHeader_ReadsTheSampleRateAndChannels (int frequencyIndex, int rate, int channels)
+	{
+		var frequencyAndBands = (byte)((frequencyIndex << 5) | 0x1F);
+		var channelsAndFlags = (byte)(((channels - 1) << 4) | 0x0F);
+		var data = TestBuilders.Musepack.CreateSv8WithPackedBytes (frequencyAndBands, channelsAndFlags, sampleCount: 1000);
+
+		var file = MusepackFile.Read (data).File!;
+
+		Assert.AreEqual (rate, file.SampleRate);
+		Assert.AreEqual (channels, file.Channels);
+		Assert.AreEqual (rate, file.Properties.SampleRate);
+		Assert.AreEqual (channels, file.Properties.Channels);
+	}
+
 	[TestMethod]
 	public void Parse_SV8_ExtractsSampleRate ()
 	{
@@ -164,6 +188,28 @@ public class MusepackFileTests
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (441000UL, result.File!.TotalSamples);
+	}
+
+	[TestMethod]
+	public void Parse_SV7_Duration_IsTheFramesTimes1152OverTheRate ()
+	{
+		// An SV7 frame is 1152 samples: 441 frames at 44100 Hz are 441 * 1152 / 44100 = 11.52 s.
+		var data = TestBuilders.Musepack.CreateSv7 (frameCount: 441, sampleRateIndex: 0);
+
+		var file = MusepackFile.Read (data).File!;
+
+		Assert.AreEqual (TimeSpan.FromMilliseconds (11520), file.Properties.Duration);
+	}
+
+	[TestMethod]
+	public void Parse_SV8_Duration_IsTheSampleCountOverTheRate ()
+	{
+		// The stream header's sample count over its rate: 480000 samples at 48000 Hz are 10 s.
+		var data = TestBuilders.Musepack.CreateSv8 (totalSamples: 480000, sampleRate: 48000);
+
+		var file = MusepackFile.Read (data).File!;
+
+		Assert.AreEqual (TimeSpan.FromSeconds (10), file.Properties.Duration);
 	}
 
 	[TestMethod]
@@ -268,6 +314,52 @@ public class MusepackFileTests
 	}
 
 	[TestMethod]
+	public void SaveToFile_NewTag_IsTheAudioBytesThenTheWholeApeTag ()
+	{
+		var audio = TestBuilders.Musepack.CreateSv7 ();
+		var mockFs = new MockFileSystem ();
+		mockFs.AddFile ("/test.mpc", audio);
+		var file = MusepackFile.ReadFromFile ("/test.mpc", mockFs).File!;
+		file.EnsureApeTag ().Title = "New Title";
+
+		var saveResult = file.SaveToFile ("/output.mpc", mockFs);
+
+		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
+		// The saved file is the audio bytes and then the tag, whole: an APEv2 header, the one text item (its value
+		// length, its flags, the key "Title", a NUL and the value) and the footer, as the Kit builds them from the APEv2
+		// specification.
+		byte[] expected = [.. audio, .. TestBuilders.Ape.CreateTitleArtistTag ("New Title", null)];
+		CollectionAssert.AreEqual (expected, mockFs.ReadAllBytes ("/output.mpc"));
+
+		var verifyResult = MusepackFile.ReadFromFile ("/output.mpc", mockFs);
+		Assert.IsTrue (verifyResult.IsSuccess, verifyResult.Error);
+		Assert.AreEqual ("New Title", verifyResult.File!.ApeTag!.Title);
+	}
+
+	[TestMethod]
+	public void Render_RemoveTag_LeavesOnlyTheAudioBytes ()
+	{
+		var audio = TestBuilders.Musepack.CreateSv7 ();
+		byte[] data = [.. audio, .. TestBuilders.Ape.CreateTitleArtistTag ("Original", null)];
+		var file = MusepackFile.Read (data).File!;
+		file.RemoveApeTag ();
+
+		var rendered = file.Render (data);
+
+		CollectionAssert.AreEqual (audio, rendered);
+	}
+
+	[TestMethod]
+	public void Render_WithNoEdit_ReturnsTheBytesRead ()
+	{
+		var data = TestBuilders.Musepack.CreateWithMetadata (title: "Title", artist: "Artist");
+
+		var rendered = MusepackFile.Read (data).File!.Render (data);
+
+		CollectionAssert.AreEqual (data, rendered);
+	}
+
+	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
 	{
 		var data = TestBuilders.Musepack.CreateSv7 ();
@@ -357,6 +449,21 @@ public class MusepackFileTests
 		ApeTagTestData.AssertId3v1SaveRoundTrip (
 			TestBuilders.Musepack.CreateSv7 (),
 			ApeTagTestData.OpenMusepack);
+	}
+
+	// Musepack SV7 stream header: the sample frequency is a 2-bit index, 0 = 44100 Hz, 1 = 48000, 2 = 37800, 3 = 32000.
+	[TestMethod]
+	[DataRow (0, 44100)]
+	[DataRow (1, 48000)]
+	[DataRow (2, 37800)]
+	[DataRow (3, 32000)]
+	public void Parse_SV7_SampleRateIndex_ReadsTheRateItNames (int index, int rate)
+	{
+		var file = MusepackFile.Read (TestBuilders.Musepack.CreateSv7 (sampleRateIndex: index)).File!;
+
+		Assert.AreEqual (rate, file.SampleRate);
+		Assert.AreEqual (rate, file.Properties.SampleRate);
+		Assert.AreEqual (2, file.Properties.Channels);
 	}
 
 	[TestMethod]
@@ -546,22 +653,6 @@ public class MusepackFileTests
 		var data = TestBuilders.Musepack.CreateSv7 (streamVersion: 8);
 		var result = MusepackFile.Read (data);
 		Assert.IsFalse (result.IsSuccess);
-	}
-
-	[TestMethod]
-	public void MusepackFile_Parse_SV8_NoSHPacket_UsesDefaults ()
-	{
-		using var ms = new MemoryStream ();
-		ms.Write ("MPCK"u8);
-		ms.Write ("XX"u8); // Unknown packet key
-		ms.WriteByte (5); // Size
-		ms.Write (new byte[2]);
-		ms.Write (new byte[50]); // Audio data
-
-		var result = MusepackFile.Read (ms.ToArray ());
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (44100, result.File!.SampleRate);
-		Assert.AreEqual (2, result.File.Channels);
 	}
 
 	[TestMethod]

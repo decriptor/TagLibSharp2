@@ -161,4 +161,175 @@ public sealed class BuilderTests
 		Assert.AreEqual (6, box[21]);
 		Assert.AreEqual (48000u, BinaryPrimitives.ReadUInt32BigEndian (box.AsSpan (32)));
 	}
+
+	// WavPack block format, metadata sub-blocks: the ID byte, the size in 16-bit words, the data. An odd number of data
+	// bytes sets ID_ODD_SIZE (0x40) and takes one padding byte. One size byte counts 255 words, 510 bytes.
+	[TestMethod]
+	public void WavPackSubBlock_IsTheIdTheWordCountAndTheData ()
+	{
+		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 1, 2, 3, 4 }, TestBuilders.WavPack.CreateSubBlock (0x27, [1, 2, 3, 4]));
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 1, 2, 3, 0 }, TestBuilders.WavPack.CreateSubBlock (0x27, [1, 2, 3]));
+		CollectionAssert.AreEqual (new byte[] { 0x21, 0x00 }, TestBuilders.WavPack.CreateSubBlock (0x21, []));
+
+		var most = TestBuilders.WavPack.CreateSubBlock (0, new byte[510]);
+		Assert.AreEqual (255, most[1]);
+		Assert.HasCount (512, most);
+		var odd = TestBuilders.WavPack.CreateSubBlock (0, new byte[509]);
+		Assert.AreEqual (0x40, odd[0]);
+		Assert.AreEqual (255, odd[1]);
+		Assert.HasCount (512, odd);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0, new byte[511]));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0, new byte[512]));
+		// The size flags are the builder's to set: ID_LARGE (0x80) would make the two bytes after the size part of it.
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0xA7, [1, 2, 3]));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0x67, [1, 2]));
+	}
+
+	// ID_SAMPLE_RATE holds the rate little-endian in 3 bytes, with the odd-size flag and a padding byte, or with a zero
+	// byte counted as data; a rate 3 bytes cannot hold is refused, so no fixture holds another rate than the one named.
+	// The block is the 32-byte header, whose size field counts the 24 bytes after it and the sub-block, then the
+	// sub-block.
+	[TestMethod]
+	public void WavPackCustomRate_HoldsTheRateNamed ()
+	{
+		var odd = TestBuilders.WavPack.CreateWithCustomSampleRate (100000, oddSize: true);
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 }, odd[32..]);
+		Assert.AreEqual (30u, BinaryPrimitives.ReadUInt32LittleEndian (odd.AsSpan (4)));
+		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (100000)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0xFF, 0xFF, 0xFF, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (0xFFFFFF, oddSize: true)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 0xFF, 0xFF, 0xFF, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (0xFFFFFF)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0x00, 0x00, 0x00, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (0, oddSize: true)[32..]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (0x1000000));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (0x1000000, oddSize: true));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (-1));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (int.MinValue, oddSize: true));
+	}
+
+	// ID_CHANNEL_INFO holds the channel count in one byte and then the speaker mask. A count one byte cannot hold is
+	// refused, and so is a mask that names more speakers than the count has channels.
+	[TestMethod]
+	public void WavPackChannelInfo_HoldsTheCountAndTheMaskNamed ()
+	{
+		var six = TestBuilders.WavPack.CreateWithChannelInfo (6, 0x3F);
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 6, 0x3F }, six[32..]);
+		Assert.AreEqual (28u, BinaryPrimitives.ReadUInt32LittleEndian (six.AsSpan (4)));
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 6, 0x00 }, TestBuilders.WavPack.CreateWithChannelInfo (6)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 255, 0xFF }, TestBuilders.WavPack.CreateWithChannelInfo (255, 0xFF)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 0, 0x00 }, TestBuilders.WavPack.CreateWithChannelInfo (0)[32..]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (256));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (-1));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (262, 0x3F));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (2, 0x07));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (0, 0x01));
+	}
+
+	// AIFF 1.3, the Common chunk: numChannels (2 bytes), numSampleFrames (4), sampleSize (2) and sampleRate, an 80-bit
+	// extended number (a sign bit and a 15-bit exponent, then a 64-bit mantissa with an explicit integer bit), all
+	// big-endian. The overload that takes the extended number writes it as given and refuses what is not a positive,
+	// finite, normal number, and a channel count or sample size the signed 16 bits cannot hold.
+	[TestMethod]
+	public void AiffCommPayload_WithTheRateAsAnExtendedNumber_WritesEachFieldAsGiven ()
+	{
+		CollectionAssert.AreEqual (
+			new byte[] { 0x00, 0x01, 0x00, 0x00, 0x03, 0xE8, 0x00, 0x08, 0x40, 0x0D, 0xAD, 0xDD, 0x17, 0x45, 0xD1, 0x74, 0x5D, 0x17 },
+			TestBuilders.Aiff.CommPayload (channels: 1, sampleFrames: 1000, bitsPerSample: 8, 0x400D, 0xADDD1745D1745D17));
+		CollectionAssert.AreEqual (
+			new byte[] { 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0x7F, 0xFF, 0x7F, 0xFE, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 },
+			TestBuilders.Aiff.CommPayload (channels: 32767, sampleFrames: 0xFFFFFFFE, bitsPerSample: 32767, 0x7FFE, 0x8000000000000001));
+		// The same bytes as the overload that takes a double, for a rate a double holds: 44100 is 1.0101100010001 (binary)
+		// times 2^15, exponent 0x400E and mantissa 0xAC44000000000000.
+		CollectionAssert.AreEqual (
+			TestBuilders.Aiff.CommPayload (2, 44100, 16, 44100.0),
+			TestBuilders.Aiff.CommPayload (2, 44100, 16, 0x400E, 0xAC44000000000000));
+
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (-1, 1000, 8, 0x400D, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (32768, 1000, 8, 0x400D, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (65537, 1000, 8, 0x400D, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, -1, 0x400D, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 32768, 0x400D, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 65544, 0x400D, 0xADDD1745D1745D17));
+		// A zero exponent (zero or a denormal), 0x7FFF (infinity or not a number), a sign bit, and a mantissa with no
+		// integer bit.
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 8, 0x0000, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 8, 0x7FFF, 0x8000000000000000));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 8, 0xC00D, 0xADDD1745D1745D17));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 8, 0x400D, 0x2DDD1745D1745D17));
+	}
+
+	// The APE_DESCRIPTOR of a new-format Monkey's Audio file: after "MAC ", the version and two bytes of padding come
+	// the descriptor bytes (offset 8), header bytes (12), seek table bytes (16), WAV header bytes (20), frame data bytes
+	// low and high (24, 28) and terminating data bytes (32). Each section size given is that field and that many bytes
+	// of the file, after the 52-byte descriptor and the 24-byte header.
+	[TestMethod]
+	public void MonkeysAudioCreateNewFormat_DeclaresAndWritesEachSectionSize ()
+	{
+		var file = TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: 400, waveHeaderBytes: 44, frameDataBytes: 16124, terminatingBytes: 2000);
+
+		Assert.AreEqual (400u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (16)));
+		Assert.AreEqual (44u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (20)));
+		Assert.AreEqual (16124u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (24)));
+		Assert.AreEqual (0u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (28)));
+		Assert.AreEqual (2000u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (32)));
+		Assert.HasCount (52 + 24 + 400 + 44 + 16124 + 2000, file);
+		Assert.HasCount (52 + 24 + 400, TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: 400, frameDataBytes: 0));
+		Assert.HasCount (52 + 24 + 44, TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: 44, frameDataBytes: 0));
+		Assert.HasCount (52 + 24 + 2000, TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: 2000, frameDataBytes: 0));
+
+		// With no frame data size given, the field is 1000 and the audio is trailingBytes long, 100 unless given.
+		var legacy = TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 104);
+		Assert.AreEqual (1000u, BinaryPrimitives.ReadUInt32LittleEndian (legacy.AsSpan (24)));
+		Assert.HasCount (52 + 24 + 104, legacy);
+		Assert.HasCount (52 + 24 + 100, TestBuilders.MonkeysAudio.CreateNewFormat ());
+		Assert.HasCount (52 + 24, TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 0));
+	}
+
+	// A section size is 32 bits unsigned and the builder writes that many bytes, so a size it cannot write is refused
+	// rather than declared over a shorter file: one size alone, the sizes together, and a descriptor that long.
+	[TestMethod]
+	public void MonkeysAudioCreateNewFormat_RefusesSizesItCannotWrite ()
+	{
+		const uint Half = TestBuilders.MonkeysAudio.MaxFileBytes / 2;
+
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: 0x80000000));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (descriptorBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: int.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: -1));
+
+		// Sizes that each fit and together do not, and four of 4 GiB less one byte, whose sum does not fit 32 bits.
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: Half, frameDataBytes: Half));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: Half, terminatingBytes: Half));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (
+			seekTableBytes: uint.MaxValue, waveHeaderBytes: uint.MaxValue, frameDataBytes: uint.MaxValue, terminatingBytes: uint.MaxValue));
+
+		// The longest file is written whole, and one byte more is refused.
+		Assert.HasCount (TestBuilders.MonkeysAudio.MaxFileBytes, TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: TestBuilders.MonkeysAudio.MaxFileBytes - 76));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: TestBuilders.MonkeysAudio.MaxFileBytes - 75));
+
+		// The audio is given one way or the other.
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 100, frameDataBytes: 100));
+
+		// The refusal names the largest section and its own size, not another parameter or the sum.
+		foreach (var (name, build) in new (string, Action)[] {
+			("frameDataBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: uint.MaxValue)),
+			("seekTableBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: uint.MaxValue)),
+			("waveHeaderBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: uint.MaxValue)),
+			("terminatingBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: uint.MaxValue)),
+			("descriptorBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (descriptorBytes: uint.MaxValue)),
+		}) {
+			var refused = Assert.ThrowsExactly<ArgumentOutOfRangeException> (build);
+			Assert.AreEqual (name, refused.ParamName);
+			Assert.AreEqual ((long)uint.MaxValue, refused.ActualValue, name);
+		}
+
+		var audio = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: int.MaxValue));
+		Assert.AreEqual ("trailingBytes", audio.ParamName);
+		Assert.AreEqual ((long)int.MaxValue, audio.ActualValue);
+		var both = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: Half, terminatingBytes: Half + 1));
+		Assert.AreEqual ("terminatingBytes", both.ParamName);
+		Assert.AreEqual ((long)Half + 1, both.ActualValue);
+	}
 }

@@ -418,6 +418,47 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual (6, result.File!.Channels);
 	}
 
+	/// <summary>An APEv2 tag the Kit builds from the item layout, at the end of a file, is the file's tag.</summary>
+	[TestMethod]
+	public void Parse_WithApeTag_ReadsTitleAndArtist ()
+	{
+		byte[] data = [.. TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990), .. TestBuilders.Ape.CreateTitleArtistTag ("Test Song", "Test Artist")];
+
+		var result = MonkeysAudioFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("Test Song", result.File!.ApeTag!.Title);
+		Assert.AreEqual ("Test Artist", result.File.ApeTag.Artist);
+	}
+
+	/// <summary>
+	/// A save with no path writes the file the object was read from: its bytes there are the audio as it was, then a
+	/// tag that holds the new title (read from the bytes by <see cref="ApeTagItemOrderTests.Keys"/>).
+	/// </summary>
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public async Task Save_WithoutAPath_WritesTheSourceFile (bool async)
+	{
+		var audio = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990);
+		var files = new MockFileSystem ();
+		files.AddFile ("/music/song.ape", audio);
+		var read = async ? await MonkeysAudioFile.ReadFromFileAsync ("/music/song.ape", files) : MonkeysAudioFile.ReadFromFile ("/music/song.ape", files);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		Assert.AreEqual ("/music/song.ape", read.File!.SourcePath);
+		Assert.IsNull (read.File.ApeTag);
+		var tag = read.File.EnsureApeTag ();
+		Assert.AreSame (tag, read.File.ApeTag);
+		tag.Title = "Updated";
+
+		var saved = async ? await read.File.SaveToFileAsync (files) : read.File.SaveToFile (files);
+
+		Assert.IsTrue (saved.IsSuccess, saved.Error);
+		var bytes = files.ReadAllBytes ("/music/song.ape");
+		CollectionAssert.AreEqual (audio, bytes[..audio.Length], "the audio");
+		CollectionAssert.AreEqual ((string[])["Title=Updated"], ApeTagItemOrderTests.Keys (bytes[audio.Length..]));
+	}
+
 	/// <summary>
 	/// Creates APE file with APEv2 tag
 	/// </summary>

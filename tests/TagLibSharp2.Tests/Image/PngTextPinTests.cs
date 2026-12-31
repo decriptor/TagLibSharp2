@@ -18,6 +18,9 @@ namespace TagLibSharp2.Tests.Image;
 
 public partial class PngTextTests
 {
+	// The library's choice: an empty text chunk holds no value, so it does not replace one. PNG (W3C, "Textual
+	// information") permits more than one text chunk with the same keyword and gives none precedence; ExifTool 13.71 (-a) lists both values,
+	// "Ada" then the empty one.
 	[TestMethod]
 	public void Png_EmptyArtistText_DoesNotEraseTheEarlierArtist ()
 	{
@@ -149,6 +152,8 @@ public partial class PngTextTests
 		Assert.IsTrue (output.AsSpan ().IndexOf ("old"u8) < 0);
 	}
 
+	// The library's choice: a text chunk whose CRC does not match its bytes (PNG, "Chunk layout") is not read. ImageMagick 7.1.2
+	// reports "tEXt: CRC error" for these bytes; ExifTool 13.71 does not check the CRC and shows "Secret".
 	[TestMethod]
 	public void Png_TextWithABadCrc_IsNotAComment ()
 	{

@@ -8,50 +8,82 @@ namespace TagLibSharp2.Tests.Ape;
 
 /// <summary>
 /// Every entry point applies the same APEv2 key rules (https://wiki.hydrogenaud.io/index.php?title=APE_key):
-/// creating an item, parsing one, and the custom field API.
+/// creating an item, parsing one, and the custom field API. A key is 2 to 255 characters from 0x20 to 0x7E, and is
+/// not ID3, TAG, OggS or MP+, in any case. A key that breaks a rule is refused with the rule it breaks, a different
+/// message for each (implementation guide, library rule 9: "Every refusal returns its own error message").
 /// </summary>
 [TestClass]
 [TestCategory ("Unit")]
 [TestCategory ("Ape")]
 public class ApeKeyRulesTests
 {
+	/// <summary>
+	/// Each key with why it is refused, or null when it is valid. A key from a file is one byte a character, so the é
+	/// of Café is the byte 0xE9.
+	/// </summary>
 	[TestMethod]
-	[DataRow ("AB", true)]
-	[DataRow ("A", false)]
-	[DataRow ("", false)]
-	[DataRow ("Title", true)]
-	[DataRow ("ID3", false)]
-	[DataRow ("tag", false)]
-	[DataRow ("OGGS", false)]
-	[DataRow ("mp+", false)]
-	[DataRow ("ID3X", true)]
-	[DataRow ("Tab\tKey", false)]
-	[DataRow ("Tilde~", true)]
-	[DataRow ("Del\u007F", false)]
-	[DataRow ("Café", false)]
-	public void KeyRules_AgreeAcrossEntryPoints (string key, bool valid)
+	[DataRow ("AB", null)]
+	[DataRow ("XY", null)]
+	[DataRow ("Title", null)]
+	[DataRow ("ID3X", null)]
+	[DataRow ("Tilde~", null)]
+	[DataRow ("", "APE item key too short: 0 chars, minimum is 2")]
+	[DataRow ("A", "APE item key too short: 1 chars, minimum is 2")]
+	[DataRow ("X", "APE item key too short: 1 chars, minimum is 2")]
+	[DataRow ("ID3", "APE item key 'ID3' is reserved and cannot be used")]
+	[DataRow ("TAG", "APE item key 'TAG' is reserved and cannot be used")]
+	[DataRow ("tag", "APE item key 'TAG' is reserved and cannot be used")]
+	[DataRow ("OggS", "APE item key 'OggS' is reserved and cannot be used")]
+	[DataRow ("OGGS", "APE item key 'OggS' is reserved and cannot be used")]
+	[DataRow ("oggs", "APE item key 'OggS' is reserved and cannot be used")]
+	[DataRow ("MP+", "APE item key 'MP+' is reserved and cannot be used")]
+	[DataRow ("Mp+", "APE item key 'MP+' is reserved and cannot be used")]
+	[DataRow ("mp+", "APE item key 'MP+' is reserved and cannot be used")]
+	[DataRow ("Tab\tKey", "APE item key contains invalid character: 0x09")]
+	[DataRow ("Key\u0001Name", "APE item key contains invalid character: 0x01")]
+	[DataRow ("Title\u0001", "APE item key contains invalid character: 0x01")]
+	[DataRow ("Del\u007F", "APE item key contains invalid character: 0x7F")]
+	[DataRow ("Café", "APE item key contains invalid character: 0xE9")]
+	public void KeyRules_AgreeAcrossEntryPoints (string key, string? refusal)
 	{
+		var valid = refusal is null;
+		var parsed = ApeTagItem.Parse (RawItem (Encoding.Latin1.GetBytes (key)));
+
 		Assert.AreEqual (valid, ApeTagItem.IsValidKey (key));
 		Assert.AreEqual (valid, TryCreate (key));
 		Assert.AreEqual (valid, new ApeTag ().SetCustomField (key, "v"));
-		Assert.AreEqual (valid, ApeTagItem.Parse (RawItem (Encoding.Latin1.GetBytes (key))).IsSuccess);
+		Assert.AreEqual (valid, parsed.IsSuccess);
+		Assert.AreEqual (refusal, parsed.Error);
 		Assert.AreEqual (valid, Measures (RawItem (Encoding.Latin1.GetBytes (key))));
-		if (valid)
+		if (valid) {
+			Assert.AreEqual (key, parsed.Item!.Key);
 			AssertCustomFieldRoundTrips (key);
+		}
 	}
 
 	[TestMethod]
 	public void KeyRules_LengthBoundsAgreeAcrossEntryPoints ()
 	{
-		foreach (var (length, valid) in new[] { (255, true), (256, false) }) {
+		foreach (var (length, refusal) in new[] { (255, null), (256, "APE item key too long: 256 chars, maximum is 255") }) {
+			var valid = refusal is null;
 			var key = new string ('K', length);
+			var parsed = ApeTagItem.Parse (RawItem (Encoding.ASCII.GetBytes (key)));
+
 			Assert.AreEqual (valid, ApeTagItem.IsValidKey (key));
 			Assert.AreEqual (valid, TryCreate (key));
-			Assert.AreEqual (valid, ApeTagItem.Parse (RawItem (Encoding.ASCII.GetBytes (key))).IsSuccess);
+			Assert.AreEqual (valid, parsed.IsSuccess);
+			Assert.AreEqual (refusal, parsed.Error);
 			Assert.AreEqual (valid, Measures (RawItem (Encoding.ASCII.GetBytes (key))));
 			Assert.AreEqual (valid, new ApeTag ().SetCustomField (key, "v"));
-			if (valid)
+
+			// A tag that holds the item reads it when its key is the longest one, and is refused when it is longer.
+			var tag = ApeTag.Parse (TestBuilders.Ape.CreateItemTag (true, [(key, 0, "value"u8.ToArray ())]));
+			Assert.AreEqual (valid, tag.IsSuccess, tag.Error);
+			if (valid) {
+				Assert.AreEqual (key, parsed.Item!.Key);
+				Assert.AreEqual ("value", tag.Tag!.GetValue (key));
 				AssertCustomFieldRoundTrips (key);
+			}
 		}
 	}
 
@@ -86,7 +118,7 @@ public class ApeKeyRulesTests
 		try {
 			ApeTagItem.CreateText (key, "v");
 			return true;
-		} catch (ArgumentException) {
+		} catch (ArgumentException refused) when (refused.GetType () == typeof (ArgumentException)) {
 			return false;
 		}
 	}
