@@ -247,6 +247,9 @@ public class OggOpusFileTests
 		var actualDuration = result.File!.Properties.Duration;
 		Assert.IsTrue (Math.Abs ((expectedDuration - actualDuration).TotalMilliseconds) < 10,
 			$"Expected ~10 seconds, got {actualDuration.TotalSeconds} seconds");
+		// RFC 7845 §4.3: 'PCM sample position' = 'granule position' - 'pre-skip': (480312 - 312) / 48000 is 10 s
+		// exactly. The 312 samples of pre-skip are 6.5 ms, inside the 10 ms above.
+		Assert.AreEqual (expectedDuration, actualDuration);
 	}
 
 	[TestMethod]
@@ -328,6 +331,15 @@ public class OggOpusFileTests
 		// Re-parse should succeed (no framing bit validation issues)
 		var rereadResult = OggOpusFile.Read (rendered.Span);
 		Assert.IsTrue (rereadResult.IsSuccess);
+
+		// RFC 7845 §5.2: the comment header is "OpusTags", the vendor string and the user comments; the framing bit
+		// of a Vorbis comment header is not part of it. Decoded without the library (XiphSpec), the second packet ends
+		// with its last comment.
+		var pages = XiphSpec.OggPages (rendered.Span);
+		var tags = XiphSpec.OggPackets (pages, pages[0].Serial)[1];
+		var (_, comments, length) = XiphSpec.CommentHeader (tags.AsSpan (8));
+		Assert.AreEqual ("ARTIST=Artist | TITLE=Test", string.Join (" | ", comments.Order (StringComparer.Ordinal)));
+		Assert.AreEqual (tags.Length, 8 + length, $"{tags.Length - 8 - length} byte(s) follow the last comment");
 	}
 
 	[TestMethod]
@@ -1123,6 +1135,26 @@ public class OggOpusFileTests
 		Assert.IsTrue (reread.IsSuccess, $"Failed to re-read rendered file: {reread.Error}");
 		Assert.AreEqual ("Modified Title After Large Padding", reread.File!.Title);
 		Assert.AreEqual ("Original Artist", reread.File.Artist);
+
+		// The pages and packets, walked without the library (XiphSpec: RFC 3533 §6, each checksum recomputed, each
+		// continued flag checked against the lacing values). The comment header is longer than the 255 × 255 = 65025
+		// bytes a page holds, so its first page has 255 lacing values of 255 and the page after it is continued.
+		var pages = XiphSpec.OggPages (rendered.Span);
+		var packets = XiphSpec.OggPackets (pages, pages[0].Serial);
+		Assert.HasCount (3, packets);
+		Assert.IsGreaterThan (65025, packets[1].Length);
+		Assert.AreEqual (string.Concat (Enumerable.Repeat ("FF", 255)), Convert.ToHexString (pages[1].Lacing), "the comment header's first page");
+		Assert.IsTrue (pages[2].Continued, "the comment header's second page is continued");
+		CollectionAssert.AreEqual ("OpusTags"u8.ToArray (), packets[1][..8]);
+		var (vendor, comments, length) = XiphSpec.CommentHeader (packets[1].AsSpan (8));
+		Assert.AreEqual (TestConstants.Vendors.TagLibSharp2, vendor);
+		Assert.AreEqual (
+			$"ARTIST=Original Artist | PADDING={new string ('X', 70000)} | TITLE=Modified Title After Large Padding",
+			string.Join (" | ", comments.Order (StringComparer.Ordinal)));
+		Assert.AreEqual (packets[1].Length, 8 + length, "nothing follows the last comment");
+		// The source's audio page: its ten bytes, on the last page, at the granule position the source gave it.
+		CollectionAssert.AreEqual (new byte[10], packets[2]);
+		Assert.AreEqual (480000ul, pages[^1].Granule);
 	}
 
 	// ==========================================================================

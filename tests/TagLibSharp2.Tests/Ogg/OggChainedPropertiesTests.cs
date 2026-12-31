@@ -117,6 +117,17 @@ public sealed class OggChainedPropertiesTests
 		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
 		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
 
+		// The audio bytes by hand, with no page the library built. A page is 27 bytes, a lacing value for each 255
+		// bytes of a packet and one for its rest, and the packets (RFC 3533 §6). TestBuilders.Opus.AudioPackets gives a
+		// link one packet for each 960 samples of its granule, rounded up, of equal size but for the last:
+		//   link 1: 96312 samples, 101 packets: 100 of 158 bytes and one of 200; 101 lacing values; 27 + 101 + 16000 = 16128
+		//   link 2: 144400 samples, 151 packets: 150 of 158 bytes and one of 300 (255 + 45); 152 values; 27 + 152 + 24000 = 24179
+		//   link 3: 240312 samples, 251 packets: 250 of 159 bytes and one of 250; 251 values; 27 + 251 + 40000 = 40278
+		// 80585 bytes over 10 s are 64468 bits a second, 64 kbps. The six header pages are not audio (RFC 7845 §3).
+		Assert.AreEqual (80585L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Opus)!.Value.AudioBytes);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), fromSpan.Properties.Duration, "(96312 - 312) + (144400 - 400) + (240312 - 312) samples at 48 kHz (RFC 7845 §4.3)");
+		Assert.AreEqual (64, fromSpan.Properties.Bitrate);
+
 		// Seekable stream, non-seekable stream, path, and SkipPictures all agree.
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/chain.opus", chain);
@@ -184,6 +195,7 @@ public sealed class OggChainedPropertiesTests
 		var fromSpan = OggVorbisFile.Read (chain).File!;
 		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
 		Assert.AreEqual (16, fromSpan.Properties.Bitrate);
+		Assert.AreEqual (20161L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Vorbis)!.Value.AudioBytes, "the three audio pages, as the comment above adds them up");
 
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/chain.ogg", chain);
@@ -219,6 +231,15 @@ public sealed class OggChainedPropertiesTests
 		Assert.AreEqual (5.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
 		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
 
+		// The audio bytes by hand, with no page the library built (RFC 3533 §6: a page is 27 bytes, its lacing values
+		// and its body; a packet takes a lacing value for each 255 bytes and one for its rest):
+		//   link 1: one packet of 20000 bytes, 78 × 255 + 110, 79 lacing values: 27 + 79 + 20000 = 20106
+		//   link 2: one packet of 30000 bytes, 117 × 255 + 165, 118 lacing values: 27 + 118 + 30000 = 30145
+		// 50251 bytes over 5 s are 80401.6 bits a second, 80 kbps. The four header pages are not audio.
+		Assert.AreEqual (50251L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Flac)!.Value.AudioBytes);
+		Assert.AreEqual (TimeSpan.FromSeconds (5), fromSpan.Properties.Duration, "88200 samples at 44100 Hz and 144000 at 48000 Hz");
+		Assert.AreEqual (80, fromSpan.Properties.Bitrate);
+
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/chain.oga", chain);
 		using var streamRead = (OggFlacFile)MediaFile.Read (new MemoryStream (chain), "/chain.oga").File!;
@@ -250,6 +271,11 @@ public sealed class OggChainedPropertiesTests
 		// The bitrate counts the Opus stream's audio page (header, lacing and 16,000 bytes of packets) over its 2 s,
 		// truncated to whole kbps; the Skeleton stream's pages are not audio.
 		Assert.AreEqual ((int)(p2.Length * 8 / 2.0 / 1000), fromSpan.Properties.Bitrate, $"audio page {p2.Length} bytes");
+		// By hand: the audio page holds 101 packets (96312 samples, 960 a packet, rounded up), 100 of 158 bytes and one
+		// of 200, so 101 lacing values: 27 + 101 + 16000 = 16128 bytes (RFC 3533 §6). Over (96312 - 312) / 48000 = 2 s
+		// that is 64512 bits a second, 64 kbps.
+		Assert.AreEqual (TimeSpan.FromSeconds (2), fromSpan.Properties.Duration);
+		Assert.AreEqual (64, fromSpan.Properties.Bitrate);
 
 		using var streamRead = (OggOpusFile)MediaFile.Read (new MemoryStream (mux), "/mux.opus").File!;
 		Assert.AreEqual (fromSpan.Properties.Duration, streamRead.Properties.Duration);

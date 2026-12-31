@@ -146,6 +146,10 @@ public class FlacFileTests
 		var result = FlacFile.Read (data);
 
 		Assert.IsGreaterThan (0, result.File!.MetadataSize);
+		// The file is "fLaC" and two blocks, the second flagged last (RFC 9639 §6, §8.1), so its metadata ends where
+		// the file does; with frames after them it ends where they start.
+		Assert.AreEqual (data.Length, result.File.MetadataSize);
+		Assert.AreEqual (data.Length, FlacFile.Read ([.. data, .. TestBuilders.Flac.Frames (50)]).File!.MetadataSize);
 	}
 
 	[TestMethod]
@@ -306,6 +310,21 @@ public class FlacFileTests
 		Assert.IsTrue (reResult.IsSuccess);
 		Assert.AreEqual ("New Title", reResult.File!.Title);
 		Assert.AreEqual ("New Artist", reResult.File.Artist);
+
+		// The bytes, walked without the library (XiphSpec.FlacBlocks, RFC 9639 §8.1): the source's STREAMINFO first,
+		// one VORBIS_COMMENT block holding the two comments and nothing after them (§8.6: no framing bit), and
+		// padding, which is zero bytes (§8.3). The block flagged last ends the file, which has no frames.
+		var (blocks, audioOffset) = XiphSpec.FlacBlocks (rendered.Span);
+		Assert.AreEqual (rendered.Length, audioOffset);
+		Assert.AreEqual (0, blocks[0].Type);
+		CollectionAssert.AreEqual (data[8..], blocks[0].Body, "STREAMINFO");
+		var commentBlocks = blocks.Where (block => block.Type == 4).ToList ();
+		Assert.HasCount (1, commentBlocks);
+		var (_, comments, length) = XiphSpec.CommentHeader (commentBlocks[0].Body);
+		Assert.AreEqual ("ARTIST=New Artist | TITLE=New Title", string.Join (" | ", comments.Order (StringComparer.Ordinal)));
+		Assert.AreEqual (commentBlocks[0].Body.Length, length);
+		Assert.IsTrue (blocks.Skip (1).Where (block => block.Type != 4).All (block => block.Type == 1 && block.Body.All (value => value == 0)),
+			$"block types {string.Join (", ", blocks.Select (block => block.Type))}");
 	}
 
 	[TestMethod]
@@ -394,6 +413,13 @@ public class FlacFileTests
 		var rendered = file.Render (data);
 
 		Assert.IsGreaterThan (data.Length, rendered.Length);
+		// The added bytes are one PADDING block (type 1) of zero bytes (RFC 9639 §8.3), and the walk of the blocks
+		// (XiphSpec.FlacBlocks) ends at the file's end.
+		var (blocks, audioOffset) = XiphSpec.FlacBlocks (rendered.Span);
+		Assert.AreEqual (rendered.Length, audioOffset);
+		Assert.AreEqual ("0, 1", string.Join (", ", blocks.Select (block => block.Type)));
+		Assert.IsGreaterThan (0, blocks[1].Body.Length);
+		Assert.IsTrue (blocks[1].Body.All (value => value == 0), "padding is zero bytes");
 	}
 
 	[TestMethod]
@@ -436,6 +462,7 @@ public class FlacFileTests
 		Assert.HasCount (1, reResult.File!.PreservedBlocks);
 		Assert.AreEqual (FlacBlockType.SeekTable, reResult.File.PreservedBlocks[0].BlockType);
 		Assert.AreEqual (result.File!.PreservedBlocks[0].Data.Length, reResult.File.PreservedBlocks[0].Data.Length);
+		AssertKeepsBlocks (data, rendered.Span, 3);
 	}
 
 	[TestMethod]
@@ -456,6 +483,7 @@ public class FlacFileTests
 		CollectionAssert.AreEqual (
 			result.File!.PreservedBlocks[0].Data.Span.Slice (0, 4).ToArray (),
 			reResult.File.PreservedBlocks[0].Data.Span.Slice (0, 4).ToArray ());
+		AssertKeepsBlocks (data, rendered.Span, 2);
 	}
 
 	[TestMethod]
@@ -472,6 +500,21 @@ public class FlacFileTests
 
 		Assert.IsTrue (reResult.IsSuccess);
 		Assert.HasCount (2, reResult.File!.PreservedBlocks);
+		AssertKeepsBlocks (data, rendered.Span, 3, 2);
+	}
+
+	// The blocks of the given types (2 APPLICATION, 3 SEEKTABLE; RFC 9639 §8.4, §8.5), which a tag edit has no
+	// reason to touch, are in the saved file byte for byte and in the source's order. Both files are walked without
+	// the library (XiphSpec.FlacBlocks).
+	static void AssertKeepsBlocks (ReadOnlySpan<byte> source, ReadOnlySpan<byte> saved, params byte[] types)
+	{
+		static string Describe (List<(byte Type, byte[] Body)> blocks, byte[] types) =>
+			string.Join (" | ", blocks.Where (block => types.Contains (block.Type)).Select (block => $"{block.Type}:{Convert.ToHexString (block.Body)}"));
+
+		var before = Describe (XiphSpec.FlacBlocks (source).Blocks, types);
+		var after = Describe (XiphSpec.FlacBlocks (saved).Blocks, types);
+		Assert.AreEqual (types.Length, before.Split (" | ").Length, "the source holds one block of each type");
+		Assert.AreEqual (before, after);
 	}
 
 	// ===========================================================================
