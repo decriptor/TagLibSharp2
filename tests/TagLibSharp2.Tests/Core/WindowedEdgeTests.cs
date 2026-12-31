@@ -95,9 +95,10 @@ public class WindowedEdgeTests
 		SameWhenCopied (TestBuilders.Ogg.CreateMinimalFile (), "song.ogg");
 		SameWhenCopied (TestBuilders.Opus.CreateMinimalFile (), "song.opus");
 		SameWhenCopied (TestBuilders.OggFlac.CreateMinimal (), "song.oga");
-		SameWhenCopied (AsfTestBuilder.CreateMinimalWma ("Window"), "song.wma");
-		SameWhenCopied (MatroskaAlbum (), "song.mkv");
-		SameWhenCopied (AviTitled (), "clip.avi");
+		// The three fixtures built with a title read it from the copy too: the title given to the builder.
+		SameWhenCopied (AsfTestBuilder.CreateMinimalWma ("Window"), "song.wma", title: "Window");
+		SameWhenCopied (MatroskaAlbum (), "song.mkv", title: "Album");
+		SameWhenCopied (AviTitled (), "clip.avi", title: "Window");
 	}
 
 	[TestMethod]
@@ -352,13 +353,15 @@ public class WindowedEdgeTests
 		Assert.IsEmpty (OggWindow.ReadGranulePage (AtStart (tail)));
 	}
 
-	static void SameWhenCopied (byte[] file, string name)
+	static void SameWhenCopied (byte[] file, string name, string? title = null)
 	{
 		var direct = MediaFile.Read (new MemoryStream (file) { Position = 3 }, name);
 		var copied = MediaFile.Read (new NonSeekableStream (new MemoryStream (file)), name);
 		Assert.IsTrue (direct.IsSuccess, name + " " + direct.Error);
 		Assert.IsTrue (copied.IsSuccess, name + " " + copied.Error);
 		Assert.AreEqual (direct.Tag?.Title, copied.Tag?.Title, name);
+		if (title is not null)
+			Assert.AreEqual (title, copied.Tag?.Title, name);
 		var left = ((IMediaFile)direct.File!).AudioProperties?.Duration;
 		var right = ((IMediaFile)copied.File!).AudioProperties?.Duration;
 		Assert.AreEqual (left, right, name);

@@ -588,6 +588,51 @@ public class DffFileTests
 		Assert.AreEqual ((ulong)(rendered.Length - 12), frm8Size);
 	}
 
+	// DSDIFF 1.5 section 2: a chunk whose ckDataSize is odd is followed by one pad byte, 0, that ckDataSize does not
+	// count and the enclosing FRM8's ckDataSize does. The ID3 chunk is written last, so the file ends with its data,
+	// then the pad byte when the data is odd. The two titles differ by one character, so one of the two tags is odd.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void Save_Id3Chunk_IsPaddedToAnEvenLengthOnlyWhenItsDataIsOdd (bool path)
+	{
+		var sizes = new List<ulong> ();
+		foreach (var title in new[] { "X", "XY" }) {
+			var fs = new MockFileSystem ();
+			fs.AddFile ("/in.dff", TestBuilders.Dff.CreateMinimal ());
+			var file = (DffFile)MediaFile.Read ("/in.dff", fs).File!;
+			file.EnsureId3v2Tag ().Title = title;
+			byte[] saved;
+			if (path) {
+				var result = file.SaveToFile ("/out.dff", fs);
+				Assert.IsTrue (result.IsSuccess, result.Error);
+				saved = fs.ReadAllBytes ("/out.dff");
+			} else {
+				saved = file.Render ().ToArray ();
+			}
+
+			var chunk = saved.AsSpan ().LastIndexOf ("ID3 "u8);
+			Assert.IsGreaterThan (0, chunk, "no ID3 chunk");
+			var size = BinaryPrimitives.ReadUInt64BigEndian (saved.AsSpan (chunk + 4));
+			sizes.Add (size);
+			// ID3v2.4 section 3.1: a 10-byte header whose last four bytes are the size of the rest, 7 bits a byte.
+			var tag = saved.AsSpan (chunk + 12);
+			var tagSize = 10 + ((tag[6] << 21) | (tag[7] << 14) | (tag[8] << 7) | tag[9]);
+			Assert.AreEqual ((ulong)tagSize, size, $"\"{title}\": ckDataSize is not the size of the tag");
+			var dataEnd = chunk + 12 + (int)size;
+			if (size % 2 == 1) {
+				Assert.AreEqual (dataEnd + 1, saved.Length, $"\"{title}\": an odd ID3 chunk of {size} bytes is not followed by exactly one pad byte");
+				Assert.AreEqual (0, saved[dataEnd], $"\"{title}\": the pad byte");
+			} else {
+				Assert.AreEqual (dataEnd, saved.Length, $"\"{title}\": an even ID3 chunk of {size} bytes is followed by more bytes");
+			}
+
+			Assert.AreEqual ((ulong)(saved.Length - 12), BinaryPrimitives.ReadUInt64BigEndian (saved.AsSpan (4)), $"\"{title}\": FRM8 ckDataSize");
+		}
+
+		Assert.AreEqual (1UL, (sizes[0] + sizes[1]) % 2, $"the two tags are {sizes[0]} and {sizes[1]} bytes: neither or both are odd, so the pad byte was not tested");
+	}
+
 	[TestMethod]
 	public void Render_Id3ChunkBeforeAudio_KeepsAudioBytes ()
 	{
@@ -1641,55 +1686,6 @@ public class DffFileTests
 		file.Dispose ();
 	}
 
-	/// <summary>
-	/// Tests that DFF correctly handles chunk sizes greater than 4GB (uint.MaxValue).
-	/// DFF uses 64-bit big-endian sizes throughout, supporting files up to ~18 exabytes.
-	/// </summary>
-	[TestMethod]
-	public void Parse_ChunkSize5GB_ParsesHeaderCorrectly ()
-	{
-		// Arrange - FRM8 with 5GB claimed size (we can't provide all data, but header should parse)
-		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-		var data = TestBuilders.Dff.Frm8Declaring (fiveGigabytes);
-
-		// Act - parse just header
-		var (isValid, frm8Size) = ParseFrm8Header (data);
-
-		// Assert
-		Assert.IsTrue (isValid);
-		Assert.AreEqual (fiveGigabytes, frm8Size);
-	}
-
-	[TestMethod]
-	public void Parse_ChunkSize10GB_ParsesHeaderCorrectly ()
-	{
-		// Arrange - 10GB chunk size
-		const ulong tenGigabytes = 10UL * 1024 * 1024 * 1024;
-		var data = TestBuilders.Dff.Frm8Declaring (tenGigabytes);
-
-		// Act
-		var (isValid, frm8Size) = ParseFrm8Header (data);
-
-		// Assert
-		Assert.IsTrue (isValid);
-		Assert.AreEqual (tenGigabytes, frm8Size);
-	}
-
-	[TestMethod]
-	public void Parse_ChunkSizeBoundaryAt4GB_ParsesCorrectly ()
-	{
-		// Arrange - exactly at 4GB boundary (uint.MaxValue + 1)
-		const ulong fourGBPlusOne = (ulong)uint.MaxValue + 1;
-		var data = TestBuilders.Dff.Frm8Declaring (fourGBPlusOne);
-
-		// Act
-		var (isValid, frm8Size) = ParseFrm8Header (data);
-
-		// Assert
-		Assert.IsTrue (isValid);
-		Assert.AreEqual (fourGBPlusOne, frm8Size);
-	}
-
 	[TestMethod]
 	public void Parse_LargeSampleCount_CalculatesDurationCorrectly ()
 	{
@@ -1727,70 +1723,9 @@ public class DffFileTests
 		// The DSD chunk header says 5GB, duration is calculated from that
 		// Sample count = audioBytes * 8 / channels = 5GB * 8 / 2 = 20 billion samples
 		// At DSD64 (2.8MHz), that's ~7,000 seconds duration
-	}
-
-	[TestMethod]
-	public void BigEndian64Bit_MaxValue_EncodesCorrectly ()
-	{
-		// Arrange - maximum 64-bit value
-		const ulong maxValue = ulong.MaxValue;
-
-		// Act
-		using var ms = new MemoryStream ();
-		WriteUInt64BE (ms, maxValue);
-		var bytes = ms.ToArray ();
-
-		// Assert - all bytes should be 0xFF for max value
-		Assert.AreEqual (8, bytes.Length);
-		foreach (var b in bytes)
-			Assert.AreEqual (0xFF, b);
-	}
-
-	[TestMethod]
-	public void BigEndian64Bit_RoundTrip_5GB_PreservesValue ()
-	{
-		// Arrange
-		const ulong fiveGigabytes = 5UL * 1024 * 1024 * 1024;
-
-		// Act - write then read
-		using var ms = new MemoryStream ();
-		WriteUInt64BE (ms, fiveGigabytes);
-		ms.Position = 0;
-		var bytes = ms.ToArray ();
-
-		// Read back big-endian
-		ulong result = 0;
-		for (int i = 0; i < 8; i++)
-			result = (result << 8) | bytes[i];
-
-		// Assert
-		Assert.AreEqual (fiveGigabytes, result);
-	}
-
-	/// <summary>
-	/// Parses just the FRM8 header to extract size.
-	/// FRM8 header is 16 bytes: 4 (magic) + 8 (size) + 4 (form type)
-	/// </summary>
-	private static (bool IsValid, ulong Size) ParseFrm8Header (byte[] data)
-	{
-		// FRM8 header: "FRM8" (4) + size (8) + form type (4) = 16 bytes
-		if (data.Length < 16)
-			return (false, 0);
-
-		// Check magic
-		if (data[0] != 'F' || data[1] != 'R' || data[2] != 'M' || data[3] != '8')
-			return (false, 0);
-
-		// Parse 64-bit big-endian size
-		ulong size = 0;
-		for (int i = 4; i < 12; i++)
-			size = (size << 8) | data[i];
-
-		// Check form type
-		if (data[12] != 'D' || data[13] != 'S' || data[14] != 'D' || data[15] != ' ')
-			return (false, 0);
-
-		return (true, size);
+		// DSDIFF 1.5 section 3.3: the DSD chunk holds one bit a sample, the channels' bytes interleaved, so
+		// 5 * 2^30 bytes * 8 bits / 2 channels = 21474836480 samples a channel; / 2822400 Hz = 7608.714739 s.
+		Assert.AreEqual (7608.714739, result.File!.Duration.TotalSeconds, 0.000001);
 	}
 
 	[TestMethod]
@@ -1831,12 +1766,6 @@ public class DffFileTests
 		Assert.AreEqual (DffCompressionType.Dst, result.File!.CompressionType);
 		// DST chunks don't allow sample count calculation from size alone
 		// The duration may be zero or require frame parsing
-	}
-
-	private static void WriteUInt64BE (Stream stream, ulong value)
-	{
-		for (int i = 7; i >= 0; i--)
-			stream.WriteByte ((byte)(value >> (i * 8)));
 	}
 
 	// A DSD file the way a writer lays it out: FVER, PROP, then a sound chunk that claims what the sample count needs

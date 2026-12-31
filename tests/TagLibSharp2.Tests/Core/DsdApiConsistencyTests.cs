@@ -154,6 +154,7 @@ public class DsdApiConsistencyTests
 
 		// Verify it was saved
 		var savedData = mockFs.ReadAllBytes ("/music/song.dff");
+		AssertSavedTitle (savedData, "Test");
 		var reparsed = DffFile.Read (savedData);
 		Assert.AreEqual ("Test", reparsed.File!.Id3v2Tag!.Title);
 	}
@@ -179,6 +180,7 @@ public class DsdApiConsistencyTests
 		// Verify it was saved to the mock filesystem
 		Assert.IsTrue (mockFs.FileExists ("/music/song.dff"));
 		var savedData = mockFs.ReadAllBytes ("/music/song.dff");
+		AssertSavedTitle (savedData, "Updated");
 		var reparsed = DffFile.Read (savedData);
 		Assert.AreEqual ("Updated", reparsed.File!.Id3v2Tag!.Title);
 	}
@@ -189,7 +191,9 @@ public class DsdApiConsistencyTests
 		// DFF should have SaveToFileAsync(string path, IFileSystem?, CancellationToken) like DSF
 		var data = CreateMinimalDffFile ();
 		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/source.dff", data);
+		// A copy: the file system keeps the array it is given and hands that array out, and the source is compared
+		// with these bytes below.
+		mockFs.AddFile ("/source.dff", [.. data]);
 
 		var readResult = await DffFile.ReadFromFileAsync ("/source.dff", mockFs);
 		Assert.IsTrue (readResult.IsSuccess);
@@ -202,6 +206,8 @@ public class DsdApiConsistencyTests
 		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
 
 		var savedData = mockFs.ReadAllBytes ("/output.dff");
+		AssertSavedTitle (savedData, "Async Test");
+		CollectionAssert.AreEqual (data, mockFs.ReadAllBytes ("/source.dff"), "the source is not written");
 		var reparsed = DffFile.Read (savedData);
 		Assert.AreEqual ("Async Test", reparsed.File!.Id3v2Tag!.Title);
 	}
@@ -215,8 +221,9 @@ public class DsdApiConsistencyTests
 		var result = DsfFile.Read (data);
 		Assert.IsTrue (result.IsSuccess);
 
-		// Properties.Channels should match File.Channels
-		Assert.AreEqual (result.File!.Channels, result.File.Properties!.Channels);
+		// The fmt chunk of the fixture says two channels (its "channel num" field), and both views report it.
+		Assert.AreEqual (2, result.File!.Channels);
+		Assert.AreEqual (2, result.File.Properties!.Channels);
 	}
 
 	[TestMethod]
@@ -226,11 +233,26 @@ public class DsdApiConsistencyTests
 		var result = DffFile.Read (data);
 		Assert.IsTrue (result.IsSuccess);
 
-		// Properties.Channels should match File.Channels
-		Assert.AreEqual (result.File!.Channels, result.File.Properties!.Channels);
+		// The CHNL chunk of the fixture says two channels, and both views report it.
+		Assert.AreEqual (2, result.File!.Channels);
+		Assert.AreEqual (2, result.File.Properties!.Channels);
 	}
 
 	// ===== Helper Methods =====
+
+	// The title as the saved bytes hold it, read by the specifications and not by this library: the file's chunk
+	// sizes add up (ContainerSizes), and it holds one TIT2 frame, which is its ID, a four-byte size, two flag bytes,
+	// an encoding byte and the text (ID3v2.4 frames §4.2). The size is under 128, where the v2.3 and the syncsafe
+	// v2.4 form are the same byte, and the titles are ASCII, the same bytes in ISO-8859-1 (0) and UTF-8 (3).
+	static void AssertSavedTitle (byte[] saved, string title)
+	{
+		CollectionAssert.AreEqual (Array.Empty<string> (), Kit.Contracts.ContainerSizes.Problems (saved));
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, "TIT2"u8), "one title frame");
+		var frame = saved.AsSpan (saved.AsSpan ().IndexOf ("TIT2"u8));
+		CollectionAssert.AreEqual (new byte[] { 0, 0, 0, (byte)(1 + title.Length) }, frame.Slice (4, 4).ToArray (), "frame size");
+		Assert.IsTrue (frame[10] is 0 or 3, $"text encoding {frame[10]}");
+		Assert.AreEqual (title, System.Text.Encoding.ASCII.GetString (frame.Slice (11, title.Length)));
+	}
 
 	private static byte[] CreateMinimalDsfFile () => TestBuilders.Dsf.File (
 		TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 2822400, 4096),

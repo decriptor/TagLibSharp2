@@ -110,19 +110,20 @@ public class PolyfillsTests
 	[TestMethod]
 	public void BinaryData_RoundTrip_HexString ()
 	{
-		var original = new BinaryData ([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF]);
-		var hex = original.ToHexString ();
-		var restored = BinaryData.FromHexString (hex);
-		CollectionAssert.AreEqual (original.ToArray (), restored.ToArray ());
+		byte[] bytes = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+
+		Assert.AreEqual ("0123456789abcdef", new BinaryData (bytes).ToHexString ());
+		CollectionAssert.AreEqual (bytes, BinaryData.FromHexString ("0123456789abcdef").ToArray ());
 	}
 
+	// ISO-8859-1: é is U+00E9, ñ is U+00F1, one byte each, the code point.
 	[TestMethod]
 	public void BinaryData_RoundTrip_Latin1 ()
 	{
-		var original = BinaryData.FromStringLatin1 ("Test\xe9\xf1"); // Test with extended chars
-		var str = original.ToStringLatin1 ();
-		var restored = BinaryData.FromStringLatin1 (str);
-		CollectionAssert.AreEqual (original.ToArray (), restored.ToArray ());
+		byte[] bytes = [(byte)'T', (byte)'e', (byte)'s', (byte)'t', 0xE9, 0xF1];
+
+		CollectionAssert.AreEqual (bytes, BinaryData.FromStringLatin1 ("Test\xe9\xf1").ToArray ());
+		Assert.AreEqual ("Test\xe9\xf1", new BinaryData (bytes).ToStringLatin1 ());
 	}
 
 	// Test Latin1 encoding behavior via System.Text.Encoding
