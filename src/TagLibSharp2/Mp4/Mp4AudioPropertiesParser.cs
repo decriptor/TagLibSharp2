@@ -121,7 +121,12 @@ public static class Mp4AudioPropertiesParser
 		if (mvex.IsEmpty || Mp4SampleTable.TrackId (FindBox (audioTrack, "tkhd")) is not uint trackId)
 			return null;
 
-		var (defaultDuration, defaultSize) = Mp4SampleTable.TrexDefaults (Mp4BoxParser.ParseChildren (mvex), trackId);
+		uint defaultDuration = 0;
+		uint defaultSize = 0;
+		for (var at = 0; TryReadBoxHeader (mvex, at, out var headerSize, out var size); at += size) {
+			if (mvex.Slice (at + 4, 4).SequenceEqual ("trex"u8))
+				Mp4SampleTable.ApplyTrex (mvex.Slice (at + headerSize, size - headerSize), trackId, ref defaultDuration, ref defaultSize);
+		}
 
 		var moofs = new List<Mp4Box> ();
 		for (var at = 0; TryReadBoxHeader (data, at, out _, out var size); at += size) {

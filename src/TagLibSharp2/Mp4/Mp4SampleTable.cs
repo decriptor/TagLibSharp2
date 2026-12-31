@@ -173,24 +173,8 @@ internal static class Mp4SampleTable
 		return tkhd.Length < at + 4 ? null : BinaryPrimitives.ReadUInt32BigEndian (tkhd.Slice (at));
 	}
 
-	/// <summary>
-	/// The trex defaults (sample duration and size) for <paramref name="trackId"/> among the children of an mvex:
-	/// those of the last trex that names the track, or 0 when none does.
-	/// </summary>
-	public static (uint Duration, uint Size) TrexDefaults (IReadOnlyList<Mp4Box> mvexChildren, uint trackId)
-	{
-		uint defaultDuration = 0;
-		uint defaultSize = 0;
-		foreach (var trex in mvexChildren) {
-			if (trex.Type == "trex")
-				ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
-		}
-
-		return (defaultDuration, defaultSize);
-	}
-
 	/// <summary>The trex defaults (sample duration and size) of a trex box body that names <paramref name="trackId"/>.</summary>
-	static void ApplyTrex (ReadOnlySpan<byte> trex, uint trackId, ref uint defaultDuration, ref uint defaultSize)
+	public static void ApplyTrex (ReadOnlySpan<byte> trex, uint trackId, ref uint defaultDuration, ref uint defaultSize)
 	{
 		if (trex.Length < 20 || BinaryPrimitives.ReadUInt32BigEndian (trex.Slice (4)) != trackId)
 			return;
