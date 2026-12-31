@@ -233,7 +233,8 @@ public sealed class ReadBackContract
 	/// The text samples of <paramref name="samples"/> that <paramref name="file"/> holds, found on the bytes and not
 	/// through the library: each free-text sample (one that names its member) is looked for in UTF-8, in UTF-16 of either
 	/// byte order and in Latin-1, and reported once, with the first of those encodings it is found in. Encodings that
-	/// give a sample the same bytes (an ASCII sample in UTF-8 and in Latin-1) are looked for once.
+	/// give a sample the same bytes (an ASCII sample in UTF-8 and in Latin-1) are looked for once. A sample Latin-1
+	/// cannot hold is looked for there with <c>?</c> for each character it cannot, as a writer that substitutes leaves it.
 	/// </summary>
 	internal static List<(string Member, string Text)> SamplesIn (byte[] file, string samples)
 	{
