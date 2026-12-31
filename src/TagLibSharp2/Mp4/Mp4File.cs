@@ -1382,13 +1382,7 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 		if (tkhd is null || Mp4SampleTable.TrackId (tkhd.Data.Span) is not uint trackId)
 			return null;
 
-		uint defaultDuration = 0;
-		uint defaultSize = 0;
-		foreach (var trex in mvex.Children) {
-			if (trex.Type == "trex")
-				Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
-		}
-
+		var (defaultDuration, defaultSize) = Mp4SampleTable.TrexDefaults (mvex.Children, trackId);
 		return Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, fileLength);
 	}
 
