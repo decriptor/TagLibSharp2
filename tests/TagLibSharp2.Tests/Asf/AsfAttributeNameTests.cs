@@ -85,7 +85,8 @@ public class AsfAttributeNameTests
 
 	[ContractTestMethod]
 	[DynamicData (nameof (StringAttributes))]
-	[KnownFailure (327, "OriginalReleaseDate", Why = "written as WM/OriginalReleaseDate, which no reader knows", Expect = "did not write WM/OriginalReleaseTime")]
+	[KnownFailure (327, "OriginalReleaseDate", Why = "written as WM/OriginalReleaseDate, which no reader knows",
+		Expect = "OriginalReleaseDate wrote [WM/OriginalReleaseDate (type 0, the sample text)] where [WM/OriginalReleaseTime (type 0, the sample text)] is expected")]
 	public void StringMember_Set_WritesItsAttributeAsOneUnicodeStringDescriptor (string property, string attribute)
 	{
 		var original = AsfTestBuilder.CreateMinimalWma ();
@@ -96,25 +97,29 @@ public class AsfAttributeNameTests
 		Assert.AreEqual (Value, p.GetValue (file.Tag), $"{property}, read from the tag it was set on");
 		var written = ExtendedContentDescription (file.Render (original));
 
+		// The message says what was written, descriptor by descriptor, so a known failure is one exact outcome.
 		var expected = Descriptors (Descriptor (attribute, 0, Text (Value)));
 		if (!written.AsSpan ().SequenceEqual (expected))
-			Assert.Fail ($"{property} did not write {attribute}: {Convert.ToHexString (written)}");
+			Assert.Fail ($"{property} wrote {Describe (written)} where {Describe (expected)} is expected");
 	}
 
 	[ContractTestMethod]
 	[DynamicData (nameof (StringAttributes))]
-	[KnownFailure (327, "OriginalReleaseDate", Why = "read from WM/OriginalReleaseDate only", Expect = "does not read WM/OriginalReleaseTime")]
+	[KnownFailure (327, "OriginalReleaseDate", Why = "read from WM/OriginalReleaseDate only",
+		Expect = "OriginalReleaseDate reads nothing from WM/OriginalReleaseTime, where the sample text is expected")]
 	public void StringMember_ReadsItsAttribute (string property, string attribute)
 	{
 		var file = Read (FileHolding (Descriptor (attribute, 0, Text (Value))));
 
-		if (!Equals (Value, typeof (AsfTag).GetProperty (property)!.GetValue (file.Tag)))
-			Assert.Fail ($"{property} does not read {attribute}");
+		var read = (string?)typeof (AsfTag).GetProperty (property)!.GetValue (file.Tag);
+		if (read != Value)
+			Assert.Fail ($"{property} reads {(read is null ? "nothing" : $"\"{read}\"")} from {attribute}, where the sample text is expected");
 	}
 
 	[ContractTestMethod]
 	[DynamicData (nameof (StringAttributes))]
-	[KnownFailure (327, "OriginalReleaseDate", Why = "a clear leaves WM/OriginalReleaseTime", Expect = "kept WM/OriginalReleaseTime")]
+	[KnownFailure (327, "OriginalReleaseDate", Why = "a clear leaves WM/OriginalReleaseTime",
+		Expect = "OriginalReleaseDate = null left [Kept (type 0, 6B000000), WM/OriginalReleaseTime (type 0, the sample text)] where [Kept (type 0, 6B000000)] is expected")]
 	public void StringMember_SetNull_RemovesItsDescriptor (string property, string attribute)
 	{
 		var original = FileHolding (Descriptor ("Kept", 0, Text ("k")), Descriptor (attribute, 0, Text (Value)));
@@ -125,8 +130,9 @@ public class AsfAttributeNameTests
 		Assert.IsNull (p.GetValue (file.Tag), $"{property}, read from the tag it was cleared on");
 		var written = ExtendedContentDescription (file.Render (original));
 
-		if (!written.AsSpan ().SequenceEqual (Descriptors (Descriptor ("Kept", 0, Text ("k")))))
-			Assert.Fail ($"{property} = null kept {attribute}: {Convert.ToHexString (written)}");
+		var expected = Descriptors (Descriptor ("Kept", 0, Text ("k")));
+		if (!written.AsSpan ().SequenceEqual (expected))
+			Assert.Fail ($"{property} = null left {Describe (written)} where {Describe (expected)} is expected");
 	}
 
 	/// <summary>
@@ -158,34 +164,73 @@ public class AsfAttributeNameTests
 	}
 
 	/// <summary>
-	/// The number members. Picard maps tracknumber to WM/TrackNumber and bpm to WM/BeatsPerMinute; both are in the WMF
-	/// list, which types them as strings and adds for WM/TrackNumber: "Many existing applications write the value for
-	/// WM/TrackNumber as a DWORD. If you create an application that plays files from unknown sources, you should
-	/// include code to handle both string and DWORD values."
+	/// The number members. Picard maps tracknumber to WM/TrackNumber and bpm to WM/BeatsPerMinute. Both are in the WMF
+	/// list as strings.
+	/// <para>
+	/// "WM/TrackNumber" (https://learn.microsoft.com/en-us/windows/win32/wmformat/wm-tracknumber): "Data Type
+	/// WMT_TYPE_STRING" and, under Remarks, "Many existing applications write the value for WM/TrackNumber as a DWORD.
+	/// If you create an application that plays files from unknown sources, you should include code to handle both
+	/// string and DWORD values."
+	/// </para>
+	/// <para>
+	/// "WM/BeatsPerMinute" (https://learn.microsoft.com/en-us/windows/win32/wmformat/wm-beatsperminute): "Data Type
+	/// WMT_TYPE_STRING" and, under Remarks, "The value of a BeatsPerMinute attribute is an integer stored as a
+	/// string.", with the example value "120". The page has no note about a DWORD.
+	/// </para>
 	/// </summary>
 	public static IEnumerable<object[]> NumberAttributes => [
 		["Track", "WM/TrackNumber"],
 		["BeatsPerMinute", "WM/BeatsPerMinute"],
 	];
 
+	// 300 as each of the two forms. A DWORD descriptor is type 3 with a four-byte little-endian value (§3.11): 300 is
+	// 0x0000012C, so a value written as a WORD, or big-endian, differs. The string is type 0, the digits in UTF-16LE
+	// with their terminator.
+	static readonly byte[] Dword300 = [0x2C, 0x01, 0x00, 0x00];
+	static readonly byte[] String300 = [0x33, 0x00, 0x30, 0x00, 0x30, 0x00, 0x00, 0x00];
+
 	/// <summary>
-	/// A DWORD descriptor is type 3 with a four-byte little-endian value (§3.11). 300 is 0x0000012C, so a value
-	/// written as a WORD, or big-endian, differs. On a file holding these two descriptors ffprobe 9.1 prints
-	/// <c>TAG:track=300</c> and <c>TAG:WM/BeatsPerMinute=300</c>, exiftool 13.71 <c>Track Number: 300</c> and
-	/// <c>Beats Per Minute: 300</c>, MediaInfo 26.12 <c>Track name/Position: 300</c> and <c>BPM: 300</c>.
+	/// WM/TrackNumber is written as one of the two forms its WMF page names: the string of its data type, or the
+	/// DWORD that "many existing applications write". ffprobe 9.1 prints <c>TAG:track=300</c>, exiftool 13.71
+	/// <c>Track Number: 300</c> and MediaInfo 26.12 <c>Track name/Position: 300</c> on a file holding the DWORD;
+	/// ffmpeg 9.1 writes the string (<c>-metadata track=5</c>: type 0, "5").
 	/// </summary>
 	[TestMethod]
-	[DynamicData (nameof (NumberAttributes))]
-	public void NumberMember_Set_WritesItsAttributeAsADword (string property, string attribute)
+	public void Track_Set_WritesWmTrackNumberAsAStringOrADword ()
 	{
 		var original = AsfTestBuilder.CreateMinimalWma ();
 		var file = Read (original);
 
-		var p = typeof (AsfTag).GetProperty (property)!;
-		p.SetValue (file.Tag, (uint?)300);
-		Assert.AreEqual ((uint?)300, p.GetValue (file.Tag), $"{property}, read from the tag it was set on");
+		file.Tag.Track = 300;
+		Assert.AreEqual ((uint?)300, file.Tag.Track, "read from the tag it was set on");
+		var written = ExtendedContentDescription (file.Render (original));
 
-		CollectionAssert.AreEqual (Descriptors (Descriptor (attribute, 3, [0x2C, 0x01, 0x00, 0x00])), ExtendedContentDescription (file.Render (original)), property);
+		var asString = Descriptors (Descriptor ("WM/TrackNumber", 0, String300));
+		var asDword = Descriptors (Descriptor ("WM/TrackNumber", 3, Dword300));
+		if (!written.AsSpan ().SequenceEqual (asString) && !written.AsSpan ().SequenceEqual (asDword))
+			Assert.Fail ($"Track = 300 wrote {Describe (written)} where {Describe (asString)} or {Describe (asDword)} is expected");
+	}
+
+	/// <summary>
+	/// WM/BeatsPerMinute is written as its WMF page types it: "an integer stored as a string". The page names no
+	/// other form, so the DWORD the library writes is not one a reader of that page has to expect (#389).
+	/// </summary>
+	[ContractTestMethod]
+	[DataRow ("WM/BeatsPerMinute")]
+	[KnownFailure (389, "WM/BeatsPerMinute", Why = "written as a DWORD, where the WMF list types it as a string",
+		Expect = "BeatsPerMinute = 300 wrote [WM/BeatsPerMinute (type 3, 2C010000)] where [WM/BeatsPerMinute (type 0, 3300300030000000)] is expected")]
+	public void BeatsPerMinute_Set_WritesTheIntegerAsAString (string attribute)
+	{
+		var original = AsfTestBuilder.CreateMinimalWma ();
+		var file = Read (original);
+
+		file.Tag.BeatsPerMinute = 300;
+		Assert.AreEqual ((uint?)300, file.Tag.BeatsPerMinute, "read from the tag it was set on");
+		var written = ExtendedContentDescription (file.Render (original));
+
+		var expected = Descriptors (Descriptor (attribute, 0, String300));
+		if (!written.AsSpan ().SequenceEqual (expected))
+			Assert.Fail ($"BeatsPerMinute = 300 wrote {Describe (written)} where {Describe (expected)} is expected");
 	}
 
 	[TestMethod]
@@ -194,16 +239,19 @@ public class AsfAttributeNameTests
 	{
 		var p = typeof (AsfTag).GetProperty (property)!;
 
-		Assert.AreEqual ((uint?)300, p.GetValue (Read (FileHolding (Descriptor (attribute, 3, [0x2C, 0x01, 0x00, 0x00]))).Tag), $"{property} from a DWORD");
+		// On a file holding the two DWORD descriptors ffprobe 9.1 prints TAG:track=300 and TAG:WM/BeatsPerMinute=300,
+		// exiftool 13.71 "Track Number: 300" and "Beats Per Minute: 300", MediaInfo 26.12 "Track name/Position: 300"
+		// and "BPM: 300".
+		Assert.AreEqual ((uint?)300, p.GetValue (Read (FileHolding (Descriptor (attribute, 3, Dword300))).Tag), $"{property} from a DWORD");
 		// The string form the WMF list gives the attribute, as ffmpeg 9.1 writes it (-metadata track=5: type 0, "5").
-		Assert.AreEqual ((uint?)300, p.GetValue (Read (FileHolding (Descriptor (attribute, 0, Text ("300")))).Tag), $"{property} from a string");
+		Assert.AreEqual ((uint?)300, p.GetValue (Read (FileHolding (Descriptor (attribute, 0, String300))).Tag), $"{property} from a string");
 	}
 
 	[TestMethod]
 	[DynamicData (nameof (NumberAttributes))]
 	public void NumberMember_SetNull_RemovesItsDescriptor (string property, string attribute)
 	{
-		var original = FileHolding (Descriptor ("Kept", 0, Text ("k")), Descriptor (attribute, 3, [0x2C, 0x01, 0x00, 0x00]));
+		var original = FileHolding (Descriptor ("Kept", 0, Text ("k")), Descriptor (attribute, 3, Dword300));
 		var file = Read (original);
 
 		var p = typeof (AsfTag).GetProperty (property)!;
@@ -214,7 +262,9 @@ public class AsfAttributeNameTests
 	}
 
 	/// <summary>
-	/// Picard maps compilation to WM/IsCompilation. A BOOL descriptor is type 2 and, in this object, 32 bits (§3.11).
+	/// Picard maps compilation to WM/IsCompilation. The WMF list has no such attribute (and
+	/// learn.microsoft.com/en-us/windows/win32/wmformat/wm-iscompilation no page), so the type is the one the
+	/// readers below show as a flag. A BOOL descriptor is type 2 and, in this object, 32 bits (§3.11).
 	/// On a file holding the true descriptor ffprobe 9.1 prints <c>TAG:WM/IsCompilation=1</c> and MediaInfo 26.12
 	/// <c>WM/IsCompilation: Yes</c>.
 	/// </summary>
@@ -236,8 +286,8 @@ public class AsfAttributeNameTests
 
 	/// <summary>
 	/// Picard maps discnumber and totaldiscs to WM/PartOfSet. WMF, "WM/PartOfSet": "contains the part number and the
-	/// total number of parts in the set to which the file belongs. The two values are separated by a slash", a string,
-	/// example "2/3". On a file holding "2/3" ffprobe 9.1 prints <c>TAG:disc=2/3</c>, exiftool 13.71
+	/// total number of parts in the set to which the file belongs. The two values are separated by a slash", "Data
+	/// Type WMT_TYPE_STRING", example value "2/3". On a file holding "2/3" ffprobe 9.1 prints <c>TAG:disc=2/3</c>, exiftool 13.71
 	/// <c>Part Of Set: 2/3</c> and MediaInfo 26.12 <c>Part/Position: 2</c>, <c>Part/Total: 3</c>.
 	/// </summary>
 	[TestMethod]
@@ -289,7 +339,7 @@ public class AsfAttributeNameTests
 		var file = Read (original);
 
 		file.Tag.Genre = "Rock";
-		file.Tag.Track = 7;
+		file.Tag.Year = "1999";
 		file.Tag.Album = "First";
 		file.Tag.IsCompilation = true;
 		file.Tag.Album = "Al";
@@ -297,7 +347,7 @@ public class AsfAttributeNameTests
 		CollectionAssert.AreEqual (
 			Descriptors (
 				Descriptor ("WM/Genre", 0, Text ("Rock")),
-				Descriptor ("WM/TrackNumber", 3, [7, 0, 0, 0]),
+				Descriptor ("WM/Year", 0, Text ("1999")),
 				Descriptor ("WM/AlbumTitle", 0, Text ("Al")),
 				Descriptor ("WM/IsCompilation", 2, [1, 0, 0, 0])),
 			ExtendedContentDescription (file.Render (original)));
@@ -431,6 +481,31 @@ public class AsfAttributeNameTests
 		BinaryPrimitives.WriteUInt16LittleEndian (descriptor.AsSpan (4 + nameBytes.Length), (ushort)value.Length);
 		value.CopyTo (descriptor, 6 + nameBytes.Length);
 		return descriptor;
+	}
+
+	// The data of an Extended Content Description Object as text: "[name (type N, value), ...]", the value as its
+	// bytes in hex, or "the sample text" for the bytes of Value. Data that is not exactly the descriptors shown (a
+	// count that disagrees, a name with no terminator or two, bytes left over) is shown whole, in hex.
+	static string Describe (byte[] data)
+	{
+		var shown = new List<string> ();
+		var again = new List<byte[]> ();
+		for (var at = 2; at + 2 <= data.Length;) {
+			var nameLength = BinaryPrimitives.ReadUInt16LittleEndian (data.AsSpan (at));
+			if (at + 6 + nameLength > data.Length)
+				break;
+			var name = Encoding.Unicode.GetString (data, at + 2, nameLength).TrimEnd ('\0');
+			var type = BinaryPrimitives.ReadUInt16LittleEndian (data.AsSpan (at + 2 + nameLength));
+			var valueLength = BinaryPrimitives.ReadUInt16LittleEndian (data.AsSpan (at + 4 + nameLength));
+			if (at + 6 + nameLength + valueLength > data.Length)
+				break;
+			var value = data[(at + 6 + nameLength)..(at + 6 + nameLength + valueLength)];
+			shown.Add ($"{name} (type {type}, {(value.AsSpan ().SequenceEqual (Text (Value)) ? "the sample text" : Convert.ToHexString (value))})");
+			again.Add (Descriptor (name, type, value));
+			at += 6 + nameLength + valueLength;
+		}
+
+		return data.AsSpan ().SequenceEqual (Descriptors ([.. again])) ? $"[{string.Join (", ", shown)}]" : Convert.ToHexString (data);
 	}
 
 	// UTF-16LE text with its two-byte terminator.
