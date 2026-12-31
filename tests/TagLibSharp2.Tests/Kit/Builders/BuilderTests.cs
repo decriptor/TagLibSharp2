@@ -168,5 +168,25 @@ public sealed class BuilderTests
 		Assert.HasCount (512, odd);
 		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0, new byte[511]));
 		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0, new byte[512]));
+		// The size flags are the builder's to set: ID_LARGE (0x80) would make the two bytes after the size part of it.
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0xA7, [1, 2, 3]));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0x67, [1, 2]));
+	}
+
+	// ID_SAMPLE_RATE holds the rate little-endian in 3 bytes (odd size, one padding byte) or in 4; a rate the bytes asked
+	// for cannot hold is refused, so no fixture holds another rate than the one named. ID_CHANNEL_INFO holds the count in
+	// one byte.
+	[TestMethod]
+	public void WavPackCustomRateAndChannelInfo_HoldTheValuesNamed ()
+	{
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (100000, threeBytes: true)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 }, TestBuilders.WavPack.CreateWithCustomSampleRate (100000)[32..]);
+		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x01 }, TestBuilders.WavPack.CreateWithCustomSampleRate (0x010186A0)[32..]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (0x010186A0, threeBytes: true));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithCustomSampleRate (-1));
+
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 6, 0x3F }, TestBuilders.WavPack.CreateWithChannelInfo (6, 0x3F)[32..]);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (256));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateWithChannelInfo (-1));
 	}
 }

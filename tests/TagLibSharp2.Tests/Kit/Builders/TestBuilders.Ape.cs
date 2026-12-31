@@ -111,6 +111,10 @@ public static partial class TestBuilders
 			// builder does not write: it refuses, so a fixture never holds a count that wrapped.
 			if (data.Length > 510)
 				throw new ArgumentOutOfRangeException (nameof (data), data.Length, "A sub-block with a one-byte size holds at most 510 bytes.");
+			// ID_LARGE (0x80) says the size is three bytes, which this builder does not write, and ID_ODD_SIZE (0x40) is
+			// set here from the data: an ID that carries either would not describe the bytes that follow it.
+			if ((id & 0xC0) != 0)
+				throw new ArgumentOutOfRangeException (nameof (id), id, "The ID is the function and the optional bit; the size flags are set from the data.");
 
 			return (data.Length & 1) == 0
 				? [id, (byte)(data.Length / 2), .. data]
@@ -127,8 +131,11 @@ public static partial class TestBuilders
 		/// <param name="totalSamples">The total samples field and the block samples field.</param>
 		public static byte[] CreateWithCustomSampleRate (int sampleRate, bool threeBytes = false, uint totalSamples = 44100)
 		{
-			byte[] rate = [(byte)(sampleRate & 0xFF), (byte)((sampleRate >> 8) & 0xFF), (byte)((sampleRate >> 16) & 0xFF)];
-			var subBlock = CreateSubBlock (0x27, threeBytes ? rate : [.. rate, 0]);
+			if (sampleRate < 0 || (threeBytes && sampleRate > 0xFFFFFF))
+				throw new ArgumentOutOfRangeException (nameof (sampleRate), sampleRate, "The rate does not fit the bytes asked for.");
+
+			byte[] rate = [(byte)sampleRate, (byte)(sampleRate >> 8), (byte)(sampleRate >> 16), (byte)(sampleRate >> 24)];
+			var subBlock = CreateSubBlock (0x27, threeBytes ? rate[..3] : rate);
 			return CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, totalSamples: totalSamples, payload: subBlock);
 		}
 
@@ -138,7 +145,9 @@ public static partial class TestBuilders
 		/// block header is 44100 Hz, stereo, 16-bit.
 		/// </summary>
 		public static byte[] CreateWithChannelInfo (int channelCount, byte channelMask = 0) =>
-			CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x0D, [(byte)channelCount, channelMask]));
+			channelCount is < 0 or > 255
+				? throw new ArgumentOutOfRangeException (nameof (channelCount), channelCount, "The count is one byte.")
+				: CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x0D, [(byte)channelCount, channelMask]));
 
 		/// <summary>
 		/// Builds a RIFF/WAVE file (44100 Hz, 16-bit, <paramref name="channels"/> channels) whose data chunk holds a
