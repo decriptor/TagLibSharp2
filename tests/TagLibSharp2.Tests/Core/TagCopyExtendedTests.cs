@@ -13,6 +13,105 @@ namespace TagLibSharp2.Tests.Core;
 [TestCategory ("Unit")]
 public class TagCopyExtendedTests
 {
+	const string FeedUrl = "https://feeds.example.org/show.rss?id=7";
+
+	// Every tag that has a place for the feed URL: ID3v2 WFED, Vorbis and APE PODCASTFEEDURL, ASF WM/PodcastFeedUrl
+	// and MP4 purl, and a view over two of them.
+	static Tag NewTarget (string name) => name switch {
+		"Id3v2Tag.v3" => new Id3v2Tag (Id3v2Version.V23),
+		"Id3v2Tag.v4" => new Id3v2Tag (Id3v2Version.V24),
+		"VorbisComment" => new VorbisComment (),
+		"ApeTag" => new TagLibSharp2.Ape.ApeTag (),
+		"AsfTag" => new TagLibSharp2.Asf.AsfTag (),
+		"Mp4Tag" => new TagLibSharp2.Mp4.Mp4Tag (),
+		"CombinedTag" => new CombinedTag (new Id3v2Tag (Id3v2Version.V24), new VorbisComment ()),
+		_ => throw new ArgumentOutOfRangeException (nameof (name), name, null),
+	};
+
+	[TestMethod]
+	[DataRow ("Id3v2Tag.v3")]
+	[DataRow ("Id3v2Tag.v4")]
+	[DataRow ("VorbisComment")]
+	[DataRow ("ApeTag")]
+	[DataRow ("AsfTag")]
+	[DataRow ("Mp4Tag")]
+	[DataRow ("CombinedTag")]
+	public void CopyTo_CopiesPodcastFeedUrl_IntoEveryTagThatHoldsIt (string targetName)
+	{
+		foreach (var sourceName in new[] { "Id3v2Tag.v4", "VorbisComment", "Mp4Tag", "CombinedTag" }) {
+			var source = NewTarget (sourceName);
+			source.PodcastFeedUrl = FeedUrl;
+			var target = NewTarget (targetName);
+			target.PodcastFeedUrl = "https://old.example.net/feed";
+
+			source.CopyTo (target);
+
+			Assert.AreEqual (FeedUrl, target.PodcastFeedUrl, $"{sourceName} to {targetName}");
+		}
+	}
+
+	[TestMethod]
+	public void CopyTo_PodcastFeedUrl_GoesWithExtendedOnly ()
+	{
+		var source = new Id3v2Tag { Title = "Episode 12", PodcastFeedUrl = FeedUrl };
+
+		var withExtended = new VorbisComment ();
+		source.CopyTo (withExtended, TagCopyOptions.Extended);
+		var withTheOthers = new VorbisComment ();
+		source.CopyTo (withTheOthers, TagCopyOptions.All & ~TagCopyOptions.Extended);
+
+		Assert.AreEqual (FeedUrl, withExtended.PodcastFeedUrl);
+		Assert.IsNull (withExtended.Title);
+		Assert.IsNull (withTheOthers.PodcastFeedUrl);
+		Assert.AreEqual ("Episode 12", withTheOthers.Title);
+	}
+
+	// A source without a feed URL leaves the target's, as for every other member.
+	[TestMethod]
+	public void CopyTo_NoPodcastFeedUrl_LeavesTheTargets ()
+	{
+		var target = new Id3v2Tag { PodcastFeedUrl = FeedUrl };
+
+		new Id3v2Tag { Title = "Episode 12" }.CopyTo (target);
+
+		Assert.AreEqual (FeedUrl, target.PodcastFeedUrl);
+	}
+
+	// A file's view copied into one of its own tags only adds what that tag does not show.
+	[TestMethod]
+	public void CopyTo_PodcastFeedUrl_FromAViewIntoOneOfItsTags ()
+	{
+		var first = new Id3v2Tag { PodcastFeedUrl = FeedUrl };
+		var second = new VorbisComment ();
+
+		new CombinedTag (first, second).CopyTo (second);
+
+		Assert.AreEqual (FeedUrl, second.PodcastFeedUrl);
+		Assert.AreEqual (FeedUrl, first.PodcastFeedUrl);
+	}
+
+	// Every settable Tag member, so a member added later fails here until CopyTo copies it. ID3v2.4 holds them all
+	// (MemberCapabilityContract, "Id3v2Tag.v4"). Some members are two views of one value (Artist and Performers,
+	// R128TrackGain and R128TrackGainDb, MusicBrainzAlbumArtistId and MusicBrainzReleaseArtistId), so the source holds
+	// the sample set last, and the target is held to what the source shows, which is never nothing.
+	[TestMethod]
+	public void CopyTo_CopiesEverySettableMember ()
+	{
+		var source = new Id3v2Tag (Id3v2Version.V24);
+		foreach (var p in TagMemberSamples.Settable)
+			p.SetValue (source, TagMemberSamples.Sample (p));
+		var target = new Id3v2Tag (Id3v2Version.V24);
+
+		source.CopyTo (target);
+
+		var unset = TagMemberSamples.Settable.Where (p => TagMemberSamples.IsNothing (p.GetValue (source))).Select (p => p.Name).ToArray ();
+		Assert.IsEmpty (unset, "the source holds nothing for " + string.Join (", ", unset));
+		var missed = TagMemberSamples.Settable
+			.Where (p => TagMemberSamples.Describe (p, target) != TagMemberSamples.Describe (p, source))
+			.Select (p => $"{p.Name}: {TagMemberSamples.Describe (p, target)}, not {TagMemberSamples.Describe (p, source)}").ToArray ();
+		Assert.IsEmpty (missed, string.Join ("; ", missed));
+	}
+
 	[TestMethod]
 	public void CopyTo_CopiesRemixer ()
 	{
