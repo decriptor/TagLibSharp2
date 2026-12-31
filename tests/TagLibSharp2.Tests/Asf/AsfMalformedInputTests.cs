@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using TagLibSharp2.Asf;
 
 namespace TagLibSharp2.Tests.Asf;
@@ -69,32 +70,18 @@ public class AsfMalformedInputTests
 	[TestMethod]
 	public void ObjectSizeExceedsRemaining_StopsParsing ()
 	{
-		// Create minimal WMA with a child object that claims huge size
-		var data = AsfTestBuilder.CreateMinimalWma ();
+		// The builder's header holds File Properties (104 bytes, at offset 30), Stream Properties (at 134) and the
+		// Content Description. The second object's size is made larger than the file.
+		var data = AsfTestBuilder.CreateMinimalWma (title: "After", durationMs: 2500);
+		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (134 + 16), 0x7FFFFFFF);
 
-		// Modify the file properties object size to be huge
-		// File properties starts after header (30 bytes)
-		// Find file properties object and corrupt its size
-		var pos = 30; // After header
-		while (pos + 24 < data.Length) {
-			var guid = new byte[16];
-			Array.Copy (data, pos, guid, 0, 16);
-			if (guid.SequenceEqual (AsfGuids.FilePropertiesObject.Render ().ToArray ())) {
-				// Found it - write a huge size
-				BitConverter.GetBytes (0x7FFFFFFFUL).CopyTo (data, pos + 16);
-				break;
-			}
-			// Read current size and skip to next object
-			var objSize = BitConverter.ToUInt64 (data, pos + 16);
-			if (objSize == 0 || objSize > (ulong)data.Length)
-				break;
-			pos += (int)objSize;
-		}
-
-		// Should not crash - parsing stops gracefully
 		var result = AsfFile.Read (data);
-		// May succeed or fail, but should not crash
-		Assert.IsNotNull (result);
+
+		// The object before the bad one is read, and the one after it is not reached.
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (TimeSpan.FromMilliseconds (2500), result.File!.Properties.Duration, "File Properties, before the bad object");
+		Assert.AreEqual (0, result.File.Properties.SampleRate, "Stream Properties, the bad object");
+		Assert.IsNull (result.File.Tag.Title, "Content Description, after the bad object");
 	}
 
 	// ═══════════════════════════════════════════════════════════════
@@ -102,23 +89,33 @@ public class AsfMalformedInputTests
 	// ═══════════════════════════════════════════════════════════════
 
 	[TestMethod]
-	public void DescriptorCountHuge_DoesNotAllocateExcessively ()
+	public void DescriptorCountWithNoDescriptors_ReturnsFailure ()
 	{
-		// Create extended content description with huge descriptor count
-		// but truncated data
-		using var ms = new MemoryStream ();
+		// The Content Descriptors Count is a WORD (ASF specification §3.11): the largest count, and no descriptor.
+		var result = AsfExtendedContentDescription.Parse ([0xFF, 0xFF]);
 
-		// Descriptor count = 1 billion
-		ms.Write (BitConverter.GetBytes (0x3B9ACA00U), 0, 4); // 1 billion
-															  // No actual descriptors
+		Assert.IsFalse (result.IsSuccess);
+		Assert.AreEqual ("Truncated at descriptor 0 name length", result.Error);
+	}
 
-		var result = AsfExtendedContentDescription.Parse (ms.ToArray ());
+	[TestMethod]
+	public void DescriptorNameLongerThanTheData_ReturnsFailure ()
+	{
+		// Count 0xCA00 (little-endian 00 CA), then a Descriptor Name Length of 0x3B9A (9A 3B) and no name.
+		var result = AsfExtendedContentDescription.Parse ([0x00, 0xCA, 0x9A, 0x3B]);
 
-		// Should return failure or empty list, not allocate 1 billion items
-		// This test passes if it completes quickly without OOM
-		if (result.IsSuccess)
-			Assert.IsTrue (result.Value.Descriptors.Count < 1000000);
-		// If parsing failed, that's also acceptable - we just shouldn't OOM
+		Assert.IsFalse (result.IsSuccess);
+		Assert.AreEqual ("Truncated at descriptor 0 name", result.Error);
+	}
+
+	[TestMethod]
+	public void DescriptorNameCutShort_ReturnsFailure ()
+	{
+		// One descriptor whose name is declared as 16 bytes, of which 2 are present.
+		var result = AsfExtendedContentDescription.Parse ([0x01, 0x00, 0x10, 0x00, 0x41, 0x00]);
+
+		Assert.IsFalse (result.IsSuccess);
+		Assert.AreEqual ("Truncated at descriptor 0 name", result.Error);
 	}
 
 	// ═══════════════════════════════════════════════════════════════
@@ -132,7 +129,7 @@ public class AsfMalformedInputTests
 		using var ms = new MemoryStream ();
 
 		// String lengths (all 5 fixed fields)
-		ms.Write (BitConverter.GetBytes ((ushort)3), 0, 2); // Title: 3 bytes (invalid - not even)
+		ms.Write ([0x03, 0x00], 0, 2); // Title: 3 bytes (invalid - not even), a little-endian WORD
 		ms.Write (BitConverter.GetBytes ((ushort)0), 0, 2); // Author
 		ms.Write (BitConverter.GetBytes ((ushort)0), 0, 2); // Copyright
 		ms.Write (BitConverter.GetBytes ((ushort)0), 0, 2); // Description
@@ -145,8 +142,9 @@ public class AsfMalformedInputTests
 
 		var result = AsfContentDescription.Parse (ms.ToArray ());
 
-		// Should not crash - returns something
-		Assert.IsNotNull (result);
+		// The whole code unit is read and the orphan byte becomes U+FFFD, the Unicode replacement character.
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("A\uFFFD", result.Value.Title);
 	}
 
 	[TestMethod]

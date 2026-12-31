@@ -106,6 +106,22 @@ public partial class MatroskaFileTests
 
 	static readonly string[] NewArtistAndFrench = [NewArtist, "Vieux"];
 
+	static readonly string[] JoinedArtists = ["A1;A2"];
+
+	// ffmpeg 9.1 does not write one ARTIST per value: remuxing a FLAC that holds ARTIST=A1 and ARTIST=A2
+	// (`ffmpeg -i two.flac -c copy two.mka`) writes one SimpleTag, ARTIST "A1;A2". ffprobe 9.1 (TAG:ARTIST=A1;A2),
+	// exiftool 13.71 (Artist: A1;A2) and MediaInfo 26.12 (Performer: A1;A2) show that one string, and the tagging spec
+	// gives a TagString no separator ("Multiple items SHOULD NOT be stored as a list in a single TagString"), so it
+	// is one performer.
+	[TestMethod]
+	public void FfmpegJoinedArtists_AreOnePerformer ()
+	{
+		var tag = MatroskaFile.Read (AlbumLayout (null, Untargeted (SimpleTag ("ARTIST", "A1;A2")))).File!.Tag;
+
+		Assert.AreEqual ("A1;A2", tag.Artist);
+		CollectionAssert.AreEqual (JoinedArtists, tag.Performers);
+	}
+
 	// An artist in two languages: the one Artist reads (the first default-language ARTIST) takes the new artist, and
 	// the other language stays. ffmpeg writes -metadata artist-fre=Vieux as an ARTIST whose TagLanguage is fre.
 	[TestMethod]
@@ -125,7 +141,8 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (-1, saved.AsSpan ().IndexOf ("OldArtist"u8), "no byte of the old artist");
 	}
 
-	// Two untargeted ARTISTs in one language (ffmpeg writes one per value it was given): both are the old artist list.
+	// Two untargeted ARTISTs in one language, the form the tagging spec recommends for several values ("it is
+	// RECOMMENDED to use separate SimpleTags with that name for each value"): both are the old artist list.
 	[TestMethod]
 	public async Task TwoFfmpegArtists_ANewArtistLeavesOne ()
 	{

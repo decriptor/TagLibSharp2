@@ -22,6 +22,11 @@ public class AsfRecordLayoutTests
 	static readonly string[] Nine = ["9"];
 	static readonly string[] Five = ["5"];
 
+	// The attribute each number member reads, as the input of the layouts below. WM/TrackNumber and
+	// WM/BeatsPerMinute are in the Windows Media Format 11 SDK's attribute list and Picard's tag mapping
+	// (AsfAttributeNameTests). WM/TrackTotal and the two movement names are this library's own: none is in that list,
+	// Picard maps totaltracks and the movement tags to no ASF attribute, and exiftool 13.71 (-listx -ASF:All) lists
+	// none, so these rows say how the layouts are read, not that another reader knows the names.
 	public static IEnumerable<object[]> NumberProperties => [
 		["Track", "WM/TrackNumber"],
 		["TotalTracks", "WM/TrackTotal"],

@@ -11,9 +11,11 @@ namespace TagLibSharp2.Tests.Matroska;
 
 /// <summary>
 /// A Tag with an empty Targets has a TargetTypeValue of 50 by default (RFC 9559 §5.1.8.1.1.1), but the values in it are
-/// the file's own, as ffmpeg and mkvmerge write them: ffprobe, exiftool and MediaInfo show its TITLE as the title, and
-/// no album (#221). So an untargeted TITLE is the title alone: the album is an explicit target-50 TITLE or ffmpeg's
-/// ALBUM, a new title replaces the untargeted one in place, and the sort nested in it is the title's.
+/// the file's own: ffprobe, exiftool and MediaInfo show its TITLE as the title, and no album (#221). The shape is that
+/// of the Matroska test suite's test1.mkv; ffmpeg 9.1 writes its other values in such a Tag (ARTIST, ALBUM, DATE) but
+/// keeps <c>-metadata title=</c> in the segment's Info\Title and writes no TITLE SimpleTag. So an untargeted TITLE is
+/// the title alone: the album is an explicit target-50 TITLE or ffmpeg's ALBUM, a new title replaces the untargeted
+/// one in place, and the sort nested in it is the title's.
 /// </summary>
 public partial class MatroskaFileTests
 {
