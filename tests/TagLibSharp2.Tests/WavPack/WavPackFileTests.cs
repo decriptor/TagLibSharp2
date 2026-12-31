@@ -72,6 +72,32 @@ public class WavPackFileTests
 		Assert.AreEqual (1000u, result.File!.BlockSize);
 	}
 
+	// WavPack 4 block header flags, bits 0-1: bytes per sample minus one.
+	[TestMethod]
+	[DataRow (1, 8)]
+	[DataRow (2, 16)]
+	[DataRow (3, 24)]
+	[DataRow (4, 32)]
+	public void Parse_BytesPerSample_ReadsEightBitsForEach (int bytesPerSample, int bits)
+	{
+		var file = WavPackFile.Read (TestBuilders.WavPack.CreateBlock (bytesPerSample: bytesPerSample)).File!;
+
+		Assert.AreEqual (bits, file.BitsPerSample);
+		Assert.AreEqual (bits, file.Properties.BitsPerSample);
+	}
+
+	// WavPack 4 block header flags, bit 2: set for a mono block, clear for a stereo one.
+	[TestMethod]
+	[DataRow (true, 1)]
+	[DataRow (false, 2)]
+	public void Parse_MonoFlag_ReadsOneChannelOrTwo (bool mono, int channels)
+	{
+		var file = WavPackFile.Read (TestBuilders.WavPack.CreateBlock (isMono: mono)).File!;
+
+		Assert.AreEqual (channels, file.Channels);
+		Assert.AreEqual (channels, file.Properties.Channels);
+	}
+
 	[TestMethod]
 	public void Parse_ExtractsSampleRate_44100 ()
 	{
@@ -268,6 +294,29 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
+	public void SaveToFile_NewTag_IsTheAudioBytesThenTheWholeApeTag ()
+	{
+		var audio = TestBuilders.WavPack.CreateBlock ();
+		var mockFs = new MockFileSystem ();
+		mockFs.AddFile ("/test.wv", audio);
+		var file = WavPackFile.ReadFromFile ("/test.wv", mockFs).File!;
+		file.EnsureApeTag ().Title = "New Title";
+
+		var saveResult = file.SaveToFile ("/output.wv", mockFs);
+
+		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
+		// The saved file is the audio bytes and then the tag, whole: an APEv2 header, the one text item (its value
+		// length, its flags, the key "Title", a NUL and the value) and the footer, as the Kit builds them from the APEv2
+		// specification.
+		byte[] expected = [.. audio, .. TestBuilders.Ape.CreateTitleArtistTag ("New Title", null)];
+		CollectionAssert.AreEqual (expected, mockFs.ReadAllBytes ("/output.wv"));
+
+		var verifyResult = WavPackFile.ReadFromFile ("/output.wv", mockFs);
+		Assert.IsTrue (verifyResult.IsSuccess, verifyResult.Error);
+		Assert.AreEqual ("New Title", verifyResult.File!.ApeTag!.Title);
+	}
+
+	[TestMethod]
 	public void ReadFromFile_ValidFile_ReturnsSuccess ()
 	{
 		var data = TestBuilders.WavPack.CreateBlock ();
@@ -331,6 +380,19 @@ public class WavPackFileTests
 		// Verify saved to original path
 		var verifyResult = WavPackFile.ReadFromFile ("/music/song.wv", mockFs);
 		Assert.AreEqual ("Updated", verifyResult.File!.ApeTag!.Title);
+	}
+
+	[TestMethod]
+	public void Render_RemoveTag_LeavesOnlyTheAudioBytes ()
+	{
+		var audio = TestBuilders.WavPack.CreateBlock ();
+		byte[] data = [.. audio, .. TestBuilders.Ape.CreateTitleArtistTag ("Original", null)];
+		var file = WavPackFile.Read (data).File!;
+		file.RemoveApeTag ();
+
+		var rendered = file.Render (data);
+
+		CollectionAssert.AreEqual (audio, rendered);
 	}
 
 	[TestMethod]
@@ -564,6 +626,65 @@ public class WavPackFileTests
 		Assert.IsTrue (result1 != result2);
 	}
 
+	// WavPack 4 block header flags, bits 23-26: the index into the format's table of fifteen sample rates.
+	[TestMethod]
+	[DataRow (0, 6000)]
+	[DataRow (1, 8000)]
+	[DataRow (2, 9600)]
+	[DataRow (3, 11025)]
+	[DataRow (4, 12000)]
+	[DataRow (5, 16000)]
+	[DataRow (6, 22050)]
+	[DataRow (7, 24000)]
+	[DataRow (8, 32000)]
+	[DataRow (9, 44100)]
+	[DataRow (10, 48000)]
+	[DataRow (11, 64000)]
+	[DataRow (12, 88200)]
+	[DataRow (13, 96000)]
+	[DataRow (14, 192000)]
+	public void Parse_SampleRateIndex_ReadsTheRateItNames (int index, int rate)
+	{
+		var file = WavPackFile.Read (TestBuilders.WavPack.CreateBlock (sampleRateIndex: index)).File!;
+
+		Assert.AreEqual (rate, file.SampleRate);
+		Assert.AreEqual (rate, file.Properties.SampleRate);
+	}
+
+	// WavPack 4 metadata sub-blocks: an ID byte, the size in 16-bit words, then the data. ID_SAMPLE_RATE is 0x27
+	// (function 7 with ID_OPTIONAL_DATA 0x20) and holds the rate in 3 bytes, so a writer sets ID_ODD_SIZE (0x40),
+	// gives a size of 2 words and pads with one byte: 100000 Hz (0x0186A0) is 67 02 A0 86 01 00. The second row is the
+	// same 3 bytes and a zero byte counted as data, with no odd-size flag. Neither row says what a fourth byte that is
+	// not zero means: the builder refuses a rate past 3 bytes. The block holds 44100 samples.
+	[TestMethod]
+	[DataRow (true, new byte[] { 0x67, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
+	[DataRow (false, new byte[] { 0x27, 0x02, 0xA0, 0x86, 0x01, 0x00 })]
+	public void Parse_RateIndex15_ReadsTheRateFromTheSampleRateSubBlock (bool oddSize, byte[] subBlock)
+	{
+		var data = TestBuilders.WavPack.CreateWithCustomSampleRate (100000, oddSize);
+		CollectionAssert.AreEqual (subBlock, data[32..], "the sub-block the builder writes after the 32-byte header");
+
+		var file = WavPackFile.Read (data).File!;
+
+		Assert.AreEqual (100000, file.SampleRate);
+		Assert.AreEqual (100000, file.Properties.SampleRate);
+		Assert.AreEqual (TimeSpan.FromMilliseconds (441), file.Properties.Duration, "44100 samples at 100000 Hz");
+	}
+
+	// WavPack 4 metadata sub-blocks: ID_CHANNEL_INFO is 0x0D, and its first byte is the channel count; the bytes
+	// after it are the channel mask (0x3F: the six speakers of 5.1).
+	[TestMethod]
+	public void Parse_ChannelInfoSubBlock_ReadsTheChannelCount ()
+	{
+		var data = TestBuilders.WavPack.CreateWithChannelInfo (6, channelMask: 0x3F);
+		CollectionAssert.AreEqual (new byte[] { 0x0D, 0x01, 6, 0x3F }, data[32..], "the sub-block the builder writes after the 32-byte header");
+
+		var file = WavPackFile.Read (data).File!;
+
+		Assert.AreEqual (6, file.Channels);
+		Assert.AreEqual (6, file.Properties.Channels);
+	}
+
 	[TestMethod]
 	public void Parse_AllSampleRates ()
 	{
@@ -611,17 +732,6 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
-	public void Parse_CustomSampleRate_FallbackToDefault ()
-	{
-		// Sample rate index 15 without metadata sub-block should fallback to 44100
-		var data = TestBuilders.WavPack.CreateBlock (sampleRateIndex: 15);
-		var result = WavPackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (44100, result.File!.SampleRate); // Default fallback
-	}
-
-	[TestMethod]
 	public void Parse_MultiChannel_ParsesChannelCount ()
 	{
 		var data = TestBuilders.WavPack.CreateWithChannelInfo (6);
@@ -657,6 +767,16 @@ public class WavPackFileTests
 		var tag = result.File.EnsureApeTag ();
 
 		Assert.AreSame (existingTag, tag);
+	}
+
+	[TestMethod]
+	public void Render_WithNoEdit_ReturnsTheBytesRead ()
+	{
+		var data = TestBuilders.WavPack.CreateWithMetadata (title: "Title", artist: "Artist");
+
+		var rendered = WavPackFile.Read (data).File!.Render (data);
+
+		CollectionAssert.AreEqual (data, rendered);
 	}
 
 	[TestMethod]
@@ -753,6 +873,17 @@ public class WavPackFileTests
 
 		Assert.IsTrue (saveResult.IsSuccess, saveResult.Error);
 		Assert.IsTrue (mockFs.FileExists ("/output.wv"));
+	}
+
+	[TestMethod]
+	public void Read_ZeroTotalSamples_HasNoProperties ()
+	{
+		var data = TestBuilders.WavPack.CreateBlock (totalSamples: 0);
+
+		var result = WavPackFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.IsFalse (result.File!.Properties.IsValid);
 	}
 
 	[TestMethod]
@@ -1066,7 +1197,7 @@ public class WavPackFileTests
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (441000u, result.File!.TotalSamples);
-		Assert.AreEqual (10.0, result.File.Properties.Duration.TotalSeconds, 0.005);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), result.File.Properties.Duration, "441000 samples at 44100 Hz");
 	}
 
 	static async Task AssertDataChunkDuration (byte[] data, string name, int version)

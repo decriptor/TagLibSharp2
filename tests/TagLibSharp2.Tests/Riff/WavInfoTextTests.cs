@@ -40,8 +40,8 @@ public class WavInfoTextTests
 		return files.ReadAllBytes ("/a.wav");
 	}
 
-	// A title Latin-1 cannot hold used to fail the save (#209); it is now UTF-8, which the reader, ffprobe and
-	// MediaInfo read back, on every save.
+	// A title Latin-1 cannot hold used to fail the save (#209); it is now UTF-8 on every save. What other readers
+	// decode is Kit/Golden WavInfoCharsetTests' subject.
 	[TestMethod]
 	[DataRow ("path")]
 	[DataRow ("async")]
