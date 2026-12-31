@@ -522,12 +522,29 @@ public class AsfAttributeNameTests
 	static readonly byte[] Reserved1Guid =
 		[0x11, 0xD2, 0xD3, 0xAB, 0xBA, 0xA9, 0xCF, 0x11, 0x8E, 0xE6, 0x00, 0xC0, 0x0C, 0x20, 0x53, 0x65];
 
-	// The data of the one object of that GUID among the objects a reader of the header reaches: the Header Object's
-	// own, and those in its Header Extension Object. An object anywhere else in the file is not found.
+	// ASF_Metadata_Object, C5F8CBEA-5BAF-4877-8467-AA8C44FA4CCA, and ASF_Metadata_Library_Object,
+	// 44231C94-9498-49D1-A141-1D134E457054 (ASF specification §10.2), as stored.
+	static readonly byte[] MetadataGuid =
+		[0xEA, 0xCB, 0xF8, 0xC5, 0xAF, 0x5B, 0x77, 0x48, 0x84, 0x67, 0xAA, 0x8C, 0x44, 0xFA, 0x4C, 0xCA];
+
+	static readonly byte[] MetadataLibraryGuid =
+		[0x94, 0x1C, 0x23, 0x44, 0x98, 0x94, 0xD1, 0x49, 0xA1, 0x41, 0x1D, 0x13, 0x4E, 0x45, 0x70, 0x54];
+
+	// The data of the one object of that GUID, in the place the specification gives it. The Metadata and Metadata
+	// Library Objects are objects of the Header Extension Object (§4.7, §4.8: "Header Extension Object" objects); every
+	// other object asked for here (the Content Description and Extended Content Description Objects, §3.10 and §3.11)
+	// is an object of the Header Object itself. An object of the GUID in the other of the two places, or anywhere else
+	// in the file, is not one a reader finds, and fails the lookup.
 	static byte[] ObjectData (byte[] file, byte[] guid)
 	{
-		var found = HeaderObjects (file).Where (o => file.AsSpan (o.At, 16).SequenceEqual (guid)).ToList ();
-		Assert.AreEqual (1, found.Count, $"objects of the GUID {Convert.ToHexString (guid)} in the header");
+		var (header, extension) = HeaderObjects (file);
+		var inExtension = guid.AsSpan ().SequenceEqual (MetadataGuid) || guid.AsSpan ().SequenceEqual (MetadataLibraryGuid);
+		List<(int At, int Size)> Of (List<(int At, int Size)> objects) => [.. objects.Where (o => file.AsSpan (o.At, 16).SequenceEqual (guid))];
+
+		var found = Of (inExtension ? extension : header);
+		Assert.AreEqual (0, Of (inExtension ? header : extension).Count,
+			$"objects of the GUID {Convert.ToHexString (guid)} {(inExtension ? "directly in the Header Object" : "in the Header Extension Object")}, where a reader does not look for one");
+		Assert.AreEqual (1, found.Count, $"objects of the GUID {Convert.ToHexString (guid)} {(inExtension ? "in the Header Extension Object" : "directly in the Header Object")}");
 		return file[(found[0].At + 24)..(found[0].At + found[0].Size)];
 	}
 
@@ -535,8 +552,9 @@ public class AsfAttributeNameTests
 	// first in the file: its GUID, an Object Size QWORD that counts these 30 bytes and the objects, a Number of Header
 	// Objects DWORD, Reserved1 (0x01) and Reserved2 (0x02), then the objects. §3.4, the Header Extension Object: after
 	// its 24-byte object header, Reserved Field 1 (ASF_Reserved_1), Reserved Field 2 (a WORD, 6) and a Header
-	// Extension Data Size DWORD (the object's size less these 46 bytes), then that many bytes of objects.
-	static List<(int At, int Size)> HeaderObjects (byte[] file)
+	// Extension Data Size DWORD (the object's size less these 46 bytes), then that many bytes of objects. The two
+	// lists are the objects of the Header Object and those of its Header Extension Object (at most one, §3.4).
+	static (List<(int At, int Size)> Header, List<(int At, int Size)> Extension) HeaderObjects (byte[] file)
 	{
 		Assert.IsTrue (file.Length >= 30 && file.AsSpan (0, 16).SequenceEqual (HeaderGuid), "the file starts with a Header Object");
 		var headerSize = BinaryPrimitives.ReadUInt64LittleEndian (file.AsSpan (16));
@@ -547,17 +565,18 @@ public class AsfAttributeNameTests
 		var objects = Objects (file, 30, (int)headerSize, "the Header Object");
 		Assert.AreEqual ((long)BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (24)), objects.Count, "Number of Header Objects, against the objects the header holds");
 
-		foreach (var (at, size) in objects.ToList ()) {
-			if (!file.AsSpan (at, 16).SequenceEqual (HeaderExtensionGuid))
-				continue;
+		var extensions = objects.Where (o => file.AsSpan (o.At, 16).SequenceEqual (HeaderExtensionGuid)).ToList ();
+		Assert.IsTrue (extensions.Count <= 1, $"{extensions.Count} Header Extension Objects");
+		var inExtension = new List<(int At, int Size)> ();
+		foreach (var (at, size) in extensions) {
 			Assert.IsTrue (size >= 46, $"the Header Extension Object's size is {size}");
 			CollectionAssert.AreEqual (Reserved1Guid, file[(at + 24)..(at + 40)], "Reserved Field 1");
 			Assert.AreEqual ((ushort)6, BinaryPrimitives.ReadUInt16LittleEndian (file.AsSpan (at + 40)), "Reserved Field 2");
 			Assert.AreEqual ((long)(size - 46), BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (at + 42)), "Header Extension Data Size");
-			objects.AddRange (Objects (file, at + 46, at + size, "the Header Extension Object"));
+			inExtension.AddRange (Objects (file, at + 46, at + size, "the Header Extension Object"));
 		}
 
-		return objects;
+		return (objects, inExtension);
 	}
 
 	// The objects that fill the bytes from..end exactly (§2.1: each is a GUID and an Object Size QWORD that counts
@@ -578,31 +597,41 @@ public class AsfAttributeNameTests
 	}
 
 	/// <summary>
-	/// The walk above, on files it must refuse: each is a file <see cref="AsfFile.Read"/> does not read the album
+	/// The lookup above, on files it must refuse: each is a file <see cref="AsfFile.Read"/> does not read the object
 	/// from, or reads otherwise, though the object's bytes are in it.
 	/// </summary>
 	[TestMethod]
-	[DataRow ("as written")]
-	[DataRow ("after the Data Object")]
-	[DataRow ("a high-order size byte")]
-	[DataRow ("a size one too large")]
-	[DataRow ("Number of Header Objects one too many")]
-	[DataRow ("Number of Header Objects one too few")]
-	[DataRow ("Header Object size one too large")]
-	[DataRow ("Header Object size one too small")]
-	[DataRow ("in the Header Extension, as written")]
-	[DataRow ("in the Header Extension, Data Size one too small")]
-	[DataRow ("twice")]
-	public void ObjectData_IsTheObjectOfAWellFormedHeader_AndNoOther (string file)
+	[DataRow ("album", "as written", true)]
+	[DataRow ("album", "after the Data Object", false)]
+	[DataRow ("album", "a high-order size byte", false)]
+	[DataRow ("album", "a size one too large", false)]
+	[DataRow ("album", "Number of Header Objects one too many", false)]
+	[DataRow ("album", "Number of Header Objects one too few", false)]
+	[DataRow ("album", "Header Object size one too large", false)]
+	[DataRow ("album", "Header Object size one too small", false)]
+	[DataRow ("album", "twice", false)]
+	[DataRow ("album", "in the Header Extension", false)]
+	[DataRow ("album", "in the Header Object and in the Header Extension", false)]
+	[DataRow ("library", "in the Header Extension", true)]
+	[DataRow ("library", "in the Header Extension, Data Size one too small", false)]
+	[DataRow ("library", "in the Header Extension, Reserved Field 2 of 7", false)]
+	[DataRow ("library", "in a second Header Extension", false)]
+	[DataRow ("library", "as written", false)]
+	[DataRow ("library", "in the Header Object and in the Header Extension", false)]
+	public void ObjectData_IsTheObjectWhereTheSpecificationPutsIt_AndNoOther (string which, string file, bool found)
 	{
-		var data = Descriptors (Descriptor ("WM/AlbumTitle", 0, Text ("Al")));
-		var album = AsfTestBuilder.CreateObject (AsfGuids.ExtendedContentDescriptionObject, data);
+		// The album as an Extended Content Description Object, which belongs in the Header Object, and a Metadata
+		// Library Object of no records, which belongs in the Header Extension Object.
+		var data = which == "album" ? Descriptors (Descriptor ("WM/AlbumTitle", 0, Text ("Al"))) : new byte[] { 0x00, 0x00 };
+		var guid = which == "album" ? ExtendedContentDescriptionGuid : MetadataLibraryGuid;
+		byte[] placed = [.. guid, .. new byte[8], .. data];
+		BinaryPrimitives.WriteUInt64LittleEndian (placed.AsSpan (16), (ulong)placed.Length);
 		var properties = AsfTestBuilder.CreateFilePropertiesObject (1000, 128000);
 		var stream = AsfTestBuilder.CreateAudioStreamPropertiesObject ();
 		var dataObject = AsfTestBuilder.CreateDataObject (0);
-		// File Properties is 104 bytes and Stream Properties 96, so the album object is at 30 + 104 + 96 = 230.
-		byte[] InHeader () => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, album), .. dataObject];
-		byte[] InExtension () => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, AsfTestBuilder.CreateHeaderExtensionObject (album)), .. dataObject];
+		// File Properties is 104 bytes and Stream Properties 96, so the third object of the header is at 30 + 104 + 96 = 230.
+		byte[] InHeader () => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, placed), .. dataObject];
+		byte[] InExtension () => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, AsfTestBuilder.CreateHeaderExtensionObject (placed)), .. dataObject];
 		byte[] With (byte[] bytes, int at, int add)
 		{
 			bytes[at] = (byte)(bytes[at] + add);
@@ -611,23 +640,26 @@ public class AsfAttributeNameTests
 
 		var built = file switch {
 			"as written" => InHeader (),
-			"after the Data Object" => [.. AsfTestBuilder.CreateHeaderObject (properties, stream), .. dataObject, .. album],
+			"after the Data Object" => [.. AsfTestBuilder.CreateHeaderObject (properties, stream), .. dataObject, .. placed],
 			"a high-order size byte" => With (InHeader (), 230 + 16 + 7, 1),
 			"a size one too large" => With (InHeader (), 230 + 16, 1),
 			"Number of Header Objects one too many" => With (InHeader (), 24, 1),
 			"Number of Header Objects one too few" => With (InHeader (), 24, -1),
 			"Header Object size one too large" => With (InHeader (), 16, 1),
 			"Header Object size one too small" => With (InHeader (), 16, -1),
-			"in the Header Extension, as written" => InExtension (),
-			// The Header Extension Data Size DWORD is 42 bytes into the object at 230.
+			"twice" => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, placed, placed), .. dataObject],
+			"in the Header Extension" => InExtension (),
+			// In the Header Extension Object at 230, Reserved Field 2 is 40 bytes in and the Data Size DWORD 42.
 			"in the Header Extension, Data Size one too small" => With (InExtension (), 230 + 42, -1),
-			_ => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, album, album), .. dataObject],
+			"in the Header Extension, Reserved Field 2 of 7" => With (InExtension (), 230 + 40, 1),
+			"in a second Header Extension" => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, AsfTestBuilder.CreateHeaderExtensionObject (), AsfTestBuilder.CreateHeaderExtensionObject (placed)), .. dataObject],
+			_ => [.. AsfTestBuilder.CreateHeaderObject (properties, stream, placed, AsfTestBuilder.CreateHeaderExtensionObject (placed)), .. dataObject],
 		};
-		Assert.AreEqual (file == "twice" ? 2 : 1, Bytes.Count (built, ExtendedContentDescriptionGuid), "the object's GUID is in the file");
+		Assert.AreEqual (file is "twice" or "in the Header Object and in the Header Extension" ? 2 : 1, Bytes.Count (built, guid), "the object's GUID is in the file");
 
-		if (file.EndsWith ("as written", StringComparison.Ordinal))
-			CollectionAssert.AreEqual (data, ExtendedContentDescription (built), file);
+		if (found)
+			CollectionAssert.AreEqual (data, ObjectData (built, guid), file);
 		else
-			Assert.ThrowsExactly<AssertFailedException> (() => ExtendedContentDescription (built), file);
+			Assert.ThrowsExactly<AssertFailedException> (() => ObjectData (built, guid), file);
 	}
 }
