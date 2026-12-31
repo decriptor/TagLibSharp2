@@ -256,6 +256,83 @@ public sealed class BuilderTests
 		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Aiff.CommPayload (1, 1000, 8, 0x400D, 0x2DDD1745D1745D17));
 	}
 
+	// The APE_DESCRIPTOR of a new-format Monkey's Audio file: after "MAC ", the version and two bytes of padding come
+	// the descriptor bytes (offset 8), header bytes (12), seek table bytes (16), WAV header bytes (20), frame data bytes
+	// low and high (24, 28) and terminating data bytes (32). Each section size given is that field and that many bytes
+	// of the file, after the 52-byte descriptor and the 24-byte header.
+	[TestMethod]
+	public void MonkeysAudioCreateNewFormat_DeclaresAndWritesEachSectionSize ()
+	{
+		var file = TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: 400, waveHeaderBytes: 44, frameDataBytes: 16124, terminatingBytes: 2000);
+
+		Assert.AreEqual (400u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (16)));
+		Assert.AreEqual (44u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (20)));
+		Assert.AreEqual (16124u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (24)));
+		Assert.AreEqual (0u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (28)));
+		Assert.AreEqual (2000u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (32)));
+		Assert.HasCount (52 + 24 + 400 + 44 + 16124 + 2000, file);
+		Assert.HasCount (52 + 24 + 400, TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: 400, frameDataBytes: 0));
+		Assert.HasCount (52 + 24 + 44, TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: 44, frameDataBytes: 0));
+		Assert.HasCount (52 + 24 + 2000, TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: 2000, frameDataBytes: 0));
+
+		// With no frame data size given, the field is 1000 and the audio is trailingBytes long, 100 unless given.
+		var legacy = TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 104);
+		Assert.AreEqual (1000u, BinaryPrimitives.ReadUInt32LittleEndian (legacy.AsSpan (24)));
+		Assert.HasCount (52 + 24 + 104, legacy);
+		Assert.HasCount (52 + 24 + 100, TestBuilders.MonkeysAudio.CreateNewFormat ());
+		Assert.HasCount (52 + 24, TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 0));
+	}
+
+	// A section size is 32 bits unsigned and the builder writes that many bytes, so a size it cannot write is refused
+	// rather than declared over a shorter file: one size alone, the sizes together, and a descriptor that long.
+	[TestMethod]
+	public void MonkeysAudioCreateNewFormat_RefusesSizesItCannotWrite ()
+	{
+		const uint Half = TestBuilders.MonkeysAudio.MaxFileBytes / 2;
+
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: 0x80000000));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (descriptorBytes: uint.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: int.MaxValue));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: -1));
+
+		// Sizes that each fit and together do not, and four of 4 GiB less one byte, whose sum does not fit 32 bits.
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: Half, frameDataBytes: Half));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: Half, terminatingBytes: Half));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (
+			seekTableBytes: uint.MaxValue, waveHeaderBytes: uint.MaxValue, frameDataBytes: uint.MaxValue, terminatingBytes: uint.MaxValue));
+
+		// The longest file is written whole, and one byte more is refused.
+		Assert.HasCount (TestBuilders.MonkeysAudio.MaxFileBytes, TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: TestBuilders.MonkeysAudio.MaxFileBytes - 76));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: TestBuilders.MonkeysAudio.MaxFileBytes - 75));
+
+		// The audio is given one way or the other.
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 100, frameDataBytes: 100));
+
+		// The refusal names the largest section and its own size, not another parameter or the sum.
+		foreach (var (name, build) in new (string, Action)[] {
+			("frameDataBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: uint.MaxValue)),
+			("seekTableBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: uint.MaxValue)),
+			("waveHeaderBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: uint.MaxValue)),
+			("terminatingBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: uint.MaxValue)),
+			("descriptorBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (descriptorBytes: uint.MaxValue)),
+		}) {
+			var refused = Assert.ThrowsExactly<ArgumentOutOfRangeException> (build);
+			Assert.AreEqual (name, refused.ParamName);
+			Assert.AreEqual ((long)uint.MaxValue, refused.ActualValue, name);
+		}
+
+		var audio = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: int.MaxValue));
+		Assert.AreEqual ("trailingBytes", audio.ParamName);
+		Assert.AreEqual ((long)int.MaxValue, audio.ActualValue);
+		var both = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: Half, terminatingBytes: Half + 1));
+		Assert.AreEqual ("terminatingBytes", both.ParamName);
+		Assert.AreEqual ((long)Half + 1, both.ActualValue);
+	}
+
 	// A version 1 edit list (ISO/IEC 14496-12 section 8.6.6): version 1 and no flags, the entry count, then per entry a
 	// 64-bit segment duration, a 64-bit media time (-1, all ones, for an empty edit) and the rate 1.0 as 00 01 00 00.
 	[TestMethod]
