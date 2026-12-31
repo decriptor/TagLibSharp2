@@ -146,8 +146,11 @@ static class XiphSpec
 			Assert.AreEqual (pages[0].Serial, pages[i].Serial, $"page {i}: its serial number");
 		}
 
-		Assert.HasCount (1, pages[0].Lacing, "the first page holds one packet");
-		Assert.IsTrue (pages[0].Lacing[0] < 255, "the first page's packet ends on it");
+		// One packet may take several lacing values: each but its last is 255 (RFC 3533 §6), so a packet of 255 bytes is
+		// 255 then 0. The first page holds one whole packet when its only value below 255 is its last.
+		var first = pages[0].Lacing;
+		Assert.IsTrue (first.Length > 0 && first[^1] < 255, "the first page's packet ends on it");
+		Assert.AreEqual (1, first.Count (value => value < 255), "the first page holds one packet and no more");
 		var ended = 0;
 		for (var i = 0; i < headerPages; i++) {
 			var endedHere = pages[i].Lacing.Count (value => value < 255);

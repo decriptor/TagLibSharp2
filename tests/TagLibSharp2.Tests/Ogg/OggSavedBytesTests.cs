@@ -45,9 +45,10 @@ public sealed class OggSavedBytesTests
 		$"flags {page.Flags:X2} granule {page.Granule} lacing {Convert.ToHexString (page.Lacing)} body {Convert.ToHexString (page.Body)}";
 
 	// The saved file's pages, all of the one stream, and its packets. The last audioPages pages are the source's audio
-	// pages, and every page before them holds only headers, so its granule position is 0. The headerPackets header
-	// packets end on the pages before the audio, the last of them at the end of its page, and the first is alone on
-	// the first page (XiphSpec.HeaderPacketsEndBeforeTheAudioPages): the rule each test quotes from its mapping.
+	// pages, and every page before them holds only headers. The headerPackets header packets end on the pages before
+	// the audio, the last of them at the end of its page, the first is alone on the first page, and each header page's
+	// granule position is 0, or all ones when no packet ends on it (XiphSpec.HeaderPacketsEndBeforeTheAudioPages): the
+	// rule each test quotes from its mapping.
 	static List<byte[]> PacketsOfASave (byte[] original, byte[] saved, int audioPages, int headerPackets)
 	{
 		var before = XiphSpec.OggPages (original);
@@ -58,12 +59,54 @@ public sealed class OggSavedBytesTests
 		Assert.IsGreaterThanOrEqualTo (audioPages + 2, after.Count);
 		for (var i = 1; i <= audioPages; i++)
 			Assert.AreEqual (Describe (before[^i]), Describe (after[^i]), $"audio page {i} from the end");
-		for (var i = 0; i < after.Count - audioPages; i++)
-			Assert.AreEqual (0ul, after[i].Granule, $"header page {i}: its granule position");
-		Assert.IsFalse (after[^audioPages].Continued, "the first audio packet starts a page");
-		Assert.HasCount (1, after[0].Lacing, "the first page holds the first packet alone");
 		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (after, headerPackets, audioPages);
 		return packets;
+	}
+
+	// Two saves the page rule holds for and a narrower reading of it would refuse. A comment header longer than a page
+	// leaves pages on which no packet ends, whose granule position is all ones (RFC 3533 §6). An identification header of
+	// exactly 255 bytes takes two lacing values, 255 and 0, and is still one packet alone on its page.
+	[TestMethod]
+	public void Opus_ASaveWithACommentHeaderOfSeveralPages_KeepsThePageRule ()
+	{
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312);
+		byte[][] audio = [[0xF8, 1, 1], [0xF8, 2, 2, 2]];
+		byte[] original = [
+			.. TestBuilders.Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream, Serial),
+			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. SourceComments ()], 1, OggPageFlags.None, Serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio, 2, OggPageFlags.EndOfStream, Serial, 1920)];
+		var file = OggOpusFile.Read (original).File!;
+		var padding = new string ('p', 70_000);
+		file.VorbisComment!.SetValue ("PADDING", padding);
+
+		var saved = file.Render (original).ToArray ();
+
+		var packets = PacketsOfASave (original, saved, audioPages: 1, headerPackets: 2);
+		Assert.HasCount (2 + audio.Length, packets);
+		var pages = XiphSpec.OggPages (saved);
+		Assert.IsGreaterThan (3, pages.Count, "the comment header takes more than one page");
+		Assert.AreEqual (ulong.MaxValue, pages[1].Granule, "no packet ends on the comment header's first page");
+		var (_, comments, _) = XiphSpec.CommentHeader (packets[1].AsSpan (8));
+		CollectionAssert.Contains (comments, "PADDING=" + padding);
+		Assert.AreEqual (padding, OggOpusFile.Read (saved, validateCrc: true).File!.VorbisComment!.GetValue ("PADDING"));
+	}
+
+	[TestMethod]
+	public void Opus_ASaveOfAnIdentificationHeaderOf255Bytes_KeepsThePageRule ()
+	{
+		// 21 bytes of header and a mapping table of 234 channels: 19 + 2 + 234 = 255 bytes (RFC 7845 §5.1.1).
+		var original = TestBuilders.Opus.CreateFileWithStreamCounts (234, 255, 1, 0);
+		var before = XiphSpec.OggPages (original);
+		CollectionAssert.AreEqual (new byte[] { 255, 0 }, before[0].Lacing, "the fixture's first page: one packet of 255 bytes");
+		var file = OggOpusFile.Read (original).File!;
+		file.Title = "Dawn";
+
+		var saved = file.Render (original).ToArray ();
+
+		var after = XiphSpec.OggPages (saved);
+		CollectionAssert.AreEqual (new byte[] { 255, 0 }, after[0].Lacing);
+		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (after, headerPackets: 2, audioPages: after.Count - 2);
+		Assert.AreEqual ("Dawn", OggOpusFile.Read (saved, validateCrc: true).File!.Title);
 	}
 
 	// RFC 7845 §3: the ID header "is placed alone (without any other packet data) on the first page", and "The comment
