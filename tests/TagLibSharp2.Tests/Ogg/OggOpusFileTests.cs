@@ -516,6 +516,7 @@ public class OggOpusFileTests
 	// - 3 (RFC 8486 §3.2): the stream count 4, the coupled count 0, then a demixing matrix of (4 + 0) × 4 16-bit
 	//   little-endian values; here the identity in Q15 (0x7FFF on the diagonal).
 	// - 100 and 254, read as family 255 (RFC 7845 §5.1.1.3): the table of family 1.
+	// The audio is valid for the four streams each header declares (FourStreamFile below).
 	[ContractTestMethod]
 	[DataRow (2)]
 	[DataRow (3)]
@@ -530,21 +531,43 @@ public class OggOpusFileTests
 		byte[] table = mappingFamily == 3
 			? [4, 0, .. Enumerable.Range (0, 16).SelectMany (i => i % 5 == 0 ? new byte[] { 0xFF, 0x7F } : new byte[] { 0x00, 0x00 })]
 			: [4, 0, 0, 1, 2, 3];
-		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 4, preSkip: 312, mappingFamily: (byte)mappingFamily, channelMappingTable: table);
-		// One audio page whose packets decode to its granule position, 96312 (TestBuilders.Opus.DecodingTo).
-		var audio = TestBuilders.Opus.DecodingTo (96312);
-		byte[] data = [
-			.. TestBuilders.Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream),
-			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. XiphSpec.CommentHeader ("Encoder")], 1, OggPageFlags.None),
-			.. TestBuilders.Ogg.CreatePage (audio, 2, OggPageFlags.EndOfStream, granulePosition: 96312, segmentTable: [.. Enumerable.Repeat ((byte)2, audio.Length / 2)])];
+		var data = FourStreamFile ((byte)mappingFamily, table);
 
 		var result = OggOpusFile.Read (data);
 
 		if (!result.IsSuccess)
 			Assert.Fail ($"family {mappingFamily} is refused: {result.Error}");
 		Assert.AreEqual (4, result.File!.Properties.Channels);
-		// RFC 7845 §4.3: (96312 - 312) / 48000 is 2 s.
-		Assert.AreEqual (TimeSpan.FromSeconds (2), result.File.Properties.Duration);
+		// RFC 7845 §4.3: 'PCM sample position' = 'granule position' - 'pre-skip': (96000 - 312) / 48000 s is 1.9935 s,
+		// 19935000 ticks of 100 ns.
+		Assert.AreEqual (TimeSpan.FromTicks (19_935_000), result.File.Properties.Duration);
+	}
+
+	// An Ogg Opus file of 4 channels in 4 uncoupled streams, whose OpusHead names mappingFamily and ends with table,
+	// laid out as RFC 7845 §3 requires: the ID header alone on the first page, the comment header alone on the second,
+	// then the audio. Each audio packet holds one Opus packet for each of the N streams, the first N - 1 in the
+	// self-delimiting framing of RFC 6716 Appendix B and the last undelimited: here three packets of F8 (TOC:
+	// configuration 31, a 20 ms CELT frame; mono, which an uncoupled stream is; code 0, one frame), the frame's
+	// length 2, and its two bytes, then F8 and the two bytes: 15 bytes, one lacing value. The four packets have the
+	// same duration, 20 ms, as §3 requires of the packets in one Ogg packet. The granule position counts PCM sample
+	// positions (§4), so the 960 samples of a packet once, not once a stream: 100 packets end at 96000, on one page
+	// that ends the stream.
+	//
+	// Checked with ffmpeg 9.1: FourStreamFile (255, [4, 0, 0, 1, 2, 3]) written to a file decodes with
+	// `ffmpeg -v error -i x.opus -f null -` printing nothing and exiting 0; ffprobe -count_packets reads 100 packets
+	// of 4 channels at 48000 Hz from it; and `-f s16le -c:a pcm_s16le` gives 765504 bytes, 95688 samples of 4
+	// channels of 2 bytes, which is 96000 - 312. Families 1 and 2 with the same table decode to the same 765504
+	// bytes (as "quad" and "ambisonic 1"); for 3, 100 and 254 ffmpeg 9.1 opens no decoder ("Not yet implemented in
+	// FFmpeg"), so those rows' packets are the ones it decodes under 255. With the library changed locally to read
+	// the reserved families as family 255, the four rows of the test above pass.
+	static byte[] FourStreamFile (byte mappingFamily, byte[] table)
+	{
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 4, preSkip: 312, mappingFamily: mappingFamily, channelMappingTable: table);
+		var packet = TestBuilders.Opus.MultistreamPacket (streams: 4, frameBytes: 2);
+		return [
+			.. TestBuilders.Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream),
+			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. XiphSpec.CommentHeader ("Encoder")], 1, OggPageFlags.None),
+			.. TestBuilders.Ogg.CreatePageOfPackets ([.. Enumerable.Repeat (packet, 100)], 2, OggPageFlags.EndOfStream, granulePosition: 96000)];
 	}
 
 	// ==========================================================================

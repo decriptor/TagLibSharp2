@@ -1028,6 +1028,28 @@ public static partial class TestBuilders
 		}
 
 		/// <summary>
+		/// One Ogg packet of an Opus stream of <paramref name="streams"/> streams, each a 20 ms CELT frame of
+		/// <paramref name="frameBytes"/> bytes (TOC 0xF8: configuration 31, mono, one frame; 960 samples; RFC 6716 §3.1).
+		/// RFC 7845 §3: "The first (N - 1) Opus packets, if any, are packed one after another into the Ogg packet, using
+		/// the self-delimiting framing from Appendix B of [RFC6716]. The remaining Opus packet is packed at the end of the
+		/// Ogg packet using the regular, undelimited framing". Appendix B puts a one-frame packet's length after its TOC
+		/// byte, in one byte when it is under 252 (§3.2.1). A mono packet is one an uncoupled stream holds; a coupled
+		/// stream's decoder plays it on both of its channels (§3.1 lets any packet be mono or stereo).
+		/// </summary>
+		/// <param name="streams">The stream count N of the identification header, a byte that is not 0 (RFC 7845 §5.1.1): 1 to 255.</param>
+		/// <param name="frameBytes">The bytes of each stream's frame, 1 to 251.</param>
+		public static byte[] MultistreamPacket (int streams, int frameBytes)
+		{
+			if (streams is < 1 or > 255)
+				throw new ArgumentOutOfRangeException (nameof (streams), "The stream count is one byte and is not 0.");
+			if (frameBytes is < 1 or > 251)
+				throw new ArgumentOutOfRangeException (nameof (frameBytes), "A length of 252 or more takes two bytes, which this builder does not write.");
+			// Each byte is the one before plus 31, so no two neighbours are equal.
+			var frame = Enumerable.Range (1, frameBytes).Select (i => (byte)(31 * i)).ToArray ();
+			return [.. Enumerable.Repeat<byte[]> ([0xF8, (byte)frameBytes, .. frame], streams - 1).SelectMany (packet => packet), 0xF8, .. frame];
+		}
+
+		/// <summary>
 		/// Two Opus links, each one audio page of <c>packets</c> one-frame CELT packets: TOC 0xF8 is configuration 31
 		/// (20 ms fullband) with frame count code 0, so each packet decodes to 960 samples (RFC 6716 §3.1). Each link's
 		/// audio page carries the granule given, which RFC 7845 §4.5 compares with the samples it completes.
