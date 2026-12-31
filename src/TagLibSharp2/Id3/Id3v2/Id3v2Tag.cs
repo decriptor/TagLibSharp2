@@ -549,7 +549,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			return uint.TryParse (trackStr, out var track) ? track : null;
 		}
-		set => SetNumberAndTotal ("TRCK", value, TotalTracks);
+		set => SetNumberOrTotal ("TRCK", total: false, value, Track);
 	}
 
 	/// <inheritdoc/>
@@ -576,7 +576,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			return uint.TryParse (discStr, out var disc) ? disc : null;
 		}
-		set => SetNumberAndTotal ("TPOS", value, TotalDiscs);
+		set => SetNumberOrTotal ("TPOS", total: false, value, DiscNumber);
 	}
 
 	/// <inheritdoc/>
@@ -835,7 +835,7 @@ public sealed partial class Id3v2Tag : Tag
 			}
 			return null;
 		}
-		set => SetNumberAndTotal ("TRCK", Track, value);
+		set => SetNumberOrTotal ("TRCK", total: true, value, TotalTracks);
 	}
 
 	/// <inheritdoc/>
@@ -857,18 +857,50 @@ public sealed partial class Id3v2Tag : Tag
 			}
 			return null;
 		}
-		set => SetNumberAndTotal ("TPOS", DiscNumber, value);
+		set => SetNumberOrTotal ("TPOS", total: true, value, TotalDiscs);
 	}
 
-	// Writes TRCK or TPOS as "number/total", "number", or "/total" for a total with no number, as the APEv2 "Track" item
-	// holds one: the ID3v2 frames documents define the total only as an extension of the number, and a number nobody set
-	// is not written. With neither part the text is empty, which removes the frame.
-	void SetNumberAndTotal (string frameId, uint? number, uint? total)
+	// Writes one part of TRCK or TPOS: the text in front of the first '/' of the value read, or the text behind it. The
+	// rule is the one the APEv2 "Track" item has (ApeTag.NumberAndTotal). The other part keeps its text, a number or
+	// not, and so do the values around the one read. A total with no number is "/total": the ID3v2 frames documents
+	// define the total only as an extension of the number, and a number nobody set is not written. Setting a part to
+	// the number it reads changes nothing, except in a CopyTo, which writes the digits. Null removes the text of its
+	// part, and changes nothing when the part has none.
+	void SetNumberOrTotal (string frameId, bool total, uint? value, uint? current)
 	{
-		var text = number?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "";
-		if (total is uint count)
-			text += "/" + count.ToString (System.Globalization.CultureInfo.InvariantCulture);
-		SetTextFrame (frameId, text);
+		var raw = GetRawTextFrame (frameId) ?? "";
+		// The value read is the first that is not empty, as FirstTextValue finds it.
+		var start = 0;
+		while (start < raw.Length && raw[start] == '\0')
+			start++;
+		var end = raw.IndexOf ('\0', start);
+		if (end < 0)
+			end = raw.Length;
+		var read = raw.Substring (start, end - start);
+#if NETSTANDARD2_0
+		var slash = read.IndexOf ('/');
+#else
+		var slash = read.IndexOf ('/', StringComparison.Ordinal);
+#endif
+		var number = slash < 0 ? read : read.Substring (0, slash);
+		var rest = slash < 0 ? "" : read.Substring (slash + 1);
+		if (value is null ? (total ? rest : number).Length == 0 : IsWriteBack (value, current))
+			return;
+
+		var part = value?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "";
+		if (total)
+			rest = part;
+		else
+			number = part;
+		// Nothing left of the value read: the frame goes, as the value behind it would be read in its place.
+		if (number.Length == 0 && rest.Length == 0) {
+			SetTextFrame (frameId, null);
+			return;
+		}
+
+		// A total has a separator in front of it. One with no total behind it stays when only the number is set.
+		var separator = rest.Length > 0 || (!total && slash >= 0);
+		SetTextFrame (frameId, raw.Substring (0, start) + number + (separator ? "/" : "") + rest + raw.Substring (end));
 	}
 
 	/// <inheritdoc/>

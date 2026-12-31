@@ -31,6 +31,48 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// mediainfo 26.12  Track name/Total : 12        Part/Total : 2     (no Track name/Position, no Part/Position)
 /// </code>
 /// None of them shows a number: ffprobe and exiftool show the text, and mediainfo shows the total alone.
+/// <para>
+/// A setter writes only the text of its part, the text in front of the first '/' of the value read or the text behind
+/// it, as the APEv2 "Track" item is written (the table at <c>NumberAndTotal</c> in ApeTag.cs, whose rows "3", "3/12",
+/// "/12", "3/", "/", "A/12" and "3/12/9" these follow). What each stored text reads as and what each setter leaves
+/// ("same": the frame is not touched, and keeps its bytes; "gone": the frame is removed):
+/// </para>
+/// <code>
+/// stored     | number | total | number = 7 | total = 13 | number = null | total = null | both written back
+/// (no frame) | null   | null  | 7          | /13        | same          | same         | same
+/// 3          | 3      | null  | 7          | 3/13       | gone          | same         | same
+/// 3/12       | 3      | 12    | 7/12       | 3/13       | /12           | 3            | same
+/// /12, /9    | null   | 12, 9 | 7/12, 7/9  | /13        | same          | gone         | same
+/// A1/9       | null   | 9     | 7/9        | A1/13      | /9            | A1           | /9
+/// 03/9       | 3      | 9     | 7/9        | 03/13      | /9            | 03           | same
+/// 3/09       | 3      | 9     | 7/09       | 3/13       | /09           | 3            | same
+/// A1         | null   | null  | 7          | A1/13      | gone          | same         | gone
+/// " 3 / 9 "  | 3      | 9     | "7/ 9 "    | " 3 /13"   | "/ 9 "        | " 3 "        | same
+/// 3/9/extra  | 3      | null  | 7/9/extra  | 3/13       | /9/extra      | 3            | 3
+/// abc        | null   | null  | 7          | abc/13     | gone          | same         | gone
+/// /abc       | null   | null  | 7/abc      | /13        | same          | gone         | gone
+/// 3/         | 3      | null  | 7/         | 3/13       | gone          | same         | same
+/// /          | null   | null  | 7/         | /13        | same          | same         | same
+/// 3/9 NUL x  | 3      | 9     | 7/9 NUL x  | 3/13 NUL x | /9 NUL x      | 3 NUL x      | same
+/// 3 NUL x    | 3      | null  | 7 NUL x    | 3/13 NUL x | gone          | same         | same
+/// NUL 3/9    | 3      | 9     | NUL 7/9    | NUL 3/13   | NUL /9        | NUL 3        | same
+/// NUL NUL    | null   | null  | 7          | /13        | same          | same         | same
+/// </code>
+/// <list type="bullet">
+/// <item>Setting a part to the number it reads changes nothing ("03" stays "03"), except in a <see cref="Tag.CopyTo"/>,
+/// which writes the digits. Both as in APEv2.</item>
+/// <item>Null removes the text of its part, a number or not, and null for a part with no text changes nothing, as in
+/// APEv2. So a part that reads as null because its text is no number ("A1", "9/extra", "abc") is removed when that
+/// null is written back, as it is by any null: the last column. Before #370 a null number removed the whole frame,
+/// and a null total rewrote it from the number read ("1" where there was none).</item>
+/// <item>The separator is written when the total has text, and stays when the number is set and the value had one.</item>
+/// <item>ID3v2's own: the value read is the first string of the frame that is not empty (ID3v2.4.0 frames §4.2: a
+/// text frame holds strings a NUL separates), and the strings around it stay. They go with the frame when neither
+/// part of the value read is left with text, as the next string would be read in its place (APEv2 has the same
+/// rule). A frame of only empty strings is read as its terminators (Id3v2TrailingTerminatorTests): it holds no
+/// text. The text is written in the encoding the tag's version writes, where an APEv2 item keeps its bytes. A space is part of the text, and a part with
+/// spaces around its digits reads as its number, as <see cref="uint.TryParse(string, out uint)"/> reads it.</item>
+/// </list>
 /// </remarks>
 [TestClass]
 [TestCategory ("Unit")]
@@ -96,37 +138,128 @@ public class Id3v2LoneTotalTests
 		Assert.AreEqual (total, part.Total (read.Tag!), "total");
 	}
 
-	public enum Change { Number7, Total13, NoNumber, NoTotal }
+	public enum Change { Number7, Total13, NoNumber, NoTotal, WriteBack }
 
-	// The text each edit leaves (null: no frame) and what it reads as.
-	static readonly (string? Stored, Change Change, string? Text, uint? Number, uint? Total)[] Edits = [
-		(null, Change.Number7, "7", 7, null),
-		(null, Change.Total13, "/13", null, 13),
-		(null, Change.NoNumber, null, null, null),
-		(null, Change.NoTotal, null, null, null),
-		("3", Change.Number7, "7", 7, null),
-		("3", Change.Total13, "3/13", 3, 13),
-		("3", Change.NoNumber, null, null, null),
-		("3", Change.NoTotal, "3", 3, null),
-		("3/12", Change.Number7, "7/12", 7, 12),
-		("3/12", Change.Total13, "3/13", 3, 13),
-		("3/12", Change.NoNumber, "/12", null, 12),
-		("3/12", Change.NoTotal, "3", 3, null),
-		("/12", Change.Number7, "7/12", 7, 12),
-		("/12", Change.Total13, "/13", null, 13),
-		("/12", Change.NoNumber, "/12", null, 12),
-		("/12", Change.NoTotal, null, null, null),
+	const string Same = "same";
+	const string? Gone = null;
+
+	// The table in the class comment: the text each edit leaves.
+	static readonly (string? Stored, string? Number7, string? Total13, string? NoNumber, string? NoTotal, string? WriteBack)[] Edits = [
+		(null, "7", "/13", Same, Same, Same),
+		("3", "7", "3/13", Gone, Same, Same),
+		("3/12", "7/12", "3/13", "/12", "3", Same),
+		("/12", "7/12", "/13", Same, Gone, Same),
+		("/9", "7/9", "/13", Same, Gone, Same),
+		("A1/9", "7/9", "A1/13", "/9", "A1", "/9"),
+		("03/9", "7/9", "03/13", "/9", "03", Same),
+		("3/09", "7/09", "3/13", "/09", "3", Same),
+		("A1", "7", "A1/13", Gone, Same, Gone),
+		(" 3 / 9 ", "7/ 9 ", " 3 /13", "/ 9 ", " 3 ", Same),
+		("3/9/extra", "7/9/extra", "3/13", "/9/extra", "3", "3"),
+		("abc", "7", "abc/13", Gone, Same, Gone),
+		("/abc", "7/abc", "/13", Same, Gone, Gone),
+		("3/", "7/", "3/13", Gone, Same, Same),
+		("/", "7/", "/13", Same, Same, Same),
+		("3/9\0x", "7/9\0x", "3/13\0x", "/9\0x", "3\0x", Same),
+		("3\0x", "7\0x", "3/13\0x", Gone, Same, Same),
+		("\03/9", "\07/9", "\03/13", "\0/9", "\03", Same),
+		("\0\0", "7", "/13", Same, Same, Same),
 	];
+
+	// What each text of the table reads as: the number, then the total.
+	static readonly Dictionary<string, (uint? Number, uint? Total)> Reads = new (StringComparer.Ordinal) {
+		["3"] = (3, null),
+		["7"] = (7, null),
+		["/13"] = (null, 13),
+		["3/13"] = (3, 13),
+		["3/12"] = (3, 12),
+		["7/12"] = (7, 12),
+		["/12"] = (null, 12),
+		["/9"] = (null, 9),
+		["7/9"] = (7, 9),
+		["A1/9"] = (null, 9),
+		["A1/13"] = (null, 13),
+		["A1"] = (null, null),
+		["A1/12"] = (null, 12),
+		["03/9"] = (3, 9),
+		["03/13"] = (3, 13),
+		["03"] = (3, null),
+		["03/12"] = (3, 12),
+		["3/09"] = (3, 9),
+		["7/09"] = (7, 9),
+		["/09"] = (null, 9),
+		[" 3 / 9 "] = (3, 9),
+		["7/ 9 "] = (7, 9),
+		[" 3 /13"] = (3, 13),
+		["/ 9 "] = (null, 9),
+		[" 3 "] = (3, null),
+		["3/9/extra"] = (3, null),
+		["7/9/extra"] = (7, null),
+		["/9/extra"] = (null, null),
+		["abc"] = (null, null),
+		["abc/13"] = (null, 13),
+		["/abc"] = (null, null),
+		["7/abc"] = (7, null),
+		["3/"] = (3, null),
+		["7/"] = (7, null),
+		["/"] = (null, null),
+		["3/9\0x"] = (3, 9),
+		["7/9\0x"] = (7, 9),
+		["3/13\0x"] = (3, 13),
+		["/9\0x"] = (null, 9),
+		["3\0x"] = (3, null),
+		["7\0x"] = (7, null),
+		["\03/9"] = (3, 9),
+		["\07/9"] = (7, 9),
+		["\03/13"] = (3, 13),
+		["\0/9"] = (null, 9),
+		["\03"] = (3, null),
+		["\0\0"] = (null, null),
+		["3/9"] = (3, 9),
+		["5/9"] = (5, 9),
+		["5/12"] = (5, 12),
+	};
 
 	public static IEnumerable<object?[]> EditRows =>
 		from part in Parts
 		from version in Versions
 		from edit in Edits
-		select new object?[] { part, version, edit.Stored, edit.Change, edit.Text, edit.Number, edit.Total };
+		from change in Enum.GetValues<Change> ()
+		select new object?[] {
+			part, version, edit.Stored, change, change switch {
+				Change.Number7 => edit.Number7,
+				Change.Total13 => edit.Total13,
+				Change.NoNumber => edit.NoNumber,
+				Change.NoTotal => edit.NoTotal,
+				_ => edit.WriteBack,
+			},
+		};
+
+	// The stored frame is ISO-8859-1, which an ID3v2.4 tag does not write: a frame that is not touched keeps it.
+	static void AssertFrame (Part part, byte version, string? stored, string? text, Id3v2Tag tag)
+	{
+		var expected = text == Same ? stored : text;
+		var (number, total) = expected is null ? (null, null) : Reads[expected];
+		Assert.AreEqual (number, part.Number (tag), "number, on the object");
+		Assert.AreEqual (total, part.Total (tag), "total, on the object");
+		var rendered = tag.Render ().ToArray ();
+		Assert.AreEqual (expected is null ? 0 : 1, Bytes.Count (rendered, System.Text.Encoding.ASCII.GetBytes (part.Frame)), "frames of this ID");
+		// A frame of empty strings is not rendered with the bytes it was read with, whether or not anything is set
+		// (Id3v2TrailingTerminatorTests), so there the frame is only counted.
+		if (expected is not null && expected != "\0\0") {
+			var frame = text == Same ? Build.CreateTextFrame (part.Frame, expected, version) : Frame (part.Frame, expected, version);
+			Assert.AreEqual (1, Bytes.Count (rendered, frame), "the frame, whole");
+		}
+
+		var reread = Id3v2Tag.Read (rendered).Tag!;
+		Assert.AreEqual (number, part.Number (reread), "number, read back");
+		Assert.AreEqual (total, part.Total (reread), "total, read back");
+		Assert.AreEqual ("Song", reread.Title);
+	}
 
 	[TestMethod]
 	[DynamicData (nameof (EditRows))]
-	public void Set_WritesTheFrameStated_AndItReadsBack (Part part, byte version, string? stored, Change change, string? text, uint? number, uint? total)
+	public void Set_WritesTheFrameStated_AndItReadsBack (Part part, byte version, string? stored, Change change, string? text)
 	{
 		var tag = TagOf (part, stored, version);
 
@@ -136,38 +269,36 @@ public class Id3v2LoneTotalTests
 			part.SetTotal (tag, 13);
 		else if (change == Change.NoNumber)
 			part.SetNumber (tag, null);
-		else
+		else if (change == Change.NoTotal)
 			part.SetTotal (tag, null);
+		else {
+			var (number, total) = (part.Number (tag), part.Total (tag));
+			part.SetNumber (tag, number);
+			part.SetTotal (tag, total);
+		}
 
-		Assert.AreEqual (number, part.Number (tag), "number, on the object");
-		Assert.AreEqual (total, part.Total (tag), "total, on the object");
-		var rendered = tag.Render ().ToArray ();
-		Assert.AreEqual (text is null ? 0 : 1, Bytes.Count (rendered, System.Text.Encoding.ASCII.GetBytes (part.Frame)), "frames of this ID");
-		if (text is not null)
-			Assert.AreEqual (1, Bytes.Count (rendered, Frame (part.Frame, text, version)), "the frame, whole");
-		var reread = Id3v2Tag.Read (rendered).Tag!;
-		Assert.AreEqual (number, part.Number (reread), "number, read back");
-		Assert.AreEqual (total, part.Total (reread), "total, read back");
-		Assert.AreEqual ("Song", reread.Title);
+		AssertFrame (part, version, stored, text, tag);
 	}
 
 	static readonly (string Name, Func<Tag> New)[] Kinds = [
 		("vorbis", () => new VorbisComment ()),
 		("ape", () => new ApeTag ()),
+		("id3v2", () => new Id3v2Tag (Id3v2Version.V24)),
 	];
 
 	public static IEnumerable<object?[]> CopyRows =>
 		from part in Parts
 		from version in Versions
 		from kind in Kinds
-		from held in new string?[] { null, "3/9" }
-		select new object?[] { part, version, kind.Name, held };
+		from held in new (string? Text, string After)[] { (null, "/12"), ("3/9", "3/12"), ("A1/9", "A1/12"), ("03/9", "03/12") }
+		select new object?[] { part, version, kind.Name, held.Text, held.After };
 
-	// CopyTo copies the values that are not null (Tag.CopyTo), so a total alone replaces the total and leaves the number
-	// the ID3v2 tag holds, which is none in a tag without the frame. The copy back gives the other tag no number.
+	// CopyTo copies the values that are not null (Tag.CopyTo), so a total alone replaces the total and leaves the text
+	// in front of the slash as the ID3v2 tag holds it, a number or not, which is none in a tag without the frame. The
+	// copy back gives the other tag no number.
 	[TestMethod]
 	[DynamicData (nameof (CopyRows))]
-	public void CopyTo_ATotalAlone_IntoId3v2AndBack_BringsNoNumber (Part part, byte version, string kind, string? held)
+	public void CopyTo_ATotalAlone_IntoId3v2AndBack_BringsNoNumber (Part part, byte version, string kind, string? held, string after)
 	{
 		var create = Kinds.First (k => k.Name == kind).New;
 		var source = create ();
@@ -177,10 +308,7 @@ public class Id3v2LoneTotalTests
 
 		source.CopyTo (target);
 
-		var text = held is null ? "/12" : "3/12";
-		Assert.AreEqual (1, Bytes.Count (target.Render ().ToArray (), Frame (part.Frame, text, version)), "the frame, whole");
-		Assert.AreEqual (held is null ? null : 3u, part.Number (target), "number");
-		Assert.AreEqual (12u, part.Total (target), "total");
+		AssertFrame (part, version, held, after, target);
 
 		if (held is not null)
 			return;
@@ -188,6 +316,26 @@ public class Id3v2LoneTotalTests
 		target.CopyTo (back);
 		Assert.IsNull (part.Number (back), "number, copied back");
 		Assert.AreEqual (12u, part.Total (back), "total, copied back");
+	}
+
+	public static IEnumerable<object[]> CopyFromId3v2Rows =>
+		from part in Parts
+		from version in Versions
+		from row in new (string Source, string Target, string After)[] { ("A1/9", "/12", "/9"), ("A1/9", "5/12", "5/9"), ("03/9", "03/9", "3/9") }
+		select new object[] { part, version, row.Source, row.Target, row.After };
+
+	// The other way: a source whose number is no number reads none, so CopyTo copies its total alone and the target
+	// keeps its own number, or stays a total alone. A copy writes a number as its digits, where setting the number read
+	// leaves "03".
+	[TestMethod]
+	[DynamicData (nameof (CopyFromId3v2Rows))]
+	public void CopyTo_FromId3v2_CopiesThePartsTheSourceReads (Part part, byte version, string source, string held, string after)
+	{
+		var target = TagOf (part, held, version);
+
+		TagOf (part, source, version).CopyTo (target);
+
+		AssertFrame (part, version, held, after, target);
 	}
 
 	public static IEnumerable<object[]> Mp4Rows =>
