@@ -568,6 +568,49 @@ public class MpegFrameTests
 		Assert.AreEqual (0, frame.FrameSize);
 	}
 
+	// The bitrate index of every layer, against the tables of ISO/IEC 11172-3 §2.4.2.3 (MPEG-1) and ISO/IEC 13818-3
+	// §2.4.2.3 (MPEG-2 lower sampling frequencies), in kbit/s for indexes 1 to 14. Layer II is what DVB, VCD and
+	// broadcast files hold. MPEG-2.5 is not an ISO standard: it is the Layer III extension to still lower sampling
+	// frequencies, so Layer III is its one table here, and the values are what ffprobe 9.1 reports as the bit rate of
+	// 60 frames that start FF E3 x0 00, for each index x (8000 to 160000): the MPEG-2 Layer III table.
+	public static IEnumerable<object[]> BitrateTables ()
+	{
+		(string Name, int VersionAndLayer, int[] Kbps)[] tables = [
+			("MPEG-1 Layer I", 0xFF, [32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448]),
+			("MPEG-1 Layer II", 0xFD, [32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384]),
+			("MPEG-1 Layer III", 0xFB, [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]),
+			("MPEG-2 Layer I", 0xF7, [32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256]),
+			("MPEG-2 Layer II", 0xF5, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+			("MPEG-2 Layer III", 0xF3, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+			("MPEG-2.5 Layer III", 0xE3, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+		];
+		foreach (var (name, versionAndLayer, kbps) in tables) {
+			for (var index = 1; index <= 14; index++) {
+				// MPEG-1 Layer II allows 32, 48, 56 and 80 kbit/s in single-channel mode only, and 224, 256, 320 and
+				// 384 in the other three modes only (11172-3 §2.4.2.3); every other row is allowed in stereo. Header
+				// byte 3 is the mode in its two high bits: 00 stereo, 11 single channel.
+				var mode = name == "MPEG-1 Layer II" && kbps[index - 1] is 32 or 48 or 56 or 80 ? 0xC0 : 0x00;
+				yield return [name, versionAndLayer, index, mode, kbps[index - 1]];
+			}
+		}
+	}
+
+	// Header byte 1 is the sync's low bits, the version (11 MPEG-1, 10 MPEG-2, 00 MPEG-2.5), the layer (11 I, 10 II,
+	// 01 III) and the protection bit, set: no CRC follows. Byte 2's high four bits are the bitrate index, then the
+	// sampling frequency (00: 44,100, 22,050 or 11,025 Hz), no padding and the private bit clear. Byte 3 is the mode,
+	// then no mode extension, copyright or original bit and no emphasis (§2.4.1.3, §2.4.2.3).
+	[TestMethod]
+	[DynamicData (nameof (BitrateTables))]
+	public void Bitrate_EveryVersionAndLayer_IsTheTableEntry (string name, int versionAndLayer, int index, int mode, int kbps)
+	{
+		byte[] data = [0xFF, (byte)versionAndLayer, (byte)(index << 4), (byte)mode];
+
+		Assert.IsTrue (MpegFrame.TryParse (new BinaryData (data), 0, out var frame), $"{name} index {index}");
+
+		Assert.AreEqual (kbps, frame!.Bitrate, $"{name} index {index}");
+	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
 	[TestMethod]
 	[DataRow (0x10, 32)]  // Index 1
 	[DataRow (0x20, 40)]  // Index 2

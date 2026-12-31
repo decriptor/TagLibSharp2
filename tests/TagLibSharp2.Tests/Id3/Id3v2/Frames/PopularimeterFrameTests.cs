@@ -137,17 +137,6 @@ public class PopularimeterFrameTests
 	}
 
 	[TestMethod]
-	public void RenderContent_ZeroPlayCount_DoesNotWriteCounter ()
-	{
-		var frame = new PopularimeterFrame ("test@test.com", 128, 0);
-
-		var rendered = frame.RenderContent ();
-
-		// Should be email + null + rating = 14 + 1 + 1 = 16 bytes
-		Assert.AreEqual ("test@test.com".Length + 2, rendered.Length);
-	}
-
-	[TestMethod]
 	public void RenderContent_LargePlayCount_RoundTrips ()
 	{
 		ulong largeCount = 0xFFFFFFFF; // Max 32-bit value
@@ -183,5 +172,17 @@ public class PopularimeterFrameTests
 		Assert.AreEqual ((byte)128, PopularimeterFrame.StarsToRating (3));   // 3 stars
 		Assert.AreEqual ((byte)196, PopularimeterFrame.StarsToRating (4));   // 4 stars
 		Assert.AreEqual ((byte)255, PopularimeterFrame.StarsToRating (5));   // 5 stars
+	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void RenderContent_ZeroPlayCount_DoesNotWriteCounter ()
+	{
+		var frame = new PopularimeterFrame ("test@test.com", 128, 0);
+
+		var rendered = frame.RenderContent ();
+
+		// Should be email + null + rating = 14 + 1 + 1 = 16 bytes
+		Assert.AreEqual ("test@test.com".Length + 2, rendered.Length);
 	}
 }

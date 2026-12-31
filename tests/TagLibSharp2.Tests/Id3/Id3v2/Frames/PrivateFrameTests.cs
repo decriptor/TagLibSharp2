@@ -37,7 +37,7 @@ public class PrivateFrameTests
 
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("com.example.app", result.Frame!.OwnerId);
-		Assert.AreEqual (5, result.Frame.Data.Length);
+		CollectionAssert.AreEqual ((byte[])[1, 2, 3, 4, 5], result.Frame.Data.ToArray ());
 	}
 
 	[TestMethod]

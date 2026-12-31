@@ -385,8 +385,7 @@ public sealed class Mp3FileTests
 		// Side info (32 bytes for stereo)
 		frameData.Add (new byte[32]);
 
-		// Xing header with frame count
-		// Frame count for ~107 seconds, and a byte count that fits this frame
+		// Xing header with a frame count of 4717 and a byte count that fits this frame
 		frameData.Add (TestBuilders.Mpeg.CreateXingHeader (4717, 400));
 
 		// Pad to full frame size
@@ -403,7 +402,9 @@ public sealed class Mp3FileTests
 		Assert.AreEqual (44100, result.File.Properties.SampleRate);
 		Assert.AreEqual (2, result.File.Properties.Channels);
 		Assert.IsTrue (result.File.Properties.IsVbr);
-		Assert.IsTrue (result.File.Duration?.TotalSeconds > 100);
+		// 4717 frames x 1152 samples = 5,433,984 samples, / 44100 = 123.2195918367 s: 1,232,195,918.37 ticks of 100 ns,
+		// so 1,232,195,918 cut off or to the nearest. One sample more or less is 226 ticks.
+		Assert.AreEqual (1_232_195_918, result.File.Duration!.Value.Ticks);
 	}
 
 	[TestMethod]
@@ -435,6 +436,9 @@ public sealed class Mp3FileTests
 		Assert.AreEqual (44100, result.File.Properties.SampleRate);
 		Assert.AreEqual (128, result.File.Properties.Bitrate);
 		Assert.IsFalse (result.File.Properties.IsVbr);
+		// 50,000 bytes at a constant 128,000 bits a second: 50,000 x 8 / 128,000 = 3.125 s, 31,250,000 ticks of 100 ns
+		// exactly. One byte more or less is 625 ticks.
+		Assert.AreEqual (31_250_000, result.File.Duration!.Value.Ticks);
 	}
 
 	[TestMethod]
@@ -484,8 +488,6 @@ public sealed class Mp3FileTests
 		Assert.IsTrue (reRead.IsSuccess);
 		Assert.AreEqual ("Modified Title", reRead.File!.Title);
 	}
-
-
 
 	[TestMethod]
 	public async Task ReadFromFileAsync_WithMockFileSystem_ParsesTag ()
@@ -579,6 +581,8 @@ public sealed class Mp3FileTests
 		Assert.AreEqual (TestConstants.Metadata.Title, result.File!.Title);
 		Assert.AreEqual ("/test.mp3", result.File.SourcePath);
 	}
+
+
 
 	[TestMethod]
 	public void ReadFromFile_FileNotFound_ReturnsFailure ()

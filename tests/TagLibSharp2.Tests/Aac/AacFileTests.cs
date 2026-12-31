@@ -65,6 +65,9 @@ public class AacFileTests
 
 		var expected = (int)(431 * 400 * 8 / props.Duration.TotalSeconds / 1000);
 		Assert.AreEqual (expected, props.Bitrate);
+		// 431 frames of 400 bytes over 431 x 1024 / 44100 s: 400 x 8 x 44100 / 1024 = 137,812.5 bits a second, which
+		// is 137 kbps: this library cuts a bit rate off to whole kbps (Rates.Kbps), as the line above does.
+		Assert.AreEqual (137, props.Bitrate);
 	}
 
 	[TestMethod]
