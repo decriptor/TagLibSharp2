@@ -75,6 +75,7 @@ public class OggCrcTests
 		var crc = OggCrc.Calculate (data);
 		// Just verify it completes and returns a non-zero value for random data
 		Assert.IsTrue (crc != 0 || data.All (b => b == 0)); // Zero CRC only expected if all zeros
+
 		// The kit's bit-by-bit CRC of RFC 3533 §6, which shares no code with the library's table.
 		Assert.AreEqual (TestBuilders.Ogg.PageCrc (data), crc);
 	}
