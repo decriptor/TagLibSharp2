@@ -14,6 +14,8 @@ namespace TagLibSharp2.Tests.Id3.Id3v2.Frames;
 public sealed class UserTextFrameTests
 {
 
+
+
 	[TestMethod]
 	public void Constructor_WithDescriptionAndValue_SetsProperties ()
 	{
@@ -31,8 +33,6 @@ public sealed class UserTextFrameTests
 
 		Assert.AreEqual (TextEncodingType.Latin1, frame.Encoding);
 	}
-
-
 
 	[TestMethod]
 	public void Read_Latin1Encoding_ReadsCorrectly ()
@@ -112,36 +112,6 @@ public sealed class UserTextFrameTests
 		Assert.AreEqual ("VAL", result.Frame.Value);
 	}
 
-
-
-	[TestMethod]
-	public void RenderContent_Latin1_RendersCorrectly ()
-	{
-		var frame = new UserTextFrame ("TEST", "hello", TextEncodingType.Latin1);
-
-		var rendered = frame.RenderContent ();
-
-		// encoding + "TEST" + null + "hello"
-		Assert.AreEqual (11, rendered.Length);
-		Assert.AreEqual (0x00, rendered.Span[0]); // Latin1 encoding
-		Assert.AreEqual ((byte)'T', rendered.Span[1]);
-		Assert.AreEqual ((byte)'E', rendered.Span[2]);
-		Assert.AreEqual ((byte)'S', rendered.Span[3]);
-		Assert.AreEqual ((byte)'T', rendered.Span[4]);
-		Assert.AreEqual (0x00, rendered.Span[5]); // Null terminator
-		Assert.AreEqual ((byte)'h', rendered.Span[6]);
-	}
-
-	[TestMethod]
-	public void RenderContent_Utf8_RendersCorrectly ()
-	{
-		var frame = new UserTextFrame ("DESC", "value");
-
-		var rendered = frame.RenderContent ();
-
-		Assert.AreEqual (0x03, rendered.Span[0]); // UTF-8 encoding
-	}
-
 	[TestMethod]
 	public void RenderContent_RoundTrip_PreservesData ()
 	{
@@ -154,8 +124,6 @@ public sealed class UserTextFrameTests
 		Assert.AreEqual (original.Description, readResult.Frame!.Description);
 		Assert.AreEqual (original.Value, readResult.Frame.Value);
 	}
-
-
 
 	[TestMethod]
 	public void EmptyDescription_WorksCorrectly ()
@@ -195,4 +163,32 @@ public sealed class UserTextFrameTests
 		Assert.AreEqual ("Test with unicode: \u00e9\u00e8\u00ea", readResult.Frame!.Value);
 	}
 
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void RenderContent_Latin1_RendersCorrectly ()
+	{
+		var frame = new UserTextFrame ("TEST", "hello", TextEncodingType.Latin1);
+
+		var rendered = frame.RenderContent ();
+
+		// encoding + "TEST" + null + "hello"
+		Assert.AreEqual (11, rendered.Length);
+		Assert.AreEqual (0x00, rendered.Span[0]); // Latin1 encoding
+		Assert.AreEqual ((byte)'T', rendered.Span[1]);
+		Assert.AreEqual ((byte)'E', rendered.Span[2]);
+		Assert.AreEqual ((byte)'S', rendered.Span[3]);
+		Assert.AreEqual ((byte)'T', rendered.Span[4]);
+		Assert.AreEqual (0x00, rendered.Span[5]); // Null terminator
+		Assert.AreEqual ((byte)'h', rendered.Span[6]);
+	}
+
+	[TestMethod]
+	public void RenderContent_Utf8_RendersCorrectly ()
+	{
+		var frame = new UserTextFrame ("DESC", "value");
+
+		var rendered = frame.RenderContent ();
+
+		Assert.AreEqual (0x03, rendered.Span[0]); // UTF-8 encoding
+	}
 }

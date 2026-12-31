@@ -182,6 +182,75 @@ public sealed class Id3v2CompressedFrameSaveTests
 		Assert.IsLessThan (InflateBudget.PerSave, cost40 - cost20, $"20 tags: {cost20} bytes, 40 tags: {cost40} bytes");
 	}
 
+	const int StackedTags = 40;
+	const int MiB = 1024 * 1024;
+
+	// Forty stacked v2.3 tags, each one compressed CHAP ("c0" to "c39") that embeds a compressed TIT3 of 16 MiB: the
+	// encoding byte 3 (UTF-8, which v2.3 does not define, §3.3) and 16 MiB - 1 letters. The TIT3 is returned as each
+	// chapter holds it.
+	static (byte[] File, byte[] StoredTit3) StackOfCompressedChapters ()
+	{
+		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 16 * MiB - 1)];
+		var tit3 = TestBuilders.Id3v2.CreateCompressedFrame ("TIT3", TestBuilders.Id3v2.CompressZlib (text), text.Length, 3);
+		var bytes = new List<byte> ();
+		for (var i = 0; i < StackedTags; i++) {
+			var chap = TestBuilders.Id3v2.CreateChapterBody ("c" + i, 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, tit3);
+			bytes.AddRange (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateCompressedFrame ("CHAP", TestBuilders.Id3v2.CompressZlib (chap), chap.Length, 3)));
+		}
+		bytes.AddRange (AacTestBuilder.Mp3Frames (4));
+		return ([.. bytes], tit3);
+	}
+
+	// A render re-encodes the frames a CHAP embeds within one save budget, 16 MiB, however many frames ask (#275). Each
+	// TIT3 here is UTF-8 in a v2.3 tag, so a render writes it again in an encoding v2.3 defines (#255), which means
+	// inflating its 16 MiB: the whole budget. So exactly one of the forty is written again, uncompressed, in
+	// ISO-8859-1; the other thirty-nine cannot be inflated and are written as stored, byte for byte. A second
+	// budget granted anywhere in the render writes a second TIT3 again. Each CHAP is itself written again, uncompressed,
+	// as Save_CompressedV23ChapterEmbeddingAUtf8Frame_IsWrittenAgain shows, so its TIT3 lies open in the tag.
+	[TestMethod]
+	public void Render_StackOfCompressedChapters_WritesOneTitleAgainAndKeepsTheOthersAsStored ()
+	{
+		var (stack, storedTit3) = StackOfCompressedChapters ();
+		var tag = Mp3File.Read (stack).File!.Id3v2Tag!;
+
+		var rendered = tag.Render ().ToArray ();
+
+		// The merged tag is v2.3, as the first tag is: 10 header bytes (§3.1: the identifier, version 3 revision 0, no
+		// flag, so no unsynchronisation and no extended header, and a syncsafe size), then frames with big-endian sizes
+		// (§3.3), then padding of zero bytes to the end of the tag, which is the end of the render.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00], rendered[..6]);
+		Assert.IsTrue (rendered[6..10].All (b => b < 0x80), "a syncsafe size has no high bit set");
+		var end = 10 + ((rendered[6] << 21) | (rendered[7] << 14) | (rendered[8] << 7) | rendered[9]);
+		Assert.HasCount (end, rendered);
+		var titles = new List<byte[]> ();
+		var at = 10;
+		while (at + 10 <= end && rendered[at] != 0) {
+			var size = (rendered[at + 4] << 24) | (rendered[at + 5] << 16) | (rendered[at + 6] << 8) | rendered[at + 7];
+			// CHAP with no flags; its body is the element ID, a terminator and four 32-bit fields (Chapter Frame
+			// Addendum §3.1: 1000 ms is 00 00 03 E8), then the embedded frame, which is the rest of the body.
+			byte[] head = [.. "CHAP"u8, .. rendered[(at + 4)..(at + 8)], 0, 0, .. Encoding.ASCII.GetBytes ("c" + titles.Count), 0,
+				0, 0, 0, 0, 0, 0, 0x03, 0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+			CollectionAssert.AreEqual (head, rendered[at..(at + head.Length)], $"chapter {titles.Count}");
+			titles.Add (rendered[(at + head.Length)..(at + 10 + size)]);
+			at += 10 + size;
+		}
+
+		Assert.AreEqual (-1, rendered.AsSpan (at).IndexOfAnyExcept ((byte)0), "padding after the last frame");
+		Assert.HasCount (StackedTags, titles);
+		var writtenAgain = titles.Where (title => !title.AsSpan ().SequenceEqual (storedTit3)).ToList ();
+		Assert.HasCount (1, writtenAgain, $"{StackedTags - writtenAgain.Count} of {StackedTags} embedded frames are as stored");
+		// The one written again: TIT3, a big-endian size, no flags, an encoding v2.3 defines and all its text.
+		var again = writtenAgain[0];
+		CollectionAssert.AreEqual ((byte[])[.. "TIT3"u8], again[..4]);
+		Assert.AreEqual (again.Length - 10, (again[4] << 24) | (again[5] << 16) | (again[6] << 8) | again[7]);
+		Assert.AreEqual (0, again[8] | again[9], "TIT3 flags");
+		// ID3v2.3.0 §3.3 defines encodings 0, ISO-8859-1, and 1, UTF-16. Text that fits ISO-8859-1 is written in it
+		// (#255), so the body is the byte 00 and the 16 MiB - 1 letters, one byte each.
+		Assert.AreEqual (0, again[10], "TIT3 encoding");
+		Assert.HasCount (10 + 16 * MiB, again);
+		Assert.AreEqual (-1, again.AsSpan (11).IndexOfAnyExcept ((byte)'a'));
+	}
+
 	// Only compression keeps a frame as stored. A frame with other format flags and no compression is written again with
 	// none, as before: grouped (v2.4 0x40, v2.3 0x20, the group byte first), unsynchronised (v2.4 0x02), or with only a
 	// data length indicator (v2.4 0x01, a syncsafe size first).

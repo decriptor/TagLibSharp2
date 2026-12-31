@@ -340,6 +340,25 @@ public class InvolvedPeopleFrameTests
 		Assert.AreEqual ("Bob Clearmountain", result.Frame.GetPerson ("mixer"));
 	}
 
+	// ID3v2.3 defines encodings 0 and 1 only (§3.3), so a v2.3 writer's Unicode IPLS is UTF-16 with a BOM before each
+	// string and a 16-bit terminator after it (§4.4). Two pairs, so a role taken for a person shows.
+	[TestMethod]
+	public void Read_Utf16IplsFrame_ParsesPairs ()
+	{
+		byte[] data = [0x01,
+			.. TestBuilders.Id3v2.CreateUtf16String ("mixer"), 0x00, 0x00,
+			.. TestBuilders.Id3v2.CreateUtf16String ("Bob Clearmountain"), 0x00, 0x00,
+			.. TestBuilders.Id3v2.CreateUtf16String ("producer"), 0x00, 0x00,
+			.. TestBuilders.Id3v2.CreateUtf16String ("Al"), 0x00, 0x00];
+
+		var result = InvolvedPeopleFrame.Read ("IPLS", data, Id3v2Version.V23);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (2, result.Frame!.Count);
+		Assert.AreEqual ("Bob Clearmountain", result.Frame.GetPerson ("mixer"));
+		Assert.AreEqual ("Al", result.Frame.GetPerson ("producer"));
+	}
+
 	[TestMethod]
 	public void Read_EmptyData_ReturnsFailure ()
 	{

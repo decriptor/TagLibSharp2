@@ -150,6 +150,199 @@ public class Id3v1TagTests
 
 
 
+	// ID3v1.1 (https://id3.org/ID3v1): 128 bytes. "TAG" at 0, the title at 3, the artist at 33 and the album at 63 (30
+	// bytes each), the year at 93 (4), the comment at 97 (28), a zero byte at 125 that says a track follows, the track at
+	// 126 and the genre index at 127 (17 is Rock). A field shorter than its space is filled with zero bytes.
+	[TestMethod]
+	public void Render_Version11_PutsEachFieldAtItsOffset ()
+	{
+		var tag = new Id3v1Tag {
+			Title = "Title",
+			Artist = "Artist",
+			Album = "Album",
+			Year = "1999",
+			Comment = "Comment",
+			Track = 7,
+			Genre = "Rock"
+		};
+
+		var data = tag.Render ().ToArray ();
+
+		var expected = new byte[128];
+		"TAG"u8.CopyTo (expected);
+		"Title"u8.CopyTo (expected.AsSpan (3));
+		"Artist"u8.CopyTo (expected.AsSpan (33));
+		"Album"u8.CopyTo (expected.AsSpan (63));
+		"1999"u8.CopyTo (expected.AsSpan (93));
+		"Comment"u8.CopyTo (expected.AsSpan (97));
+		expected[126] = 7;
+		expected[127] = 17;
+		CollectionAssert.AreEqual (expected, data);
+	}
+
+	// ID3v1.0: with no track the comment has all 30 bytes, 97 to 126. A field longer than its space is cut to it:
+	// 50 X's leave 30 at 3 to 32, and the artist at 33 is untouched. A field with no value is zero bytes, and no genre
+	// is index 255.
+	[TestMethod]
+	public void Render_NoTrackAndLongFields_FillTheirSpaceAndNoMore ()
+	{
+		var tag = new Id3v1Tag {
+			Title = new string ('X', 50),
+			Comment = new string ('c', 30)
+		};
+
+		var data = tag.Render ().ToArray ();
+
+		var expected = new byte[128];
+		"TAG"u8.CopyTo (expected);
+		expected.AsSpan (3, 30).Fill ((byte)'X');
+		expected.AsSpan (97, 30).Fill ((byte)'c');
+		expected[127] = 255;
+		CollectionAssert.AreEqual (expected, data);
+	}
+
+	[TestMethod]
+	public void Render_GenreByName_SetsCorrectIndex ()
+	{
+		var tag = new Id3v1Tag {
+			Genre = "Jazz"
+		};
+
+		var data = tag.Render ();
+
+		Assert.AreEqual (8, data[127]); // Jazz = genre index 8
+	}
+
+	[TestMethod]
+	public void Render_UnknownGenre_SetsUndefined ()
+	{
+		var tag = new Id3v1Tag {
+			Genre = "Unknown Genre Name"
+		};
+
+		var data = tag.Render ();
+
+		Assert.AreEqual (255, data[127]); // Undefined
+	}
+
+	[TestMethod]
+	public void RoundTrip_AllFields_PreservesData ()
+	{
+		var original = new Id3v1Tag {
+			Title = "Round Trip",
+			Artist = "Test Artist",
+			Album = "Test Album",
+			Year = "2024",
+			Comment = "A comment",
+			Genre = "Rock"
+		};
+
+		var rendered = original.Render ();
+		var result = Id3v1Tag.Read (rendered.Span);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (original.Title, result.Tag!.Title);
+		Assert.AreEqual (original.Artist, result.Tag.Artist);
+		Assert.AreEqual (original.Album, result.Tag.Album);
+		Assert.AreEqual (original.Year, result.Tag.Year);
+		Assert.AreEqual (original.Comment, result.Tag.Comment);
+		Assert.AreEqual (original.Genre, result.Tag.Genre);
+	}
+
+	[TestMethod]
+	public void RoundTrip_Version11_PreservesTrack ()
+	{
+		var original = new Id3v1Tag {
+			Title = "With Track",
+			Comment = "Short comment",
+			Track = 12
+		};
+
+		var rendered = original.Render ();
+		var result = Id3v1Tag.Read (rendered.Span);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (12u, result.Tag!.Track);
+		Assert.AreEqual ("Short comment", result.Tag.Comment);
+	}
+
+
+
+	[TestMethod]
+	public void RoundTrip_EmptyTag_PreservesEmpty ()
+	{
+		var original = new Id3v1Tag ();
+
+		var rendered = original.Render ();
+		var result = Id3v1Tag.Read (rendered.Span);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.IsTrue (result.Tag!.IsEmpty);
+	}
+
+	[TestMethod]
+	public void GenreIndex_OutOfRange_ReturnsNull ()
+	{
+		Assert.IsNull (Id3v1Genre.GetName (255));
+		Assert.IsNull (Id3v1Genre.GetName (200));
+	}
+
+	[TestMethod]
+	public void GenreName_ValidName_ReturnsIndex ()
+	{
+		Assert.AreEqual (0, Id3v1Genre.GetIndex ("Blues"));
+		Assert.AreEqual (17, Id3v1Genre.GetIndex ("Rock"));
+		Assert.AreEqual (13, Id3v1Genre.GetIndex ("Pop"));
+	}
+
+	[TestMethod]
+	public void GenreName_CaseInsensitive_ReturnsIndex ()
+	{
+		Assert.AreEqual (0, Id3v1Genre.GetIndex ("blues"));
+		Assert.AreEqual (0, Id3v1Genre.GetIndex ("BLUES"));
+		Assert.AreEqual (17, Id3v1Genre.GetIndex ("ROCK"));
+	}
+
+	[TestMethod]
+	public void GenreName_Unknown_ReturnsUndefined ()
+	{
+		Assert.AreEqual (255, Id3v1Genre.GetIndex ("Not A Genre"));
+		Assert.AreEqual (255, Id3v1Genre.GetIndex (null));
+		Assert.AreEqual (255, Id3v1Genre.GetIndex (""));
+	}
+
+
+
+
+
+	[TestMethod]
+	public void Clear_ResetsAllFields ()
+	{
+		var tag = new Id3v1Tag {
+			Title = "Test",
+			Artist = "Artist",
+			Track = 5
+		};
+
+		tag.Clear ();
+
+		Assert.IsTrue (tag.IsEmpty);
+		Assert.IsNull (tag.Title);
+		Assert.IsNull (tag.Artist);
+		Assert.IsNull (tag.Track);
+	}
+
+	[TestMethod]
+	public void IsEmpty_WithAnyField_ReturnsFalse ()
+	{
+		var tag = new Id3v1Tag { Title = "X" };
+		Assert.IsFalse (tag.IsEmpty);
+
+		tag = new Id3v1Tag { Track = 1 };
+		Assert.IsFalse (tag.IsEmpty);
+	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
 	[TestMethod]
 	public void Render_BasicTag_Creates128Bytes ()
 	{
@@ -194,87 +387,6 @@ public class Id3v1TagTests
 	}
 
 	[TestMethod]
-	public void Render_GenreByName_SetsCorrectIndex ()
-	{
-		var tag = new Id3v1Tag {
-			Genre = "Jazz"
-		};
-
-		var data = tag.Render ();
-
-		Assert.AreEqual (8, data[127]); // Jazz = genre index 8
-	}
-
-	[TestMethod]
-	public void Render_UnknownGenre_SetsUndefined ()
-	{
-		var tag = new Id3v1Tag {
-			Genre = "Unknown Genre Name"
-		};
-
-		var data = tag.Render ();
-
-		Assert.AreEqual (255, data[127]); // Undefined
-	}
-
-
-
-	[TestMethod]
-	public void RoundTrip_AllFields_PreservesData ()
-	{
-		var original = new Id3v1Tag {
-			Title = "Round Trip",
-			Artist = "Test Artist",
-			Album = "Test Album",
-			Year = "2024",
-			Comment = "A comment",
-			Genre = "Rock"
-		};
-
-		var rendered = original.Render ();
-		var result = Id3v1Tag.Read (rendered.Span);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (original.Title, result.Tag!.Title);
-		Assert.AreEqual (original.Artist, result.Tag.Artist);
-		Assert.AreEqual (original.Album, result.Tag.Album);
-		Assert.AreEqual (original.Year, result.Tag.Year);
-		Assert.AreEqual (original.Comment, result.Tag.Comment);
-		Assert.AreEqual (original.Genre, result.Tag.Genre);
-	}
-
-	[TestMethod]
-	public void RoundTrip_Version11_PreservesTrack ()
-	{
-		var original = new Id3v1Tag {
-			Title = "With Track",
-			Comment = "Short comment",
-			Track = 12
-		};
-
-		var rendered = original.Render ();
-		var result = Id3v1Tag.Read (rendered.Span);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (12u, result.Tag!.Track);
-		Assert.AreEqual ("Short comment", result.Tag.Comment);
-	}
-
-	[TestMethod]
-	public void RoundTrip_EmptyTag_PreservesEmpty ()
-	{
-		var original = new Id3v1Tag ();
-
-		var rendered = original.Render ();
-		var result = Id3v1Tag.Read (rendered.Span);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.IsTrue (result.Tag!.IsEmpty);
-	}
-
-
-
-	[TestMethod]
 	public void GenreIndex_StandardGenres_MapCorrectly ()
 	{
 		Assert.AreEqual ("Blues", Id3v1Genre.GetName (0));
@@ -284,65 +396,5 @@ public class Id3v1TagTests
 		Assert.AreEqual ("Disco", Id3v1Genre.GetName (4));
 		Assert.AreEqual ("Rock", Id3v1Genre.GetName (17));
 		Assert.AreEqual ("Pop", Id3v1Genre.GetName (13));
-	}
-
-	[TestMethod]
-	public void GenreIndex_OutOfRange_ReturnsNull ()
-	{
-		Assert.IsNull (Id3v1Genre.GetName (255));
-		Assert.IsNull (Id3v1Genre.GetName (200));
-	}
-
-	[TestMethod]
-	public void GenreName_ValidName_ReturnsIndex ()
-	{
-		Assert.AreEqual (0, Id3v1Genre.GetIndex ("Blues"));
-		Assert.AreEqual (17, Id3v1Genre.GetIndex ("Rock"));
-		Assert.AreEqual (13, Id3v1Genre.GetIndex ("Pop"));
-	}
-
-	[TestMethod]
-	public void GenreName_CaseInsensitive_ReturnsIndex ()
-	{
-		Assert.AreEqual (0, Id3v1Genre.GetIndex ("blues"));
-		Assert.AreEqual (0, Id3v1Genre.GetIndex ("BLUES"));
-		Assert.AreEqual (17, Id3v1Genre.GetIndex ("ROCK"));
-	}
-
-	[TestMethod]
-	public void GenreName_Unknown_ReturnsUndefined ()
-	{
-		Assert.AreEqual (255, Id3v1Genre.GetIndex ("Not A Genre"));
-		Assert.AreEqual (255, Id3v1Genre.GetIndex (null));
-		Assert.AreEqual (255, Id3v1Genre.GetIndex (""));
-	}
-
-
-
-	[TestMethod]
-	public void Clear_ResetsAllFields ()
-	{
-		var tag = new Id3v1Tag {
-			Title = "Test",
-			Artist = "Artist",
-			Track = 5
-		};
-
-		tag.Clear ();
-
-		Assert.IsTrue (tag.IsEmpty);
-		Assert.IsNull (tag.Title);
-		Assert.IsNull (tag.Artist);
-		Assert.IsNull (tag.Track);
-	}
-
-	[TestMethod]
-	public void IsEmpty_WithAnyField_ReturnsFalse ()
-	{
-		var tag = new Id3v1Tag { Title = "X" };
-		Assert.IsFalse (tag.IsEmpty);
-
-		tag = new Id3v1Tag { Track = 1 };
-		Assert.IsFalse (tag.IsEmpty);
 	}
 }

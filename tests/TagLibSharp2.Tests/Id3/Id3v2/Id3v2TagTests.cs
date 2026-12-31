@@ -53,39 +53,6 @@ public class Id3v2TagTests
 	}
 
 	[TestMethod]
-	public void Read_TagWithTitleFrame_ParsesTitle ()
-	{
-		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Title, TestConstants.Metadata.Title, TestConstants.Id3v2.Version4);
-
-		var result = Id3v2Tag.Read (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (TestConstants.Metadata.Title, result.Tag!.Title);
-	}
-
-	[TestMethod]
-	public void Read_TagWithArtistFrame_ParsesArtist ()
-	{
-		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Artist, TestConstants.Metadata.Artist, TestConstants.Id3v2.Version4);
-
-		var result = Id3v2Tag.Read (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (TestConstants.Metadata.Artist, result.Tag!.Artist);
-	}
-
-	[TestMethod]
-	public void Read_TagWithAlbumFrame_ParsesAlbum ()
-	{
-		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Album, TestConstants.Metadata.Album, TestConstants.Id3v2.Version4);
-
-		var result = Id3v2Tag.Read (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (TestConstants.Metadata.Album, result.Tag!.Album);
-	}
-
-	[TestMethod]
 	public void Read_TagWithMultipleFrames_ParsesAll ()
 	{
 		var data = TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4,
@@ -498,29 +465,77 @@ public class Id3v2TagTests
 
 
 
+	// A frame of 128 bytes or more is where the two size encodings differ. ID3v2.3.0 §3.3 gives the frame size as a
+	// 32-bit big-endian integer: 385 is 00 00 01 81. A second frame follows, found only when the first size is right.
+	// Read seven bits a byte those bytes say 1 x 128 + 1 = 129, or 1 x 128 + 129 = 257 with the high bit left in; both
+	// fit the tag too, and a reader that took either finds a shorter title and, where the next frame would start, the
+	// rest of the title.
 	[TestMethod]
 	public void Read_V23_UsesBigEndianFrameSize ()
 	{
-		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Title, "Test", TestConstants.Id3v2.Version3);
+		var title = new string ('A', 384);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3,
+			TestBuilders.Id3v2.CreateFrameWithRawSize ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, title), 0x00, 0x00, 0x01, 0x81),
+			TestBuilders.Id3v2.CreateTextFrame ("TALB", "B", TestConstants.Id3v2.Version3));
+		// A header, then frames of 10 + 385 and 10 + 2 bytes: 407.
+		Assert.HasCount (10 + 407, data);
+		// The tag's own size is syncsafe in v2.3 as well (§3.1): 407 is 3 x 128 + 23, 00 00 03 17.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x03, 0x17], data[..10]);
 
 		var result = Id3v2Tag.Read (data);
 
 		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual ("Test", result.Tag!.Title);
+		Assert.AreEqual (title, result.Tag!.Title);
+		Assert.AreEqual ("B", result.Tag.Album);
 	}
 
+	// A v2.3 size with no high bit set, where both readings fit the tag: 00 00 01 48 is 328 as the big-endian integer
+	// ID3v2.3.0 §3.3 defines and 200 read seven bits a byte. The frame is 328 bytes and a second frame follows it. A
+	// reader that took 200 because the bytes could be syncsafe finds a title of 199 letters and, where the next frame
+	// would start, the rest of the title: "AAAA" with a size of 41 41 41 41, which fits nothing, so no album.
+	[TestMethod]
+	public void Read_V23_FrameSizeThatCouldBeSyncsafe_IsBigEndianWhenThatFits ()
+	{
+		var title = new string ('A', 327);
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3,
+			TestBuilders.Id3v2.CreateFrameWithRawSize ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, title), 0x00, 0x00, 0x01, 0x48),
+			TestBuilders.Id3v2.CreateTextFrame ("TALB", "B", TestConstants.Id3v2.Version3));
+		// A header, then frames of 10 + 328 and 10 + 2 bytes: 350.
+		Assert.HasCount (10 + 350, data);
+		// The tag's own size, syncsafe (§3.1): 350 is 2 x 128 + 94, 00 00 02 5E.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02, 0x5E], data[..10]);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (title, result.Tag!.Title);
+		Assert.AreEqual ("B", result.Tag.Album);
+	}
+
+	// id3v2.4.0-structure §4 gives the frame size as a syncsafe integer, seven bits a byte: 200 is 00 00 01 48. Read
+	// as a big-endian integer those bytes say 328. The tag ends in 128 bytes of padding (§3.3), so the 328 bytes fit as
+	// well (the frames are 222 bytes, and 10 + 328 = 338 of the body's 350): a reader that took the big-endian size, at
+	// once or as a fallback, would read the album frame and the padding as the title's text and find no album.
 	[TestMethod]
 	public void Read_V24_UsesSyncsafeFrameSize ()
 	{
-		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Title, "Test", TestConstants.Id3v2.Version4);
+		var title = new string ('A', 199);
+		// The frame header with no flag set is the same ten bytes in v2.3 and v2.4 but for how the size is read. After
+		// the frames of 10 + 200 and 10 + 2 bytes, 222, come 128 zero bytes of padding.
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4,
+			TestBuilders.Id3v2.CreateFrameWithRawSize ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, title), 0x00, 0x00, 0x01, 0x48),
+			TestBuilders.Id3v2.CreateTextFrame ("TALB", "B", TestConstants.Id3v2.Version4),
+			new byte[128]);
+		// The tag's own size, syncsafe: 350 is 2 x 128 + 94, 00 00 02 5E.
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x5E], data[..10]);
+		Assert.HasCount (360, data);
 
 		var result = Id3v2Tag.Read (data);
 
 		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual ("Test", result.Tag!.Title);
+		Assert.AreEqual (title, result.Tag!.Title);
+		Assert.AreEqual ("B", result.Tag.Album);
 	}
-
-
 
 	[TestMethod]
 	public void Frames_ReturnsAllFrames ()
@@ -534,6 +549,27 @@ public class Id3v2TagTests
 
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsGreaterThanOrEqualTo (3, result.Tag!.Frames.Count);
+	}
+
+	// The same sizes written: a v2.4 frame of 200 bytes has the size 00 00 01 48, a v2.3 one 00 00 00 C8. The tag's own
+	// size is syncsafe in both versions (ID3v2.3.0 §3.1): the 210 bytes of the frame are 1 x 128 + 82, 00 00 01 52.
+	// The text is one byte a letter in ISO-8859-1 (encoding 0) and in UTF-8 (3), which only v2.4 defines.
+	[TestMethod]
+	[DataRow (Id3v2Version.V24, (byte)4, new byte[] { 0x00, 0x00, 0x01, 0x48 })]
+	[DataRow (Id3v2Version.V23, (byte)3, new byte[] { 0x00, 0x00, 0x00, 0xC8 })]
+	public void Render_FrameOfTwoHundredBytes_WritesTheSizeItsVersionDefines (Id3v2Version version, byte major, byte[] size)
+	{
+		var tag = new Id3v2Tag (version) { Title = new string ('A', 199) };
+
+		var data = tag.Render (paddingSize: 0).ToArray ();
+
+		Assert.AreEqual (10 + 10 + 200, data.Length);
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, major, 0x00, 0x00, 0x00, 0x00, 0x01, 0x52], data[..10]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, .. size, 0x00, 0x00], data[10..20]);
+		// A title set on the tag is UTF-8, encoding 3, this library's documented default for a frame it creates; v2.3
+		// does not define UTF-8 (ID3v2.3.0 §3.3), so there text that fits ISO-8859-1 is written in it, encoding 0.
+		Assert.AreEqual (major == 4 ? 3 : 0, data[20], "encoding");
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..]);
 	}
 
 	[TestMethod]
@@ -558,8 +594,6 @@ public class Id3v2TagTests
 		Assert.IsNull (result.Tag!.GetTextFrame (TestConstants.FrameIds.Title));
 	}
 
-
-
 	[TestMethod]
 	public void Title_SetValue_CreatesOrUpdatesFrame ()
 	{
@@ -579,6 +613,8 @@ public class Id3v2TagTests
 		Assert.AreEqual ("New Artist", tag.Artist);
 		Assert.AreEqual ("New Artist", tag.GetTextFrame (TestConstants.FrameIds.Artist));
 	}
+
+
 
 	[TestMethod]
 	public void Clear_RemovesAllFrames ()
@@ -622,16 +658,6 @@ public class Id3v2TagTests
 	}
 
 	[TestMethod]
-	public void IsEmpty_WithFrames_ReturnsFalse ()
-	{
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
-
-		Assert.IsFalse (tag.IsEmpty);
-	}
-
-
-
-	[TestMethod]
 	public void Render_EmptyTag_CreatesValidHeader ()
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V24);
@@ -662,58 +688,6 @@ public class Id3v2TagTests
 	}
 
 	[TestMethod]
-	public void Render_WithPadding_IncludesPadding ()
-	{
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
-
-		var data = tag.Render (paddingSize: 100);
-
-		// Should include padding in total size
-		Assert.IsGreaterThan (100, data.Length);
-	}
-
-	// ═══════════════════════════════════════════════════════════════
-	// Footer Tests (TDD - ID3v2.4 footer support)
-	// ═══════════════════════════════════════════════════════════════
-
-	[TestMethod]
-	public void Render_WithFooter_Includes10ByteFooter ()
-	{
-		// ID3v2.4 only - footer is 10 bytes with "3DI" magic
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
-
-		var dataWithoutFooter = tag.Render (paddingSize: 0, withFooter: false);
-		var dataWithFooter = tag.Render (paddingSize: 0, withFooter: true);
-
-		// Footer adds exactly 10 bytes
-		Assert.AreEqual (dataWithoutFooter.Length + 10, dataWithFooter.Length);
-	}
-
-	[TestMethod]
-	public void Render_WithFooter_EndsWithMagic3DI ()
-	{
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
-
-		var data = tag.Render (paddingSize: 0, withFooter: true);
-
-		// Footer magic "3DI" at end
-		Assert.AreEqual ((byte)'3', data[data.Length - 10]);
-		Assert.AreEqual ((byte)'D', data[data.Length - 9]);
-		Assert.AreEqual ((byte)'I', data[data.Length - 8]);
-	}
-
-	[TestMethod]
-	public void Render_WithFooter_SetsFooterFlagInHeader ()
-	{
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
-
-		var data = tag.Render (paddingSize: 0, withFooter: true);
-
-		// Header flags at offset 5, footer flag is 0x10 (bit 4)
-		Assert.IsTrue ((data[5] & 0x10) != 0, "Footer flag should be set in header");
-	}
-
-	[TestMethod]
 	public void Render_WithFooter_RoundTripPreservesData ()
 	{
 		var original = new Id3v2Tag (Id3v2Version.V24) {
@@ -727,6 +701,43 @@ public class Id3v2TagTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("Test Title", result.Tag!.Title);
 		Assert.AreEqual ("Test Artist", result.Tag.Artist);
+	}
+
+
+
+	// id3v2.4.0-structure §3.1: "ID3", version 04 00, flags, and the size as a syncsafe integer that counts the frames
+	// and the padding, not the header or the footer. §3.4: the footer is a copy of the header with the identifier "3DI",
+	// and flag bit 4 (10) says it is there. The one frame is 210 bytes: TIT2, the syncsafe size 200 (00 00 01 48), no
+	// flags, the encoding byte and 199 letters. 210 is 1 x 128 + 82, 00 00 01 52. A title set on the tag is UTF-8,
+	// encoding 3, this library's documented default for a frame it creates.
+	[TestMethod]
+	public void Render_WithFooter_IsTheHeaderTheFramesAndTheHeaderAgainAs3DI ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = new string ('A', 199) };
+
+		var data = tag.Render (paddingSize: 0, withFooter: true).ToArray ();
+
+		Assert.AreEqual (10 + 210 + 10, data.Length);
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x10, 0x00, 0x00, 0x01, 0x52], data[..10]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x03], data[10..21]);
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..220]);
+		CollectionAssert.AreEqual ((byte[])[.. "3DI"u8, 0x04, 0x00, 0x10, 0x00, 0x00, 0x01, 0x52], data[220..]);
+	}
+
+	// §3.1 and §3.3: the size counts the padding (210 + 200 = 410, which is 3 x 128 + 26, 00 00 03 1A), and the padding
+	// is zero bytes after the last frame. No footer, so no flag.
+	[TestMethod]
+	public void Render_WithPadding_CountsItInTheSizeAndWritesZerosAfterTheFrames ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = new string ('A', 199) };
+
+		var data = tag.Render (paddingSize: 200).ToArray ();
+
+		Assert.AreEqual (10 + 210 + 200, data.Length);
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x03, 0x1A], data[..10]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x03], data[10..21]);
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..220]);
+		CollectionAssert.AreEqual (new byte[200], data[220..]);
 	}
 
 	[TestMethod]
@@ -1050,5 +1061,95 @@ public class Id3v2TagTests
 		// Should succeed with no frames (header-only is valid, just empty)
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsEmpty (result.Tag!.Frames);
+	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Read_TagWithTitleFrame_ParsesTitle ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Title, TestConstants.Metadata.Title, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Title, result.Tag!.Title);
+	}
+
+	[TestMethod]
+	public void Read_TagWithArtistFrame_ParsesArtist ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Artist, TestConstants.Metadata.Artist, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Artist, result.Tag!.Artist);
+	}
+
+	[TestMethod]
+	public void Read_TagWithAlbumFrame_ParsesAlbum ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Album, TestConstants.Metadata.Album, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Album, result.Tag!.Album);
+	}
+
+	[TestMethod]
+	public void IsEmpty_WithFrames_ReturnsFalse ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
+
+		Assert.IsFalse (tag.IsEmpty);
+	}
+
+	[TestMethod]
+	public void Render_WithPadding_IncludesPadding ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
+
+		var data = tag.Render (paddingSize: 100);
+
+		// Should include padding in total size
+		Assert.IsGreaterThan (100, data.Length);
+	}
+
+	[TestMethod]
+	public void Render_WithFooter_Includes10ByteFooter ()
+	{
+		// ID3v2.4 only - footer is 10 bytes with "3DI" magic
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
+
+		var dataWithoutFooter = tag.Render (paddingSize: 0, withFooter: false);
+		var dataWithFooter = tag.Render (paddingSize: 0, withFooter: true);
+
+		// Footer adds exactly 10 bytes
+		Assert.AreEqual (dataWithoutFooter.Length + 10, dataWithFooter.Length);
+	}
+
+	[TestMethod]
+	public void Render_WithFooter_EndsWithMagic3DI ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
+
+		var data = tag.Render (paddingSize: 0, withFooter: true);
+
+		// Footer magic "3DI" at end
+		Assert.AreEqual ((byte)'3', data[data.Length - 10]);
+		Assert.AreEqual ((byte)'D', data[data.Length - 9]);
+		Assert.AreEqual ((byte)'I', data[data.Length - 8]);
+	}
+
+	[TestMethod]
+	public void Render_WithFooter_SetsFooterFlagInHeader ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
+
+		var data = tag.Render (paddingSize: 0, withFooter: true);
+
+		// Header flags at offset 5, footer flag is 0x10 (bit 4)
+		Assert.IsTrue ((data[5] & 0x10) != 0, "Footer flag should be set in header");
 	}
 }

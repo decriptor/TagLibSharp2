@@ -46,7 +46,7 @@ public class GeneralObjectFrameTests
 		Assert.AreEqual ("text/plain", result.Frame!.MimeType);
 		Assert.AreEqual ("test.txt", result.Frame.FileName);
 		Assert.AreEqual ("Test file", result.Frame.Description);
-		Assert.AreEqual (5, result.Frame.Data.Length);
+		CollectionAssert.AreEqual ((byte[])[72, 101, 108, 108, 111], result.Frame.Data.ToArray ());
 	}
 
 	[TestMethod]
