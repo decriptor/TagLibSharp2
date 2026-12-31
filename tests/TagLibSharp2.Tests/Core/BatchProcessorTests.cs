@@ -15,7 +15,6 @@ public class BatchProcessorTests
 	static readonly string[] FourPathsLastToFirst = ["d.mp3", "c.mp3", "b.mp3", "a.mp3"];
 	static readonly string[] FourPathsUpperCase = ["A.MP3", "B.MP3", "C.MP3", "D.MP3"];
 	static readonly int[] OneToFour = [1, 2, 3, 4];
-	static readonly string[] TwoPaths = ["first.mp3", "second.mp3"];
 
 	[TestMethod]
 	public async Task ProcessAsync_ProcessesAllFiles ()
@@ -169,41 +168,38 @@ public class BatchProcessorTests
 		Assert.IsTrue (results.All (r => r.IsSuccess));
 	}
 
-	// The same for the synchronous entry: the first path's operation does not return until the second path's result
-	// has been stored and reported, so the second finishes first, and the results are still in path order.
+	// The same for the synchronous entry. No operation waits for another: Parallel.For may run two iterations at once
+	// and need not, so each of sixteen operations only takes about a millisecond. Where a second thread joins while
+	// they run, it starts further down the list, a later path finishes before an earlier one, and results kept in
+	// the order they finish would fail here. Where none joins, the paths finish in path order, the run cannot tell
+	// the two orders apart, and the output says so: ProcessAsync_OperationsFinishingLastToFirst_ResultsStayInPathOrder
+	// tells them apart on every run.
 	[TestMethod]
-	public void Process_SecondPathFinishingFirst_ResultsStayInPathOrder ()
+	public void Process_OperationsThatMayOverlap_ResultsStayInPathOrder ()
 	{
-		using var secondReported = new ManualResetEventSlim ();
-		var progress = new SignalOn ("second.mp3", secondReported);
+		var paths = Enumerable.Range (0, 16).Select (i => $"{i:D2}.mp3").ToArray ();
+		var progress = new OrderedProgress ();
 
 		var results = BatchProcessor.Process (
-			TwoPaths,
+			paths,
 			path => {
-				// A deadlock guard, not a measure: the wait ends as soon as the report is made.
-				if (path == "first.mp3" && !secondReported.Wait (TimeSpan.FromMinutes (1)))
-					throw new TimeoutException ("the second path was not processed while the first waited");
+				Thread.Sleep (1);
 				return path.ToUpperInvariant ();
 			},
-			maxDegreeOfParallelism: 2,
+			maxDegreeOfParallelism: 4,
 			progress: progress);
 
-		Assert.HasCount (2, results);
-		Assert.IsNull (results[0].Error, results[0].Error?.Message);
-		Assert.AreEqual ("first.mp3", results[0].Path);
-		Assert.AreEqual ("FIRST.MP3", results[0].Value);
-		Assert.AreEqual ("second.mp3", results[1].Path);
-		Assert.AreEqual ("SECOND.MP3", results[1].Value);
+		Assert.IsTrue (results.All (r => r.IsSuccess));
+		CollectionAssert.AreEqual (paths, results.Select (r => r.Path).ToArray ());
+		CollectionAssert.AreEqual (Enumerable.Range (0, 16).Select (i => $"{i:D2}.MP3").ToArray (), results.Select (r => r.Value).ToArray ());
+		var finished = progress.Reports.OrderBy (r => r.Completed).Select (r => r.CurrentPath).ToArray ();
+		CollectionAssert.AreEquivalent (paths, finished, "each path reported once");
+		TestContext.WriteLine (finished.SequenceEqual (paths)
+			? "The paths finished in path order, so this run did not tell path order from the order they finish in."
+			: $"The paths finished in the order {string.Join (", ", finished)}, and the results are in path order.");
 	}
 
-	sealed class SignalOn (string path, ManualResetEventSlim signal) : IProgress<BatchProgress>
-	{
-		public void Report (BatchProgress value)
-		{
-			if (value.CurrentPath == path)
-				signal.Set ();
-		}
-	}
+	public TestContext TestContext { get; set; } = null!;
 
 	[TestMethod]
 	public void Process_HandlesExceptions ()

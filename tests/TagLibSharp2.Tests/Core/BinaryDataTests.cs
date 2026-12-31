@@ -1775,6 +1775,12 @@ public class BinaryDataTests
 		Assert.AreEqual (hash1, hash2);
 		// Equal objects have equal hash codes, and Empty equals another empty value (Empty_EqualsNewEmpty_IsTrue).
 		Assert.AreEqual (hash1, new BinaryData ([]).GetHashCode ());
+		// An empty collection expression is the one shared empty array, which Empty holds too. The length constructor
+		// makes its own array, so this is an equal value in another array.
+		var other = new BinaryData (0);
+		Assert.IsFalse (other.Memory.Equals (BinaryData.Empty.Memory), "the two values hold one array");
+		Assert.AreEqual (BinaryData.Empty, other);
+		Assert.AreEqual (hash1, other.GetHashCode ());
 	}
 
 	// Exception Tests - Insufficient Data

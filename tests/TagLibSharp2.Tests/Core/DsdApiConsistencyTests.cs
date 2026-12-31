@@ -191,7 +191,9 @@ public class DsdApiConsistencyTests
 		// DFF should have SaveToFileAsync(string path, IFileSystem?, CancellationToken) like DSF
 		var data = CreateMinimalDffFile ();
 		var mockFs = new MockFileSystem ();
-		mockFs.AddFile ("/source.dff", data);
+		// A copy: the file system keeps the array it is given and hands that array out, and the source is compared
+		// with these bytes below.
+		mockFs.AddFile ("/source.dff", [.. data]);
 
 		var readResult = await DffFile.ReadFromFileAsync ("/source.dff", mockFs);
 		Assert.IsTrue (readResult.IsSuccess);
