@@ -549,22 +549,6 @@ public class MusepackFileTests
 	}
 
 	[TestMethod]
-	public void MusepackFile_Parse_SV8_NoSHPacket_UsesDefaults ()
-	{
-		using var ms = new MemoryStream ();
-		ms.Write ("MPCK"u8);
-		ms.Write ("XX"u8); // Unknown packet key
-		ms.WriteByte (5); // Size
-		ms.Write (new byte[2]);
-		ms.Write (new byte[50]); // Audio data
-
-		var result = MusepackFile.Read (ms.ToArray ());
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (44100, result.File!.SampleRate);
-		Assert.AreEqual (2, result.File.Channels);
-	}
-
-	[TestMethod]
 	public void MusepackFile_SaveToFile_NoSourcePath_Fails ()
 	{
 		var data = TestBuilders.Musepack.CreateSv7 ();

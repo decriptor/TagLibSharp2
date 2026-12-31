@@ -71,7 +71,9 @@ public partial class SvgSizeTests
 		Assert.AreEqual (MediaFormat.Svg, opened.Format);
 		Assert.IsNull (((IMediaFile)opened.File!).ImageProperties);
 
-		var percent = System.Text.Encoding.UTF8.GetBytes ("""<svg width="100%" height="50%" viewBox="0 0 30.5 10"></svg>""");
+		// A percentage is a share of a viewport the file does not name (SVG 1.1, "Units"), so it is not a size and the
+		// viewBox gives one. This is the library's choice: ImageMagick 7.1.2 applies the 50% and reports 30x5.
+		var percent = System.Text.Encoding.UTF8.GetBytes ("""<svg width="100%" height="50%" viewBox="0 0 30 10"></svg>""");
 		AssertImage (percent, "drawing.svg", MediaFormat.Svg, 30, 10, "SVG");
 
 		var named = System.Text.Encoding.UTF8.GetBytes ("""<svg stroke-viewBox="0 0 1 1" viewBox="0 0 9 8"></svg>""");

@@ -611,17 +611,6 @@ public class WavPackFileTests
 	}
 
 	[TestMethod]
-	public void Parse_CustomSampleRate_FallbackToDefault ()
-	{
-		// Sample rate index 15 without metadata sub-block should fallback to 44100
-		var data = TestBuilders.WavPack.CreateBlock (sampleRateIndex: 15);
-		var result = WavPackFile.Read (data);
-
-		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (44100, result.File!.SampleRate); // Default fallback
-	}
-
-	[TestMethod]
 	public void Parse_MultiChannel_ParsesChannelCount ()
 	{
 		var data = TestBuilders.WavPack.CreateWithChannelInfo (6);

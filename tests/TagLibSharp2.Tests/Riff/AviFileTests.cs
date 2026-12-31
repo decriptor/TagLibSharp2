@@ -6,6 +6,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit.Contracts;
 
 namespace TagLibSharp2.Tests.Riff;
 
@@ -213,8 +214,14 @@ public class AviFileTests
 		Assert.AreSame (result.GetFileAs<AviFile> ()!.InfoTag, result.Tag);
 	}
 
-	[TestMethod]
-	public void Read_TwoInfoLists_FirstListWins ()
+	// A field two LIST-INFO chunks hold reads as the later one: for these bytes ffprobe 9.1 shows title=Second and
+	// artist=Later, ExifTool 13.71 (-a) lists the titles First then Second, and MediaInfo 26.12 shows "First / Second".
+	// A WAV file reads this way (WavTwoInfoListTests); an AVI file still reads the first list (#379).
+	[ContractTestMethod]
+	[DataRow ("title", "Second")]
+	[DataRow ("artist", "Later")]
+	[KnownFailure (379, "title", Why = "AVI reads the first of two LIST-INFO chunks", Expect = "title reads \"First\"")]
+	public void Read_TwoInfoLists_TheLaterListWins (string field, string expected)
 	{
 		var builder = new AviTestBuilder ();
 		builder.Info.Add (("INAM", "First"));
@@ -222,8 +229,9 @@ public class AviFileTests
 
 		var info = AviFile.Read (builder.Build ()).File!.InfoTag;
 
-		Assert.AreEqual ("First", info.Title);
-		Assert.AreEqual ("Later", info.Artist);
+		var read = field == "title" ? info.Title : info.Artist;
+		if (read != expected)
+			Assert.Fail ($"{field} reads \"{read}\"");
 	}
 
 	[TestMethod]
