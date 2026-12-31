@@ -149,4 +149,24 @@ public sealed class BuilderTests
 		Assert.AreEqual (6, box[21]);
 		Assert.AreEqual (48000u, BinaryPrimitives.ReadUInt32BigEndian (box.AsSpan (32)));
 	}
+
+	// WavPack block format, metadata sub-blocks: the ID byte, the size in 16-bit words, the data. An odd number of data
+	// bytes sets ID_ODD_SIZE (0x40) and takes one padding byte. One size byte counts 255 words, 510 bytes.
+	[TestMethod]
+	public void WavPackSubBlock_IsTheIdTheWordCountAndTheData ()
+	{
+		CollectionAssert.AreEqual (new byte[] { 0x27, 0x02, 1, 2, 3, 4 }, TestBuilders.WavPack.CreateSubBlock (0x27, [1, 2, 3, 4]));
+		CollectionAssert.AreEqual (new byte[] { 0x67, 0x02, 1, 2, 3, 0 }, TestBuilders.WavPack.CreateSubBlock (0x27, [1, 2, 3]));
+		CollectionAssert.AreEqual (new byte[] { 0x21, 0x00 }, TestBuilders.WavPack.CreateSubBlock (0x21, []));
+
+		var most = TestBuilders.WavPack.CreateSubBlock (0, new byte[510]);
+		Assert.AreEqual (255, most[1]);
+		Assert.HasCount (512, most);
+		var odd = TestBuilders.WavPack.CreateSubBlock (0, new byte[509]);
+		Assert.AreEqual (0x40, odd[0]);
+		Assert.AreEqual (255, odd[1]);
+		Assert.HasCount (512, odd);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0, new byte[511]));
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.WavPack.CreateSubBlock (0, new byte[512]));
+	}
 }

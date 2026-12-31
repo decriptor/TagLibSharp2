@@ -100,14 +100,22 @@ public static partial class TestBuilders
 		/// <summary>
 		/// Builds one WavPack metadata sub-block (WavPack block format): the ID byte, the data size in 16-bit words,
 		/// then the data. Data of an odd number of bytes sets ID_ODD_SIZE (0x40) in the ID and is followed by one
-		/// padding byte, as the format says; data of an even number is written as it is, with the ID as given.
+		/// padding byte, as the format says; data of an even number is written as it is, with the ID as given. At most
+		/// 510 bytes, what a one-byte size counts.
 		/// </summary>
 		/// <param name="id">The ID byte, the function in the low 6 bits and flags in the top 2 plus the optional bit 0x20.</param>
 		/// <param name="data">The sub-block data.</param>
-		public static byte[] CreateSubBlock (byte id, byte[] data) =>
-			(data.Length & 1) == 0
+		public static byte[] CreateSubBlock (byte id, byte[] data)
+		{
+			// One size byte counts up to 255 words. A longer sub-block needs ID_LARGE and a 3-byte count, which this
+			// builder does not write: it refuses, so a fixture never holds a count that wrapped.
+			if (data.Length > 510)
+				throw new ArgumentOutOfRangeException (nameof (data), data.Length, "A sub-block with a one-byte size holds at most 510 bytes.");
+
+			return (data.Length & 1) == 0
 				? [id, (byte)(data.Length / 2), .. data]
 				: [(byte)(id | 0x40), (byte)((data.Length + 1) / 2), .. data, 0];
+		}
 
 		/// <summary>
 		/// Builds one WavPack block whose metadata holds a custom sample rate: ID_SAMPLE_RATE, 0x27 (function 7 with
