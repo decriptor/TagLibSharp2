@@ -26,77 +26,6 @@ public class AsfExtendedContentDescriptionTests
 		Assert.AreEqual (0, result.Value.Descriptors.Count);
 	}
 
-	[TestMethod]
-	public void Parse_SingleStringDescriptor_ExtractsCorrectly ()
-	{
-		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
-			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album"));
-
-		var result = AsfExtendedContentDescription.Parse (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (1, result.Value.Descriptors.Count);
-		Assert.AreEqual ("WM/AlbumTitle", result.Value.Descriptors[0].Name);
-		Assert.AreEqual ("Test Album", result.Value.Descriptors[0].StringValue);
-	}
-
-	[TestMethod]
-	public void Parse_SingleDwordDescriptor_ExtractsCorrectly ()
-	{
-		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
-			AsfDescriptor.CreateDword ("WM/TrackNumber", 5));
-
-		var result = AsfExtendedContentDescription.Parse (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (1, result.Value.Descriptors.Count);
-		Assert.AreEqual ("WM/TrackNumber", result.Value.Descriptors[0].Name);
-		Assert.AreEqual (5u, result.Value.Descriptors[0].DwordValue);
-	}
-
-	[TestMethod]
-	public void Parse_SingleQwordDescriptor_ExtractsCorrectly ()
-	{
-		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
-			AsfDescriptor.CreateQword ("WM/Duration", 123456789UL));
-
-		var result = AsfExtendedContentDescription.Parse (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (1, result.Value.Descriptors.Count);
-		Assert.AreEqual ("WM/Duration", result.Value.Descriptors[0].Name);
-		Assert.AreEqual (123456789UL, result.Value.Descriptors[0].QwordValue);
-	}
-
-	[TestMethod]
-	public void Parse_SingleBoolDescriptor_ExtractsCorrectly ()
-	{
-		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
-			AsfDescriptor.CreateBool ("WM/IsCompilation", true));
-
-		var result = AsfExtendedContentDescription.Parse (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (1, result.Value.Descriptors.Count);
-		Assert.AreEqual ("WM/IsCompilation", result.Value.Descriptors[0].Name);
-		Assert.AreEqual (true, result.Value.Descriptors[0].BoolValue);
-	}
-
-	[TestMethod]
-	public void Parse_SingleBinaryDescriptor_ExtractsCorrectly ()
-	{
-		var pictureData = new byte[] { 0x89, 0x50, 0x4E, 0x47 }; // PNG magic
-		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
-			AsfDescriptor.CreateBinary ("WM/Picture", pictureData));
-
-		var result = AsfExtendedContentDescription.Parse (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (1, result.Value.Descriptors.Count);
-		Assert.AreEqual ("WM/Picture", result.Value.Descriptors[0].Name);
-		CollectionAssert.AreEqual (pictureData, result.Value.Descriptors[0].BinaryValue!.Value.ToArray ());
-	}
-
 	// The data of an Extended Content Description Object holding one descriptor of each value type, written out from
 	// ASF specification rev. 01.20.03 §3.11: Descriptor Value Data Type 0 is a Unicode string, 1 a BYTE array, 2 a
 	// BOOL (32 bits in this object), 3 a DWORD, 4 a QWORD, 5 a WORD. With these bytes as the object of a WMA that
@@ -160,25 +89,6 @@ public class AsfExtendedContentDescriptionTests
 		]);
 
 		CollectionAssert.AreEqual (EveryValueType, ext.Render ().ToArray ());
-	}
-
-	[TestMethod]
-	public void Parse_MultipleDescriptors_ExtractsAll ()
-	{
-		var data = AsfTestBuilder.CreateExtendedContentDescriptionData (
-			AsfDescriptor.CreateString ("WM/AlbumTitle", "My Album"),
-			AsfDescriptor.CreateString ("WM/Genre", "Rock"),
-			AsfDescriptor.CreateDword ("WM/TrackNumber", 3),
-			AsfDescriptor.CreateString ("WM/Year", "2025"));
-
-		var result = AsfExtendedContentDescription.Parse (data);
-
-		Assert.IsTrue (result.IsSuccess);
-		Assert.AreEqual (4, result.Value.Descriptors.Count);
-		Assert.AreEqual ("My Album", result.Value.Descriptors[0].StringValue);
-		Assert.AreEqual ("Rock", result.Value.Descriptors[1].StringValue);
-		Assert.AreEqual (3u, result.Value.Descriptors[2].DwordValue);
-		Assert.AreEqual ("2025", result.Value.Descriptors[3].StringValue);
 	}
 
 	[TestMethod]
@@ -281,44 +191,5 @@ public class AsfExtendedContentDescriptionTests
 		Assert.AreEqual (2, rendered.Length);
 		Assert.AreEqual (0, rendered.Span[0]);
 		Assert.AreEqual (0, rendered.Span[1]);
-	}
-
-	[TestMethod]
-	public void RoundTrip_SingleDescriptor_Preserves ()
-	{
-		var original = new AsfExtendedContentDescription ([
-			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album")
-		]);
-
-		var rendered = original.Render ();
-		var parsed = AsfExtendedContentDescription.Parse (rendered.Span);
-
-		Assert.IsTrue (parsed.IsSuccess);
-		Assert.AreEqual (1, parsed.Value.Descriptors.Count);
-		Assert.AreEqual ("WM/AlbumTitle", parsed.Value.Descriptors[0].Name);
-		Assert.AreEqual ("Test Album", parsed.Value.Descriptors[0].StringValue);
-	}
-
-	[TestMethod]
-	public void RoundTrip_MultipleDescriptors_PreservesAll ()
-	{
-		var original = new AsfExtendedContentDescription ([
-			AsfDescriptor.CreateString ("WM/AlbumTitle", "Test Album"),
-			AsfDescriptor.CreateString ("WM/Genre", "Rock"),
-			AsfDescriptor.CreateDword ("WM/TrackNumber", 5),
-			AsfDescriptor.CreateBool ("WM/IsCompilation", true),
-			AsfDescriptor.CreateQword ("Duration", 180000000UL)
-		]);
-
-		var rendered = original.Render ();
-		var parsed = AsfExtendedContentDescription.Parse (rendered.Span);
-
-		Assert.IsTrue (parsed.IsSuccess);
-		Assert.AreEqual (5, parsed.Value.Descriptors.Count);
-		Assert.AreEqual ("Test Album", parsed.Value.Descriptors[0].StringValue);
-		Assert.AreEqual ("Rock", parsed.Value.Descriptors[1].StringValue);
-		Assert.AreEqual (5u, parsed.Value.Descriptors[2].DwordValue);
-		Assert.AreEqual (true, parsed.Value.Descriptors[3].BoolValue);
-		Assert.AreEqual (180000000UL, parsed.Value.Descriptors[4].QwordValue);
 	}
 }
