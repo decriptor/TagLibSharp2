@@ -55,6 +55,30 @@ public partial class MatroskaFileTests
 		}
 	}
 
+	// A title read from the collection or above is not the track's to clear: null or "" removes nothing, as before the
+	// collection's title was read at all, so a TITLE_SORT in ffmpeg's untargeted Tag, which has no TITLE of its own to go
+	// with, stays, and the file is written as it was.
+	[TestMethod]
+	[DataRow (70UL, null)]
+	[DataRow (70UL, "")]
+	[DataRow (80UL, null)]
+	[DataRow (80UL, "")]
+	public async Task TitleClear_OfATitleReadFromTheCollection_RemovesNothing (ulong level, string? value)
+	{
+		var original = AlbumLayout (null, TagElement (level, SimpleTag ("TITLE", "Coll")), Untargeted (SimpleTag ("TITLE_SORT", "sort"), SimpleTag ("ARTIST", "A")));
+
+		foreach (var entry in MatroskaEntryPoints) {
+			string? after = null;
+			var saved = await EditAndSave (original, entry, tag => {
+				tag.Title = value;
+				after = tag.Title;
+			});
+
+			Assert.AreEqual ("Coll", after, entry);
+			CollectionAssert.AreEqual (original, saved, entry);
+		}
+	}
+
 	// A title read from a broader level is that level's name, and the setter writes the track's: what it did for 60 it
 	// does for 70 and above.
 	[TestMethod]

@@ -26,6 +26,7 @@ namespace TagLibSharp2.Matroska;
 /// </remarks>
 public sealed class MatroskaTag : Tag
 {
+	const ulong CollectionLevel = 70;
 	const ulong VolumeLevel = 60;
 	const ulong AlbumLevel = 50;
 	const ulong PartLevel = 40;
@@ -47,7 +48,11 @@ public sealed class MatroskaTag : Tag
 	public override string? Title {
 		get => FirstOf (TitlesRead ());
 		set {
-			if (IsWriteBackAt (value, TitlesRead (), TrackLevel, "TITLE"))
+			// A title read from the collection or above is not one a clear removes: nothing nearer holds a TITLE, so null
+			// and "" are checked against no title, as they were before that title was read (#329), and take nothing with
+			// them.
+			var held = string.IsNullOrEmpty (value) && ReadsCollectionTitle () ? [] : TitlesRead ();
+			if (IsWriteBackAt (value, held, TrackLevel, "TITLE"))
 				return;
 			// ffmpeg's untargeted TITLE is the title, beside a segment title too, so it takes the new one in place: no
 			// reader is left showing the old one (exiftool shows the first TITLE, ffprobe and MediaInfo the last, and
@@ -99,6 +104,11 @@ public sealed class MatroskaTag : Tag
 		var untargeted = level == AlbumLevel ? UntargetedTitles () : [];
 		return untargeted.Length > 0 ? untargeted : AllAt (level, "TITLE");
 	}
+
+	// Whether Title reads a TITLE at the collection level or above: no track TITLE, no segment title, and none nearer.
+	bool ReadsCollectionTitle () =>
+		!HasFileLevelName (TrackLevel, "TITLE") && string.IsNullOrEmpty (_segmentTitle)
+		&& MostSpecificFileTitle () is >= CollectionLevel;
 
 	string[] UntargetedTitles () => TextsOf (ValuesWhere (IsUntargeted, "TITLE"));
 
