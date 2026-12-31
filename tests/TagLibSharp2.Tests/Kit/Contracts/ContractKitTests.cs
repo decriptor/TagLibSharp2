@@ -712,13 +712,12 @@ public sealed class ContractKitTests
 	/// <summary>
 	/// A read-back row that a known failure covers still has the file its cleared save wrote looked through: with a
 	/// sample's text left in that file the row fails, and is not inconclusive under the known failure (#370 through an
-	/// ID3v2 tag and through a view, #384 in MP4). The text is planted in the bytes the check is given, since no writer
+	/// ID3v2 tag and through a view). The text is planted in the bytes the check is given, since no writer
 	/// leaves it today.
 	/// </summary>
 	[TestMethod]
 	[DataRow ("mp3.bare", "Id3v2Tag.v4", 370, 1)]
 	[DataRow ("mp3.v24", "view", 370, 1)]
-	[DataRow ("m4a", "view", 384, 2)]
 	public void ReadBack_ARowWithAKnownFailure_FailsWhenItsClearedFileStillHoldsASample (string fixtureName, string variant, int issue, int disc)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
@@ -829,19 +828,19 @@ public sealed class ContractKitTests
 		Assert.AreEqual ("cleared PerformersRole: the tag still reports 1 value(s) [] after it was set to []", string.Join ("; ", held));
 	}
 
-	// The entries for the disc number that outlives a null say the number: 1 where ID3v2 invents it (#370), the 2 that
-	// was set where MP4 keeps it (#384). A row that ends with another number, or a fraction that starts with it, is not
-	// that failure. None of them takes a corpus row, on which the cleared step that shows the failure does not run.
+	// The entries for the disc number that outlives a null say the number: 1 where ID3v2 invents it (#370), not the 2
+	// that was set. A row that ends with another number, or a fraction that starts with it, is not that failure. None
+	// of them takes a corpus row, on which the cleared step that shows the failure does not run.
 	[TestMethod]
 	public void ReadBack_AnotherDiscNumberKept_IsNotTheKnownFailure ()
 	{
-		var entries = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Issue is 370 or 384).ToList ();
+		var entries = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Issue is 370).ToList ();
 
-		Assert.HasCount (3, entries);
+		Assert.HasCount (2, entries);
 		foreach (var entry in entries) {
-			var number = entry.Issue == 370 ? "1" : "2";
+			const string number = "1";
 			Assert.IsTrue (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {number} after it was set to <null>"), entry.Expect);
-			foreach (var other in new[] { number == "1" ? "2" : "1", "3", number + "2", number + "00", number + ".5", $"\"{number}\"", "2" + number })
+			foreach (var other in new[] { "2", "3", number + "2", number + "00", number + ".5", $"\"{number}\"", "2" + number })
 				Assert.IsFalse (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {other} after it was set to <null>"), $"{entry.Expect} explains {other}");
 			Assert.IsFalse (entry.ExplainsLine ($"  cleared TotalDiscs: the tag still reports {number} after it was set to <null>"), entry.Expect);
 			foreach (var corpus in new[] { "corpus:song.mp3", "corpus:song.m4a", "corpus:m4a.x", "corpus:mp3.v24" })

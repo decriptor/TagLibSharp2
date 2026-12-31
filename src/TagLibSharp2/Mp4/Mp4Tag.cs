@@ -209,8 +209,9 @@ public sealed class Mp4Tag : Tag
 	/// <inheritdoc/>
 	public override uint? Track {
 		get {
+			// A number of 0 is no number: it is what a total alone is stored with (#384).
 			if (GetTrackDisc (Mp4AtomMapping.TrackNumber, out var number, out _))
-				return number;
+				return number > 0 ? number : null;
 			return null;
 		}
 		set {
@@ -218,9 +219,9 @@ public sealed class Mp4Tag : Tag
 			if (IsWriteBack (value, Track))
 				return;
 			var total = TotalTracks ?? 0;
-			if (value.HasValue)
-				SetTrackDisc (Mp4AtomMapping.TrackNumber, value.Value, total);
-			else if (total == 0)
+			if (value.HasValue || total > 0)
+				SetTrackDisc (Mp4AtomMapping.TrackNumber, value ?? 0, total);
+			else
 				RemoveAtom (Mp4AtomMapping.TrackNumber);
 		}
 	}
@@ -252,8 +253,9 @@ public sealed class Mp4Tag : Tag
 	/// <inheritdoc/>
 	public override uint? DiscNumber {
 		get {
+			// A number of 0 is no number: it is what a total alone is stored with (#384).
 			if (GetTrackDisc (Mp4AtomMapping.DiscNumber, out var number, out _))
-				return number;
+				return number > 0 ? number : null;
 			return null;
 		}
 		set {
@@ -261,9 +263,9 @@ public sealed class Mp4Tag : Tag
 			if (IsWriteBack (value, DiscNumber))
 				return;
 			var total = TotalDiscs ?? 0;
-			if (value.HasValue)
-				SetTrackDisc (Mp4AtomMapping.DiscNumber, value.Value, total);
-			else if (total == 0)
+			if (value.HasValue || total > 0)
+				SetTrackDisc (Mp4AtomMapping.DiscNumber, value ?? 0, total);
+			else
 				RemoveAtom (Mp4AtomMapping.DiscNumber);
 		}
 	}

@@ -31,11 +31,10 @@ public sealed class ReadBackContract
 {
 	static readonly IReadOnlyList<PropertyInfo> Members = TagMemberSamples.Settable;
 
-	// What the cleared step says of the disc number after a null: ID3v2 invents a 1 when the total is cleared (#370), and
-	// MP4 keeps the number that was set (#384). The number set is 2, so a number that is kept is not taken for the 1 that
-	// is invented. The value is followed by the rest of the sentence, so the text is in no line that reports 12 or 1.5.
+	// What the cleared step says of the disc number after a null: ID3v2 invents a 1 when the total is cleared (#370).
+	// The number set is 2, so a number that is kept is not taken for the 1 that is invented. The value is followed by
+	// the rest of the sentence, so the text is in no line that reports 12 or 1.5.
 	const string DiscNumberInvented = "cleared DiscNumber: the tag still reports 1 after it was set to <null>";
-	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 2 after it was set to <null>";
 
 	// The value a member is set to: its TagMemberSamples value, but a disc number of 2 of 4 (there 1 of 2). No other
 	// number sample is 2 or 4 (the track is 3 of 9), so a writer that puts one number where another belongs shows.
@@ -83,8 +82,6 @@ public sealed class ReadBackContract
 		Expect = DiscNumberInvented, Why = "TotalDiscs = null on an ID3v2 tag with no TPOS writes TPOS \"1\"; the members are cleared by name, DiscNumber before TotalDiscs")]
 	[KnownFailure (370, Id3v2Views, "view",
 		Expect = DiscNumberInvented, Why = "the same, through the view of a file whose view writes an ID3v2 tag")]
-	[KnownFailure (384, "m4a|m4a.*", "*",
-		Expect = DiscNumberKept, Why = "DiscNumber = null on an MP4 tag whose disk atom holds a total keeps the number")]
 	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples) =>
 		Check (FormatRegistry.Named (fixtureName), variantName, saveName, readName, samples);
 
