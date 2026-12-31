@@ -93,7 +93,7 @@ public static class Id3v1Genre
 		"Native American",
 		"Cabaret",
 		"New Wave",
-		"Psychadelic",
+		"Psychedelic",
 		"Rave",
 		"Showtunes",
 
@@ -161,7 +161,7 @@ public static class Id3v1Genre
 		"Duet",
 		"Punk Rock",
 		"Drum Solo",
-		"A capella",
+		"A Cappella",
 		"Euro-House",
 		"Dance Hall",
 		"Goa",
@@ -257,6 +257,9 @@ public static class Id3v1Genre
 	/// </summary>
 	/// <param name="name">The genre name (case-insensitive).</param>
 	/// <returns>The genre index, or 255 if not found.</returns>
+	/// <remarks>
+	/// <c>Psychadelic</c> and <c>A capella</c>, the names this library gave 67 and 123 before 0.8.0, still find them.
+	/// </remarks>
 	public static byte GetIndex (string? name)
 	{
 		if (string.IsNullOrEmpty (name))
@@ -266,6 +269,12 @@ public static class Id3v1Genre
 			if (string.Equals (Genres[i], name, StringComparison.OrdinalIgnoreCase))
 				return (byte)i;
 		}
+
+		// The spellings of 67 and 123 before 0.8.0, which tags and callers still hold.
+		if (string.Equals ("Psychadelic", name, StringComparison.OrdinalIgnoreCase))
+			return 67;
+		if (string.Equals ("A capella", name, StringComparison.OrdinalIgnoreCase))
+			return 123;
 
 		return 255;
 	}
