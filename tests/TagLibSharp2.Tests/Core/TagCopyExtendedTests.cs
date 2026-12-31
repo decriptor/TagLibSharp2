@@ -409,16 +409,19 @@ public class TagCopyExtendedTests
 		Assert.IsTrue (target.IsCompilation);
 	}
 
+	// CopyTo's contract is "Only non-null values are copied": a field the source does not hold leaves the target's.
+	// A Vorbis comment holds the flag as a COMPILATION field, and this source has none, so the target's field stays
+	// as it was written.
 	[TestMethod]
-	public void CopyTo_IsCompilationFalse_DoesNotOverwrite ()
+	public void CopyTo_SourceWithoutACompilationField_LeavesTheTargetsField ()
 	{
 		var source = new VorbisComment { IsCompilation = false };
+		Assert.IsNull (source.GetValue ("COMPILATION"), "the source holds no COMPILATION field");
 		var target = new VorbisComment { IsCompilation = true };
 
 		source.CopyTo (target);
 
-		// False doesn't overwrite - only true is copied
-		Assert.IsTrue (target.IsCompilation);
+		Assert.AreEqual ("1", target.GetValue ("COMPILATION"));
 	}
 
 	[TestMethod]

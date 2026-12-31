@@ -176,13 +176,17 @@ public class WindowedReadEdgeTests
 		Assert.AreEqual ("Invalid MP3 file: data too short", result.Error);
 	}
 
+	// Forty MPEG-1 Layer III frames of 417 bytes at 128 kbps and no VBR header: 16,680 bytes x 8 / 128,000 bits a
+	// second is 1.0425 s, which is what ffprobe 9.1 reports for these bytes (duration=1.042500, bit_rate=128000).
+	// MediaInfo 26.12 counts the frames instead (40 x 1152 / 44,100 = 1.045 s).
 	[TestMethod]
 	public void Read_NonSeekableMp3_StillReturnsTheDuration ()
 	{
-		var bytes = TinyMp3 (200);
+		var bytes = TagLibSharp2.Tests.Aac.AacTestBuilder.Mp3Frames (40);
+		Assert.HasCount (16_680, bytes);
 		var result = MediaFile.Read (new NonSeekableStream (new MemoryStream (bytes)), "song.mp3");
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (Duration (MediaFile.ReadFromData (bytes, "song.mp3")), Duration (result));
+		Assert.AreEqual (TimeSpan.FromTicks (10_425_000), Duration (result));
 	}
 
 	[TestMethod]

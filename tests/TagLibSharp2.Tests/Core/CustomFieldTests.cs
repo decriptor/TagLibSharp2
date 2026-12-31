@@ -70,18 +70,41 @@ public class CustomFieldTests
 		_ => throw new ArgumentOutOfRangeException (nameof (tag))
 	};
 
-	static Mp4Tag ReparseMp4 (Mp4Tag tag)
+	static byte[] StoredMp4 (Mp4Tag tag)
 	{
 		var original = TestBuilders.Mp4.CreateMinimalM4a (Mp4CodecType.Aac);
 		var file = Mp4File.Read (original).File!;
 		file.Tag = tag;
-		var again = Mp4File.Read (file.Render (original).Span);
+		return file.Render (original).ToArray ();
+	}
+
+	// The bytes a tag is stored as: the tag itself, or a whole file where the tag is spread over one.
+	static byte[] Stored (Tag tag) => tag switch {
+		VorbisComment v => v.Render ().ToArray (),
+		ApeTag a => a.RenderWithOptions (includeHeader: true).ToArray (),
+		Id3v2Tag i => i.Render ().ToArray (),
+		Mp4Tag m => StoredMp4 (m),
+		AsfTag a => StoredAsf (a),
+		MatroskaTag m => StoredMatroska (m),
+		_ => throw new ArgumentOutOfRangeException (nameof (tag))
+	};
+
+	static Mp4Tag ReparseMp4 (Mp4Tag tag)
+	{
+		var again = Mp4File.Read (StoredMp4 (tag));
 		Assert.IsTrue (again.IsSuccess, again.Error);
 		// An empty ilst is not written, so the reopened file has no tag.
 		return again.File!.Tag ?? new Mp4Tag ();
 	}
 
 	static AsfTag ReparseAsf (AsfTag tag)
+	{
+		var again = AsfFile.Read (StoredAsf (tag));
+		Assert.IsTrue (again.IsSuccess, again.Error);
+		return again.File!.Tag;
+	}
+
+	static byte[] StoredAsf (AsfTag tag)
 	{
 		// Values 2..n live in the Metadata Library Object, so go through a whole file.
 		var original = AsfTestBuilder.CreateMinimalWma ();
@@ -93,17 +116,20 @@ public class CustomFieldTests
 			.Distinct (StringComparer.OrdinalIgnoreCase);
 		foreach (var name in names)
 			file.Tag.SetCustomField (name, [.. tag.GetCustomField (name)]);
-		var again = AsfFile.Read (file.Render (original));
-		Assert.IsTrue (again.IsSuccess, again.Error);
-		return again.File!.Tag;
+		return file.Render (original).ToArray ();
+	}
+
+	static byte[] StoredMatroska (MatroskaTag tag)
+	{
+		// The Tags element is the whole tag. Wrap it in a segment.
+		var ebml = Nesting.EbmlElement (0x1A45DFA3, Nesting.EbmlElement (0x4282, "matroska"u8));
+		var segment = Nesting.EbmlElement (0x18538067, tag.Render ().ToArray ());
+		return [.. ebml, .. segment];
 	}
 
 	static MatroskaTag ReparseMatroska (MatroskaTag tag)
 	{
-		// The Tags element is the whole tag. Wrap it in a segment and read it back.
-		var ebml = Nesting.EbmlElement (0x1A45DFA3, Nesting.EbmlElement (0x4282, "matroska"u8));
-		var segment = Nesting.EbmlElement (0x18538067, tag.Render ().ToArray ());
-		var again = MatroskaFile.Read ([.. ebml, .. segment]);
+		var again = MatroskaFile.Read (StoredMatroska (tag));
 		Assert.IsTrue (again.IsSuccess, again.Error);
 		return again.File!.Tag;
 	}
@@ -119,7 +145,65 @@ public class CustomFieldTests
 
 		AssertValues (tag.GetCustomField (name), "one", "two", "three");
 		AssertValues (Reparse (tag).GetCustomField (name), "one", "two", "three");
+
+		// And they are stored where the format's specification puts a list, whoever reads it.
+		var stored = Stored (tag);
+		foreach (var bytes in ThreeValuesAsStored (format))
+			Assert.AreEqual (1, Bytes.Count (stored, bytes), $"{format}: {Convert.ToHexString (bytes)} in {Convert.ToHexString (stored)}");
 	}
+
+	static byte[] Utf16 (string text) => Encoding.Unicode.GetBytes (text + "\0");
+
+	/// <summary>
+	/// The bytes that hold "one", "two" and "three" under each row's name, written out from the format's specification.
+	/// </summary>
+	/// <remarks>
+	/// What other readers show of these bytes, measured on the files this test stores (the ID3v2 tags in front of forty
+	/// MPEG frames): ffprobe 9.1 shows "one" alone for ID3v2.3, ID3v2.4, MP4 and ASF; MediaInfo 26.12 shows "one" for
+	/// ID3v2.3, ID3v2.4 and ASF and "one / two / three" for MP4 and Matroska; ExifTool 13.71 shows "one" for both ID3v2
+	/// versions, "one, two, three" for MP4 and the three values for Matroska. So a second value is a thing of this
+	/// library's in ID3v2 and ASF, and of some readers in MP4 and Matroska.
+	/// </remarks>
+	static byte[][] ThreeValuesAsStored (string format) => format switch {
+		// Each comment is a 32-bit little-endian length and "NAME=value", and a name may be used more than once
+		// (Ogg Vorbis I, comment header: "field names are not required to be unique").
+		"Vorbis" => [[12, 0, 0, 0, .. "MY_FIELD=one"u8, 12, 0, 0, 0, .. "MY_FIELD=two"u8, 14, 0, 0, 0, .. "MY_FIELD=three"u8]],
+		// An APEv2 item is its value's size, its flags, the key, a zero byte and the value, and a value that is a
+		// list separates its entries with a zero byte (APEv2 specification, the item value).
+		"Ape" => [[13, 0, 0, 0, 0, 0, 0, 0, .. "My Field"u8, 0, .. "one\0two\0three"u8]],
+		// TXXX is an encoding byte, the description, a terminator and the value (ID3v2.4 frames §4.2.6). The text
+		// information frames T000 to TZZZ, "excluding TXXX", hold "multiple strings, stored as a null separated
+		// list" (§4.2); this library stores a TXXX value the same way. The frame is its ID, a size of 23, two flag
+		// bytes and that body; encoding 3 is UTF-8.
+		"Id3v24" => [[.. "TXXX"u8, 0, 0, 0, 23, 0, 0, 3, .. "My Field"u8, 0, .. "one\0two\0three"u8]],
+		// ID3v2.3 §4.2.2 has the same frame and no list: what follows the first terminator "should be ignored and
+		// not be displayed" (§4.2), so the values after the first are this library's alone. Encoding 0 is ISO-8859-1.
+		"Id3v23" => [[.. "TXXX"u8, 0, 0, 0, 23, 0, 0, 0, .. "My Field"u8, 0, .. "one\0two\0three"u8]],
+		// An iTunes freeform item ("----") holds a name atom and a data atom for each value: a size, "data", the
+		// type 1 for UTF-8, a locale of 0 and the text.
+		"Mp4" => [[
+			0, 0, 0, 20, .. "name"u8, 0, 0, 0, 0, .. "My Field"u8,
+			0, 0, 0, 19, .. "data"u8, 0, 0, 0, 1, 0, 0, 0, 0, .. "one"u8,
+			0, 0, 0, 19, .. "data"u8, 0, 0, 0, 1, 0, 0, 0, 0, .. "two"u8,
+			0, 0, 0, 21, .. "data"u8, 0, 0, 0, 1, 0, 0, 0, 0, .. "three"u8]],
+		// ASF §3.11: an Extended Content Description descriptor is the name's length, the name, the type 0 (a
+		// Unicode string), the value's length and the value, the strings UTF-16LE with a terminator. A name has
+		// one descriptor, so the other values are Metadata Library records (§4.8): a language index, a stream
+		// number, the name's length, the type, a 32-bit data length, the name and the data.
+		"Asf" => [
+			[18, 0, .. Utf16 ("My/Field"), 0, 0, 8, 0, .. Utf16 ("one")],
+			[
+				0, 0, 0, 0, 18, 0, 0, 0, 8, 0, 0, 0, .. Utf16 ("My/Field"), .. Utf16 ("two"),
+				0, 0, 0, 0, 18, 0, 0, 0, 12, 0, 0, 0, .. Utf16 ("My/Field"), .. Utf16 ("three")],
+		],
+		// A SimpleTag (0x67C8) holds a TagName (0x45A3) and a TagString (0x4487), each with a one-byte size here,
+		// and a Tag holds any number of them (RFC 9559 §5.1.8.1.2).
+		"Matroska" => [[
+			0x67, 0xC8, 0x91, 0x45, 0xA3, 0x88, .. "MY_FIELD"u8, 0x44, 0x87, 0x83, .. "one"u8,
+			0x67, 0xC8, 0x91, 0x45, 0xA3, 0x88, .. "MY_FIELD"u8, 0x44, 0x87, 0x83, .. "two"u8,
+			0x67, 0xC8, 0x93, 0x45, 0xA3, 0x88, .. "MY_FIELD"u8, 0x44, 0x87, 0x85, .. "three"u8]],
+		_ => throw new ArgumentOutOfRangeException (nameof (format))
+	};
 
 	[TestMethod]
 	[DynamicData (nameof (AllSupportingTags))]

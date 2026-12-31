@@ -1352,118 +1352,94 @@ public class BinaryDataTests
 	}
 
 	// Round-trip Tests
+	//
+	// Each value against the bytes it is on disk, written here by hand: the hex digits in order for big-endian, by
+	// byte from the end for little-endian, and for a negative value its two's complement (65536 - 1234 = 0xFB2E,
+	// 2^32 - 12345678 = 0xFF439EB2, 2^64 - 123456789012345 = 0xFFFF8FB779F22087). No byte repeats, so a swapped, a
+	// dropped or a doubled byte shows. Both directions are checked against the bytes, not against each other.
 
-	[TestMethod]
-	public void RoundTrip_UInt16BE_PreservesValue ()
+	static void AssertCodec<T> (T value, byte[] bytes, BinaryData written, T read)
 	{
-		const ushort original = 0x1234;
-		var bd = BinaryData.FromUInt16BE (original);
-		Assert.AreEqual (original, bd.ToUInt16BE ());
+		CollectionAssert.AreEqual (bytes, written.ToArray (), "written");
+		Assert.AreEqual (value, read, "read");
 	}
 
 	[TestMethod]
-	public void RoundTrip_UInt16LE_PreservesValue ()
-	{
-		const ushort original = 0x1234;
-		var bd = BinaryData.FromUInt16LE (original);
-		Assert.AreEqual (original, bd.ToUInt16LE ());
-	}
+	public void RoundTrip_UInt16BE_PreservesValue () =>
+		AssertCodec<ushort> (0x1234, [0x12, 0x34], BinaryData.FromUInt16BE (0x1234), new BinaryData ([0x12, 0x34]).ToUInt16BE ());
 
 	[TestMethod]
-	public void RoundTrip_UInt32BE_PreservesValue ()
-	{
-		const uint original = 0x12345678;
-		var bd = BinaryData.FromUInt32BE (original);
-		Assert.AreEqual (original, bd.ToUInt32BE ());
-	}
+	public void RoundTrip_UInt16LE_PreservesValue () =>
+		AssertCodec<ushort> (0x1234, [0x34, 0x12], BinaryData.FromUInt16LE (0x1234), new BinaryData ([0x34, 0x12]).ToUInt16LE ());
 
 	[TestMethod]
-	public void RoundTrip_UInt32LE_PreservesValue ()
-	{
-		const uint original = 0x12345678;
-		var bd = BinaryData.FromUInt32LE (original);
-		Assert.AreEqual (original, bd.ToUInt32LE ());
-	}
+	public void RoundTrip_UInt32BE_PreservesValue () =>
+		AssertCodec<uint> (0x12345678, [0x12, 0x34, 0x56, 0x78], BinaryData.FromUInt32BE (0x12345678), new BinaryData ([0x12, 0x34, 0x56, 0x78]).ToUInt32BE ());
 
 	[TestMethod]
-	public void RoundTrip_UInt64BE_PreservesValue ()
-	{
-		const ulong original = 0x123456789ABCDEF0;
-		var bd = BinaryData.FromUInt64BE (original);
-		Assert.AreEqual (original, bd.ToUInt64BE ());
-	}
+	public void RoundTrip_UInt32LE_PreservesValue () =>
+		AssertCodec<uint> (0x12345678, [0x78, 0x56, 0x34, 0x12], BinaryData.FromUInt32LE (0x12345678), new BinaryData ([0x78, 0x56, 0x34, 0x12]).ToUInt32LE ());
 
 	[TestMethod]
-	public void RoundTrip_UInt64LE_PreservesValue ()
-	{
-		const ulong original = 0x123456789ABCDEF0;
-		var bd = BinaryData.FromUInt64LE (original);
-		Assert.AreEqual (original, bd.ToUInt64LE ());
-	}
+	public void RoundTrip_UInt64BE_PreservesValue () =>
+		AssertCodec<ulong> (0x123456789ABCDEF0, [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0], BinaryData.FromUInt64BE (0x123456789ABCDEF0), new BinaryData ([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0]).ToUInt64BE ());
 
 	[TestMethod]
-	public void RoundTrip_Int16BE_PreservesValue ()
-	{
-		const short original = -1234;
-		var bd = BinaryData.FromInt16BE (original);
-		Assert.AreEqual (original, bd.ToInt16BE ());
-	}
+	public void RoundTrip_UInt64LE_PreservesValue () =>
+		AssertCodec<ulong> (0x123456789ABCDEF0, [0xF0, 0xDE, 0xBC, 0x9A, 0x78, 0x56, 0x34, 0x12], BinaryData.FromUInt64LE (0x123456789ABCDEF0), new BinaryData ([0xF0, 0xDE, 0xBC, 0x9A, 0x78, 0x56, 0x34, 0x12]).ToUInt64LE ());
 
 	[TestMethod]
-	public void RoundTrip_Int32BE_PreservesValue ()
-	{
-		const int original = -12345678;
-		var bd = BinaryData.FromInt32BE (original);
-		Assert.AreEqual (original, bd.ToInt32BE ());
-	}
+	public void RoundTrip_Int16BE_PreservesValue () =>
+		AssertCodec<short> (-1234, [0xFB, 0x2E], BinaryData.FromInt16BE (-1234), new BinaryData ([0xFB, 0x2E]).ToInt16BE ());
 
 	[TestMethod]
-	public void RoundTrip_Int64BE_PreservesValue ()
-	{
-		const long original = -123456789012345;
-		var bd = BinaryData.FromInt64BE (original);
-		Assert.AreEqual (original, bd.ToInt64BE ());
-	}
+	public void RoundTrip_Int32BE_PreservesValue () =>
+		AssertCodec<int> (-12345678, [0xFF, 0x43, 0x9E, 0xB2], BinaryData.FromInt32BE (-12345678), new BinaryData ([0xFF, 0x43, 0x9E, 0xB2]).ToInt32BE ());
 
+	[TestMethod]
+	public void RoundTrip_Int64BE_PreservesValue () =>
+		AssertCodec<long> (-123456789012345, [0xFF, 0xFF, 0x8F, 0xB7, 0x79, 0xF2, 0x20, 0x87], BinaryData.FromInt64BE (-123456789012345), new BinaryData ([0xFF, 0xFF, 0x8F, 0xB7, 0x79, 0xF2, 0x20, 0x87]).ToInt64BE ());
+
+	// ID3v2.3 §3.1 gives the first example itself: "a 257 bytes long tag is represented as $00 00 02 01". Seven
+	// bits a byte: 257 = 2 * 128 + 1. The second uses all four bytes, each different: 0x0ABCDEF is the 28 bits
+	// 0000101 0101111 0011011 1101111, which are 05 2F 1B 6F.
 	[TestMethod]
 	public void RoundTrip_SyncSafe_PreservesValue ()
 	{
-		const uint original = 0x0ABCDEF;
-		var bd = BinaryData.FromSyncSafeUInt32 (original);
-		Assert.AreEqual (original, bd.ToSyncSafeUInt32 ());
+		AssertCodec<uint> (257, [0x00, 0x00, 0x02, 0x01], BinaryData.FromSyncSafeUInt32 (257), new BinaryData ([0x00, 0x00, 0x02, 0x01]).ToSyncSafeUInt32 ());
+		AssertCodec<uint> (0x0ABCDEF, [0x05, 0x2F, 0x1B, 0x6F], BinaryData.FromSyncSafeUInt32 (0x0ABCDEF), new BinaryData ([0x05, 0x2F, 0x1B, 0x6F]).ToSyncSafeUInt32 ());
 	}
 
 	[TestMethod]
-	public void RoundTrip_UInt24BE_PreservesValue ()
-	{
-		const uint original = 0x123456;
-		var bd = BinaryData.FromUInt24BE (original);
-		Assert.AreEqual (original, bd.ToUInt24BE ());
-	}
+	public void RoundTrip_UInt24BE_PreservesValue () =>
+		AssertCodec<uint> (0x123456, [0x12, 0x34, 0x56], BinaryData.FromUInt24BE (0x123456), new BinaryData ([0x12, 0x34, 0x56]).ToUInt24BE ());
 
 	[TestMethod]
 	public void RoundTrip_HexString_PreservesData ()
 	{
-		var original = new BinaryData ([0xAB, 0xCD, 0xEF, 0x12]);
-		var hex = original.ToHexString ();
-		var roundTripped = BinaryData.FromHexString (hex);
-		Assert.AreEqual (original, roundTripped);
+		var data = new BinaryData ([0xAB, 0xCD, 0xEF, 0x12]);
+
+		Assert.AreEqual ("abcdef12", data.ToHexString ());
+		CollectionAssert.AreEqual (new byte[] { 0xAB, 0xCD, 0xEF, 0x12 }, BinaryData.FromHexString ("abcdef12").ToArray ());
 	}
 
+	// ISO-8859-1 is the first 256 code points, one byte each: é is U+00E9 and ñ is U+00F1. ASCII text could not tell
+	// it from ASCII or UTF-8.
 	[TestMethod]
 	public void RoundTrip_Latin1String_PreservesData ()
 	{
-		const string original = "Hello World!";
-		var bd = BinaryData.FromStringLatin1 (original);
-		Assert.AreEqual (original, bd.ToStringLatin1 ());
+		CollectionAssert.AreEqual (new byte[] { 0xE9, 0xF1 }, BinaryData.FromStringLatin1 ("\u00E9\u00F1").ToArray ());
+		Assert.AreEqual ("\u00E9\u00F1", new BinaryData ([0xE9, 0xF1]).ToStringLatin1 ());
 	}
 
+	// UTF-8 (RFC 3629 §3): U+00FC is two bytes, 110_00011 10_111100.
 	[TestMethod]
 	public void RoundTrip_Utf8String_PreservesData ()
 	{
-		const string original = "Hello ü World!";
-		var bd = BinaryData.FromStringUtf8 (original);
-		Assert.AreEqual (original, bd.ToStringUtf8 ());
+		byte[] bytes = [(byte)'H', (byte)'i', 0x20, 0xC3, 0xBC, 0x21];
+
+		CollectionAssert.AreEqual (bytes, BinaryData.FromStringUtf8 ("Hi \u00FC!").ToArray ());
+		Assert.AreEqual ("Hi \u00FC!", new BinaryData (bytes).ToStringUtf8 ());
 	}
 
 	// Boundary/Exception Tests
@@ -1613,31 +1589,19 @@ public class BinaryDataTests
 		Assert.AreEqual (bd, resized);
 	}
 
-	// LE Signed Integer Round-trip Tests
+	// LE Signed Integer Round-trip Tests: the big-endian bytes above, from the end.
 
 	[TestMethod]
-	public void RoundTrip_Int16LE_PreservesValue ()
-	{
-		const short original = -1234;
-		var bd = BinaryData.FromInt16LE (original);
-		Assert.AreEqual (original, bd.ToInt16LE ());
-	}
+	public void RoundTrip_Int16LE_PreservesValue () =>
+		AssertCodec<short> (-1234, [0x2E, 0xFB], BinaryData.FromInt16LE (-1234), new BinaryData ([0x2E, 0xFB]).ToInt16LE ());
 
 	[TestMethod]
-	public void RoundTrip_Int32LE_PreservesValue ()
-	{
-		const int original = -12345678;
-		var bd = BinaryData.FromInt32LE (original);
-		Assert.AreEqual (original, bd.ToInt32LE ());
-	}
+	public void RoundTrip_Int32LE_PreservesValue () =>
+		AssertCodec<int> (-12345678, [0xB2, 0x9E, 0x43, 0xFF], BinaryData.FromInt32LE (-12345678), new BinaryData ([0xB2, 0x9E, 0x43, 0xFF]).ToInt32LE ());
 
 	[TestMethod]
-	public void RoundTrip_Int64LE_PreservesValue ()
-	{
-		const long original = -123456789012345;
-		var bd = BinaryData.FromInt64LE (original);
-		Assert.AreEqual (original, bd.ToInt64LE ());
-	}
+	public void RoundTrip_Int64LE_PreservesValue () =>
+		AssertCodec<long> (-123456789012345, [0x87, 0x20, 0xF2, 0x79, 0xB7, 0x8F, 0xFF, 0xFF], BinaryData.FromInt64LE (-123456789012345), new BinaryData ([0x87, 0x20, 0xF2, 0x79, 0xB7, 0x8F, 0xFF, 0xFF]).ToInt64LE ());
 
 	// Offset Parameter Tests
 

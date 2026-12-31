@@ -161,10 +161,40 @@ public sealed class DurationUnknownTests
 		var files = new MockFileSystem ();
 		Assert.IsTrue (file.SaveToFile ("/out.m4a", bytes, files).IsSuccess);
 
-		var last = Mp4File.Read (files.ReadAllBytes ("/out.m4a")).File!.Chapters[^1];
+		var saved = files.ReadAllBytes ("/out.m4a");
+
+		// The chapter track as the file holds it, decoded here by hand. Its time-to-sample box is a version and
+		// flags word, an entry count, then a sample count and a sample delta for each entry (ISO/IEC 14496-12
+		// §8.6.1.2), the deltas in the timescale of the track's media header, which in version 0 is the fourth
+		// 32-bit field of mdhd (§8.4.2). Two chapters are two samples: the first lasts the second up to the next
+		// chapter, one timescale; the last lasts one unit, where the all-ones duration would have given it 49.7 days.
+		var stts = ChapterTrackBox (saved, "stts"u8);
+		var mdhd = saved.AsSpan (saved.AsSpan (0, saved.Length - stts.Length).LastIndexOf ("mdhd"u8) + 4);
+		Assert.AreEqual (0, mdhd[0], "a version 0 mdhd");
+		var timescale = BinaryPrimitives.ReadUInt32BigEndian (mdhd.Slice (12));
+		Assert.IsGreaterThan (1u, timescale);
+		var deltas = new uint[] {
+			BinaryPrimitives.ReadUInt32BigEndian (stts.Slice (4)),
+			BinaryPrimitives.ReadUInt32BigEndian (stts.Slice (8)), BinaryPrimitives.ReadUInt32BigEndian (stts.Slice (12)),
+			BinaryPrimitives.ReadUInt32BigEndian (stts.Slice (16)), BinaryPrimitives.ReadUInt32BigEndian (stts.Slice (20)),
+		};
+		CollectionAssert.AreEqual (new uint[] { 2, 1, timescale, 1, 1 }, deltas, "entry count, then (samples, delta) twice");
+
+		var last = Mp4File.Read (saved).File!.Chapters[^1];
 
 		Assert.AreEqual (TimeSpan.FromSeconds (1), last.StartTime);
 		Assert.IsLessThan (TimeSpan.FromSeconds (2), last.EndTime!.Value);
+	}
+
+	// The payload of the last box of this type in the file, from after its type to the end of the file: the chapter
+	// track is the last track a save writes, which the handler check confirms ("text", QuickTime's text media).
+	static ReadOnlySpan<byte> ChapterTrackBox (byte[] mp4, ReadOnlySpan<byte> type)
+	{
+		var at = mp4.AsSpan ().LastIndexOf (type);
+		Assert.IsGreaterThan (0, at, "no such box");
+		var hdlr = mp4.AsSpan (0, at).LastIndexOf ("hdlr"u8);
+		CollectionAssert.AreEqual ("text"u8.ToArray (), mp4.AsSpan (hdlr + 4 + 8, 4).ToArray (), "the last track's handler type");
+		return mp4.AsSpan (at + 4);
 	}
 
 	// mvhd and mdhd keep the duration 16 bytes into their payload in version 0; patched in place, so no size moves.

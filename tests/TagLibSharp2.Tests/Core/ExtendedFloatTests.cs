@@ -154,28 +154,26 @@ public class ExtendedFloatTests
 			Assert.AreEqual (0, b);
 	}
 
+	// Each value as its ten bytes, worked out by hand from the layout above: the value is 1.f x 2^e, the exponent
+	// field is e + 16383 (0x3FFF) and the mantissa is the value's bits from its leading 1, left-aligned in 64 bits.
+	// 48000 = 0xBB80 has 16 bits, so e = 15: 0x400E, mantissa BB80; 96000 and 192000 are that doubled (0x400F,
+	// 0x4010). 22050 = 0x5622 has 15 bits: e = 14, and 0x5622 shifted up one is AC44. 8000 = 0x1F40 has 13 bits:
+	// e = 12 (0x400B), and 0x1F40 shifted up three is FA00. 1 is e = 0 (0x3FFF) and 0.5 is e = -1 (0x3FFE), both
+	// with the mantissa's leading 1 alone, 80. A negative value sets the top bit of the first byte.
 	[TestMethod]
-	public void FromDouble_RoundTrip_PreservesValue ()
+	[DataRow (44100.0, "400EAC44000000000000")]
+	[DataRow (48000.0, "400EBB80000000000000")]
+	[DataRow (96000.0, "400FBB80000000000000")]
+	[DataRow (192000.0, "4010BB80000000000000")]
+	[DataRow (22050.0, "400DAC44000000000000")]
+	[DataRow (8000.0, "400BFA00000000000000")]
+	[DataRow (1.0, "3FFF8000000000000000")]
+	[DataRow (0.5, "3FFE8000000000000000")]
+	[DataRow (-44100.0, "C00EAC44000000000000")]
+	public void FromDouble_AndToDouble_AreTheTenBytesOfTheValue (double value, string hex)
 	{
-		var values = new[] { 44100.0, 48000.0, 96000.0, 192000.0, 22050.0, 8000.0, 1.0, 0.5 };
-
-		foreach (var original in values) {
-			var bytes = ExtendedFloat.FromDouble (original);
-			var roundTripped = ExtendedFloat.ToDouble (bytes);
-
-			Assert.AreEqual (original, roundTripped, original * 0.0001,
-				$"Round-trip failed for {original}");
-		}
-	}
-
-	[TestMethod]
-	public void FromDouble_NegativeValues_RoundTrip ()
-	{
-		var original = -44100.0;
-		var bytes = ExtendedFloat.FromDouble (original);
-		var roundTripped = ExtendedFloat.ToDouble (bytes);
-
-		Assert.AreEqual (original, roundTripped, 0.001);
+		Assert.AreEqual (hex, Convert.ToHexString (ExtendedFloat.FromDouble (value).ToArray ()), "written");
+		Assert.AreEqual (value, ExtendedFloat.ToDouble (Convert.FromHexString (hex)), "read");
 	}
 
 	[TestMethod]
