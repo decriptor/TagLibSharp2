@@ -163,6 +163,36 @@ public class AiffFileRoundTripTests
 	}
 
 	[TestMethod]
+	public void MultipleWrites_NoSignificantDataGrowth ()
+	{
+		// Arrange
+		var original = CreateMinimalAiff ();
+
+		// Act: Write multiple times
+		Assert.IsTrue (AiffFile.TryRead (original, out var file1));
+		file1!.Id3v2Tag = new Id3v2Tag { Title = "Title", Artist = "Artist" };
+		var written1 = file1.Render ();
+		var size1 = written1.Length;
+
+		Assert.IsTrue (AiffFile.TryRead (written1, out var file2));
+		var written2 = file2!.Render ();
+		var size2 = written2.Length;
+
+		Assert.IsTrue (AiffFile.TryRead (written2, out var file3));
+		var written3 = file3!.Render ();
+		var size3 = written3.Length;
+
+		// Assert: Sizes should be stable (allowing for small padding variations)
+		var maxDelta = Math.Max (size1, size2) * 0.1; // Allow 10% variance for padding
+		Assert.IsTrue (
+			Math.Abs (size2 - size1) <= maxDelta,
+			$"Size grew unexpectedly from {size1} to {size2}");
+		Assert.IsTrue (
+			Math.Abs (size3 - size2) <= maxDelta,
+			$"Size grew unexpectedly from {size2} to {size3}");
+	}
+
+	[TestMethod]
 	public void MusicBrainzIds_SurviveRoundTrip ()
 	{
 		// Arrange

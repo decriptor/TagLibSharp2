@@ -62,6 +62,14 @@ public partial class AiffAnnotationTests
 	}
 
 	[TestMethod]
+	public void Read_Comt_JoinsCommentsInOrder ()
+	{
+		var file = ReadAiff (Form (Comt ("Take 2", "", "Take 3"), Comm ()));
+
+		Assert.AreEqual ("Take 2\nTake 3", file.Tag!.Comment);
+	}
+
+	[TestMethod]
 	public void Read_Comt_OddTextPadIsNotPartOfTheNextComment ()
 	{
 		var file = ReadAiff (Form (Comt ("A", "B"), Comm ()));
@@ -100,6 +108,22 @@ public partial class AiffAnnotationTests
 		});
 
 		Assert.AreEqual (expected, file.Tag!.Comment);
+	}
+
+	[TestMethod]
+	public void Read_TwoAnnoChunks_KeepsBoth ()
+	{
+		var file = ReadAiff (Form (Text ("ANNO", "Creator: Logic"), Text ("ANNO", "Take 2"), Comm ()));
+
+		Assert.AreEqual ("Creator: Logic\nTake 2", file.Tag!.Comment);
+	}
+
+	[TestMethod]
+	public void Read_TwoComtChunks_KeepsBoth ()
+	{
+		var file = ReadAiff (Form (Comt ("Take 1"), Comt ("Take 2"), Comm ()));
+
+		Assert.AreEqual ("Take 1\nTake 2", file.Tag!.Comment);
 	}
 
 	[TestMethod]

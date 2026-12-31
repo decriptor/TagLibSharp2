@@ -235,4 +235,32 @@ public class BextTagTests
 		CollectionAssert.AreEqual (expected, rendered);
 	}
 
+	[TestMethod]
+	public void Render_RoundTrip_PreservesData ()
+	{
+		var original = new BextTag {
+			Description = "Test Description",
+			Originator = "Test Originator",
+			OriginatorReference = "REF001",
+			OriginationDate = "2025-12-28",
+			OriginationTime = "10:30:00",
+			TimeReference = 88200,
+			Version = 1,
+			CodingHistory = "A=PCM,F=44100"
+		};
+
+		var rendered = original.Render ();
+		var parsed = BextTag.Parse (rendered);
+
+		Assert.IsNotNull (parsed);
+		Assert.AreEqual (original.Description, parsed.Description);
+		Assert.AreEqual (original.Originator, parsed.Originator);
+		Assert.AreEqual (original.OriginatorReference, parsed.OriginatorReference);
+		Assert.AreEqual (original.OriginationDate, parsed.OriginationDate);
+		Assert.AreEqual (original.OriginationTime, parsed.OriginationTime);
+		Assert.AreEqual (original.TimeReference, parsed.TimeReference);
+		Assert.AreEqual (original.Version, parsed.Version);
+		Assert.AreEqual (original.CodingHistory, parsed.CodingHistory);
+	}
+
 }

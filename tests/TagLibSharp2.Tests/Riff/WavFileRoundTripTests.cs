@@ -217,6 +217,39 @@ public class WavFileRoundTripTests
 	}
 
 	[TestMethod]
+	public void MultipleWrites_NoSignificantDataGrowth ()
+	{
+		// Arrange
+		var original = TestBuilders.Wav.CreateMinimal ();
+
+		// Act: Write multiple times
+		WavFile.TryRead (original, out var file1);
+		Assert.IsNotNull (file1);
+		file1.Id3v2Tag = new Id3v2Tag { Title = "Title", Artist = "Artist" };
+		var written1 = file1.Render ();
+		var size1 = written1.Length;
+
+		WavFile.TryRead (written1, out var file2);
+		Assert.IsNotNull (file2);
+		var written2 = file2.Render ();
+		var size2 = written2.Length;
+
+		WavFile.TryRead (written2, out var file3);
+		Assert.IsNotNull (file3);
+		var written3 = file3.Render ();
+		var size3 = written3.Length;
+
+		// Assert: Sizes should be stable (allowing for small padding variations)
+		var maxDelta = Math.Max (size1, size2) * 0.1; // Allow 10% variance for padding
+		Assert.IsTrue (
+			Math.Abs (size2 - size1) <= maxDelta,
+			$"Size grew unexpectedly from {size1} to {size2}");
+		Assert.IsTrue (
+			Math.Abs (size3 - size2) <= maxDelta,
+			$"Size grew unexpectedly from {size2} to {size3}");
+	}
+
+	[TestMethod]
 	public void BothTags_PreferenceMaintained ()
 	{
 		// Arrange: Set both InfoTag and Id3v2Tag
