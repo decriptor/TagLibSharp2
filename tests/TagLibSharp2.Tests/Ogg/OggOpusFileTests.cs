@@ -340,6 +340,20 @@ public class OggOpusFileTests
 		var (_, comments, length) = XiphSpec.CommentHeader (tags.AsSpan (8));
 		Assert.AreEqual ("ARTIST=Artist | TITLE=Test", string.Join (" | ", comments.Order (StringComparer.Ordinal)));
 		Assert.AreEqual (tags.Length, 8 + length, $"{tags.Length - 8 - length} byte(s) follow the last comment");
+
+		// RFC 7845 §3: the ID header "is placed alone (without any other packet data) on the first page", and "The
+		// comment header packet MUST finish the page on which it completes", so the audio starts a page of its own.
+		// Three pages: the 19-byte OpusHead, the comment header and nothing after it, and the source's audio page as
+		// it was, which ends the stream (header type 0x04: not continued, RFC 3533 §6).
+		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (pages, headerPackets: 2, audioPages: 1);
+		Assert.HasCount (3, pages);
+		Assert.AreEqual ("13", Convert.ToHexString (pages[0].Lacing), "the first page: the 19 bytes of OpusHead");
+		Assert.AreEqual (Convert.ToHexString (TestBuilders.Ogg.CreateSegmentTable (tags.Length)), Convert.ToHexString (pages[1].Lacing), "the second page: the comment header alone");
+		var sourceAudio = XiphSpec.OggPages (data)[^1];
+		Assert.AreEqual (0x04, pages[2].Flags, "the audio page's header type");
+		Assert.AreEqual (480000ul, pages[2].Granule, "the audio page's granule position, the source's");
+		Assert.AreEqual (Convert.ToHexString (sourceAudio.Lacing), Convert.ToHexString (pages[2].Lacing), "the audio page's lacing values, the source's");
+		Assert.AreEqual (Convert.ToHexString (sourceAudio.Body), Convert.ToHexString (pages[2].Body), "the audio page's packets, the source's");
 	}
 
 	[TestMethod]
@@ -1178,6 +1192,30 @@ public class OggOpusFileTests
 		// The source's audio page: its ten bytes, on the last page, at the granule position the source gave it.
 		CollectionAssert.AreEqual (new byte[10], packets[2]);
 		Assert.AreEqual (480000ul, pages[^1].Granule);
+
+		// Which page each packet is on. RFC 7845 §3: the ID header "is placed alone (without any other packet data) on
+		// the first page", and "The comment header packet MUST finish the page on which it completes"; §4: "The granule
+		// position MUST be zero for the ID header page and the page where the comment header completes." So there are
+		// four pages, numbered 0 to 3: OpusHead's 19 bytes; the comment header's first 65025 bytes, a page no packet
+		// finishes on, whose granule position is therefore -1 (RFC 3533 §6: "A special value of '-1' (in two's
+		// complement) indicates that no packets finish on this page"); the rest of the comment header, laced to its
+		// end with nothing after; and the audio page, which is not a continuation, ends the stream (header type 0x04,
+		// RFC 3533 §6) and holds one packet, the source's ten bytes, at the source's granule position. Every checksum
+		// was recomputed by XiphSpec.OggPages.
+		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (pages, headerPackets: 2, audioPages: 1);
+		Assert.HasCount (4, pages);
+		Assert.AreEqual ("13", Convert.ToHexString (pages[0].Lacing), "the first page: the 19 bytes of OpusHead");
+		Assert.AreEqual (0ul, pages[0].Granule, "the ID header page: its granule position");
+		Assert.AreEqual (ulong.MaxValue, pages[1].Granule, "the comment header's first page, which no packet finishes on: its granule position");
+		Assert.AreEqual (
+			Convert.ToHexString (TestBuilders.Ogg.CreateSegmentTable (packets[1].Length - 65025)),
+			Convert.ToHexString (pages[2].Lacing),
+			"the comment header's second page: the rest of the packet, and no other");
+		Assert.AreEqual (0ul, pages[2].Granule, "the page the comment header completes on: its granule position");
+		Assert.AreEqual (0x04, pages[3].Flags, "the audio page's header type: end of stream, not continued");
+		Assert.AreEqual ("0A", Convert.ToHexString (pages[3].Lacing), "the audio page: one packet of ten bytes");
+		Assert.AreEqual (Convert.ToHexString (new byte[10]), Convert.ToHexString (pages[3].Body), "the audio page's body");
+		Assert.AreEqual (480000ul, pages[3].Granule, "the audio page's granule position");
 	}
 
 	// ==========================================================================

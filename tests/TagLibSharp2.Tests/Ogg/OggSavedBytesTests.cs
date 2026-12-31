@@ -45,8 +45,10 @@ public sealed class OggSavedBytesTests
 		$"flags {page.Flags:X2} granule {page.Granule} lacing {Convert.ToHexString (page.Lacing)} body {Convert.ToHexString (page.Body)}";
 
 	// The saved file's pages, all of the one stream, and its packets. The last audioPages pages are the source's audio
-	// pages, and every page before them holds only headers, so its granule position is 0.
-	static List<byte[]> PacketsOfASave (byte[] original, byte[] saved, int audioPages)
+	// pages, and every page before them holds only headers, so its granule position is 0. The headerPackets header
+	// packets end on the pages before the audio, the last of them at the end of its page, and the first is alone on
+	// the first page (XiphSpec.HeaderPacketsEndBeforeTheAudioPages): the rule each test quotes from its mapping.
+	static List<byte[]> PacketsOfASave (byte[] original, byte[] saved, int audioPages, int headerPackets)
 	{
 		var before = XiphSpec.OggPages (original);
 		var after = XiphSpec.OggPages (saved);
@@ -60,6 +62,7 @@ public sealed class OggSavedBytesTests
 			Assert.AreEqual (0ul, after[i].Granule, $"header page {i}: its granule position");
 		Assert.IsFalse (after[^audioPages].Continued, "the first audio packet starts a page");
 		Assert.HasCount (1, after[0].Lacing, "the first page holds the first packet alone");
+		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (after, headerPackets, audioPages);
 		return packets;
 	}
 
@@ -87,7 +90,7 @@ public sealed class OggSavedBytesTests
 
 		var saved = file.Render (original).ToArray ();
 
-		var packets = PacketsOfASave (original, saved, audioPages: 2);
+		var packets = PacketsOfASave (original, saved, audioPages: 2, headerPackets: 2);
 		Assert.HasCount (2 + audio.Length, packets);
 		CollectionAssert.AreEqual (head, packets[0], "OpusHead");
 		CollectionAssert.AreEqual ("OpusTags"u8.ToArray (), packets[1][..8], "the comment header's magic signature");
@@ -138,7 +141,7 @@ public sealed class OggSavedBytesTests
 
 		var saved = file.Render (original).ToArray ();
 
-		var packets = PacketsOfASave (original, saved, audioPages: 2);
+		var packets = PacketsOfASave (original, saved, audioPages: 2, headerPackets: 3);
 		Assert.HasCount (3 + audio.Length, packets);
 		CollectionAssert.AreEqual (identification, packets[0], "the identification header");
 		Assert.AreEqual (58, XiphSpec.OggPages (saved)[0].Length, "the first page is \"exactly 58 bytes\" (Vorbis I specification §A.2)");
@@ -192,7 +195,7 @@ public sealed class OggSavedBytesTests
 
 		var saved = file.Render (original);
 
-		var packets = PacketsOfASave (original, saved, audioPages: 2);
+		var packets = PacketsOfASave (original, saved, audioPages: 2, headerPackets: 3);
 		Assert.HasCount (3 + audio.Length, packets);
 		// The first packet as the source had it, but for its count of header packets: two now.
 		byte[] expectedFirst = [0x7F, .. "FLAC"u8, 0x01, 0x00, 0x00, 0x02, .. "fLaC"u8, .. streamInfo];

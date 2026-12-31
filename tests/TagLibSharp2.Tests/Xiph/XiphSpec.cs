@@ -118,6 +118,50 @@ static class XiphSpec
 	}
 
 	/// <summary>
+	/// Fails unless <paramref name="pages"/>, every page of a file of one logical stream, keep the stream's
+	/// <paramref name="headerPackets"/> header packets apart from its audio, which is on the last
+	/// <paramref name="audioPages"/> pages. All three mappings ask for it: RFC 7845 §3 (the ID header "is placed alone
+	/// (without any other packet data) on the first page", "The comment header packet MUST finish the page on which it
+	/// completes"), the Vorbis I specification §A.2 (the identification header "placed alone in the first page", the
+	/// setup header "finishes the page on which it ends" so that the first audio packet begins "on a fresh page") and
+	/// the Ogg FLAC mapping (https://xiph.org/flac/ogg_mapping.html: the first packet alone on the first page, the
+	/// last header packet finishing its page, the first audio packet beginning a page). So: the first page holds one
+	/// whole packet and no more; exactly <paramref name="headerPackets"/> packets end on the pages before the audio;
+	/// the last of those pages ends with the end of a packet; the first audio page is not a continuation; and a page
+	/// before the audio has a granule position of 0 when a header packet ends on it (RFC 7845 §4: "The granule
+	/// position MUST be zero for the ID header page and the page where the comment header completes"; Vorbis I
+	/// specification §A.2: "The granule position of these first pages containing only headers is zero") and of all
+	/// ones when none does (RFC 3533 §6: "A special value of '-1' (in two's complement) indicates that no packets
+	/// finish on this page"). The page sequence numbers count up from 0 under one serial number (RFC 3533 §6). The
+	/// checksums were checked by <see cref="OggPages"/>. That the packets on the header pages are the header packets,
+	/// and the audio pages' contents, are the caller's to compare.
+	/// </summary>
+	internal static void HeaderPacketsEndBeforeTheAudioPages (IReadOnlyList<OggPage> pages, int headerPackets, int audioPages)
+	{
+		var headerPages = pages.Count - audioPages;
+		if (audioPages < 1 || headerPages < 2)
+			Assert.Fail ($"{pages.Count} page(s) are too few for two header pages and {audioPages} audio page(s)");
+		for (var i = 0; i < pages.Count; i++) {
+			Assert.AreEqual ((uint)i, pages[i].Sequence, $"page {i}: its sequence number");
+			Assert.AreEqual (pages[0].Serial, pages[i].Serial, $"page {i}: its serial number");
+		}
+
+		Assert.HasCount (1, pages[0].Lacing, "the first page holds one packet");
+		Assert.IsTrue (pages[0].Lacing[0] < 255, "the first page's packet ends on it");
+		var ended = 0;
+		for (var i = 0; i < headerPages; i++) {
+			var endedHere = pages[i].Lacing.Count (value => value < 255);
+			Assert.AreEqual (endedHere > 0 ? 0ul : ulong.MaxValue, pages[i].Granule, $"header page {i}, on which {endedHere} packet(s) end: its granule position");
+			ended += endedHere;
+		}
+
+		Assert.AreEqual (headerPackets, ended, $"the packets that end on the {headerPages} pages before the audio");
+		var last = pages[headerPages - 1].Lacing;
+		Assert.IsTrue (last.Length > 0 && last[^1] < 255, "the last header packet finishes its page: no packet goes on from it");
+		Assert.IsFalse (pages[headerPages].Continued, "the first audio page starts a packet");
+	}
+
+	/// <summary>
 	/// A comment header's vendor string and user comments, and the bytes they take (Vorbis I specification §5.2.1): the
 	/// vendor's length (32 bits, little-endian) and its UTF-8 bytes, the number of user comments (32 bits), then each
 	/// comment's length (32 bits) and its UTF-8 bytes. Whatever follows (a Vorbis framing bit, Opus padding) is the
