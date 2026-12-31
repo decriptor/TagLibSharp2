@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Reflection;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mpeg;
@@ -593,5 +594,93 @@ public sealed class ContractKitTests
 
 		Assert.AreEqual (first, fixture.Bytes[0]);
 		Assert.AreEqual ((byte)~first, files.ReadAllBytes (fixture.SourcePath)[0]);
+	}
+
+	/// <summary>
+	/// A culture whose numbers are written as German ones are (0,5 and 1.234), made here so a test does not need the
+	/// machine to have any culture's data.
+	/// </summary>
+	internal static CultureInfo CommaDecimal ()
+	{
+		var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone ();
+		culture.NumberFormat.NumberDecimalSeparator = ",";
+		culture.NumberFormat.NumberGroupSeparator = ".";
+		culture.NumberFormat.NegativeSign = "\u2212";
+		return culture;
+	}
+
+	/// <summary>
+	/// What <paramref name="describe"/> gives with the thread's culture set to <paramref name="culture"/>. The culture
+	/// belongs to the thread, and is put back, so no other test sees it.
+	/// </summary>
+	internal static T Under<T> (CultureInfo culture, Func<T> describe)
+	{
+		var (current, ui) = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+		try {
+			(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = (culture, culture);
+			return describe ();
+		} finally {
+			(CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = (current, ui);
+		}
+	}
+
+	/// <summary>
+	/// The culture named <paramref name="name"/>, or the one <see cref="CommaDecimal"/> makes for an empty name. The test
+	/// is inconclusive on a machine with no data for a named culture (invariant globalization), where it is the
+	/// invariant one or is not found.
+	/// </summary>
+	internal static CultureInfo CultureOrInconclusive (string name)
+	{
+		if (name.Length == 0)
+			return CommaDecimal ();
+		CultureInfo culture;
+		try {
+			culture = CultureInfo.GetCultureInfo (name);
+		} catch (CultureNotFoundException) {
+			culture = CultureInfo.InvariantCulture;
+		}
+
+		if (culture.Name != name || culture.NumberFormat.NumberDecimalSeparator != ",")
+			Assert.Inconclusive ($"this machine has no data for {name}; the comma-decimal row covers it");
+		return culture;
+	}
+
+	// What the contracts compare as text: a value of each numeric kind a tag member has, every member of an Opus
+	// view after each is set to its sample (its R128 gains are the members that hold a fraction), and the
+	// description every read entry of a fixture is compared by.
+	static List<string> Descriptions ()
+	{
+		var lines = new List<string> { TagMemberSamples.Describe (0.5), TagMemberSamples.Describe (-1234.5), TagMemberSamples.Describe (1234567u) };
+		var (file, _) = FormatRegistry.Named ("opus").Open (ReadEntry.PathRead);
+		using (file) {
+			foreach (var member in TagMemberSamples.Settable)
+				member.SetValue (file.Tag!, TagMemberSamples.Sample (member));
+			lines.AddRange (TagMemberSamples.Settable.Select (member => member.Name + "=" + TagMemberSamples.Describe (member, file.Tag)));
+		}
+
+		lines.Add (FormatRegistryTests.Describe (FormatRegistry.Named ("flac.picture"), ReadEntry.PathRead) ?? "flac.picture does not read");
+		return lines;
+	}
+
+	/// <summary>
+	/// The descriptions are the same whatever the culture of the machine: under one that writes a half as 0,5, and under
+	/// German and Turkish where the machine has them, they are what the invariant culture gives.
+	/// </summary>
+	[TestMethod]
+	[DoNotParallelize]
+	[DataRow ("")]
+	[DataRow ("de-DE")]
+	[DataRow ("tr-TR")]
+	public void Descriptions_AreTheSameUnderEveryCulture (string cultureName)
+	{
+		var culture = CultureOrInconclusive (cultureName);
+		var invariant = Under (CultureInfo.InvariantCulture, Descriptions);
+
+		var (half, described) = Under (culture, () => (0.5.ToString (CultureInfo.CurrentCulture), Descriptions ()));
+
+		Assert.AreEqual ("0,5", half, "the culture was not in force");
+		CollectionAssert.Contains (invariant, "0.5");
+		CollectionAssert.Contains (invariant, "R128TrackGainDb=0.5");
+		CollectionAssert.AreEqual (invariant, described);
 	}
 }

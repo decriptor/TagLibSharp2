@@ -337,11 +337,14 @@ public sealed class FormatRegistryTests
 		var fixture = FormatRegistry.Named (fixtureName);
 		Assert.IsNotNull (fixture.FileType, $"{fixtureName} does not read");
 
+		// Each reference is read and described once: a description holds every picture's bytes as text.
+		var whole = Describe (fixture, ReadEntry.PathRead);
+		var withoutPictures = Describe (fixture, ReadEntry.SkipPath);
 		var problems = new List<string> ();
 		foreach (var entry in ReadEntry.All) {
 			var reference = entry.SkipsPictures ? ReadEntry.SkipPath : ReadEntry.PathRead;
-			var expected = Describe (fixture, reference);
-			var actual = Describe (fixture, entry);
+			var expected = entry.SkipsPictures ? withoutPictures : whole;
+			var actual = entry == reference ? expected : Describe (fixture, entry);
 			if (actual is null)
 				problems.Add ($"{entry}: does not read");
 			else if (expected is not null && actual != expected)
@@ -352,7 +355,7 @@ public sealed class FormatRegistryTests
 	}
 
 	// The tag and the audio properties a read on entry reports, or null when it fails.
-	static string? Describe (ContractFixture fixture, ReadEntry entry)
+	internal static string? Describe (ContractFixture fixture, ReadEntry entry)
 	{
 		var (file, _) = entry.Read (fixture.Bytes, fixture.SourcePath, fixture.NewFileSystem (), fixture.FileType!);
 		if (file is null)
