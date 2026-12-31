@@ -72,31 +72,14 @@ public sealed class KnownFailureAttribute (int issue, params string[] row) : Att
 	/// </summary>
 	public string Listed { get; init; } = "";
 
-	/// <summary>
-	/// A pattern for the name of the type a corpus file reads as (<c>Mp4File</c>, <c>Mp3File|WavFile</c>), or empty for
-	/// any. A corpus file's name does not say what it is: <see cref="TagLibSharp2.Core.MediaFile"/> reads a file by its
-	/// signature, so an MP4 file named <c>song.aac</c> is an MP4 file. An entry for a failure of one format's files
-	/// covers the corpus rows of the files that read as that format, whatever they are called. Built rows are not
-	/// affected: their names say which they are.
-	/// </summary>
-	public string CorpusReadsAs { get; init; } = "";
-
-	/// <summary>
-	/// Whether this entry covers a row with <paramref name="arguments"/>. <paramref name="readsAs"/> is the type the
-	/// row's file reads as, for a corpus row held to <see cref="CorpusReadsAs"/>; when null it is looked up by the
-	/// fixture's name in <see cref="FormatRegistry"/>, and a file that is not there is not covered.
-	/// </summary>
-	public bool Matches (object?[]? arguments, Type? readsAs = null)
+	/// <summary>Whether this entry covers a row with <paramref name="arguments"/>.</summary>
+	public bool Matches (object?[]? arguments)
 	{
 		if (arguments is null || arguments.Length == 0 || Row.Count > arguments.Length)
 			return false;
 		var values = arguments.Select (argument => Convert.ToString (argument, CultureInfo.InvariantCulture) ?? "").ToArray ();
-		var corpus = values[0].StartsWith (ContractTestMethodAttribute.CorpusPrefix, StringComparison.Ordinal);
-		if (!Row.Select ((pattern, i) => Matches (pattern, values[i])).All (match => match))
-			return false;
-		if (corpus && CorpusReadsAs.Length > 0)
-			return (readsAs ?? FormatRegistry.Find (values[0])?.FileType) is { } type && Matches (CorpusReadsAs, type.Name);
-		return Listed.Length == 0 || corpus || KnownFailureRows.Lists (Listed, values);
+		return Row.Select ((pattern, i) => Matches (pattern, values[i])).All (match => match)
+			&& (Listed.Length == 0 || values[0].StartsWith (ContractTestMethodAttribute.CorpusPrefix, StringComparison.Ordinal) || KnownFailureRows.Lists (Listed, values));
 	}
 
 	/// <summary>

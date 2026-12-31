@@ -686,23 +686,25 @@ public sealed class ContractKitTests
 
 	static readonly MethodInfo ReadBackRow = typeof (ReadBackContract).GetMethod (nameof (ReadBackContract.EverySetValue_ReadsBackAsTheObjectReportsIt))!;
 
-	// What the runner reports for one read-back row on fixture: the row is run, and the method's known failures that
-	// match it are applied to how it ended (ContractTestMethodAttribute.ExecuteAsync does the same with the result).
-	// The fixture need not be in the registry: the type it reads as is given to the match.
+	// The first ASCII read-back row of a built fixture through a variant.
+	static object[] ReadBackRowOf (string fixtureName, string variant) =>
+		ReadBackContract.Rows ().First (row => (string)row[0] == fixtureName && (string)row[1] == variant && (string)row[4] == "ascii");
+
+	// What the runner reports for a read-back row run on a built fixture: the row is run, and the method's known
+	// failures that match it are applied to how it ended (ContractTestMethodAttribute.ExecuteAsync does the same with
+	// the result).
 	static (UnitTestOutcome Outcome, string? Message, string? Failure) ReadBackOutcome (ContractFixture fixture, object[] row, Func<byte[], byte[]>? clearedFile = null)
 	{
 		var outcome = UnitTestOutcome.Passed;
 		string? failure = null;
 		try {
 			ReadBackContract.Check (fixture, (string)row[1], (string)row[2], (string)row[3], (string)row[4], clearedFile);
-		} catch (AssertInconclusiveException ex) {
-			return (UnitTestOutcome.Inconclusive, ex.Message, null);
 		} catch (AssertFailedException ex) {
 			(outcome, failure) = (UnitTestOutcome.Failed, ex.Message);
 		}
 
-		var known = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Matches (row, fixture.FileType)).ToList ();
-		var (applied, message) = ContractTestMethodAttribute.Apply (known, outcome, failure, fixture.FromCorpus);
+		var known = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Matches (row)).ToList ();
+		var (applied, message) = ContractTestMethodAttribute.Apply (known, outcome, failure, corpus: false);
 		return (applied, message, failure);
 	}
 
@@ -719,7 +721,7 @@ public sealed class ContractKitTests
 	public void ReadBack_ARowWithAKnownFailure_FailsWhenItsClearedFileStillHoldsASample (string fixtureName, string variant, int issue)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
-		var row = ReadBackContract.RowsOf ([fixture]).First (row => (string)row[1] == variant && (string)row[4] == "ascii");
+		var row = ReadBackRowOf (fixtureName, variant);
 
 		var asItIs = ReadBackOutcome (fixture, row);
 		var withText = ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8]);
@@ -737,7 +739,7 @@ public sealed class ContractKitTests
 	public void ReadBack_ARowWithNoKnownFailure_FailsWhenItsClearedFileStillHoldsASample ()
 	{
 		var fixture = FormatRegistry.Named ("flac");
-		var row = ReadBackContract.RowsOf ([fixture]).First (row => (string)row[4] == "ascii");
+		var row = ReadBackRowOf ("flac", "view");
 
 		var asItIs = ReadBackOutcome (fixture, row);
 		var withText = ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8]);
@@ -748,42 +750,35 @@ public sealed class ContractKitTests
 		StringAssert.Contains (withText.Failure, "cleared Mood: the saved file still holds \"v-Mood\" (utf-8)", StringComparison.Ordinal);
 	}
 
-	/// <summary>
-	/// A file that holds a sample's text before anything is set passes its read-back rows: a FLAC file with the custom
-	/// field <c>NOT_MOOD=v-Mood</c>, which clearing Mood must leave (a setter leaves the fields it does not map), and
-	/// one with the text in its audio. Each holds the text after the cleared save, and still fails when the cleared file
-	/// holds it once more.
-	/// </summary>
+	// A built fixture that holds a sample before anything is set fails its row for that, whatever the row would find:
+	// here the text is after the audio, where every save keeps it, and the same file without it passes (the test above).
 	[TestMethod]
-	[DataRow ("a custom field")]
-	[DataRow ("the audio")]
-	public void ReadBack_AFileThatAlreadyHoldsASample_PassesWhileTheClearedFileHoldsItNoMoreOften (string where)
+	public void ReadBack_ABuiltFixtureThatAlreadyHoldsASample_FailsForTheFixture ()
 	{
-		var bytes = where == "the audio"
-			? [.. FormatRegistry.Named ("flac").Bytes, .. "v-Mood"u8]
-			: FormatRegistry.Edited (".flac", FormatRegistry.Copy ("flac"), file => Assert.IsTrue (file.Tag!.SetCustomField ("NOT_MOOD", "v-Mood")));
-		var fixture = new ContractFixture ("corpus:held.flac", ".flac", () => bytes, fromCorpus: true);
-		// Through the view, which edits the tag the file has: a variant that puts a new tag in its place drops the field.
-		var rows = ReadBackContract.RowsOf ([fixture]).Where (row => (string)row[1] == "view" && (string)row[4] == "ascii").ToList ();
-		var cleared = new List<byte[]> ();
+		var fixture = new ContractFixture ("flac+sample", ".flac", () => [.. FormatRegistry.Named ("flac").Bytes, .. "v-Mood"u8]);
 
-		var asItIs = rows.Select (row => ReadBackOutcome (fixture, row, written => {
-			cleared.Add (written);
-			return written;
-		})).ToList ();
-		var withOneMore = rows.Select (row => ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8])).ToList ();
+		var (outcome, _, failure) = ReadBackOutcome (fixture, ReadBackRowOf ("flac", "view"));
 
-		Assert.IsNotEmpty (rows);
-		Assert.IsGreaterThanOrEqualTo (0, bytes.AsSpan ().IndexOf ("v-Mood"u8), "the fixture does not hold the text");
-		Assert.IsTrue (asItIs.All (result => result.Outcome == UnitTestOutcome.Passed), string.Join ("; ", asItIs.Select (result => result.Message)));
-		Assert.HasCount (rows.Count, cleared);
-		Assert.IsTrue (cleared.All (written => written.AsSpan ().IndexOf ("v-Mood"u8) >= 0), "a cleared file lost the text the fixture held");
-		Assert.IsTrue (withOneMore.All (result => result.Outcome == UnitTestOutcome.Failed
-			&& result.Failure!.Contains ("cleared Mood: the saved file still holds \"v-Mood\"", StringComparison.Ordinal)), string.Join ("; ", withOneMore.Select (result => result.Message)));
+		Assert.AreEqual (UnitTestOutcome.Failed, outcome);
+		StringAssert.EndsWith (failure, "flac+sample holds \"v-Mood\" (utf-8), the ascii sample of Mood, before anything is set: change the fixture or the sample", StringComparison.Ordinal);
+		Assert.IsFalse (failure!.Contains ("problem(s)", StringComparison.Ordinal), failure);
+	}
+
+	// A corpus file is held to none of this, as before: it may hold a sample's text already (here after the audio,
+	// where every save keeps it), and its cleared step is compared with the object's report alone, so the disc number
+	// an ID3v2 tag keeps (#370) does not fail its row. A built fixture that holds a sample fails (the test above).
+	[TestMethod]
+	public void ReadBack_ACorpusFile_IsNotHeldToTheClearedChecksOfABuiltFixture ()
+	{
+		var fixture = new ContractFixture ("corpus:kit/mp3.v24+sample.mp3", ".mp3", () => [.. FormatRegistry.Named ("mp3.v24").Bytes, .. "v-Mood"u8], fromCorpus: true);
+		var row = ReadBackRowOf ("mp3.v24", "view");
+
+		ReadBackContract.Check (fixture, (string)row[1], (string)row[2], (string)row[3], (string)row[4]);
 	}
 
 	// The entries for the disc number that outlives a null say the number that is kept: a row that keeps another
-	// number, or a fraction that starts with it, is not that failure.
+	// number, or a fraction that starts with it, is not that failure. None of them takes a corpus row, on which the
+	// cleared step that shows the failure does not run.
 	[TestMethod]
 	public void ReadBack_AnotherDiscNumberKept_IsNotTheKnownFailure ()
 	{
@@ -795,90 +790,8 @@ public sealed class ContractKitTests
 			foreach (var other in new[] { "12", "100", "1.5", "\"1\"", "21" })
 				Assert.IsFalse (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {other} after it was set to <null>"), $"{entry.Expect} explains {other}");
 			Assert.IsFalse (entry.ExplainsLine ("  cleared TotalDiscs: the tag still reports 1 after it was set to <null>"), entry.Expect);
-		}
-	}
-
-	// A corpus row is covered by the type its file reads as, whatever its name; a built row by its name alone.
-	[TestMethod]
-	public void KnownFailure_CorpusReadsAs_CoversACorpusRowByTheTypeItsFileReadsAs ()
-	{
-		var entry = new KnownFailureAttribute (384, "m4a|corpus:*", "*") { CorpusReadsAs = "Mp4File|Mp3File", Expect = "x" };
-
-		Assert.IsTrue (entry.Matches (["corpus:song.aac", "view"], typeof (TagLibSharp2.Mp4.Mp4File)));
-		Assert.IsTrue (entry.Matches (["corpus:song.m4a", "view"], typeof (Mp3File)));
-		Assert.IsFalse (entry.Matches (["corpus:song.m4a", "view"], typeof (WavFile)));
-		Assert.IsFalse (entry.Matches (["corpus:not-in-the-registry.m4a", "view"]), "a corpus file that is not found is not covered");
-		Assert.IsTrue (entry.Matches (["m4a", "view"]));
-		Assert.IsTrue (entry.Matches (["m4a", "view"], typeof (WavFile)), "a built row is covered by its name");
-	}
-
-	// The corpus files of the reviews of #346: a built fixture under another name, and the issue its read-back rows
-	// show. The first seven are other names of the fixture's format; the last four are names of another format, under
-	// which the file still reads as what it is.
-	static readonly (string File, int Issue)[] NamesWithAKnownFailure = [
-		("aif.id3.aifc", 370), ("mpg.mpeg", 370), ("mpg.vob", 370), ("m4a.aax", 384), ("m4a.m4v", 384), ("m4a.m4p", 384), ("m4a.mov", 384),
-		("m4a.aac", 384), ("m4a.mp3", 384), ("mp3.v24.m4a", 370), ("wav.id3v23.flac", 370),
-	];
-
-	static readonly int[] DiscNumberIssues = [370, 384];
-
-	/// <summary>
-	/// A corpus may hold a file under any name: the library reads a file by its signature, and by its name only when
-	/// the bytes do not say. Every built fixture is taken as a corpus file under every other extension
-	/// <see cref="MediaExtensions"/> lists, where it still reads as the type it is, and its read-back rows are run: none
-	/// fails unexplained, a row is inconclusive only under an issue of the file's own format, and the names the reviews
-	/// found are inconclusive under their issue.
-	/// </summary>
-	[TestMethod]
-	[TestCategory ("Contract")]
-	public void ReadBack_ABuiltFixtureUnderEveryOtherName_FailsOnlyAsAKnownFailureOfItsFormatSays ()
-	{
-		var problems = new List<string> ();
-		var known = new HashSet<(string, int)> ();
-		var files = 0;
-		foreach (var built in FormatRegistry.Built.Where (fixture => fixture.FileType is not null)) {
-			foreach (var extension in MediaExtensions.All.Where (extension => !extension.Equals (built.Extension, StringComparison.OrdinalIgnoreCase))) {
-				var fixture = new ContractFixture (ContractTestMethodAttribute.CorpusPrefix + built.Name + extension, extension, () => built.Bytes, fromCorpus: true);
-				if (fixture.FileType != built.FileType)
-					continue;
-				files++;
-				foreach (var row in ReadBackContract.RowsOf ([fixture])) {
-					var (outcome, message, _) = ReadBackOutcome (fixture, row);
-					if (outcome == UnitTestOutcome.Failed)
-						problems.Add (string.Join (" ", row) + ": " + message?.Replace ("\n", " /", StringComparison.Ordinal));
-					foreach (var issue in DiscNumberIssues.Where (issue => outcome == UnitTestOutcome.Inconclusive && message!.Contains ($"known failure #{issue} ", StringComparison.Ordinal))) {
-						known.Add ((fixture.Name, issue));
-						if (issue == 384 != (built.FileType == typeof (TagLibSharp2.Mp4.Mp4File)))
-							problems.Add (string.Join (" ", row) + $": inconclusive under #{issue}, and the file reads as {built.FileType!.Name}");
-					}
-				}
-			}
-		}
-
-		ContractRows.AssertNone (problems, "read-back rows of built fixtures under other names");
-		Assert.IsGreaterThan (FormatRegistry.Built.Count, files, "too few fixtures read under another name for this to say anything");
-		var unmatched = NamesWithAKnownFailure.Where (name => !known.Contains ((ContractTestMethodAttribute.CorpusPrefix + name.File, name.Issue)))
-			.Select (name => $"{name.File}: no row is inconclusive under #{name.Issue}").ToList ();
-		Assert.IsEmpty (unmatched, string.Join ("; ", unmatched));
-	}
-
-	// No built AVI fixture has an ID3v2 tag, so none of them shows #370; an AVI file with an "id3 " chunk does, through
-	// its view and through its tag, and is taken for one by the type it reads as.
-	[TestMethod]
-	public void ReadBack_AnAviFileWithAnId3Chunk_IsInconclusiveUnderTheId3v2DiscNumberIssue ()
-	{
-		var frame = TestBuilders.Id3v2.CreateTextFrame ("TIT2", "Title", 3);
-		var tag = TestBuilders.Id3v2.CreateTagWithBody (3, frame.Length + 1024, frame, 0);
-		var bytes = TestBuilders.Riff.AppendChunk (FormatRegistry.Named ("avi").Bytes, TestBuilders.Riff.Chunk ("id3 ", tag));
-		var fixture = new ContractFixture ("corpus:clip.avi", ".avi", () => bytes, fromCorpus: true);
-
-		var results = ReadBackContract.RowsOf ([fixture]).Where (row => (string)row[1] != "InfoTag")
-			.Select (row => (Row: string.Join (" ", row), Result: ReadBackOutcome (fixture, row))).ToList ();
-
-		Assert.IsTrue (results.Any (result => result.Row.Contains (" view ", StringComparison.Ordinal)), "the file has no view row");
-		foreach (var (row, result) in results) {
-			Assert.AreEqual (UnitTestOutcome.Inconclusive, result.Outcome, row + ": " + result.Message);
-			StringAssert.Contains (result.Message, "known failure #370 ", StringComparison.Ordinal);
+			foreach (var corpus in new[] { "corpus:song.mp3", "corpus:song.m4a", "corpus:m4a.x", "corpus:mp3.v24" })
+				Assert.IsFalse (entry.Matches ([corpus, entry.Row[1].Split ('|')[0]]), $"#{entry.Issue} takes {corpus}");
 		}
 	}
 }

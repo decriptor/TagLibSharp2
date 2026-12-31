@@ -133,40 +133,31 @@ public sealed class OracleTests
 		Assert.IsEmpty (TagSignatures.Of ("ID3\u0005\0\0\0\0\0\0"u8.ToArray ()));
 
 	[TestMethod]
-	public void SamplesLeft_AFileWithNoneOfTheText_HasNone () =>
-		Assert.IsEmpty (ReadBackContract.SamplesLeft ([], [.. FormatRegistry.Named ("mp3.v24").Bytes, .. "Title 2021 eng Rock"u8], "ascii"));
+	public void SamplesIn_AFileWithNoneOfTheText_HasNone () =>
+		Assert.IsEmpty (ReadBackContract.SamplesIn ([.. FormatRegistry.Named ("mp3.v24").Bytes, .. "Title 2021 eng Rock v-Moo"u8], "ascii"));
 
-	// "v-Mood" is the ASCII sample of Mood, and "Ünï-日本-Mood" its unicode one (TagMemberSamples).
+	// "v-Mood" is the ASCII sample of Mood, "Ünï-日本-Mood" its unicode one and "Ünï-Mood" its Latin-1 one
+	// (TagMemberSamples). The encoding named is the first that gives the bytes: UTF-8 for ASCII text in Latin-1.
 	[TestMethod]
-	[DataRow ("ascii", "v-Mood", "utf-8")]
-	[DataRow ("ascii", "v-Mood", "utf-16")]
-	[DataRow ("ascii", "v-Mood", "utf-16BE")]
-	[DataRow ("unicode", "Ünï-日本-Mood", "utf-8")]
-	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16")]
-	[DataRow ("latin1", "Ünï-Mood", "iso-8859-1")]
-	public void SamplesLeft_ASampleLeftInTheBytes_IsReported (string samples, string text, string encoding)
+	[DataRow ("ascii", "v-Mood", "utf-8", "utf-8")]
+	[DataRow ("ascii", "v-Mood", "iso-8859-1", "utf-8")]
+	[DataRow ("ascii", "v-Mood", "utf-16", "utf-16")]
+	[DataRow ("ascii", "v-Mood", "utf-16BE", "utf-16BE")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-8", "utf-8")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16", "utf-16")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16BE", "utf-16BE")]
+	[DataRow ("latin1", "Ünï-Mood", "utf-8", "utf-8")]
+	[DataRow ("latin1", "Ünï-Mood", "iso-8859-1", "iso-8859-1")]
+	public void SamplesIn_ASampleInTheBytes_IsFoundOnce (string samples, string text, string encoding, string named)
 	{
-		byte[] written = [1, 2, 3, .. System.Text.Encoding.GetEncoding (encoding).GetBytes (text), 4];
+		// Twice, and odd bytes before it, so a UTF-16 search cannot rely on alignment or count occurrences.
+		var held = System.Text.Encoding.GetEncoding (encoding).GetBytes (text);
+		byte[] file = [1, 2, 3, .. held, 4, .. held];
 
-		var problems = ReadBackContract.SamplesLeft ([9, 9], written, samples);
+		var found = ReadBackContract.SamplesIn (file, samples);
 
-		Assert.HasCount (1, problems, string.Join ("; ", problems));
-		StringAssert.StartsWith (problems[0], $"cleared Mood: the saved file still holds \"{text}\"");
-	}
-
-	// A sample the file held before anything was set (in a field no member maps to, or in its audio) is not a
-	// leftover while the cleared file holds it no more often; once more often, it is.
-	[TestMethod]
-	[DataRow (1, 1, 0)]
-	[DataRow (2, 2, 0)]
-	[DataRow (2, 1, 0)]
-	[DataRow (1, 2, 1)]
-	[DataRow (0, 1, 1)]
-	public void SamplesLeft_ASampleTheFileAlreadyHeld_IsLeftOnlyWhenItOccursMoreOften (int before, int after, int expected)
-	{
-		static byte[] Holding (int times) => [1, .. Enumerable.Repeat ("v-Mood\0"u8.ToArray (), times).SelectMany (bytes => bytes), 2];
-
-		Assert.HasCount (expected, ReadBackContract.SamplesLeft (Holding (before), Holding (after), "ascii"));
+		Assert.HasCount (1, found, string.Join ("; ", found));
+		Assert.AreEqual (("Mood", $"\"{text}\" ({named})"), found[0]);
 	}
 
 	[TestMethod]
