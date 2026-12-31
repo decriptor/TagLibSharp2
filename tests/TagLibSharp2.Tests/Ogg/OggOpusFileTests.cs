@@ -4,6 +4,8 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit.Contracts;
+using TagLibSharp2.Tests.Xiph;
 using TagLibSharp2.Xiph;
 
 namespace TagLibSharp2.Tests.Ogg;
@@ -482,6 +484,8 @@ public class OggOpusFileTests
 	[DataRow (254)]
 	public void Read_ReservedChannelMappingFamily_FailsWithError (int mappingFamily)
 	{
+		// This pins what main does, which #323 reports as a bug: Read_AChannelMappingFamilyRfc7845Reserves_ReadsAsFamily255
+		// below holds what RFC 7845 §5.1.1.4 and RFC 8486 say instead, and the fix of #323 changes this test.
 		// RFC 7845 §5.1.1.2: Families 2-254 are reserved and SHOULD NOT be used
 		var data = TestBuilders.Opus.CreateFileWithChannelMapping (channels: 4, mappingFamily: (byte)mappingFamily);
 
@@ -489,6 +493,46 @@ public class OggOpusFileTests
 
 		Assert.IsFalse (result.IsSuccess);
 		StringAssert.Contains (result.Error, "reserves families 2-254");
+	}
+
+	// RFC 7845 §5.1.1.4: "The remaining channel mapping families (2...254) are reserved. A demuxer implementation
+	// encountering a reserved 'channel mapping family' value SHOULD act as though the value is 255." RFC 8486 §3 has
+	// since defined families 2 and 3 for ambisonics. So a file of any of them opens, with the channel count its
+	// OpusHead gives and the length its granule positions give. Each row's OpusHead is valid for its family:
+	// - 2 (RFC 8486 §3.1): 4 channels are first-order ambisonics; the table is that of family 1 (RFC 7845 §5.1.1):
+	//   the stream count 4, the coupled count 0, then one stream index a channel.
+	// - 3 (RFC 8486 §3.2): the stream count 4, the coupled count 0, then a demixing matrix of (4 + 0) × 4 16-bit
+	//   little-endian values; here the identity in Q15 (0x7FFF on the diagonal).
+	// - 100 and 254, read as family 255 (RFC 7845 §5.1.1.3): the table of family 1.
+	[ContractTestMethod]
+	[DataRow (2)]
+	[DataRow (3)]
+	[DataRow (100)]
+	[DataRow (254)]
+	[KnownFailure (323, "2", Why = "family 2 is refused", Expect = "family 2 is refused: Unsupported channel mapping family 2. RFC 7845 reserves families 2-254.")]
+	[KnownFailure (323, "3", Why = "family 3 is refused", Expect = "family 3 is refused: Unsupported channel mapping family 3. RFC 7845 reserves families 2-254.")]
+	[KnownFailure (323, "100", Why = "a reserved family is refused", Expect = "family 100 is refused: Unsupported channel mapping family 100. RFC 7845 reserves families 2-254.")]
+	[KnownFailure (323, "254", Why = "a reserved family is refused", Expect = "family 254 is refused: Unsupported channel mapping family 254. RFC 7845 reserves families 2-254.")]
+	public void Read_AChannelMappingFamilyRfc7845Reserves_ReadsAsFamily255 (int mappingFamily)
+	{
+		byte[] table = mappingFamily == 3
+			? [4, 0, .. Enumerable.Range (0, 16).SelectMany (i => i % 5 == 0 ? new byte[] { 0xFF, 0x7F } : new byte[] { 0x00, 0x00 })]
+			: [4, 0, 0, 1, 2, 3];
+		var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 4, preSkip: 312, mappingFamily: (byte)mappingFamily, channelMappingTable: table);
+		// One audio page whose packets decode to its granule position, 96312 (TestBuilders.Opus.DecodingTo).
+		var audio = TestBuilders.Opus.DecodingTo (96312);
+		byte[] data = [
+			.. TestBuilders.Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream),
+			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. XiphSpec.CommentHeader ("Encoder")], 1, OggPageFlags.None),
+			.. TestBuilders.Ogg.CreatePage (audio, 2, OggPageFlags.EndOfStream, granulePosition: 96312, segmentTable: [.. Enumerable.Repeat ((byte)2, audio.Length / 2)])];
+
+		var result = OggOpusFile.Read (data);
+
+		if (!result.IsSuccess)
+			Assert.Fail ($"family {mappingFamily} is refused: {result.Error}");
+		Assert.AreEqual (4, result.File!.Properties.Channels);
+		// RFC 7845 §4.3: (96312 - 312) / 48000 is 2 s.
+		Assert.AreEqual (TimeSpan.FromSeconds (2), result.File.Properties.Duration);
 	}
 
 	// ==========================================================================
