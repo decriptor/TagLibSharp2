@@ -353,10 +353,13 @@ sealed class FlushOrderingFileSystem (List<string> events) : IFileSystem, IFileS
 }
 
 /// <summary>
-/// Lists files but never reports a last-write time, so a sweep must not delete by name.
+/// Lists files, and reports a last-write time only for the paths in <see cref="LastWrite"/>. With none set it never
+/// reports one, so a sweep must not delete by name.
 /// </summary>
 sealed class NullTimestampFileSystem (MockFileSystem inner) : IFileSystem, IFileSystemTimestamps
 {
+	public Dictionary<string, DateTime> LastWrite { get; } = new (StringComparer.Ordinal);
+
 	public bool FileExists (string path) => inner.FileExists (path);
 
 	public Stream OpenRead (string path) => inner.OpenRead (path);
@@ -407,7 +410,7 @@ sealed class NullTimestampFileSystem (MockFileSystem inner) : IFileSystem, IFile
 			&& name.Length >= prefix.Length + suffix.Length;
 	}
 
-	public DateTime? GetLastWriteTimeUtc (string path) => null;
+	public DateTime? GetLastWriteTimeUtc (string path) => LastWrite.TryGetValue (path, out var time) ? time : null;
 }
 
 [TestClass]
@@ -1531,49 +1534,54 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (fs.FileExists (destination));
 	}
 
+	// A directory is swept at most once an interval. The files and their ages are in memory and the clock is the
+	// test's, so nothing here waits on a disk, a scanner or the time of day (#382): on a disk the three saves replace
+	// one file within milliseconds, which fails now and then on Windows with "Unable to remove the file to be
+	// replaced".
 	[TestMethod]
 	public void Write_SecondSaveInSameDirectory_DoesNotDeleteTempAgedAfterFirstSave ()
 	{
-		var dir = Path.Combine (Path.GetTempPath (), "tls-" + Guid.NewGuid ().ToString ("N"));
-		Directory.CreateDirectory (dir);
-		try {
-			var destination = Path.Combine (dir, "song.bin");
-			File.WriteAllBytes (destination, [1]);
-			var fs = new RecordingFileSystem (DefaultFileSystem.Instance);
-			var now = DateTime.UtcNow;
-			using (AtomicFileWriter.OverrideSweepClockForTests (() => now, TimeSpan.FromHours (1))) {
-				var first = AtomicFileWriter.Write (destination, [1, 2], fs);
-				Assert.IsTrue (first.IsSuccess, first.Error);
-				Assert.AreEqual (1, fs.EnumerateCount);
-				Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
+		var dir = Path.DirectorySeparatorChar + "tls-" + Guid.NewGuid ().ToString ("N");
+		var destination = Path.Combine (dir, "song.bin");
+		var mock = new MockFileSystem ();
+		mock.AddFile (destination, [1]);
+		var aging = new NullTimestampFileSystem (mock);
+		var fs = new RecordingFileSystem (aging);
+		var now = new DateTime (2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+		using (AtomicFileWriter.OverrideSweepClockForTests (() => now, TimeSpan.FromHours (1))) {
+			var first = AtomicFileWriter.Write (destination, [1, 2], fs);
+			Assert.IsTrue (first.IsSuccess, first.Error);
+			Assert.AreEqual (1, fs.EnumerateCount);
+			Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
 
-				var aged = Path.Combine (dir, HexTempName ('a'));
-				var legacy = Path.Combine (dir, ".taglib_song.bin.tmp");
-				File.WriteAllBytes (aged, [9]);
-				File.WriteAllBytes (legacy, [7]);
-				File.SetLastWriteTimeUtc (aged, now.AddHours (-25));
-				File.SetLastWriteTimeUtc (legacy, now.AddHours (-48));
+			// Both are older than the day a temp file is left alone: one with the name a save gives its temp file, one
+			// with the name an older version gave it.
+			var aged = Path.Combine (dir, HexTempName ('a'));
+			var legacy = Path.Combine (dir, ".taglib_song.bin.tmp");
+			mock.AddFile (aged, [9]);
+			mock.AddFile (legacy, [7]);
+			aging.LastWrite[aged] = now.AddHours (-25);
+			aging.LastWrite[legacy] = now.AddHours (-48);
 
-				var second = AtomicFileWriter.Write (destination, [3, 4], fs);
+			var second = AtomicFileWriter.Write (destination, [3, 4], fs);
 
-				Assert.IsTrue (second.IsSuccess, second.Error);
-				Assert.AreEqual (1, fs.EnumerateCount);
-				Assert.IsTrue (File.Exists (aged), "second save swept a temp that aged after the first sweep");
-				CollectionAssert.AreEqual (new byte[] { 9 }, File.ReadAllBytes (aged));
-				Assert.IsTrue (File.Exists (legacy));
-				CollectionAssert.AreEqual (new byte[] { 3, 4 }, File.ReadAllBytes (destination));
+			Assert.IsTrue (second.IsSuccess, second.Error);
+			Assert.AreEqual (1, fs.EnumerateCount);
+			Assert.IsTrue (mock.FileExists (aged), "second save swept a temp that aged after the first sweep");
+			CollectionAssert.AreEqual (new byte[] { 9 }, mock.ReadAllBytes (aged));
+			Assert.IsTrue (mock.FileExists (legacy));
+			CollectionAssert.AreEqual (new byte[] { 3, 4 }, mock.ReadAllBytes (destination));
 
-				now = now.AddHours (2);
-				var third = AtomicFileWriter.Write (destination, [5], fs);
-				Assert.IsTrue (third.IsSuccess, third.Error);
-				Assert.AreEqual (2, fs.EnumerateCount);
-				Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
-				Assert.IsFalse (File.Exists (aged));
-				Assert.IsTrue (File.Exists (legacy), "legacy temp was deleted while its file was not the only name filter");
-				CollectionAssert.AreEqual (new byte[] { 7 }, File.ReadAllBytes (legacy));
-			}
-		} finally {
-			Directory.Delete (dir, true);
+			now = now.AddHours (2);
+			var third = AtomicFileWriter.Write (destination, [5], fs);
+			Assert.IsTrue (third.IsSuccess, third.Error);
+			Assert.AreEqual (2, fs.EnumerateCount);
+			Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
+			Assert.IsFalse (mock.FileExists (aged));
+			Assert.IsTrue (mock.FileExists (legacy), "legacy temp was deleted while its file was not the only name filter");
+			CollectionAssert.AreEqual (new byte[] { 7 }, mock.ReadAllBytes (legacy));
+			CollectionAssert.AreEqual (new byte[] { 5 }, mock.ReadAllBytes (destination));
+			CollectionAssert.AreEquivalent (new[] { destination, legacy }, mock.GetAllFiles ().Keys.ToArray (), "nothing else is left");
 		}
 	}
 
