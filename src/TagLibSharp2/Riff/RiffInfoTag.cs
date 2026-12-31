@@ -395,10 +395,8 @@ public class RiffInfoTag : Tag
 	{
 		foreach (var (id, value) in later._fields.InOrder ()) {
 			_fields.Set (id, value);
-			if (later._stored.TryGetValue (id, out var stored))
-				_stored[id] = stored;
-			else
-				_stored.Remove (id);
+			// Every field a read holds has its stored bytes (Parse).
+			_stored[id] = later._stored[id];
 		}
 	}
 
@@ -455,10 +453,8 @@ public class RiffInfoTag : Tag
 			// The field is copied once: that copy is decoded and kept as the stored bytes.
 			var bytes = span.Slice (offset, (int)fieldSize).ToArray ();
 			var value = InfoText.Decode (bytes, characterSet ?? InfoCharacterSet.None, out var kind);
-			if (value.Length > 0)
-				tag._stored[fieldId] = (value, bytes, kind);
-			else
-				tag._stored.Remove (fieldId);
+			// A field with no text keeps its bytes too: unchanged, it is written back as it was.
+			tag._stored[fieldId] = (value, bytes, kind);
 
 			// A field read again keeps the first one's place and takes the last one's value.
 			tag._fields.Set (fieldId, value);
