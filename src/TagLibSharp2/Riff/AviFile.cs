@@ -19,7 +19,7 @@ namespace TagLibSharp2.Riff;
 /// </para>
 /// <para>
 /// Tags are read from every <c>LIST INFO</c> in the first form (the first list wins, a later
-/// list fills empty fields, as in <see cref="WavFile"/>) and from an <c>ID32</c> or <c>id3 </c>
+/// list fills empty fields; in <see cref="WavFile"/> a later list wins) and from an <c>ID32</c> or <c>id3 </c>
 /// chunk holding an ID3v2 tag. The INFO list is the standard AVI tag and the one other tools read.
 /// </para>
 /// <para>

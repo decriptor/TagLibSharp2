@@ -385,6 +385,22 @@ public class RiffInfoTag : Tag
 	}
 
 	/// <summary>
+	/// Merges a later INFO list into this tag as one list holding the fields of both reads (<see cref="Parse(BinaryData)"/>):
+	/// a field the later list holds, an empty one too, takes its value and its stored bytes, in the place of the field
+	/// already read. ffprobe and ExifTool show the last list's value (#330). Used by WAV; AVI reads with
+	/// <see cref="FillMissingFrom"/>.
+	/// </summary>
+	/// <param name="later">The later list.</param>
+	internal void MergeLater (RiffInfoTag later)
+	{
+		foreach (var (id, value) in later._fields.InOrder ()) {
+			_fields.Set (id, value);
+			// Every field a read holds has its stored bytes (Parse).
+			_stored[id] = later._stored[id];
+		}
+	}
+
+	/// <summary>
 	/// Clears all fields from this tag.
 	/// </summary>
 	public override void Clear ()
@@ -437,10 +453,8 @@ public class RiffInfoTag : Tag
 			// The field is copied once: that copy is decoded and kept as the stored bytes.
 			var bytes = span.Slice (offset, (int)fieldSize).ToArray ();
 			var value = InfoText.Decode (bytes, characterSet ?? InfoCharacterSet.None, out var kind);
-			if (value.Length > 0)
-				tag._stored[fieldId] = (value, bytes, kind);
-			else
-				tag._stored.Remove (fieldId);
+			// A field with no text keeps its bytes too: unchanged, it is written back as it was.
+			tag._stored[fieldId] = (value, bytes, kind);
 
 			// A field read again keeps the first one's place and takes the last one's value.
 			tag._fields.Set (fieldId, value);
