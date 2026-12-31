@@ -274,5 +274,9 @@ public class Mp4AudioPropertiesTests
 		Assert.IsTrue (result.IsSuccess);
 		// Should use properties from first stsd entry
 		Assert.IsGreaterThan (0, result.File!.Properties.SampleRate);
+
+		// The track has no samples, so the bitrate is the first entry's esds avgBitrate (ISO/IEC 14496-1 section 7.2.6.6,
+		// DecoderConfigDescriptor): 128000 bit/s in the first entry, 192000 in the second.
+		Assert.AreEqual (128, result.File.Properties.Bitrate);
 	}
 }

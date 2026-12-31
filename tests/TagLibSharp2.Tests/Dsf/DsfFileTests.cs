@@ -776,6 +776,11 @@ public class DsfFileTests
 		// Assert - should not throw, may fail validation
 		// Implementation should handle gracefully
 		Assert.IsNotNull (result);
+
+		// 2^64 - 1 samples at 2822400 Hz are 6.5e12 s, more than a TimeSpan holds (9.2e11 s): the read succeeds and the
+		// duration is unknown, zero (#181).
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (TimeSpan.Zero, result.File!.Properties!.Duration);
 	}
 
 	[TestMethod]
