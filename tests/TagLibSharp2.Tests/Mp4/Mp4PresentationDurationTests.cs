@@ -33,6 +33,37 @@ public sealed class Mp4PresentationDurationTests
 		Assert.AreEqual (10.0, read.Duration.TotalSeconds, 0.0005);
 	}
 
+	// A version 1 tkhd holds 64-bit times, so its duration follows two 8-byte times, the track ID and a reserved word:
+	// 28 bytes into the box body, where a version 0 tkhd has it at 20 (ISO/IEC 14496-12 §8.3.2.2). The track lasts 7500
+	// units of the movie's 1000 Hz clock, 7.5 s; its media is 442368/44100 = 10.03 s, and its track ID is 1, so neither
+	// the media duration nor a field read at the version 0 offset gives 7.5 s.
+	[TestMethod]
+	public void EditList_WithAVersion1TrackHeader_DurationIsItsSixtyFourBitDuration ()
+	{
+		const uint samples = 432;
+		var stbl = TestBuilders.Mp4.CreateContainerBox ("stbl", [
+			TestBuilders.Mp4.CreateEntryListBox ("stsd", TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, [])),
+			TestBuilders.Mp4.CreateTimeToSampleBox ((samples, 1024)),
+			TestBuilders.Mp4.CreateSampleSizeBox (0, [.. Enumerable.Repeat (1u, (int)samples)]),
+			.. Mp4LayoutBuilder.NoChunks ()]);
+		var mdia = TestBuilders.Mp4.CreateContainerBox (
+			"mdia",
+			TestBuilders.Mp4.CreateMdhd (44100, 442368),
+			TestBuilders.Mp4.CreateHdlr ("soun"),
+			TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateSmhd (), TestBuilders.Mp4.CreateDinf (), stbl));
+		var trak = TestBuilders.Mp4.CreateContainerBox (
+			"trak",
+			TestBuilders.Mp4.CreateTkhd (1, 7500, version: 1, volume: 0x0100),
+			TestBuilders.Mp4.CreateContainerBox ("edts", TestBuilders.Mp4.CreateEditListBox ((7500, 1024))),
+			mdia);
+		var file = Mp4LayoutBuilder.Movie (1000, 7500, [trak], (int)samples);
+
+		var read = Mp4File.Read (file);
+
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		Assert.AreEqual (7.5, read.File!.Properties.Duration.TotalSeconds, 0.0005);
+	}
+
 	// The audio stream's duration: ffprobe 9.1 `-select_streams a:0 -show_entries stream=duration`, tolerance 1 ms.
 	// apple_tags.m4a and SBRtestStereoAot29Sig0.mp4 have an edit list: ffprobe's stream duration and MediaInfo 26.10's
 	// audio duration are both the tkhd duration (36.178 s and 33.684 s); the format durations (36.192 s, mvhd) and
