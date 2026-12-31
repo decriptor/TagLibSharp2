@@ -237,7 +237,7 @@ public class ApeTagItemOrderTests
 		TestBuilders.Ape.CreateItemTag (header, [.. items.Select (item => (item[..item.IndexOf ('=')], 0u, Encoding.UTF8.GetBytes (item[(item.IndexOf ('=') + 1)..])))]);
 
 	/// <summary>The items of a rendered tag as "Key=value", in the order they are stored.</summary>
-	static string[] Keys (byte[] tag)
+	internal static string[] Keys (byte[] tag)
 	{
 		var start = tag.AsSpan (0, 8).SequenceEqual ("APETAGEX"u8) ? 32 : 0;
 		var end = tag.Length - 32;
