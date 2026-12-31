@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **MP4 ReplayGain items in upper case are read** (#393): a `----:com.apple.iTunes:REPLAYGAIN_TRACK_GAIN` item, as MusicBrainz Picard writes it, no longer reads null; any casing of the four ReplayGain names is read, a set writes the lower-case name, and the other casings are removed.
+- **MP4 ReplayGain items in upper case are read** (#393): a `----:com.apple.iTunes:REPLAYGAIN_TRACK_GAIN` item, as MusicBrainz Picard writes it, no longer reads null. For each of the four ReplayGain names the lower-case item is read, else the upper-case one; a set writes the lower-case name in the upper-case item's place and removes the upper-case item. Another casing stays a custom field.
 - **AIFF-C `ima4` duration and bitrate** (#332): the COMM frame count of `ima4` counts packets of 64 sample frames, so the duration was 64 times too short (0.047 s for a 3 s file), and the bitrate counted 4 bits a sample without the packet headers (352 kbps for 374). ffprobe 9.1 and MediaInfo 26.12 read 3.001 s for that file; ExifTool 13.71 reads 0.047 s. A plain `AIFF` form has no compression type, whatever follows its `COMM` fields.
 - **APEv2 track and disc totals** (#301):
   - `TotalTracks` and `TotalDiscs` set without a number are kept, as `/12` in the `Track` or `Disc` item, where they were not written and read back null. The number and the total are each read by itself, so `/12` and `A1/12` have a total of 12 and no number, where 0.7.0 read neither. They are read from the first value of the item that is not empty: `3/12` followed by a zero byte and a second value reads as 3 and 12, where 0.7.0 read the values as one text and found no total.
