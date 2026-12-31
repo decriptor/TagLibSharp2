@@ -65,6 +65,64 @@ public sealed class OggChainedStartGranuleTests
 		Assert.AreEqual (1.0, duration, 0.001);
 	}
 
+	// RFC 7845 §4.5 counts "the number of samples contained in packets that complete on that page", and RFC 6716
+	// §3.1 gives a packet's samples: the frame size of the TOC byte's configuration (31, the top five bits of 0xF8
+	// to 0xFB, is a 20 ms CELT frame: 960 samples at 48 kHz) times the frame count its low two bits code: 0 is one
+	// frame, 1 is two frames of equal size, 2 is two frames of different sizes, 3 is the count in the next byte's low
+	// six bits. Link 2's first audio page holds a packet of each code, each laid out as §3.2 requires:
+	//   code 0, F8 and a frame of 2 bytes: 960 samples
+	//   code 1, F9 and two frames of 2 bytes: 1920
+	//   code 2, FA, the first frame's length (1), that frame, then a frame of 2 bytes: 1920
+	//   code 3, FB, 03 (constant bit rate, no padding, 3 frames) and three frames of 2 bytes: 2880
+	// They complete 7680 samples on a page whose granule position is 17280, so the link starts at 9600, where link 1
+	// (ten code 0 packets, granule 9600) ends. Its second page's five code 0 packets end at 22080. With a pre-skip of
+	// 312 in each link (RFC 7845 §4.3), link 1 plays 9600 - 312 = 9288 samples and link 2 22080 - 9600 - 312 = 12168.
+	// No page comes from the library's page writer.
+	static byte[] LinkOfTenFrames (uint serial) =>
+		[
+			.. TestBuilders.Ogg.CreatePage (TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312), 0, OggPageFlags.BeginOfStream, serial),
+			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=One")], 1, OggPageFlags.None, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets ([.. Enumerable.Range (0, 10).Select (i => new byte[] { 0xF8, (byte)i, 0x00 })], 2, OggPageFlags.EndOfStream, serial, 9600)];
+
+	static byte[] LinkOfEveryFrameCountCode (uint serial) =>
+		[
+			.. TestBuilders.Ogg.CreatePage (TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312), 0, OggPageFlags.BeginOfStream, serial),
+			.. TestBuilders.Ogg.CreatePage ([.. "OpusTags"u8, .. Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=Two")], 1, OggPageFlags.None, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (
+				[[0xF8, 1, 1], [0xF9, 2, 2, 3, 3], [0xFA, 0x01, 4, 5, 5], [0xFB, 0x03, 6, 6, 7, 7, 8, 8]],
+				2, OggPageFlags.None, serial, 17280),
+			.. TestBuilders.Ogg.CreatePageOfPackets ([.. Enumerable.Range (0, 5).Select (i => new byte[] { 0xF8, (byte)i, 0x00 })], 3, OggPageFlags.EndOfStream, serial, 22080)];
+
+	[TestMethod]
+	[DataRow ("data")]
+	[DataRow ("stream")]
+	public void ContinuedGranules_PacketsOfEveryFrameCountCode_CountTheirFrames (string entry)
+	{
+		byte[] chain = [.. LinkOfTenFrames (0x5001), .. LinkOfEveryFrameCountCode (0x5002)];
+
+		var duration = entry == "data"
+			? OggOpusFile.Read (chain).File!.Properties.Duration
+			: ((OggOpusFile)MediaFile.Read (new MemoryStream (chain), "/x.opus").File!).Properties.Duration;
+
+		// 9288 + 12168 = 21456 samples at 48 kHz: 447 ms.
+		Assert.AreEqual (TimeSpan.FromMilliseconds (447), duration);
+	}
+
+	[TestMethod]
+	[DataRow ("data")]
+	[DataRow ("stream")]
+	public void SingleStreamStartingPastZero_PacketsOfEveryFrameCountCode_CountTheirFrames (string entry)
+	{
+		var link = LinkOfEveryFrameCountCode (0x5002);
+
+		var duration = entry == "data"
+			? OggOpusFile.Read (link).File!.Properties.Duration
+			: ((OggOpusFile)MediaFile.Read (new MemoryStream (link), "/x.opus").File!).Properties.Duration;
+
+		// 12168 samples at 48 kHz: 253.5 ms, 2535000 ticks of 100 ns.
+		Assert.AreEqual (TimeSpan.FromTicks (2_535_000), duration);
+	}
+
 	// The second page whose header type has the beginning-of-stream flag (RFC 3533 §6, bit 0x02).
 	static int SecondLinkStart (byte[] chain)
 	{

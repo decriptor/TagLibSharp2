@@ -102,6 +102,7 @@ public class VorbisCommentTests
 		Assert.IsTrue (artists.Contains ("Paul McCartney"));
 		Assert.IsTrue (artists.Contains ("George Harrison"));
 		Assert.IsTrue (artists.Contains ("Ringo Starr"));
+		Assert.AreEqual ("John Lennon|Paul McCartney|George Harrison|Ringo Starr", string.Join ("|", artists), "in the order the fields were added");
 	}
 
 	[TestMethod]
@@ -230,20 +231,20 @@ public class VorbisCommentTests
 
 		// Vendor string "Test"
 		var vendorBytes = System.Text.Encoding.UTF8.GetBytes ("Test");
-		builder.Add (BitConverter.GetBytes ((uint)vendorBytes.Length));
+		builder.Add (LittleEndian ((uint)vendorBytes.Length));
 		builder.Add (vendorBytes);
 
 		// 2 fields
-		builder.Add (BitConverter.GetBytes ((uint)2));
+		builder.Add (LittleEndian ((uint)2));
 
 		// Field 1: TITLE=Song Name
 		var field1 = System.Text.Encoding.UTF8.GetBytes ("TITLE=Song Name");
-		builder.Add (BitConverter.GetBytes ((uint)field1.Length));
+		builder.Add (LittleEndian ((uint)field1.Length));
 		builder.Add (field1);
 
 		// Field 2: ARTIST=The Artist
 		var field2 = System.Text.Encoding.UTF8.GetBytes ("ARTIST=The Artist");
-		builder.Add (BitConverter.GetBytes ((uint)field2.Length));
+		builder.Add (LittleEndian ((uint)field2.Length));
 		builder.Add (field2);
 
 		var data = builder.ToBinaryData ();
@@ -261,10 +262,10 @@ public class VorbisCommentTests
 		using var builder = new BinaryDataBuilder ();
 
 		// Empty vendor
-		builder.Add (BitConverter.GetBytes ((uint)0));
+		builder.Add (LittleEndian ((uint)0));
 
 		// 0 fields
-		builder.Add (BitConverter.GetBytes ((uint)0));
+		builder.Add (LittleEndian ((uint)0));
 
 		var data = builder.ToBinaryData ();
 		var result = VorbisComment.Read (data.ToArray ());
@@ -299,6 +300,12 @@ public class VorbisCommentTests
 		Assert.AreEqual (TestConstants.Vendors.TagLibSharp2, result.Tag!.VendorString);
 		Assert.AreEqual (TestConstants.Metadata.Title, result.Tag.Title);
 		Assert.AreEqual (TestConstants.Metadata.Artist, result.Tag.Artist);
+
+		// The bytes, as the Vorbis I specification §5.2.1 lays a comment header out (XiphSpec.CommentHeader writes them
+		// without the library): the vendor, then TITLE and ARTIST (https://xiph.org/vorbis/doc/v-comment.html names
+		// both) in the order they were set.
+		var expected = XiphSpec.CommentHeader (TestConstants.Vendors.TagLibSharp2, "TITLE=" + TestConstants.Metadata.Title, "ARTIST=" + TestConstants.Metadata.Artist);
+		CollectionAssert.AreEqual (expected, rendered.ToArray (), $"rendered {Convert.ToHexString (rendered.ToArray ())}");
 	}
 
 	[TestMethod]
@@ -316,6 +323,10 @@ public class VorbisCommentTests
 		Assert.HasCount (2, artists);
 		Assert.IsTrue (artists.Contains ("Artist 1"));
 		Assert.IsTrue (artists.Contains ("Artist 2"));
+		Assert.AreEqual ("Artist 1|Artist 2", string.Join ("|", artists), "in the order the fields were added");
+		// An empty vendor string and the two fields in order (Vorbis I specification §5.2.1).
+		var expected = XiphSpec.CommentHeader ("", "ARTIST=Artist 1", "ARTIST=Artist 2");
+		CollectionAssert.AreEqual (expected, rendered.ToArray (), $"rendered {Convert.ToHexString (rendered.ToArray ())}");
 	}
 
 	[TestMethod]
@@ -330,6 +341,9 @@ public class VorbisCommentTests
 		Assert.AreEqual ((byte)0, rendered[1], "Byte 1 should be 0");
 		Assert.AreEqual ((byte)0, rendered[2], "Byte 2 should be 0");
 		Assert.AreEqual ((byte)0, rendered[3], "Byte 3 should be 0 (length MSB)");
+		// The whole header (Vorbis I specification §5.2.1): the vendor's length 4, "Test", and a comment count of 0.
+		byte[] expected = [0x04, 0x00, 0x00, 0x00, (byte)'T', (byte)'e', (byte)'s', (byte)'t', 0x00, 0x00, 0x00, 0x00];
+		CollectionAssert.AreEqual (expected, rendered, $"rendered {Convert.ToHexString (rendered)}");
 	}
 
 	[TestMethod]
@@ -355,10 +369,10 @@ public class VorbisCommentTests
 		using var builder = new BinaryDataBuilder ();
 
 		// Empty vendor
-		builder.Add (BitConverter.GetBytes (0u));
+		builder.Add (LittleEndian (0u));
 
 		// 1 field
-		builder.Add (BitConverter.GetBytes (1u));
+		builder.Add (LittleEndian (1u));
 
 		// Field with length > int.MaxValue
 		builder.Add (new byte[] { 0xFF, 0xFF, 0xFF, 0xFF });
@@ -814,6 +828,7 @@ public class VorbisCommentTests
 		Assert.IsTrue (artists.Contains ("Artist 1"));
 		Assert.IsTrue (artists.Contains ("Artist 2"));
 		Assert.IsTrue (artists.Contains ("Artist 3"));
+		Assert.AreEqual ("Artist 1|Artist 2|Artist 3", string.Join ("|", artists), "in the order the fields were added");
 	}
 
 	[TestMethod]
@@ -828,6 +843,7 @@ public class VorbisCommentTests
 		Assert.HasCount (2, genres);
 		Assert.IsTrue (genres.Contains ("Rock"));
 		Assert.IsTrue (genres.Contains ("Alternative"));
+		Assert.AreEqual ("Rock|Alternative", string.Join ("|", genres), "in the order the fields were added");
 	}
 
 	[TestMethod]
@@ -842,6 +858,7 @@ public class VorbisCommentTests
 		Assert.HasCount (2, composers);
 		Assert.IsTrue (composers.Contains ("Lennon"));
 		Assert.IsTrue (composers.Contains ("McCartney"));
+		Assert.AreEqual ("Lennon|McCartney", string.Join ("|", composers), "in the order the fields were added");
 	}
 
 	[TestMethod]
@@ -918,11 +935,11 @@ public class VorbisCommentTests
 		// Build Vorbis Comment with METADATA_BLOCK_PICTURE field
 		using var builder = new BinaryDataBuilder ();
 		var vendorBytes = System.Text.Encoding.UTF8.GetBytes ("Test");
-		builder.Add (BitConverter.GetBytes ((uint)vendorBytes.Length));
+		builder.Add (LittleEndian ((uint)vendorBytes.Length));
 		builder.Add (vendorBytes);
-		builder.Add (BitConverter.GetBytes (1u)); // 1 field
+		builder.Add (LittleEndian (1u)); // 1 field
 		var fieldBytes = System.Text.Encoding.UTF8.GetBytes ($"METADATA_BLOCK_PICTURE={base64}");
-		builder.Add (BitConverter.GetBytes ((uint)fieldBytes.Length));
+		builder.Add (LittleEndian ((uint)fieldBytes.Length));
 		builder.Add (fieldBytes);
 
 		var result = VorbisComment.Read (builder.ToBinaryData ().ToArray ());
@@ -944,18 +961,18 @@ public class VorbisCommentTests
 		// Build Vorbis Comment with METADATA_BLOCK_PICTURE field and a regular field
 		using var builder = new BinaryDataBuilder ();
 		var vendorBytes = System.Text.Encoding.UTF8.GetBytes ("Test");
-		builder.Add (BitConverter.GetBytes ((uint)vendorBytes.Length));
+		builder.Add (LittleEndian ((uint)vendorBytes.Length));
 		builder.Add (vendorBytes);
-		builder.Add (BitConverter.GetBytes (2u)); // 2 fields
+		builder.Add (LittleEndian (2u)); // 2 fields
 
 		// Field 1: Regular TITLE field
 		var titleBytes = System.Text.Encoding.UTF8.GetBytes ("TITLE=Test Song");
-		builder.Add (BitConverter.GetBytes ((uint)titleBytes.Length));
+		builder.Add (LittleEndian ((uint)titleBytes.Length));
 		builder.Add (titleBytes);
 
 		// Field 2: METADATA_BLOCK_PICTURE
 		var fieldBytes = System.Text.Encoding.UTF8.GetBytes ($"METADATA_BLOCK_PICTURE={base64}");
-		builder.Add (BitConverter.GetBytes ((uint)fieldBytes.Length));
+		builder.Add (LittleEndian ((uint)fieldBytes.Length));
 		builder.Add (fieldBytes);
 
 		var result = VorbisComment.Read (builder.ToBinaryData ().ToArray ());
@@ -976,13 +993,13 @@ public class VorbisCommentTests
 		// Build Vorbis Comment with corrupted METADATA_BLOCK_PICTURE (invalid base64)
 		using var builder = new BinaryDataBuilder ();
 		var vendorBytes = System.Text.Encoding.UTF8.GetBytes ("Test");
-		builder.Add (BitConverter.GetBytes ((uint)vendorBytes.Length));
+		builder.Add (LittleEndian ((uint)vendorBytes.Length));
 		builder.Add (vendorBytes);
-		builder.Add (BitConverter.GetBytes (1u)); // 1 field
+		builder.Add (LittleEndian (1u)); // 1 field
 
 		// Corrupted base64 that won't parse as a picture
 		var fieldBytes = System.Text.Encoding.UTF8.GetBytes ("METADATA_BLOCK_PICTURE=!!!not-valid-base64!!!");
-		builder.Add (BitConverter.GetBytes ((uint)fieldBytes.Length));
+		builder.Add (LittleEndian ((uint)fieldBytes.Length));
 		builder.Add (fieldBytes);
 
 		var result = VorbisComment.Read (builder.ToBinaryData ().ToArray ());
@@ -995,4 +1012,63 @@ public class VorbisCommentTests
 		Assert.HasCount (1, result.Tag.Fields);
 		Assert.AreEqual ("METADATA_BLOCK_PICTURE", result.Tag.Fields[0].Name);
 	}
+
+	// The picture a comment holds, as https://wiki.xiph.org/VorbisComment#METADATA_BLOCK_PICTURE gives it: a field
+	// named METADATA_BLOCK_PICTURE whose value is the base64 (RFC 4648 §4) of a FLAC PICTURE block's body, which
+	// XiphSpec.Picture writes from RFC 9639 §8.8 without the library. Every field of the picture differs from every
+	// other, so a reader or writer that swaps two of them shows.
+	static readonly byte[] PngStart = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03];
+
+	static byte[] SpecPicture () => XiphSpec.Picture (4, "image/png", "caf\u00E9 \u65E5", 640, 480, 8, 256, PngStart);
+
+	[TestMethod]
+	public void Read_APictureWrittenFromTheSpecification_ReadsEveryField ()
+	{
+		var data = XiphSpec.CommentHeader ("Test", "TITLE=Dawn", "METADATA_BLOCK_PICTURE=" + Convert.ToBase64String (SpecPicture ()));
+
+		var result = VorbisComment.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.HasCount (1, result.Tag!.Pictures);
+		var picture = (FlacPicture)result.Tag.Pictures[0];
+		Assert.AreEqual (
+			"BackCover image/png 'caf\u00E9 \u65E5' 640x480 depth 8 colours 256 data 89504E470D0A1A0A010203",
+			$"{picture.PictureType} {picture.MimeType} '{picture.Description}' {picture.Width}x{picture.Height} depth {picture.ColorDepth} colours {picture.ColorCount} data {Convert.ToHexString (picture.PictureData.ToArray ())}");
+		Assert.AreEqual ("Dawn", result.Tag.Title);
+	}
+
+	[TestMethod]
+	public void Render_APicture_WritesABase64PictureBlockInAMetadataBlockPictureField ()
+	{
+		var comment = new VorbisComment ("Test") { Title = "Dawn" };
+		comment.AddPicture (new FlacPicture ("image/png", PictureType.BackCover, "caf\u00E9 \u65E5", new BinaryData (PngStart), 640, 480, 8, 256));
+
+		var rendered = comment.Render ().ToArray ();
+
+		var (vendor, comments, length) = XiphSpec.CommentHeader (rendered);
+		Assert.AreEqual ("Test", vendor);
+		// The specification gives the comments no order between names, so they are compared sorted.
+		string[] expected = ["METADATA_BLOCK_PICTURE=" + Convert.ToBase64String (SpecPicture ()), "TITLE=Dawn"];
+		CollectionAssert.AreEqual (expected, comments.Order (StringComparer.Ordinal).ToList (), string.Join (" | ", comments));
+		Assert.AreEqual (rendered.Length, length, "nothing follows the last comment");
+	}
+
+	// https://xiph.org/vorbis/doc/v-comment.html: "The field name is case-insensitive", and it names TITLE, ALBUM,
+	// TRACKNUMBER, ARTIST, GENRE and DATE. A FLAC file from the reference encoder's test files holds artist=1 and
+	// title=2 in lower case. Each value here differs, so a member that reads another member's field shows.
+	[TestMethod]
+	public void Read_FieldNamesInLowerOrMixedCase_ReadThroughTheMembers ()
+	{
+		var data = XiphSpec.CommentHeader ("reference", "artist=1", "title=2", "Album=3", "tracknumber=4", "gEnRe=5", "date=1996");
+
+		var result = VorbisComment.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		var tag = result.Tag!;
+		Assert.AreEqual ("1|2|3|4|5|1996", $"{tag.Artist}|{tag.Title}|{tag.Album}|{tag.Track}|{tag.Genre}|{tag.Year}");
+		Assert.AreEqual (data.Length, result.BytesConsumed, "the read takes the whole header");
+	}
+
+	// A 32-bit length as a comment header stores it: little-endian (Vorbis I specification §5.2.1).
+	static byte[] LittleEndian (uint value) => [(byte)value, (byte)(value >> 8), (byte)(value >> 16), (byte)(value >> 24)];
 }

@@ -33,6 +33,12 @@ public class OggCrcTests
 		// Different byte values should produce different CRCs
 		var crc3 = OggCrc.Calculate (new byte[] { 0x01 });
 		Assert.AreNotEqual (crc1, crc3);
+
+		// By hand, from RFC 3533 §6 (generator polynomial 0x04C11DB7, initial value and final XOR 0, no reflection): a
+		// zero byte leaves the register 0. The byte 0x01 puts one bit at the register's bit 24; eight shifts take it
+		// out of the top once, where the polynomial is XORed in, and nothing else is set: 0x04C11DB7.
+		Assert.AreEqual (0x00000000u, crc1);
+		Assert.AreEqual (0x04C11DB7u, crc3);
 	}
 
 	[TestMethod]
@@ -69,6 +75,9 @@ public class OggCrcTests
 		var crc = OggCrc.Calculate (data);
 		// Just verify it completes and returns a non-zero value for random data
 		Assert.IsTrue (crc != 0 || data.All (b => b == 0)); // Zero CRC only expected if all zeros
+
+		// The kit's bit-by-bit CRC of RFC 3533 §6, which shares no code with the library's table.
+		Assert.AreEqual (TestBuilders.Ogg.PageCrc (data), crc);
 	}
 
 	[TestMethod]
@@ -212,6 +221,9 @@ public class OggCrcTests
 
 		// Verify determinism
 		Assert.AreEqual (crc, OggCrc.Calculate (data));
+		// The CRC of RFC 3533 §6 (polynomial 0x04C11DB7, initial value and final XOR 0, no reflection) over four 0xFF
+		// bytes, worked bit by bit outside the library: 0xC704DD7B.
+		Assert.AreEqual (0xC704DD7Bu, crc);
 	}
 
 	[TestMethod]

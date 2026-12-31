@@ -109,6 +109,47 @@ public sealed class BuilderTests
 		Assert.AreEqual (0x5EC0u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (first.Length + 14)));
 	}
 
+	// RFC 7845 §3: an Ogg packet of an Opus stream of N streams is N Opus packets, the first N - 1 in the
+	// self-delimiting framing of RFC 6716 Appendix B and the last in the regular framing. A code 0 packet (§3.2.2) is
+	// its TOC byte and one frame; self-delimited, the frame's length follows the TOC byte, in one byte when it is under
+	// 252 (§3.2.1). TOC 0xF8 is configuration 31, mono, code 0. The frame's bytes count up by 31: 1F 3E 5D.
+	[TestMethod]
+	[DataRow (1, 3, "F81F3E5D")]
+	[DataRow (2, 3, "F8031F3E5D" + "F81F3E5D")]
+	[DataRow (4, 1, "F8011F" + "F8011F" + "F8011F" + "F81F")]
+	[DataRow (4, 2, "F8021F3E" + "F8021F3E" + "F8021F3E" + "F81F3E")]
+	public void OpusMultistreamPacket_SelfDelimitsEveryStreamButTheLast (int streams, int frameBytes, string expected) =>
+		Assert.AreEqual (expected, Convert.ToHexString (TestBuilders.Opus.MultistreamPacket (streams, frameBytes)));
+
+	// The longest frame whose length takes one byte is 251 bytes (RFC 6716 §3.2.1), and 255 streams are the most the
+	// identification header's one byte counts (RFC 7845 §5.1.1): 254 packets of 1 + 1 + 251 bytes and one of 1 + 251.
+	[TestMethod]
+	public void OpusMultistreamPacket_AtItsLimits_WritesOneLengthByteAStream ()
+	{
+		var packet = TestBuilders.Opus.MultistreamPacket (255, 251);
+
+		Assert.HasCount ((254 * 253) + 252, packet);
+		Assert.AreEqual ("F8FB1F", Convert.ToHexString (packet.AsSpan (0, 3)), "the first stream: TOC, the length 251, the frame");
+		Assert.AreEqual ("F8FB1F", Convert.ToHexString (packet.AsSpan (253 * 253, 3)), "the 254th stream, the last self-delimited one");
+		Assert.AreEqual ("F81F3E", Convert.ToHexString (packet.AsSpan (254 * 253, 3)), "the last stream: TOC, then the frame with no length");
+	}
+
+	// A stream count is one byte and not 0 (RFC 7845 §5.1.1). A frame of 252 bytes or more takes a two-byte length
+	// (RFC 6716 §3.2.1), which the builder does not write, and a code 0 packet with no frame is not what it builds:
+	// it throws for each and writes nothing else in their place.
+	[TestMethod]
+	[DataRow (0, 1, "streams")]
+	[DataRow (-1, 1, "streams")]
+	[DataRow (256, 1, "streams")]
+	[DataRow (4, 0, "frameBytes")]
+	[DataRow (4, 252, "frameBytes")]
+	public void OpusMultistreamPacket_RefusesWhatItCannotWrite (int streams, int frameBytes, string parameter)
+	{
+		var thrown = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Opus.MultistreamPacket (streams, frameBytes));
+
+		Assert.AreEqual (parameter, thrown.ParamName);
+	}
+
 	[TestMethod]
 	public void MusepackSv8Packet_DeclaresItsOwnLength ()
 	{
