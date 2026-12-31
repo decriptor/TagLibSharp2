@@ -244,6 +244,7 @@ public class WavAudioPropertiesTests
 	// front centre, low frequency, back left, back right), 0x63F adds side left (0x200) and side right (0x400).
 	[TestMethod]
 	[TestCategory ("WAVEFORMATEXTENSIBLE")]
+	[TestCategory ("HighResolution")]
 	[DataRow (6, 48000, 24, 24, 0x3Fu, WavSubFormat.Pcm)]
 	[DataRow (8, 48000, 24, 24, 0x63Fu, WavSubFormat.Pcm)]
 	[DataRow (2, 192000, 24, 24, 0x3u, WavSubFormat.Pcm)]

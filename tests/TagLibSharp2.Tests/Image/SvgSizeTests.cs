@@ -87,6 +87,11 @@ public partial class SvgSizeTests
 		var percent = System.Text.Encoding.UTF8.GetBytes ("""<svg width="100%" height="50%" viewBox="0 0 30 10"></svg>""");
 		AssertImage (percent, "drawing.svg", MediaFormat.Svg, 30, 10, "SVG");
 
+		// A viewBox takes numbers with a fraction (SVG 1.1 §7.7, <number>). These round and truncate to the same whole
+		// size, 30x10, so the case does not say which the library should do (#386 covers values that differ).
+		var fraction = System.Text.Encoding.UTF8.GetBytes ("""<svg viewBox="0 0 30.25 10.25"></svg>""");
+		AssertImage (fraction, "drawing.svg", MediaFormat.Svg, 30, 10, "SVG");
+
 		var named = System.Text.Encoding.UTF8.GetBytes ("""<svg stroke-viewBox="0 0 1 1" viewBox="0 0 9 8"></svg>""");
 		AssertImage (named, "drawing.svg", MediaFormat.Svg, 9, 8, "SVG");
 
