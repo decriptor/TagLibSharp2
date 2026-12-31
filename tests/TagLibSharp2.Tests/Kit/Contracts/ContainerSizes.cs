@@ -75,6 +75,10 @@ public static class ContainerSizes
 	// ID3v2.4.0 frames §4 and ID3v2.3.0 §4: the frames only one version defines. TSOA, TSOP and TSOT are v2.4 frames,
 	// but iTunes, Mp3tag and Picard write them in v2.3 tags, and ffprobe 9.1, MediaInfo 26.10 and exiftool 13.55 show
 	// them there (and show nothing for XSOA/XSOP/XSOT), so this library writes them in v2.3 too (#271).
+	// The two lists are the new frames and the deprecated frames the ID3v2.4.0 changes document names
+	// (id3v2.4.0-changes.txt), less the three sort frames. Readers agree with them for a date: on a hand-built v2.3
+	// tag, ffprobe 9.1, exiftool 13.71 and MediaInfo 26.12 all show TYER 2019 with TDAT 0605 as the date 2019-05-06,
+	// and exiftool reports a TDRC there as "Frame 'TDRC' is not valid for this ID3 version" (a TSST likewise).
 	static readonly HashSet<string> V24Only = ["TDRC", "TDOR", "TDRL", "TDEN", "TDTG", "TSST", "TMOO", "TIPL", "TMCL", "TPRO", "ASPI", "EQU2", "RVA2", "SEEK", "SIGN"];
 	static readonly HashSet<string> V23Only = ["TYER", "TDAT", "TIME", "TORY", "TRDA", "TSIZ", "IPLS", "EQUA", "RVAD"];
 

@@ -9,11 +9,19 @@ using TagLibSharp2.Tests.Kit.Contracts;
 namespace TagLibSharp2.Tests.Kit.Golden;
 
 /// <summary>
-/// The text of a RIFF INFO chunk a WAV save writes, against what other readers decode. RIFF INFO text carries no
-/// encoding of its own; a CSET chunk names its code page (Microsoft RIFF, "CSET"), and without one exiftool and
-/// MediaInfo decode it as Windows-1252. A non-ASCII title is written in UTF-8 preceded by a CSET chunk naming code
-/// page 65001, matching AVI (#300).
+/// The text of a RIFF INFO chunk a WAV save writes, against the RIFF specification: INFO text carries no encoding of
+/// its own, and a CSET chunk names its code page (Microsoft Multimedia Programming Interface and Data Specifications
+/// 1.0, "CSET"). A non-ASCII title is written in UTF-8 preceded by a CSET chunk naming code page 65001, matching AVI
+/// (#300).
 /// </summary>
+/// <remarks>
+/// No encoding of a non-ASCII title reads right in every reader. Measured on hand-built files holding "Ünïcödé" with
+/// ffprobe 9.1, exiftool 13.71 and MediaInfo 26.12: as UTF-8 after CSET 65001 (what the library writes), ffprobe shows
+/// the title, exiftool shows it and warns "Unsupported character set (65001)", and MediaInfo shows it decoded as
+/// Windows-1252 ("ÃœnÃ¯cÃ¶dÃ©"); as Windows-1252 with no CSET, exiftool and MediaInfo show the title and ffprobe
+/// shows replacement characters. tools/crosscheck/allowlist.tsv lists the two readers that disagree with the library's
+/// choice (#346, F-G2).
+/// </remarks>
 [TestClass]
 [TestCategory ("Unit")]
 [TestCategory ("Riff")]

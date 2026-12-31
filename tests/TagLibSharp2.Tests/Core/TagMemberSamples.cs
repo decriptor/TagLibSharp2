@@ -127,12 +127,15 @@ static class TagMemberSamples
 	/// <summary>A comparable text form of a member's value; null tag reads as unset.</summary>
 	public static string Describe (PropertyInfo p, Tag? tag) => Describe (tag is null ? null : p.GetValue (tag));
 
-	/// <summary>A comparable text form of a value.</summary>
+	/// <summary>
+	/// A comparable text form of a value, the same under every culture: a number is written as the invariant culture
+	/// writes it (0.5, never 0,5), so a description compares equal on every machine and with a recorded one.
+	/// </summary>
 	public static string Describe (object? value) => value switch {
 		null => "<null>",
 		string s => "\"" + s + "\"",
 		string[] a => "[" + string.Join (",", a) + "]",
 		IPicture[] pictures => "pictures:" + string.Join (",", pictures.Select (Describe)),
-		_ => value.ToString () ?? "?"
+		_ => Convert.ToString (value, System.Globalization.CultureInfo.InvariantCulture) ?? "?"
 	};
 }
