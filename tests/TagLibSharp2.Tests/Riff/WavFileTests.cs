@@ -166,6 +166,75 @@ public class WavFileTests
 		Assert.IsTrue (mockFs.FileExists ("/test/output.wav"));
 	}
 
+	// A save that edits a tag keeps every chunk that is not a tag as a chunk of the form: its identifier, its size and
+	// its data, in the order read. The output is walked here by hand (RIFF: a chunk is a four-character identifier, a
+	// little-endian size, the data and a pad byte after data of odd size), inside the size the RIFF header declares.
+	[TestMethod]
+	[DataRow ("info", 0)]
+	[DataRow ("id3", 0)]
+	[DataRow ("info", 4)]
+	[DataRow ("id3", 4)]
+	public void Render_AfterATagEdit_KeepsTheOtherChunksByteForByte (string tag, int formSizeExcess)
+	{
+		(string Id, byte[] Data)[] kept = [
+			("fmt ", TestBuilders.Wav.FmtPayload ()),
+			("fact", TestBuilders.Wav.FactPayload (2)),
+			("cue ", TestBuilders.Wav.CuePayload ((1, 0, "data", 0, 0, 1))),
+			("smpl", TestBuilders.Wav.SmplPayload (samplePeriod: 22675, midiUnityNote: 60)),
+			("data", [1, 2, 3, 4, 5, 6, 7, 8]),
+		];
+		var chunks = kept.Select (chunk => TestBuilders.Riff.Chunk (chunk.Id, chunk.Data)).ToArray ();
+		// The second pair of rows declares a form 4 bytes longer than the file, as a writer that miscounts does.
+		var formSize = (uint)(4 + chunks.Sum (chunk => chunk.Length) + formSizeExcess);
+		var wav = WavFile.Read (TestBuilders.Riff.FormDeclaring ("WAVE", formSize, chunks)).File!;
+		if (tag == "info")
+			wav.InfoTag = new RiffInfoTag { Title = "Modified" };
+		else
+			wav.Id3v2Tag = new Id3v2Tag { Title = "Modified" };
+
+		var rendered = wav.Render ().ToArray ();
+
+		var written = TopLevelChunks (rendered);
+		// The tag is one new chunk after the chunks read: "LIST" for the INFO list, "id3 " for the ID3v2 tag.
+		var tagId = tag == "info" ? "LIST" : "id3 ";
+		CollectionAssert.AreEqual (
+			kept.Select (chunk => $"{chunk.Id} {chunk.Data.Length} {Convert.ToHexString (chunk.Data)}").ToArray (),
+			written.Where (chunk => chunk.Id != tagId).Select (chunk => $"{chunk.Id} {chunk.Size} {Convert.ToHexString (chunk.Data)}").ToArray ());
+		CollectionAssert.AreEqual (
+			new[] { "fmt ", "fact", "cue ", "smpl", "data", tagId },
+			written.Select (chunk => chunk.Id).ToArray ());
+		if (tag == "info")
+			CollectionAssert.AreEqual (TestBuilders.Riff.InfoData (("INAM", "Modified")).ToArray (), written[^1].Data, "the INFO list");
+
+		var read = WavFile.Read (rendered);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		Assert.AreEqual ("Modified", tag == "info" ? read.File!.InfoTag!.Title : read.File!.Id3v2Tag!.Title);
+		Assert.IsNull (tag == "info" ? read.File.Id3v2Tag?.Title : read.File.InfoTag?.Title, "the other tag");
+	}
+
+	// The chunks of a RIFF/WAVE file, walked from its bytes: the RIFF size is the file length less the 8 bytes of the
+	// RIFF header, and every chunk, with its pad byte, lies inside it.
+	static List<(string Id, uint Size, byte[] Data)> TopLevelChunks (byte[] file)
+	{
+		CollectionAssert.AreEqual ("RIFF"u8.ToArray (), file[..4]);
+		CollectionAssert.AreEqual ("WAVE"u8.ToArray (), file[8..12]);
+		var end = 8 + (long)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (4));
+		Assert.AreEqual (file.Length, end, "the RIFF size is the file length less 8");
+
+		var chunks = new List<(string Id, uint Size, byte[] Data)> ();
+		long at = 12;
+		while (at < end) {
+			Assert.IsLessThanOrEqualTo (end, at + 8, $"a chunk header at {at} runs past the form");
+			var id = System.Text.Encoding.Latin1.GetString (file, (int)at, 4);
+			var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan ((int)at + 4));
+			Assert.IsLessThanOrEqualTo (end, at + 8 + size + (size & 1), $"{id} at {at} runs past the form");
+			chunks.Add ((id, size, file[((int)at + 8)..((int)(at + 8 + size))]));
+			at += 8 + size + (size & 1);
+		}
+
+		return chunks;
+	}
+
 	[TestMethod]
 	public void Render_WithFactChunk_PreservesFactChunk ()
 	{
