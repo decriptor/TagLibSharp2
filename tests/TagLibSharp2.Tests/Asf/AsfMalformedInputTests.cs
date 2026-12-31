@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using TagLibSharp2.Asf;
 
 namespace TagLibSharp2.Tests.Asf;
@@ -72,7 +73,7 @@ public class AsfMalformedInputTests
 		// The builder's header holds File Properties (104 bytes, at offset 30), Stream Properties (at 134) and the
 		// Content Description. The second object's size is made larger than the file.
 		var data = AsfTestBuilder.CreateMinimalWma (title: "After", durationMs: 2500);
-		BitConverter.GetBytes (0x7FFFFFFFUL).CopyTo (data, 134 + 16);
+		BinaryPrimitives.WriteUInt64LittleEndian (data.AsSpan (134 + 16), 0x7FFFFFFF);
 
 		var result = AsfFile.Read (data);
 
@@ -108,7 +109,7 @@ public class AsfMalformedInputTests
 		using var ms = new MemoryStream ();
 
 		// String lengths (all 5 fixed fields)
-		ms.Write (BitConverter.GetBytes ((ushort)3), 0, 2); // Title: 3 bytes (invalid - not even)
+		ms.Write ([0x03, 0x00], 0, 2); // Title: 3 bytes (invalid - not even), a little-endian WORD
 		ms.Write (BitConverter.GetBytes ((ushort)0), 0, 2); // Author
 		ms.Write (BitConverter.GetBytes ((ushort)0), 0, 2); // Copyright
 		ms.Write (BitConverter.GetBytes ((ushort)0), 0, 2); // Description
