@@ -576,26 +576,26 @@ public sealed class Mp4Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackGain {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackGain);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackGain, value);
+		get => GetReplayGainFreeform (Mp4AtomMapping.ReplayGainTrackGain);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainTrackGain, value, ReplayGainTrackGain);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackPeak {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackPeak);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackPeak, value);
+		get => GetReplayGainFreeform (Mp4AtomMapping.ReplayGainTrackPeak);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainTrackPeak, value, ReplayGainTrackPeak);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumGain {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumGain);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumGain, value);
+		get => GetReplayGainFreeform (Mp4AtomMapping.ReplayGainAlbumGain);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainAlbumGain, value, ReplayGainAlbumGain);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumPeak {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumPeak);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumPeak, value);
+		get => GetReplayGainFreeform (Mp4AtomMapping.ReplayGainAlbumPeak);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainAlbumPeak, value, ReplayGainAlbumPeak);
 	}
 
 	/// <inheritdoc/>
@@ -1184,6 +1184,91 @@ public sealed class Mp4Tag : Tag
 				return id;
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// A ReplayGain field under the com.apple.iTunes mean. Picard writes the name in upper case
+	/// (REPLAYGAIN_TRACK_GAIN) where this library writes it in lower case, and other readers compare
+	/// freeform names without case, so any casing is read (#393).
+	/// </summary>
+	string? GetReplayGainFreeform (string name)
+	{
+		var value = GetFreeform (Mp4AtomMapping.AppleNamespace, name);
+		if (!string.IsNullOrEmpty (value))
+			return value;
+
+		foreach (var variant in ReplayGainNameVariants (name))
+			value = FirstNonEmptyOrFallback (value, GetFreeform (Mp4AtomMapping.AppleNamespace, variant));
+
+		return value;
+	}
+
+	/// <summary>
+	/// Writes a ReplayGain field under its lower-case name, in the place of a differently-cased item
+	/// when there is none under that name yet, and drops every other casing (#393).
+	/// </summary>
+	void SetReplayGainFreeform (string name, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+
+		var id = FreeformId (Mp4AtomMapping.AppleNamespace, name);
+		string? alias = null;
+		foreach (var variant in ReplayGainNameVariants (name)) {
+			DropPreservedFreeform (Mp4AtomMapping.AppleNamespace, variant);
+			DropFreeformTwins (Mp4AtomMapping.AppleNamespace, variant);
+			var variantId = FreeformId (Mp4AtomMapping.AppleNamespace, variant);
+			if (alias is null && _freeform.ContainsKey (variantId))
+				alias = variantId;
+			else
+				_freeform.Remove (variantId);
+		}
+
+		DropPreservedFreeform (Mp4AtomMapping.AppleNamespace, name);
+		DropFreeformTwins (Mp4AtomMapping.AppleNamespace, name);
+		if (string.IsNullOrEmpty (value)) {
+			_freeform.Remove (id);
+			if (alias is not null)
+				_freeform.Remove (alias);
+			return;
+		}
+
+		var field = new FreeformField (Mp4AtomMapping.AppleNamespace, name,
+			new List<Mp4DataAtom> { new (Mp4AtomMapping.TypeUtf8, BinaryData.FromStringUtf8 (value!)) });
+		if (alias is null)
+			_freeform.Set (id, field);
+		else
+			_freeform.Set (id, field, alias);
+	}
+
+	// The casings of a ReplayGain name other than the one written, in the order their items were
+	// read, plus the upper-case spelling Picard writes even when only a kept item carries it.
+	List<string> ReplayGainNameVariants (string name)
+	{
+		var variants = new List<string> ();
+		void Add (string candidate)
+		{
+			if (candidate != name &&
+				string.Equals (candidate, name, StringComparison.OrdinalIgnoreCase) &&
+				!variants.Contains (candidate))
+				variants.Add (candidate);
+		}
+
+		foreach (var (_, field) in _freeform.InOrder ()) {
+			if (field.Mean == Mp4AtomMapping.AppleNamespace)
+				Add (field.Name);
+		}
+		foreach (var (mean, candidate) in _preservedFreeformByKey.Keys) {
+			if (mean == Mp4AtomMapping.AppleNamespace)
+				Add (candidate);
+		}
+		var prefix = FreeformId (Mp4AtomMapping.AppleNamespace, "");
+		foreach (var sourceId in _sources.Keys) {
+			if (sourceId.StartsWith (prefix, StringComparison.Ordinal))
+				Add (sourceId.Substring (prefix.Length));
+		}
+		Add (name.ToUpperInvariant ());
+		return variants;
 	}
 
 	internal void SetFreeformAtoms (string mean, string name, List<Mp4DataAtom> dataAtoms)

@@ -242,8 +242,8 @@ public class Mp4SetterReplacementTests
 	// - The same names under org.musicbrainz, and "MusicBrainz Recording Id", are what this library wrote before 0.8.0
 	//   (#364): no other writer uses them, and they are read and replaced so an old file loses its stale item.
 	// - The lowercase replaygain_* names are the ones in taglib-samples/sample_replaygain.m4a, which ExifTool lists
-	//   (measured for the audit in #350). Picard writes them in upper case; that spelling is not read (the audit's finding
-	//   in #350, not fixed here) and has no row.
+	//   (measured for the audit in #350). Picard writes them in upper case; that spelling is read too and replaced
+	//   by the lower-case one on a set (#393, ReplayGainSetter_ReplacesAnyCasing).
 	// - "ORIGINAL YEAR", R128_TRACK_GAIN, R128_ALBUM_GAIN and date_tagged are this library's own choice: Picard's table
 	//   has no MP4 name for them and no reader is known to show them. Their rows pin only that a set replaces the item
 	//   the getter reads.
@@ -313,6 +313,42 @@ public class Mp4SetterReplacementTests
 
 		Set (file.Tag!, property, null);
 		Assert.AreEqual (0, Count (file.Render (data).ToArray (), "----"u8));
+	}
+
+	[TestMethod]
+	[DataRow ("ReplayGainTrackGain", "replaygain_track_gain", "REPLAYGAIN_TRACK_GAIN")]
+	[DataRow ("ReplayGainTrackPeak", "replaygain_track_peak", "REPLAYGAIN_TRACK_PEAK")]
+	[DataRow ("ReplayGainAlbumGain", "replaygain_album_gain", "REPLAYGAIN_ALBUM_GAIN")]
+	[DataRow ("ReplayGainAlbumPeak", "replaygain_album_peak", "REPLAYGAIN_ALBUM_PEAK")]
+	public void ReplayGainSetter_ReplacesAnyCasing (string property, string name, string upperName)
+	{
+		// Picard's upper-case spelling alone is read, and a set writes the lower-case name in its place.
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", upperName, "-6.5 dB"));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("-6.5 dB", Get (file.Tag!, property));
+
+		Set (file.Tag!, property, "-1.0 dB");
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (rendered, "----"u8));
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", name, "-1.0 dB")));
+		Assert.AreEqual ("-1.0 dB", Get (Mp4File.Read (rendered).File!.Tag!, property));
+
+		Set (file.Tag!, property, null);
+		Assert.AreEqual (0, Count (file.Render (data).ToArray (), "----"u8));
+
+		// Both spellings at once: the lower-case value is read, and a set drops the other spelling.
+		var both = TestBuilders.Mp4.CreateWithIlstAtoms (
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", upperName, "-9.0 dB"),
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", name, "-6.5 dB"));
+		var bothFile = Mp4File.Read (both).File!;
+		Assert.AreEqual ("-6.5 dB", Get (bothFile.Tag!, property));
+
+		Set (bothFile.Tag!, property, "-1.0 dB");
+		var bothRendered = bothFile.Render (both).ToArray ();
+		Assert.AreEqual (1, Count (bothRendered, "----"u8));
+		Assert.AreEqual (-1, bothRendered.AsSpan ().IndexOf ("-9.0"u8));
+		Assert.AreEqual ("-1.0 dB", Get (Mp4File.Read (bothRendered).File!.Tag!, property));
 	}
 
 	[TestMethod]
