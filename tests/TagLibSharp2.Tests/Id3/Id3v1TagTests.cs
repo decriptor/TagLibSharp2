@@ -150,47 +150,53 @@ public class Id3v1TagTests
 
 
 
+	// ID3v1.1 (https://id3.org/ID3v1): 128 bytes. "TAG" at 0, the title at 3, the artist at 33 and the album at 63 (30
+	// bytes each), the year at 93 (4), the comment at 97 (28), a zero byte at 125 that says a track follows, the track at
+	// 126 and the genre index at 127 (17 is Rock). A field shorter than its space is filled with zero bytes.
 	[TestMethod]
-	public void Render_BasicTag_Creates128Bytes ()
+	public void Render_Version11_PutsEachFieldAtItsOffset ()
 	{
 		var tag = new Id3v1Tag {
-			Title = "Test",
+			Title = "Title",
 			Artist = "Artist",
-			Album = "Album"
+			Album = "Album",
+			Year = "1999",
+			Comment = "Comment",
+			Track = 7,
+			Genre = "Rock"
 		};
 
-		var data = tag.Render ();
+		var data = tag.Render ().ToArray ();
 
-		Assert.AreEqual (128, data.Length);
-		Assert.IsTrue (data.StartsWith ("TAG"u8));
+		var expected = new byte[128];
+		"TAG"u8.CopyTo (expected);
+		"Title"u8.CopyTo (expected.AsSpan (3));
+		"Artist"u8.CopyTo (expected.AsSpan (33));
+		"Album"u8.CopyTo (expected.AsSpan (63));
+		"1999"u8.CopyTo (expected.AsSpan (93));
+		"Comment"u8.CopyTo (expected.AsSpan (97));
+		expected[126] = 7;
+		expected[127] = 17;
+		CollectionAssert.AreEqual (expected, data);
 	}
 
+	// ID3v1.0: with no track the comment has all 30 bytes, 97 to 126. A field longer than its space is cut to it:
+	// 50 X's leave 30 at 3 to 32, and the artist at 33 is untouched.
 	[TestMethod]
-	public void Render_Version11_IncludesTrackNumber ()
+	public void Render_NoTrackAndLongFields_FillTheirSpaceAndNoMore ()
 	{
 		var tag = new Id3v1Tag {
-			Title = "Test",
-			Track = 7
+			Title = new string ('X', 50),
+			Comment = new string ('c', 30)
 		};
 
-		var data = tag.Render ();
+		var data = tag.Render ().ToArray ();
 
 		Assert.AreEqual (128, data.Length);
-		Assert.AreEqual (0, data[125]); // Null separator
-		Assert.AreEqual (7, data[126]); // Track number
-	}
-
-	[TestMethod]
-	public void Render_LongField_Truncates ()
-	{
-		var tag = new Id3v1Tag {
-			Title = new string ('X', 50) // Longer than 30
-		};
-
-		var data = tag.Render ();
-
-		// Should still be 128 bytes, title truncated to 30
-		Assert.AreEqual (128, data.Length);
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'X', 30).ToArray (), data[3..33]);
+		CollectionAssert.AreEqual (new byte[60], data[33..93], "the artist and the album");
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'c', 30).ToArray (), data[97..127]);
+		Assert.AreEqual (255, data[127], "no genre is index 255");
 	}
 
 	[TestMethod]
@@ -216,8 +222,6 @@ public class Id3v1TagTests
 
 		Assert.AreEqual (255, data[127]); // Undefined
 	}
-
-
 
 	[TestMethod]
 	public void RoundTrip_AllFields_PreservesData ()
@@ -260,6 +264,8 @@ public class Id3v1TagTests
 		Assert.AreEqual ("Short comment", result.Tag.Comment);
 	}
 
+
+
 	[TestMethod]
 	public void RoundTrip_EmptyTag_PreservesEmpty ()
 	{
@@ -270,20 +276,6 @@ public class Id3v1TagTests
 
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsTrue (result.Tag!.IsEmpty);
-	}
-
-
-
-	[TestMethod]
-	public void GenreIndex_StandardGenres_MapCorrectly ()
-	{
-		Assert.AreEqual ("Blues", Id3v1Genre.GetName (0));
-		Assert.AreEqual ("Classic Rock", Id3v1Genre.GetName (1));
-		Assert.AreEqual ("Country", Id3v1Genre.GetName (2));
-		Assert.AreEqual ("Dance", Id3v1Genre.GetName (3));
-		Assert.AreEqual ("Disco", Id3v1Genre.GetName (4));
-		Assert.AreEqual ("Rock", Id3v1Genre.GetName (17));
-		Assert.AreEqual ("Pop", Id3v1Genre.GetName (13));
 	}
 
 	[TestMethod]
@@ -316,6 +308,8 @@ public class Id3v1TagTests
 		Assert.AreEqual (255, Id3v1Genre.GetIndex (null));
 		Assert.AreEqual (255, Id3v1Genre.GetIndex (""));
 	}
+
+
 
 
 

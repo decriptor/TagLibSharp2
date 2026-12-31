@@ -43,8 +43,6 @@ public class InvolvedPeopleFrameTests
 		Assert.AreEqual ("TMCL", frame.Id);
 	}
 
-	// Add/Get Tests
-
 	[TestMethod]
 	public void Add_SinglePair_Works ()
 	{
@@ -55,6 +53,8 @@ public class InvolvedPeopleFrameTests
 		Assert.AreEqual (1, frame.Count);
 		Assert.AreEqual ("John Smith", frame.GetPerson ("guitar"));
 	}
+
+	// Add/Get Tests
 
 	[TestMethod]
 	public void Add_MultiplePairs_Works ()
@@ -326,12 +326,11 @@ public class InvolvedPeopleFrameTests
 	[TestMethod]
 	public void Read_ValidIplsFrame_ParsesPairs ()
 	{
-		// UTF-8 encoding for IPLS (ID3v2.3 equivalent)
-		var data = new byte[] {
-			0x03, // UTF-8 encoding
-			(byte)'m', (byte)'i', (byte)'x', (byte)'e', (byte)'r', 0x00,
-			(byte)'B', (byte)'o', (byte)'b', (byte)' ', (byte)'C', (byte)'l', (byte)'e', (byte)'a', (byte)'r', (byte)'m', (byte)'o', (byte)'u', (byte)'n', (byte)'t', (byte)'a', (byte)'i', (byte)'n'
-		};
+		// ID3v2.3 defines encodings 0 and 1 only (§3.3), so a v2.3 writer's Unicode IPLS is UTF-16 with a BOM before
+		// each string and a 16-bit terminator after it (§4.4).
+		byte[] data = [0x01,
+			.. TestBuilders.Id3v2.CreateUtf16String ("mixer"), 0x00, 0x00,
+			.. TestBuilders.Id3v2.CreateUtf16String ("Bob Clearmountain"), 0x00, 0x00];
 
 		var result = InvolvedPeopleFrame.Read ("IPLS", data, Id3v2Version.V23);
 
@@ -520,8 +519,6 @@ public class InvolvedPeopleFrameTests
 		Assert.AreEqual ("田中太郎", result.Frame.GetPerson ("ボーカル"));
 	}
 
-	// TIPL-specific tests (production credits)
-
 	[TestMethod]
 	public void InvolvedPeopleFrame_Tipl_StoresProductionCredits ()
 	{
@@ -536,4 +533,6 @@ public class InvolvedPeopleFrameTests
 		Assert.AreEqual ("Eddie Kramer", frame.GetPerson ("engineer"));
 		Assert.AreEqual ("Bob Clearmountain", frame.GetPerson ("mixing"));
 	}
+
+	// TIPL-specific tests (production credits)
 }

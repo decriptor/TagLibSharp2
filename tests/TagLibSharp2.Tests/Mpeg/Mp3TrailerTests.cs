@@ -31,6 +31,31 @@ public sealed class Mp3TrailerTests
 				yield return [change, save];
 	}
 
+	// A constant-bitrate stream with no Xing or VBRI header is timed from its size, and the tags are not audio:
+	// 100 frames of 417 bytes (144 x 128,000 / 44,100, cut off; ISO/IEC 11172-3 §2.4.3.1) are 41,700 bytes, and
+	// 41,700 x 8 / 128,000 = 2.60625 s, which is what ffprobe 9.1 reports for the same frames (duration=2.606250).
+	// Counting the 128-byte ID3v1 tag as audio gives 2.61425 s, and counting a 64-byte ID3v2 tag too, 2.61825 s.
+	[TestMethod]
+	[DataRow (false, false)]
+	[DataRow (true, false)]
+	[DataRow (false, true)]
+	[DataRow (true, true)]
+	public void Duration_ConstantBitrate_LeavesTheTagsOutOfTheAudio (bool withId3v2, bool withId3v1)
+	{
+		byte[] file = [
+			.. withId3v2 ? TestBuilders.Id3v2.CreateTagWithFrames (4, ("TIT2", "Title")) : [],
+			.. Audio,
+			.. withId3v1 ? TestBuilders.Id3v1.CreateTag (title: "Title") : [],
+		];
+		Assert.AreEqual (41_700, Audio.Length);
+
+		var read = Mp3File.Read (file).File!;
+
+		Assert.AreEqual (withId3v2, read.Id3v2Tag is not null);
+		Assert.AreEqual (withId3v1, read.Id3v1Tag is not null);
+		Assert.AreEqual (2.60625, read.Duration!.Value.TotalSeconds, 0.001);
+	}
+
 	[TestMethod]
 	[DynamicData (nameof (Rows))]
 	public async Task Save_TakesTheAudioUpToTheTagTheFileHolds (string change, string save)

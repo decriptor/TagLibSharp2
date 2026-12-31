@@ -4,6 +4,9 @@
 using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2.Frames;
 using TagLibSharp2.Mpeg;
+using TagLibSharp2.Tests.Aac;
+using TagLibSharp2.Tests.Id3.Id3v2;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Mpeg;
 
@@ -36,17 +39,21 @@ public class Mp3FileRoundTripTests
 		Assert.AreEqual ("Test Artist", file2.Artist);
 	}
 
+	// Each field set on the file is written as the frame id3v2.4.0-frames names for it, with the value as its text:
+	// TIT2 title, TPE1 lead performer, TALB album, TDRC recording time, TCON content type, TRCK "track/total" (§4.2.1:
+	// "may be extended with a '/' character and a numeric string containing the total number"), TPOS "part/total", TCOM
+	// composer, TPE2 band, TBPM beats per minute (§4.2.3: "a numeric string"), and COMM (§4.10) with an empty description.
+	// Measured on the file this test saves: ffprobe 9.1 shows title, artist, album, date=2025, genre=Rock, track=5/12,
+	// disc=1/2, composer, album_artist, TBPM=120 and comment-eng with the values below; ExifTool 13.71 shows them as
+	// Title, Artist, Album, Recording Time, Genre, Track, Part Of Set, Composer, Band, Beats Per Minute and Comment;
+	// MediaInfo 26.12 as Title, Performer, Album, Recorded date, Genre, Track name/Position 5 and /Total 12,
+	// Part/Position 1 and /Total 2, Composer, Album/Performer, BPM and Comment.
 	[TestMethod]
-	public void AllMetadataFields_SurviveRoundTrip ()
+	public void StandardFields_AreWrittenAsTheFramesTheSpecificationNames ()
 	{
-		// Arrange
-		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
+		byte[] original = [.. TestBuilders.Id3v2.CreateTagWithFrames (4, ("TIT2", "Original")), .. AacTestBuilder.Mp3Frames (100)];
+		var file = Mp3File.Read (original).File!;
 
-		var result = Mp3File.Read (original);
-		Assert.IsTrue (result.IsSuccess, $"Parse failed: {result.Error}");
-		var file = result.File!;
-
-		// Set all standard metadata fields
 		file.Title = "Round Trip Title";
 		file.Artist = "Round Trip Artist";
 		file.Album = "Round Trip Album";
@@ -55,19 +62,33 @@ public class Mp3FileRoundTripTests
 		file.Track = 5;
 		file.DiscNumber = 1;
 		file.Composer = "Composer Name";
+		file.AlbumArtist = "The Band";
+		file.BeatsPerMinute = 120;
 		file.Comment = "This is a comment";
-
-		// Set TotalTracks and TotalDiscs via Id3v2Tag directly
 		file.Id3v2Tag!.TotalTracks = 12;
 		file.Id3v2Tag.TotalDiscs = 2;
+		var written = file.Render (original).ToArray ();
 
-		// Act
-		var written = file.Render (original);
-		var result2 = Mp3File.Read (written.Span);
-		Assert.IsTrue (result2.IsSuccess, $"Second parse failed: {result2.Error}");
-		var reloaded = result2.File!;
+		var frames = Id3v2WrittenEncodingTests.WrittenFrames (written);
+		(string Id, string Text)[] expected = [
+			("TIT2", "Round Trip Title"), ("TPE1", "Round Trip Artist"), ("TALB", "Round Trip Album"), ("TDRC", "2025"),
+			("TCON", "Rock"), ("TRCK", "5/12"), ("TPOS", "1/2"), ("TCOM", "Composer Name"), ("TPE2", "The Band"), ("TBPM", "120"),
+		];
+		foreach (var (id, text) in expected) {
+			var body = frames.Single (f => f.Id == id).Body;
+			// ASCII text is the same bytes in ISO-8859-1 (encoding 0) and UTF-8 (encoding 3), the two a v2.4 tag may use.
+			Assert.IsTrue (body[0] is 0 or 3, $"{id} encoding {body[0]}");
+			Assert.AreEqual (text, System.Text.Encoding.ASCII.GetString (body, 1, body.Length - 1), id);
+		}
 
-		// Assert
+		var comment = frames.Single (f => f.Id == "COMM").Body;
+		Assert.IsTrue (comment[0] is 0 or 3, $"COMM encoding {comment[0]}");
+		Assert.AreEqual (0, comment[4], "an empty description: its terminator follows the three language bytes");
+		Assert.AreEqual ("This is a comment", System.Text.Encoding.ASCII.GetString (comment, 5, comment.Length - 5));
+		Assert.HasCount (expected.Length + 1, frames, string.Join (" ", frames.Select (f => f.Id)));
+		CollectionAssert.AreEqual (AacTestBuilder.Mp3Frames (100), written[^(100 * TestBuilders.Mpeg.CreateAudioFrame ().Length)..], "the audio is unchanged");
+
+		var reloaded = Mp3File.Read (written).File!;
 		Assert.AreEqual ("Round Trip Title", reloaded.Title);
 		Assert.AreEqual ("Round Trip Artist", reloaded.Artist);
 		Assert.AreEqual ("Round Trip Album", reloaded.Album);
@@ -78,6 +99,8 @@ public class Mp3FileRoundTripTests
 		Assert.AreEqual (1u, reloaded.DiscNumber);
 		Assert.AreEqual (2u, reloaded.Id3v2Tag.TotalDiscs);
 		Assert.AreEqual ("Composer Name", reloaded.Composer);
+		Assert.AreEqual ("The Band", reloaded.AlbumArtist);
+		Assert.AreEqual (120u, reloaded.BeatsPerMinute);
 		Assert.AreEqual ("This is a comment", reloaded.Comment);
 	}
 

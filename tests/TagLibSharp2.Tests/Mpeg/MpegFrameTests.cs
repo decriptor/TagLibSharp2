@@ -568,51 +568,38 @@ public class MpegFrameTests
 		Assert.AreEqual (0, frame.FrameSize);
 	}
 
-	[TestMethod]
-	[DataRow (0x10, 32)]  // Index 1
-	[DataRow (0x20, 40)]  // Index 2
-	[DataRow (0x30, 48)]  // Index 3
-	[DataRow (0x40, 56)]  // Index 4
-	[DataRow (0x50, 64)]  // Index 5
-	[DataRow (0x60, 80)]  // Index 6
-	[DataRow (0x70, 96)]  // Index 7
-	[DataRow (0x80, 112)] // Index 8
-	[DataRow (0x90, 128)] // Index 9
-	[DataRow (0xA0, 160)] // Index 10
-	[DataRow (0xB0, 192)] // Index 11
-	[DataRow (0xC0, 224)] // Index 12
-	[DataRow (0xD0, 256)] // Index 13
-	[DataRow (0xE0, 320)] // Index 14
-	public void Bitrate_Mpeg1Layer3_AllValidIndexes (int byte2, int expectedBitrate)
+	// The bitrate index of every layer the header can name, against the tables of ISO/IEC 11172-3 §2.4.2.3 (MPEG-1)
+	// and ISO/IEC 13818-3 §2.4.2.3 (MPEG-2 lower sampling frequencies, which MPEG-2.5 shares), in kbit/s for indexes
+	// 1 to 14. Layer II is what DVB, VCD and broadcast files hold.
+	public static IEnumerable<object[]> BitrateTables ()
 	{
-		byte[] data = [0xFF, 0xFB, (byte)byte2, 0x00];
-
-		MpegFrame.TryParse (new BinaryData (data), 0, out var frame);
-
-		Assert.AreEqual (expectedBitrate, frame!.Bitrate);
+		(string Name, int VersionAndLayer, int[] Kbps)[] tables = [
+			("MPEG-1 Layer I", 0xFF, [32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448]),
+			("MPEG-1 Layer II", 0xFD, [32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384]),
+			("MPEG-1 Layer III", 0xFB, [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]),
+			("MPEG-2 Layer I", 0xF7, [32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256]),
+			("MPEG-2 Layer II", 0xF5, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+			("MPEG-2 Layer III", 0xF3, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+			("MPEG-2.5 Layer I", 0xE7, [32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256]),
+			("MPEG-2.5 Layer II", 0xE5, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+			("MPEG-2.5 Layer III", 0xE3, [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]),
+		];
+		foreach (var (name, versionAndLayer, kbps) in tables) {
+			for (var index = 1; index <= 14; index++)
+				yield return [name, versionAndLayer, index, kbps[index - 1]];
+		}
 	}
 
+	// Header byte 1 is the sync's low bits, the version (11 MPEG-1, 10 MPEG-2, 00 MPEG-2.5), the layer (11 I, 10 II,
+	// 01 III) and the protection bit; byte 2's high four bits are the bitrate index (§2.4.1.3).
 	[TestMethod]
-	[DataRow (0x10, 8)]   // Index 1 - MPEG2 L3 bitrates are different
-	[DataRow (0x20, 16)]  // Index 2
-	[DataRow (0x30, 24)]  // Index 3
-	[DataRow (0x40, 32)]  // Index 4
-	[DataRow (0x50, 40)]  // Index 5
-	[DataRow (0x60, 48)]  // Index 6
-	[DataRow (0x70, 56)]  // Index 7
-	[DataRow (0x80, 64)]  // Index 8
-	[DataRow (0x90, 80)]  // Index 9
-	[DataRow (0xA0, 96)]  // Index 10
-	[DataRow (0xB0, 112)] // Index 11
-	[DataRow (0xC0, 128)] // Index 12
-	[DataRow (0xD0, 144)] // Index 13
-	[DataRow (0xE0, 160)] // Index 14
-	public void Bitrate_Mpeg2Layer3_AllValidIndexes (int byte2, int expectedBitrate)
+	[DynamicData (nameof (BitrateTables))]
+	public void Bitrate_EveryVersionAndLayer_IsTheTableEntry (string name, int versionAndLayer, int index, int kbps)
 	{
-		byte[] data = [0xFF, 0xF3, (byte)byte2, 0x00]; // MPEG2 Layer3
+		byte[] data = [0xFF, (byte)versionAndLayer, (byte)(index << 4), 0x00];
 
-		MpegFrame.TryParse (new BinaryData (data), 0, out var frame);
+		Assert.IsTrue (MpegFrame.TryParse (new BinaryData (data), 0, out var frame), $"{name} index {index}");
 
-		Assert.AreEqual (expectedBitrate, frame!.Bitrate);
+		Assert.AreEqual (kbps, frame!.Bitrate, $"{name} index {index}");
 	}
 }

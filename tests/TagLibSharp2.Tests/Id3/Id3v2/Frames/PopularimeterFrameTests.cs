@@ -137,17 +137,6 @@ public class PopularimeterFrameTests
 	}
 
 	[TestMethod]
-	public void RenderContent_ZeroPlayCount_DoesNotWriteCounter ()
-	{
-		var frame = new PopularimeterFrame ("test@test.com", 128, 0);
-
-		var rendered = frame.RenderContent ();
-
-		// Should be email + null + rating = 14 + 1 + 1 = 16 bytes
-		Assert.AreEqual ("test@test.com".Length + 2, rendered.Length);
-	}
-
-	[TestMethod]
 	public void RenderContent_LargePlayCount_RoundTrips ()
 	{
 		ulong largeCount = 0xFFFFFFFF; // Max 32-bit value

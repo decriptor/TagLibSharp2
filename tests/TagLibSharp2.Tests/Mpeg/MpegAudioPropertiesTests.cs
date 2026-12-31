@@ -15,44 +15,39 @@ public class MpegAudioPropertiesTests
 	[TestMethod]
 	public void Duration_VbrWithXingHeader_AccurateCalculation ()
 	{
-		// Create a minimal MP3 with Xing header
-		// 4096 frames at 44100 Hz, 1152 samples per frame
-		// Duration = 4096 * 1152 / 44100 = 107.0 seconds
+		// A Xing frame count of 4096, MPEG-1 Layer III (1152 samples a frame, ISO/IEC 11172-3 §2.4.2.1) at 44100 Hz:
+		// 4096 x 1152 = 4,718,592 samples, / 44100 = 106.99755 s. One frame more or less is 0.026 s.
 		var data = CreateMp3WithXingHeader (4096, 44100, 1152);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsNotNull (props);
-		var expectedDuration = TimeSpan.FromSeconds (4096.0 * 1152 / 44100);
-		Assert.AreEqual (expectedDuration.TotalSeconds, props.Duration.TotalSeconds, 0.1);
+		Assert.AreEqual (106.99755, props.Duration.TotalSeconds, 0.001);
 	}
 
 	[TestMethod]
 	public void Duration_VbrWithVbriHeader_AccurateCalculation ()
 	{
-		// Create MP3 with VBRI header (8192 frames)
+		// A VBRI frame count of 8192: 8192 x 1152 = 9,437,184 samples, / 44100 = 213.99510 s.
 		var data = CreateMp3WithVbriHeader (8192, 5000000, 44100, 1152);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsNotNull (props);
-		var expectedDuration = TimeSpan.FromSeconds (8192.0 * 1152 / 44100);
-		Assert.AreEqual (expectedDuration.TotalSeconds, props.Duration.TotalSeconds, 0.1);
+		Assert.AreEqual (213.99510, props.Duration.TotalSeconds, 0.001);
 	}
 
 	[TestMethod]
 	public void Duration_CbrNoVbrHeader_EstimatedFromFileSize ()
 	{
-		// Create CBR MP3 (no Xing or VBRI header)
-		// 128 kbps, 44100 Hz, file size ~1MB = ~65 seconds
+		// No Xing or VBRI header: 1,048,576 bytes of audio at a constant 128,000 bits a second is
+		// 1,048,576 x 8 / 128,000 = 65.536 s.
 		var data = CreateCbrMp3 (128, 44100, 1024 * 1024);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsNotNull (props);
-		// CBR: duration = (file_size * 8) / bitrate
-		var expectedSeconds = (1024.0 * 1024 * 8) / (128 * 1000);
-		Assert.AreEqual (expectedSeconds, props.Duration.TotalSeconds, 0.5);
+		Assert.AreEqual (65.536, props.Duration.TotalSeconds, 0.001);
 	}
 
 	[TestMethod]
@@ -103,20 +98,6 @@ public class MpegAudioPropertiesTests
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
 		Assert.IsFalse (props!.IsVbr);
-	}
-
-	[TestMethod]
-	public void Bitrate_Vbr_CalculatesAverage ()
-	{
-		// 4096 frames, 500000 bytes audio data
-		// Average bitrate = (bytes * 8) / duration
-		var data = CreateMp3WithXingHeader (4096, 44100, 1152, byteCount: 500000);
-
-		MpegAudioProperties.TryParse (data, 0, out var props);
-
-		// duration = 4096 * 1152 / 44100 = 107.0 sec
-		// avg bitrate = 500000 * 8 / 107.0 = ~37.4 kbps
-		Assert.IsTrue (props!.Bitrate > 30 && props.Bitrate < 50);
 	}
 
 	[TestMethod]
@@ -274,17 +255,13 @@ public class MpegAudioPropertiesTests
 	[TestMethod]
 	public void Bitrate_VbrWithByteCount_CalculatesFromByteCount ()
 	{
-		// When Xing header has byte count, average bitrate should be calculated from it
-		// 4096 frames, 500000 bytes, 44100 Hz, 1152 samples/frame
-		// Duration = 4096 * 1152 / 44100 = ~107 sec
-		// Bitrate = 500000 * 8 / 107 / 1000 = ~37.4 kbps
+		// The average of a VBR stream is its Xing byte count over its duration: 500,000 bytes x 8 over
+		// 4096 x 1152 / 44100 = 106.99755 s is 37,384 bits a second, 37 kbps.
 		var data = CreateMp3WithXingHeader (4096, 44100, 1152, byteCount: 500000);
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
-		// Should be around 37 kbps
-		Assert.IsTrue (props!.Bitrate > 35 && props.Bitrate < 40,
-			$"Expected bitrate around 37, got {props.Bitrate}");
+		Assert.AreEqual (37, props!.Bitrate);
 	}
 
 	[TestMethod]
@@ -311,10 +288,9 @@ public class MpegAudioPropertiesTests
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
-		// Duration = 8192 * 1152 / 44100 = ~214 sec
-		// Bitrate = 2000000 * 8 / 214 / 1000 = ~75 kbps
-		Assert.IsTrue (props!.Bitrate > 70 && props.Bitrate < 80,
-			$"Expected bitrate around 75, got {props.Bitrate}");
+		// 2,000,000 bytes x 8 over 8192 x 1152 / 44100 = 213.99510 s is 74,768 bits a second. In whole kbps that is 74
+		// cut off or 75 to the nearest; no specification says which, so either passes and nothing further off does.
+		Assert.IsTrue (props!.Bitrate is 74 or 75, $"74,768 bits a second read as {props.Bitrate} kbps");
 	}
 
 	[TestMethod]
@@ -353,9 +329,9 @@ public class MpegAudioPropertiesTests
 		Assert.AreEqual (MpegLayer.Layer3, props.Layer);
 		Assert.AreEqual (22050, props.SampleRate);
 		Assert.AreEqual (2000u, props.FrameCount);
-		// MPEG2 Layer3 has 576 samples per frame
-		// Duration = 2000 * 576 / 22050 = ~52.2 seconds
-		Assert.IsTrue (props.Duration.TotalSeconds > 52 && props.Duration.TotalSeconds < 53);
+		// MPEG-2 Layer III has 576 samples a frame (ISO/IEC 13818-3 §2.4.2.1): 2000 x 576 = 1,152,000 samples,
+		// / 22050 = 52.24490 s.
+		Assert.AreEqual (52.24490, props.Duration.TotalSeconds, 0.001);
 	}
 
 	[TestMethod]

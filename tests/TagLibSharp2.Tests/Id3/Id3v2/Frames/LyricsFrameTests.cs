@@ -107,8 +107,6 @@ public class LyricsFrameTests
 		Assert.IsFalse (result.IsSuccess);
 	}
 
-
-
 	[TestMethod]
 	public void RenderContent_Latin1_RoundTrips ()
 	{
@@ -185,8 +183,6 @@ public class LyricsFrameTests
 		Assert.AreEqual (lyrics, result.Frame!.Text);
 	}
 
-
-
 	[TestMethod]
 	public void Id3v2Tag_Lyrics_GetSet_Works ()
 	{
@@ -197,6 +193,10 @@ public class LyricsFrameTests
 		Assert.AreEqual ("These are the lyrics", tag.Lyrics);
 		Assert.HasCount (1, tag.LyricsFrames);
 	}
+
+
+
+
 
 	[TestMethod]
 	public void Id3v2Tag_Lyrics_SetNull_ClearsLyrics ()

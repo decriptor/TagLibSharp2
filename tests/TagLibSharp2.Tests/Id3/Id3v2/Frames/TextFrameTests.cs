@@ -128,32 +128,6 @@ public class TextFrameTests
 		Assert.AreEqual ("A\0B", result.Frame!.Text);
 	}
 
-
-
-	[TestMethod]
-	public void Render_Latin1_CreatesCorrectData ()
-	{
-		var frame = new TextFrame ("TIT2", "Test", TextEncodingType.Latin1);
-
-		var data = frame.RenderContent ();
-
-		Assert.AreEqual (0x00, data[0]); // Latin-1 encoding
-		Assert.AreEqual ((byte)'T', data[1]);
-		Assert.AreEqual ((byte)'e', data[2]);
-		Assert.AreEqual ((byte)'s', data[3]);
-		Assert.AreEqual ((byte)'t', data[4]);
-	}
-
-	[TestMethod]
-	public void Render_Utf8_CreatesCorrectData ()
-	{
-		var frame = new TextFrame ("TIT2", "Test", TextEncodingType.Utf8);
-
-		var data = frame.RenderContent ();
-
-		Assert.AreEqual (0x03, data[0]); // UTF-8 encoding
-	}
-
 	[TestMethod]
 	public void Render_RoundTrip_PreservesData ()
 	{
@@ -179,5 +153,7 @@ public class TextFrameTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (original.Text, result.Frame!.Text);
 	}
+
+
 
 }

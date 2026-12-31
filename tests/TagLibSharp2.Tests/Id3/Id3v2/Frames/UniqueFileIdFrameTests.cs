@@ -62,22 +62,29 @@ public class UniqueFileIdFrameTests
 		Assert.IsTrue (frame.Identifier.IsEmpty);
 	}
 
+	// id3v2.4.0-frames §4.1: owner identifier, 00, identifier. MusicBrainz Picard writes the recording ID in a UFID whose
+	// owner is exactly "http://musicbrainz.org" (Picard's tag mapping, "UFID:http://musicbrainz.org"), the ID as ASCII
+	// text; a reader that matches the owner misses any other spelling, "https://" included.
 	[TestMethod]
-	public void FrameId_IsUFID ()
+	public void Id3v2Tag_MusicBrainzRecordingId_IsWrittenAsTheMusicBrainzUfid ()
 	{
-		// Verify the constant value matches ID3v2 spec
-		var frameId = UniqueFileIdFrame.FrameId;
-		Assert.AreEqual (4, frameId.Length);
-		Assert.IsTrue (frameId.All (c => char.IsUpper (c)));
+		var tag = new Id3v2Tag (Id3v2Version.V24) { MusicBrainzRecordingId = "f47ac10b-58cc-4372-a567-0e02b2c3d479" };
+
+		var body = Id3v2WrittenEncodingTests.WrittenFrames (tag.Render ().ToArray ()).Single (f => f.Id == "UFID").Body;
+
+		byte[] expected = [.. "http://musicbrainz.org"u8, 0x00, .. "f47ac10b-58cc-4372-a567-0e02b2c3d479"u8];
+		CollectionAssert.AreEqual (expected, body);
 	}
 
 	[TestMethod]
-	public void MusicBrainzOwner_IsValidUrl ()
+	public void Id3v2Tag_MusicBrainzRecordingId_ReadsTheMusicBrainzUfid ()
 	{
-		// Verify the constant value is a valid URL for MusicBrainz
-		var owner = UniqueFileIdFrame.MusicBrainzOwner;
-		Assert.IsTrue (owner.StartsWith ("http://", StringComparison.Ordinal));
-		Assert.IsTrue (owner.Contains ("musicbrainz", StringComparison.OrdinalIgnoreCase));
+		byte[] body = [.. "http://musicbrainz.org"u8, 0x00, .. "550e8400-e29b-41d4-a716-446655440000"u8];
+		byte[] other = [.. "http://example.com"u8, 0x00, .. "not-this-one"u8];
+
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (4, TestBuilders.Id3v2.CreateFrame ("UFID", other, 4), TestBuilders.Id3v2.CreateFrame ("UFID", body, 4))).Tag!;
+
+		Assert.AreEqual ("550e8400-e29b-41d4-a716-446655440000", tag.MusicBrainzRecordingId);
 	}
 
 
@@ -184,8 +191,6 @@ public class UniqueFileIdFrameTests
 		Assert.IsNotNull (result.Error);
 	}
 
-
-
 	[TestMethod]
 	public void RenderContent_MusicBrainzId_RoundTrips ()
 	{
@@ -228,8 +233,6 @@ public class UniqueFileIdFrameTests
 		Assert.IsTrue (result.Frame.Identifier.IsEmpty);
 	}
 
-
-
 	[TestMethod]
 	public void Id3v2Tag_MusicBrainzRecordingId_GetSet_Works ()
 	{
@@ -242,6 +245,10 @@ public class UniqueFileIdFrameTests
 		Assert.HasCount (1, tag.UniqueFileIdFrames);
 		Assert.AreEqual (UniqueFileIdFrame.MusicBrainzOwner, tag.UniqueFileIdFrames[0].Owner);
 	}
+
+
+
+
 
 	[TestMethod]
 	public void Id3v2Tag_MusicBrainzRecordingId_SetNull_ClearsFrame ()
