@@ -937,31 +937,31 @@ public sealed class ApeTag : Tag
 
 	/// <inheritdoc/>
 	public override string? TitleSort {
-		get => GetValue ("TitleSort") ?? GetValue ("TITLESORT");
+		get => GetValue ("TitleSort");
 		set => SetOrRemoveProperty ("TitleSort", value, TitleSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? ArtistSort {
-		get => GetValue ("ArtistSort") ?? GetValue ("ARTISTSORT");
+		get => GetValue ("ArtistSort");
 		set => SetOrRemoveProperty ("ArtistSort", value, ArtistSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumSort {
-		get => GetValue ("AlbumSort") ?? GetValue ("ALBUMSORT");
+		get => GetValue ("AlbumSort");
 		set => SetOrRemoveProperty ("AlbumSort", value, AlbumSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? AlbumArtistSort {
-		get => GetValue ("AlbumArtistSort") ?? GetValue ("ALBUMARTISTSORT");
+		get => GetValue ("AlbumArtistSort");
 		set => SetOrRemoveProperty ("AlbumArtistSort", value, AlbumArtistSort);
 	}
 
 	/// <inheritdoc/>
 	public override string? ComposerSort {
-		get => GetValue ("ComposerSort") ?? GetValue ("COMPOSERSORT");
+		get => GetValue ("ComposerSort");
 		set => SetOrRemoveProperty ("ComposerSort", value, ComposerSort);
 	}
 
