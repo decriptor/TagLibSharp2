@@ -106,7 +106,41 @@ public sealed class OggSavedBytesTests
 		var after = XiphSpec.OggPages (saved);
 		CollectionAssert.AreEqual (new byte[] { 255, 0 }, after[0].Lacing);
 		XiphSpec.HeaderPacketsEndBeforeTheAudioPages (after, headerPackets: 2, audioPages: after.Count - 2);
+		var packets = XiphSpec.OggPackets (after, after[0].Serial);
+		CollectionAssert.AreEqual (XiphSpec.OggPackets (before, before[0].Serial)[0], packets[0], "OpusHead");
+		Assert.HasCount (255, packets[0]);
+		CollectionAssert.AreEqual ("OpusTags"u8.ToArray (), packets[1][..8], "the comment header's magic signature");
 		Assert.AreEqual ("Dawn", OggOpusFile.Read (saved, validateCrc: true).File!.Title);
+	}
+
+	// The page rule refuses a page marked as continuing a packet that the page before it ended: here the comment
+	// header's page, after an identification header of 255 bytes laced as 255 and 0. The same pages without the flag
+	// are accepted, so it is the flag that is refused.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void HeaderPacketsEndBeforeTheAudioPages_APageContinuingAPacketThatEnded_IsRefused (bool continued)
+	{
+		var source = XiphSpec.OggPages (TestBuilders.Opus.CreateFileWithStreamCounts (234, 255, 1, 0));
+		var head = XiphSpec.OggPackets (source, source[0].Serial)[0];
+		Assert.HasCount (255, head);
+		byte[] file = [
+			.. TestBuilders.Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream, Serial),
+			.. TestBuilders.Ogg.CreatePage (
+				[.. "OpusTags"u8, .. SourceComments ()], 1, continued ? OggPageFlags.Continuation : OggPageFlags.None, Serial),
+			.. TestBuilders.Ogg.CreatePage ([0xF8, 1, 1], 2, OggPageFlags.EndOfStream, Serial, granulePosition: 960)];
+		var pages = XiphSpec.OggPages (file);
+		CollectionAssert.AreEqual (new byte[] { 255, 0 }, pages[0].Lacing);
+		Assert.AreEqual (continued, pages[1].Continued);
+
+		if (!continued) {
+			XiphSpec.HeaderPacketsEndBeforeTheAudioPages (pages, headerPackets: 2, audioPages: 1);
+			return;
+		}
+
+		var refused = Assert.ThrowsExactly<AssertFailedException> (
+			() => XiphSpec.HeaderPacketsEndBeforeTheAudioPages (pages, headerPackets: 2, audioPages: 1));
+		StringAssert.Contains (refused.Message, "page 1: its continued flag");
 	}
 
 	// RFC 7845 §3: the ID header "is placed alone (without any other packet data) on the first page", and "The comment

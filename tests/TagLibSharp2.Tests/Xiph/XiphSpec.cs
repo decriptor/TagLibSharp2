@@ -144,6 +144,10 @@ static class XiphSpec
 		for (var i = 0; i < pages.Count; i++) {
 			Assert.AreEqual ((uint)i, pages[i].Sequence, $"page {i}: its sequence number");
 			Assert.AreEqual (pages[0].Serial, pages[i].Serial, $"page {i}: its serial number");
+			// RFC 3533 §6: the continued flag says the page "contains data of a packet continued from the previous
+			// page", which is so exactly when the previous page's last lacing value is 255.
+			var goesOn = i > 0 && pages[i - 1].Lacing.Length > 0 && pages[i - 1].Lacing[^1] == 255;
+			Assert.AreEqual (goesOn, pages[i].Continued, $"page {i}: its continued flag");
 		}
 
 		// One packet may take several lacing values: each but its last is 255 (RFC 3533 §6), so a packet of 255 bytes is
