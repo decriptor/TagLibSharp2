@@ -267,7 +267,7 @@ public class BextTag
 	{
 		var codingHistoryBytes = string.IsNullOrEmpty (CodingHistory)
 			? Array.Empty<byte> ()
-			: Polyfills.Latin1.GetBytes (CodingHistory + "\r\n");
+			: Latin1Bytes (CodingHistory + "\r\n");
 
 		var totalSize = MinimumSize + codingHistoryBytes.Length;
 		using var builder = new BinaryDataBuilder (totalSize);
@@ -358,10 +358,20 @@ public class BextTag
 	{
 		var bytes = new byte[size];
 		if (!string.IsNullOrEmpty (value)) {
-			var encoded = Polyfills.Latin1.GetBytes (value);
+			var encoded = Latin1Bytes (value!);
 			var copyLen = Math.Min (encoded.Length, size);
 			Array.Copy (encoded, bytes, copyLen);
 		}
 		builder.Add (bytes);
+	}
+
+	// One byte a character, and '?' for a character beyond U+00FF. Written out here because an Encoding's own
+	// fallback may put another letter in its place (U+0100 as 'A').
+	static byte[] Latin1Bytes (string text)
+	{
+		var bytes = new byte[text.Length];
+		for (var i = 0; i < text.Length; i++)
+			bytes[i] = text[i] <= '\u00FF' ? (byte)text[i] : (byte)'?';
+		return bytes;
 	}
 }
