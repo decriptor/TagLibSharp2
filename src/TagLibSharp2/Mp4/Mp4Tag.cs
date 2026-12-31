@@ -576,26 +576,26 @@ public sealed class Mp4Tag : Tag
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackGain {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackGain);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackGain, value);
+		get => GetReplayGainFreeform (ReplayGainIds.TrackGain, ReplayGainIds.TrackGainUpper);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainTrackGain, Mp4AtomMapping.ReplayGainTrackGainUpper, value, ReplayGainTrackGain);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainTrackPeak {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackPeak);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackPeak, value);
+		get => GetReplayGainFreeform (ReplayGainIds.TrackPeak, ReplayGainIds.TrackPeakUpper);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainTrackPeak, Mp4AtomMapping.ReplayGainTrackPeakUpper, value, ReplayGainTrackPeak);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumGain {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumGain);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumGain, value);
+		get => GetReplayGainFreeform (ReplayGainIds.AlbumGain, ReplayGainIds.AlbumGainUpper);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainAlbumGain, Mp4AtomMapping.ReplayGainAlbumGainUpper, value, ReplayGainAlbumGain);
 	}
 
 	/// <inheritdoc/>
 	public override string? ReplayGainAlbumPeak {
-		get => GetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumPeak);
-		set => SetFreeform (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumPeak, value);
+		get => GetReplayGainFreeform (ReplayGainIds.AlbumPeak, ReplayGainIds.AlbumPeakUpper);
+		set => SetReplayGainFreeform (Mp4AtomMapping.ReplayGainAlbumPeak, Mp4AtomMapping.ReplayGainAlbumPeakUpper, value, ReplayGainAlbumPeak);
 	}
 
 	/// <inheritdoc/>
@@ -1091,10 +1091,12 @@ public sealed class Mp4Tag : Tag
 		return new BinaryData (data);
 	}
 
-	internal string? GetFreeform (string mean, string name)
+	internal string? GetFreeform (string mean, string name) => FirstText (FreeformId (mean, name));
+
+	// The first non-empty text of the freeform field with this id (see FreeformId), or null.
+	string? FirstText (string id)
 	{
-		var field = FindFreeform (mean, name);
-		if (field is null || field.Atoms.Count == 0)
+		if (!_freeform.TryGetValue (id, out var field) || field.Atoms.Count == 0)
 			return null;
 
 		foreach (var atom in field.Atoms) {
@@ -1141,7 +1143,6 @@ public sealed class Mp4Tag : Tag
 		if (IsWriteBack (value, current))
 			return;
 
-		var id = FreeformId (Mp4AtomMapping.AppleNamespace, name);
 		var legacyKeys = legacyName is null
 			? new[] { (Mp4AtomMapping.LegacyMusicBrainzNamespace, name) }
 			: new[] {
@@ -1149,6 +1150,14 @@ public sealed class Mp4Tag : Tag
 				(Mp4AtomMapping.AppleNamespace, legacyName),
 				(Mp4AtomMapping.LegacyMusicBrainzNamespace, legacyName),
 			};
+		SetAppleFreeformOver (name, value, legacyKeys);
+	}
+
+	// Writes a field under the com.apple.iTunes mean, in the place of the first of legacyKeys the tag holds when
+	// there is none under the new key yet, and drops every one of legacyKeys.
+	void SetAppleFreeformOver (string name, string? value, (string Mean, string Name)[] legacyKeys)
+	{
+		var id = FreeformId (Mp4AtomMapping.AppleNamespace, name);
 		var alias = FirstPresent (legacyKeys);
 		foreach (var (mean, legacy) in legacyKeys) {
 			DropPreservedFreeform (mean, legacy);
@@ -1184,6 +1193,42 @@ public sealed class Mp4Tag : Tag
 				return id;
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// A ReplayGain field under the com.apple.iTunes mean: under the lower-case name this library writes, else under
+	/// the upper-case name MusicBrainz Picard writes (REPLAYGAIN_TRACK_GAIN), which ExifTool and ffprobe show (#393).
+	/// </summary>
+	string? GetReplayGainFreeform (string id, string upperId)
+	{
+		// The upper-case name is looked up only when the lower-case item gives no value.
+		var value = FirstText (id);
+		return !string.IsNullOrEmpty (value) ? value : FirstNonEmptyOrFallback (value, FirstText (upperId));
+	}
+
+	// The ids of the eight ReplayGain items, built once: a read of a ReplayGain property builds no string.
+	static class ReplayGainIds
+	{
+		public static readonly string TrackGain = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackGain);
+		public static readonly string TrackPeak = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackPeak);
+		public static readonly string AlbumGain = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumGain);
+		public static readonly string AlbumPeak = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumPeak);
+		public static readonly string TrackGainUpper = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackGainUpper);
+		public static readonly string TrackPeakUpper = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainTrackPeakUpper);
+		public static readonly string AlbumGainUpper = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumGainUpper);
+		public static readonly string AlbumPeakUpper = FreeformId (Mp4AtomMapping.AppleNamespace, Mp4AtomMapping.ReplayGainAlbumPeakUpper);
+	}
+
+	/// <summary>
+	/// Writes a ReplayGain field under its lower-case name, in the place of the upper-case item when there is none
+	/// under the lower-case name yet, and drops the upper-case item (#393).
+	/// </summary>
+	void SetReplayGainFreeform (string name, string upperName, string? value, string? current)
+	{
+		if (IsWriteBack (value, current))
+			return;
+
+		SetAppleFreeformOver (name, value, new[] { (Mp4AtomMapping.AppleNamespace, upperName) });
 	}
 
 	internal void SetFreeformAtoms (string mean, string name, List<Mp4DataAtom> dataAtoms)

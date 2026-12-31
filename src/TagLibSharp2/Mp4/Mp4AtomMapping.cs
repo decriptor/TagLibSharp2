@@ -176,6 +176,12 @@ internal static class Mp4AtomMapping
 	public const string ReplayGainAlbumGain = "replaygain_album_gain";
 	public const string ReplayGainAlbumPeak = "replaygain_album_peak";
 
+	// The same four names as MusicBrainz Picard writes them, which are read too (#393).
+	public const string ReplayGainTrackGainUpper = "REPLAYGAIN_TRACK_GAIN";
+	public const string ReplayGainTrackPeakUpper = "REPLAYGAIN_TRACK_PEAK";
+	public const string ReplayGainAlbumGainUpper = "REPLAYGAIN_ALBUM_GAIN";
+	public const string ReplayGainAlbumPeakUpper = "REPLAYGAIN_ALBUM_PEAK";
+
 	// R128 loudness freeform tag names (EBU R 128 standard)
 	// Values are stored as Q7.8 fixed-point integers (value / 256 = dB)
 	public const string R128TrackGain = "R128_TRACK_GAIN";
