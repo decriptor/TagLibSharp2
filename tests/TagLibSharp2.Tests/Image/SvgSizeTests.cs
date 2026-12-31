@@ -88,7 +88,7 @@ public partial class SvgSizeTests
 		AssertImage (percent, "drawing.svg", MediaFormat.Svg, 30, 10, "SVG");
 
 		// A viewBox takes numbers with a fraction (SVG 1.1 §7.7, <number>). These round and truncate to the same whole
-		// size, 30x10, so the case does not say which the library should do (#386 covers values that differ).
+		// size, 30x10; Svg_ViewBoxNumbers_ReadAsImageMagickReportsThem has the values that differ.
 		var fraction = System.Text.Encoding.UTF8.GetBytes ("""<svg viewBox="0 0 30.25 10.25"></svg>""");
 		AssertImage (fraction, "drawing.svg", MediaFormat.Svg, 30, 10, "SVG");
 
@@ -122,5 +122,85 @@ public partial class SvgSizeTests
 		// A '>' inside an earlier quoted attribute is not the end of the start tag.
 		var quoted = System.Text.Encoding.UTF8.GetBytes ("""<svg title="a > b" width="7" height="9"></svg>""");
 		AssertImage (quoted, "drawing.svg", MediaFormat.Svg, 7, 9, "SVG");
+	}
+
+	// A viewBox is four <number>s separated by white space and/or a comma (SVG 1.1 §7.7), and a <number> is an optional
+	// sign, digits with an optional fraction, and an optional exponent (§4.2). The sizes are what ImageMagick 7.1.2-38
+	// reports for the same root tag through both of its SVG coders (`magick identify -format %wx%h` on the file and on
+	// `msvg:` the file): a fraction rounds to the nearest whole number and a half rounds up. "none" is a size that is not
+	// positive or does not fit, where both refuse the file, and a text that is not a <number> (30.5px, 1e1.5, 1.5.5,
+	// 0x10, a sign alone), which is no size whatever a coder makes of it: the two disagree on most of these.
+	[TestMethod]
+	[DataRow ("0 0 30.5 10", "31x10")]
+	[DataRow ("0 0 30.4 10.6", "30x11")]
+	[DataRow ("0 0 30.49999 10.50001", "30x11")]
+	[DataRow ("0 0 0.5 10", "1x10")]
+	[DataRow ("0 0 0.4 10", "none")]
+	[DataRow ("0 0 1.5 2.5", "2x3")]
+	[DataRow ("0 0 3.5 4.5", "4x5")]
+	[DataRow ("0 0 1e2 50", "100x50")]
+	[DataRow ("0 0 1E2 50", "100x50")]
+	[DataRow ("0 0 1e+2 50", "100x50")]
+	[DataRow ("0 0 1.5e1 50", "15x50")]
+	[DataRow ("0 0 1.5e+1 7", "15x7")]
+	[DataRow ("0 0 25e-1 50", "3x50")]
+	[DataRow ("0 0 1e-1 50", "none")]
+	[DataRow ("0 0 +30 10", "30x10")]
+	[DataRow ("0 0 +.5 10", "1x10")]
+	[DataRow ("0 0 -30 10", "none")]
+	[DataRow ("0 0 30 -10", "none")]
+	[DataRow ("0 0 ++30 10", "none")]
+	[DataRow ("0 0 + 10 5", "none")]
+	[DataRow ("0 0 .5 10", "1x10")]
+	[DataRow ("0 0 5. 10", "5x10")]
+	[DataRow ("0 0 . 10", "none")]
+	[DataRow ("0 0 e2 10", "none")]
+	[DataRow ("0 0 30.5px 10", "none")]
+	[DataRow ("0 0 10 30.5px", "none")]
+	[DataRow ("0 0 1e1.5 10", "none")]
+	[DataRow ("0 0 1.5.5 10", "none")]
+	[DataRow ("0 0 0x10 10", "none")]
+	[DataRow ("0 0 1e400 10", "none")]
+	[DataRow ("0 0 NaN 10", "none")]
+	[DataRow ("0 0 Infinity 10", "none")]
+	[DataRow ("0 0 2147483648 1", "none")]
+	[DataRow ("0 0 2147483647.5 1", "none")]
+	[DataRow ("0,0,30.5,10", "31x10")]
+	[DataRow ("0 , 0 , 30.5 , 10", "31x10")]
+	[DataRow (" 0 0 1e2 50 ", "100x50")]
+	public void Svg_ViewBoxNumbers_ReadAsImageMagickReportsThem (string viewBox, string expected)
+	{
+		Assert.AreEqual (expected, SizeOf ($"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewBox}"><rect width="1" height="1"/></svg>"""));
+	}
+
+	// The largest size the property holds. ImageMagick refuses to allocate it, so this is the library's own bound.
+	[TestMethod]
+	public void Svg_ViewBoxOfTheLargestSize_IsRead ()
+	{
+		Assert.AreEqual ("2147483647x7", SizeOf ("""<svg viewBox="0 0 2147483647.4 7"></svg>"""));
+	}
+
+	// A number's decimal separator is "." (SVG 1.1 §4.2) whatever the culture of the thread that reads the file. The
+	// sizes are ImageMagick 7.1.2-38's for the same root tags.
+	[TestMethod]
+	[DataRow ("de-DE")]
+	[DataRow ("fr-FR")]
+	[DataRow ("ar-SA")]
+	public void Svg_Numbers_AreReadTheSameUnderACultureWithADecimalComma (string culture)
+	{
+		var before = System.Globalization.CultureInfo.CurrentCulture;
+		System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo (culture);
+		try {
+			Assert.AreEqual ("31x15", SizeOf ("""<svg viewBox="0 0 30.5 1.5e1"></svg>"""));
+			Assert.AreEqual ("30x15", SizeOf ("""<svg width="30.4" height="1.5e1"></svg>"""));
+		} finally {
+			System.Globalization.CultureInfo.CurrentCulture = before;
+		}
+	}
+
+	static string SizeOf (string markup)
+	{
+		Assert.IsTrue (TagLibSharp2.Image.Svg.SvgSize.TryRead (Encoding.UTF8.GetBytes (markup), out var properties), markup);
+		return properties is { } size ? $"{size.Width}x{size.Height}" : "none";
 	}
 }
