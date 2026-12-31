@@ -91,6 +91,42 @@ public partial class PngTextTests
 		CollectionAssert.AreEqual (idat, PngPayload (cleared, "IDAT"));
 	}
 
+	// The keyword each member is stored under: the predefined keywords of PNG (W3C), "Textual information" (Title,
+	// Author, Description, Copyright, Creation Time, Comment). ExifTool 13.71 shows the same chunks as Title, Author,
+	// Description, Copyright, CreationTime and Comment.
+	static readonly Dictionary<string, (Action<Tag, string> Set, Func<Tag, string?> Get)> KeywordMembers = new () {
+		["Title"] = ((tag, value) => tag.Title = value, tag => tag.Title),
+		["Author"] = ((tag, value) => tag.Artist = value, tag => tag.Artist),
+		["Description"] = ((tag, value) => tag.Description = value, tag => tag.Description),
+		["Copyright"] = ((tag, value) => tag.Copyright = value, tag => tag.Copyright),
+		["Creation Time"] = ((tag, value) => tag.Year = value, tag => tag.Year),
+		["Comment"] = ((tag, value) => tag.Comment = value, tag => tag.Comment),
+	};
+
+	[TestMethod]
+	[DataRow ("Title", "Door")]
+	[DataRow ("Author", "Ada")]
+	[DataRow ("Description", "A door")]
+	[DataRow ("Copyright", "Ada 2020")]
+	[DataRow ("Creation Time", "2020-01-02")]
+	[DataRow ("Comment", "hi")]
+	public void Png_Member_IsReadFromAndWrittenToItsKeyword (string keyword, string value)
+	{
+		// A tEXt chunk is the keyword, a NUL and the text (ImageTestBuilder.Text).
+		var chunk = Text (keyword, value);
+		var read = Open (MinimalPng (chunk, PngChunk ("IDAT", [0x01])), "photo.png");
+		Assert.AreEqual (value, KeywordMembers[keyword].Get (read.Tag!));
+		foreach (var other in KeywordMembers.Keys.Where (other => other != keyword))
+			Assert.IsNull (KeywordMembers[other].Get (read.Tag!), other);
+
+		var written = Open (MinimalPng (PngChunk ("IDAT", [0x01])), "photo.png");
+		KeywordMembers[keyword].Set (written.Tag!, value);
+		var rendered = written.Render ().ToArray ();
+
+		CollectionAssert.AreEqual (chunk, PngTextChunk (rendered, "tEXt", keyword));
+		Assert.AreEqual (1, Bytes.Count (rendered, "tEXt"u8), "one text chunk");
+	}
+
 	[TestMethod]
 	public void Png_UnicodeAndCompressedText_RoundTrip ()
 	{
