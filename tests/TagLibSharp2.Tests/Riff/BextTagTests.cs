@@ -203,32 +203,36 @@ public class BextTagTests
 		Assert.IsFalse (tag.IsEmpty);
 	}
 
+	// EBU Tech 3285, "Broadcast Audio Extension Chunk": Description is 256 bytes at offset 0, Originator 32 at 256,
+	// OriginatorReference 32 at 288, OriginationDate 10 at 320, OriginationTime 8 at 330, TimeReferenceLow and
+	// TimeReferenceHigh 4 each at 338 and 342 (little-endian), Version 2 at 346, the UMID 64 at 348, and CodingHistory
+	// starts at 602. Unused bytes of a text field are NUL, and each coding history string ends with CR/LF.
 	[TestMethod]
-	public void Render_RoundTrip_PreservesData ()
+	public void Render_WritesEachFieldAtItsEbuOffset ()
 	{
-		var original = new BextTag {
+		var tag = new BextTag {
 			Description = "Test Description",
 			Originator = "Test Originator",
 			OriginatorReference = "REF001",
 			OriginationDate = "2025-12-28",
 			OriginationTime = "10:30:00",
-			TimeReference = 88200,
+			TimeReference = 0x0000000A00015888,
 			Version = 1,
 			CodingHistory = "A=PCM,F=44100"
 		};
 
-		var rendered = original.Render ();
-		var parsed = BextTag.Parse (rendered);
+		var rendered = tag.Render ().ToArray ();
 
-		Assert.IsNotNull (parsed);
-		Assert.AreEqual (original.Description, parsed.Description);
-		Assert.AreEqual (original.Originator, parsed.Originator);
-		Assert.AreEqual (original.OriginatorReference, parsed.OriginatorReference);
-		Assert.AreEqual (original.OriginationDate, parsed.OriginationDate);
-		Assert.AreEqual (original.OriginationTime, parsed.OriginationTime);
-		Assert.AreEqual (original.TimeReference, parsed.TimeReference);
-		Assert.AreEqual (original.Version, parsed.Version);
-		Assert.AreEqual (original.CodingHistory, parsed.CodingHistory);
+		var expected = new byte[602 + 15];
+		"Test Description"u8.CopyTo (expected.AsSpan (0));
+		"Test Originator"u8.CopyTo (expected.AsSpan (256));
+		"REF001"u8.CopyTo (expected.AsSpan (288));
+		"2025-12-28"u8.CopyTo (expected.AsSpan (320));
+		"10:30:00"u8.CopyTo (expected.AsSpan (330));
+		new byte[] { 0x88, 0x58, 0x01, 0x00, 0x0A, 0x00, 0x00, 0x00 }.CopyTo (expected.AsSpan (338));
+		new byte[] { 0x01, 0x00 }.CopyTo (expected.AsSpan (346));
+		"A=PCM,F=44100\r\n"u8.CopyTo (expected.AsSpan (602));
+		CollectionAssert.AreEqual (expected, rendered);
 	}
 
 }

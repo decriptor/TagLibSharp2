@@ -91,7 +91,7 @@ public class WavFileRoundTripTests
 	}
 
 	[TestMethod]
-	public void MultipleWrites_NoSignificantDataGrowth ()
+	public void RenderOfARenderedFile_WithNoEdit_IsByteIdentical ()
 	{
 		// Arrange
 		var original = TestBuilders.Wav.CreateMinimal ();
@@ -101,26 +101,18 @@ public class WavFileRoundTripTests
 		Assert.IsNotNull (file1);
 		file1.Id3v2Tag = new Id3v2Tag { Title = "Title", Artist = "Artist" };
 		var written1 = file1.Render ();
-		var size1 = written1.Length;
 
 		WavFile.TryRead (written1, out var file2);
 		Assert.IsNotNull (file2);
 		var written2 = file2.Render ();
-		var size2 = written2.Length;
 
 		WavFile.TryRead (written2, out var file3);
 		Assert.IsNotNull (file3);
 		var written3 = file3.Render ();
-		var size3 = written3.Length;
 
-		// Assert: Sizes should be stable (allowing for small padding variations)
-		var maxDelta = Math.Max (size1, size2) * 0.1; // Allow 10% variance for padding
-		Assert.IsTrue (
-			Math.Abs (size2 - size1) <= maxDelta,
-			$"Size grew unexpectedly from {size1} to {size2}");
-		Assert.IsTrue (
-			Math.Abs (size3 - size2) <= maxDelta,
-			$"Size grew unexpectedly from {size2} to {size3}");
+		// A file this library wrote, read and written again with no edit, is the same bytes.
+		CollectionAssert.AreEqual (written1.ToArray (), written2.ToArray ());
+		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray ());
 	}
 
 	[TestMethod]

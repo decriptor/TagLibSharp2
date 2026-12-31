@@ -5,6 +5,7 @@ using TagLibSharp2.Core;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Riff;
 using TagLibSharp2.Tests.Core;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Riff;
 
@@ -166,65 +167,39 @@ public class WavFileTests
 		Assert.IsTrue (mockFs.FileExists ("/test/output.wav"));
 	}
 
+	// A save that edits a tag keeps every chunk that is not a tag: its identifier, size and data, once, in the order read.
 	[TestMethod]
-	public void Render_WithFactChunk_PreservesFactChunk ()
+	[DataRow ("info", 0)]
+	[DataRow ("id3", 0)]
+	[DataRow ("info", 4)]
+	[DataRow ("id3", 4)]
+	public void Render_AfterATagEdit_KeepsTheOtherChunksByteForByte (string tag, int formSizeExcess)
 	{
-		var wav = WavFile.Read (CreateWavWithFactChunk ()).File;
-		Assert.IsNotNull (wav);
+		byte[][] kept = [
+			Fmt (),
+			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (2)),
+			TestBuilders.Riff.Chunk ("cue ", TestBuilders.Wav.CuePayload ((1, 0, "data", 0, 0, 1))),
+			TestBuilders.Riff.Chunk ("smpl", TestBuilders.Wav.SmplPayload (samplePeriod: 22675, midiUnityNote: 60)),
+			TestBuilders.Riff.Chunk ("data", [1, 2, 3, 4, 5, 6, 7, 8]),
+		];
+		// The second pair of rows declares a form 4 bytes longer than the file, as a writer that miscounts does.
+		var formSize = (uint)(4 + kept.Sum (chunk => chunk.Length) + formSizeExcess);
+		var wav = WavFile.Read (TestBuilders.Riff.FormDeclaring ("WAVE", formSize, kept)).File!;
+		if (tag == "info")
+			wav.InfoTag = new RiffInfoTag { Title = "Modified" };
+		else
+			wav.Id3v2Tag = new Id3v2Tag { Title = "Modified" };
 
-		// Modify a tag to force re-render
-		wav.InfoTag = new RiffInfoTag { Title = "Modified" };
+		var rendered = wav.Render ().ToArray ();
 
-		var rendered = wav.Render ();
-		var roundTripped = WavFile.Read (rendered).File;
-
-		Assert.IsNotNull (roundTripped);
-		// Verify fact chunk was preserved
-		Assert.IsTrue (rendered.ToStringLatin1 ().Contains ("fact"));
-	}
-
-	[TestMethod]
-	public void Render_WithCueChunk_PreservesCueChunk ()
-	{
-		var wav = WavFile.Read (CreateWavWithCueChunk ()).File;
-		Assert.IsNotNull (wav);
-
-		wav.InfoTag = new RiffInfoTag { Title = "Modified" };
-
-		var rendered = wav.Render ();
-
-		// Verify cue chunk was preserved
-		Assert.IsTrue (rendered.ToStringLatin1 ().Contains ("cue "));
-	}
-
-	[TestMethod]
-	public void Render_WithSmplChunk_PreservesSmplChunk ()
-	{
-		var wav = WavFile.Read (CreateWavWithSmplChunk ()).File;
-		Assert.IsNotNull (wav);
-
-		wav.Id3v2Tag = new Id3v2Tag { Title = "Modified" };
-
-		var rendered = wav.Render ();
-
-		// Verify smpl chunk was preserved
-		Assert.IsTrue (rendered.ToStringLatin1 ().Contains ("smpl"));
-	}
-
-	[TestMethod]
-	public void Render_WithMultipleUnknownChunks_PreservesAll ()
-	{
-		var wav = WavFile.Read (CreateWavWithMultipleUnknownChunks ()).File;
-		Assert.IsNotNull (wav);
-
-		wav.InfoTag = new RiffInfoTag { Artist = "New Artist" };
-
-		var rendered = wav.Render ();
-		var content = rendered.ToStringLatin1 ();
-
-		// Verify all chunks were preserved
-		Assert.IsTrue (content.Contains ("fact"));
-		Assert.IsTrue (content.Contains ("cue "));
+		var after = 0;
+		foreach (var chunk in kept) {
+			var id = System.Text.Encoding.ASCII.GetString (chunk, 0, 4);
+			Assert.AreEqual (1, Bytes.Count (rendered, chunk), id);
+			var at = rendered.AsSpan ().IndexOf (chunk);
+			Assert.IsGreaterThanOrEqualTo (after, at, $"{id} moved in front of the chunk it followed");
+			after = at + chunk.Length;
+		}
 	}
 
 	[TestMethod]
@@ -328,33 +303,6 @@ public class WavFileTests
 		Assert.IsNotNull (wav);
 		Assert.IsNull (wav.ExtendedProperties);
 	}
-
-	// RIFF, WAVE, a 16-bit stereo 44.1 kHz fmt chunk, the chunks under test and an empty data chunk. Each form's size
-	// field is the one the fixture has always carried, true or not.
-	static BinaryData CreateWavWithFactChunk () =>
-		TestBuilders.Riff.FormDeclaring ("WAVE", 52,
-			Fmt (),
-			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (88200)),
-			EmptyData ());
-
-	static BinaryData CreateWavWithCueChunk () =>
-		TestBuilders.Riff.FormDeclaring ("WAVE", 72,
-			Fmt (),
-			TestBuilders.Riff.Chunk ("cue ", TestBuilders.Wav.CuePayload ((1, 0, "data", 0, 0, 44100))),
-			EmptyData ());
-
-	static BinaryData CreateWavWithSmplChunk () =>
-		TestBuilders.Riff.FormDeclaring ("WAVE", 80,
-			Fmt (),
-			TestBuilders.Riff.Chunk ("smpl", TestBuilders.Wav.SmplPayload (samplePeriod: 22675, midiUnityNote: 60)),
-			EmptyData ());
-
-	static BinaryData CreateWavWithMultipleUnknownChunks () =>
-		TestBuilders.Riff.FormDeclaring ("WAVE", 68,
-			Fmt (),
-			TestBuilders.Riff.Chunk ("fact", TestBuilders.Wav.FactPayload (88200)),
-			TestBuilders.Riff.Chunk ("cue ", TestBuilders.Wav.CuePayload ()),
-			EmptyData ());
 
 	// A LIST whose data starts with "adtl", plus a cue-label payload; the form's size is the true one.
 	static BinaryData CreateWavWithAdtlList () =>

@@ -239,6 +239,30 @@ public class WavAudioPropertiesTests
 		Assert.AreEqual (WavSubFormat.Unknown, result.Value.SubFormat);
 	}
 
+	// WAVEFORMATEXTENSIBLE: after the 18-byte WAVEFORMATEX come the valid bits per sample, the channel mask and the
+	// SubFormat GUID. The masks are the SPEAKER_ bits of the same document: 0x3F is 5.1 (front left, front right,
+	// front centre, low frequency, back left, back right), 0x63F adds side left (0x200) and side right (0x400).
+	[TestMethod]
+	[TestCategory ("WAVEFORMATEXTENSIBLE")]
+	[DataRow (6, 48000, 24, 24, 0x3Fu, WavSubFormat.Pcm)]
+	[DataRow (8, 48000, 24, 24, 0x63Fu, WavSubFormat.Pcm)]
+	[DataRow (2, 192000, 24, 24, 0x3u, WavSubFormat.Pcm)]
+	[DataRow (2, 48000, 24, 20, 0x3u, WavSubFormat.Pcm)]
+	[DataRow (2, 96000, 32, 32, 0x3u, WavSubFormat.IeeeFloat)]
+	public void ParseExtended_ReadsEveryField (int channels, int sampleRate, int bits, int validBits, uint mask, WavSubFormat subFormat)
+	{
+		var fmt = TestBuilders.Wav.ExtensiblePayload (channels, sampleRate, bits, validBits, mask, subFormat);
+
+		var extended = WavAudioPropertiesParser.ParseExtended (fmt)!.Value;
+
+		Assert.AreEqual (channels, extended.Channels);
+		Assert.AreEqual (sampleRate, extended.SampleRate);
+		Assert.AreEqual (bits, extended.BitsPerSample);
+		Assert.AreEqual (validBits, extended.ValidBitsPerSample);
+		Assert.AreEqual (mask, extended.ChannelMask);
+		Assert.AreEqual (subFormat, extended.SubFormat);
+	}
+
 	// The first two bytes of a SubFormat GUID are a format tag only when the extension is whole (cbSize 22) and the
 	// rest of the GUID is a wave format tag's.
 	[TestMethod]
