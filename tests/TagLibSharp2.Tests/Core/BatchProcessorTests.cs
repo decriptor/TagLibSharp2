@@ -11,6 +11,10 @@ public class BatchProcessorTests
 {
 	static readonly string[] EmptyPaths = [];
 	static readonly string[] SinglePath = ["file.mp3"];
+	static readonly string[] FourPaths = ["a.mp3", "b.mp3", "c.mp3", "d.mp3"];
+	static readonly string[] FourPathsLastToFirst = ["d.mp3", "c.mp3", "b.mp3", "a.mp3"];
+	static readonly string[] FourPathsUpperCase = ["A.MP3", "B.MP3", "C.MP3", "D.MP3"];
+	static readonly int[] OneToFour = [1, 2, 3, 4];
 
 	[TestMethod]
 	public async Task ProcessAsync_ProcessesAllFiles ()
@@ -76,6 +80,53 @@ public class BatchProcessorTests
 		public void Report (BatchProgress value) => Interlocked.Increment (ref _count);
 	}
 
+	// The result at an index is the one for the path at that index, whatever order the operations finish in. Here
+	// they finish last to first: each waits for its own gate, and a gate is opened only once the operation let
+	// through before it has reported its progress, which it does after its result is stored. With operations that
+	// finish at once, as in the test above, results kept in the order they finish would pass too.
+	[TestMethod]
+	public async Task ProcessAsync_OperationsFinishingLastToFirst_ResultsStayInPathOrder ()
+	{
+		var paths = FourPaths;
+		var gates = paths.ToDictionary (path => path, _ => new TaskCompletionSource (TaskCreationOptions.RunContinuationsAsynchronously));
+		var progress = new OrderedProgress ();
+
+		var processing = BatchProcessor.ProcessAsync (
+			paths,
+			async (path, ct) => {
+				await gates[path].Task;
+				return path.ToUpperInvariant ();
+			},
+			maxDegreeOfParallelism: paths.Length,
+			progress: progress);
+		foreach (var path in FourPathsLastToFirst) {
+			gates[path].SetResult ();
+			// A deadlock guard, not a measure: the wait ends as soon as the report is made.
+			Assert.IsTrue (await progress.Reported.WaitAsync (TimeSpan.FromMinutes (1)), "no progress report for " + path);
+		}
+
+		var results = await processing;
+
+		CollectionAssert.AreEqual (FourPathsLastToFirst, progress.Reports.Select (r => r.CurrentPath).ToArray (), "the operations finished last to first");
+		CollectionAssert.AreEqual (OneToFour, progress.Reports.Select (r => r.Completed).ToArray ());
+		CollectionAssert.AreEqual (paths, results.Select (r => r.Path).ToArray ());
+		CollectionAssert.AreEqual (FourPathsUpperCase, results.Select (r => r.Value).ToArray ());
+	}
+
+	sealed class OrderedProgress : IProgress<BatchProgress>
+	{
+		public List<BatchProgress> Reports { get; } = [];
+
+		public SemaphoreSlim Reported { get; } = new (0);
+
+		public void Report (BatchProgress value)
+		{
+			lock (Reports)
+				Reports.Add (value);
+			Reported.Release ();
+		}
+	}
+
 	[TestMethod]
 	public async Task ProcessAsync_LimitsParallelism ()
 	{
@@ -116,6 +167,39 @@ public class BatchProcessorTests
 		Assert.HasCount (3, results);
 		Assert.IsTrue (results.All (r => r.IsSuccess));
 	}
+
+	// The same for the synchronous entry. No operation waits for another: Parallel.For may run two iterations at once
+	// and need not, so each of sixteen operations only takes about a millisecond. Where a second thread joins while
+	// they run, it starts further down the list, a later path finishes before an earlier one, and results kept in
+	// the order they finish would fail here. Where none joins, the paths finish in path order, the run cannot tell
+	// the two orders apart, and the output says so: ProcessAsync_OperationsFinishingLastToFirst_ResultsStayInPathOrder
+	// tells them apart on every run.
+	[TestMethod]
+	public void Process_OperationsThatMayOverlap_ResultsStayInPathOrder ()
+	{
+		var paths = Enumerable.Range (0, 16).Select (i => $"{i:D2}.mp3").ToArray ();
+		var progress = new OrderedProgress ();
+
+		var results = BatchProcessor.Process (
+			paths,
+			path => {
+				Thread.Sleep (1);
+				return path.ToUpperInvariant ();
+			},
+			maxDegreeOfParallelism: 4,
+			progress: progress);
+
+		Assert.IsTrue (results.All (r => r.IsSuccess));
+		CollectionAssert.AreEqual (paths, results.Select (r => r.Path).ToArray ());
+		CollectionAssert.AreEqual (Enumerable.Range (0, 16).Select (i => $"{i:D2}.MP3").ToArray (), results.Select (r => r.Value).ToArray ());
+		var finished = progress.Reports.OrderBy (r => r.Completed).Select (r => r.CurrentPath).ToArray ();
+		CollectionAssert.AreEquivalent (paths, finished, "each path reported once");
+		TestContext.WriteLine (finished.SequenceEqual (paths)
+			? "The paths finished in path order, so this run did not tell path order from the order they finish in."
+			: $"The paths finished in the order {string.Join (", ", finished)}, and the results are in path order.");
+	}
+
+	public TestContext TestContext { get; set; } = null!;
 
 	[TestMethod]
 	public void Process_HandlesExceptions ()

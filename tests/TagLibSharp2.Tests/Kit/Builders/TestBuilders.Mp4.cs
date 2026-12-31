@@ -1212,6 +1212,24 @@ public static partial class TestBuilders
 			CreateWordsBox ("elst", [(uint)entries.Length, .. entries.SelectMany (entry => new[] { entry.SegmentDuration, entry.MediaTime, 0x00010000u })]);
 
 		/// <summary>
+		/// Creates a version 1 edit list box, whose segment durations and media times are 64 bits (ISO/IEC 14496-12
+		/// section 8.6.6): the entry count, then for each entry the segment duration, the media time (-1 for an empty
+		/// edit) and the media rate 1.0 as 16.16 fixed point.
+		/// </summary>
+		public static byte[] CreateEditListBox64 (params (ulong SegmentDuration, long MediaTime)[] entries)
+		{
+			using var body = new BinaryDataBuilder ();
+			body.AddUInt32BE ((uint)entries.Length);
+			foreach (var (segmentDuration, mediaTime) in entries) {
+				body.AddUInt64BE (segmentDuration);
+				body.AddUInt64BE (unchecked((ulong)mediaTime));
+				body.AddUInt32BE (0x00010000);
+			}
+
+			return CreateFullBox ("elst", 1, 0, body.ToArray ());
+		}
+
+		/// <summary>
 		/// Creates a tref box holding one reference box of <paramref name="referenceType"/>, such as "chap", that names
 		/// <paramref name="trackIds"/> (ISO/IEC 14496-12 section 8.3.3).
 		/// </summary>

@@ -207,6 +207,11 @@ public class AudibleGuardTests
 			var async = await file.SaveToFileAsync ("/b.aa", original, fs);
 			Assert.IsTrue (sync.IsSuccess, sync.Error);
 			Assert.IsTrue (async.IsSuccess, async.Error);
+
+			// The save that "stands" wrote the new title: both files hold its bytes once, and they are the same file.
+			var title = System.Text.Encoding.UTF8.GetBytes (file.Tag.Title!);
+			Assert.AreEqual (1, Kit.Bytes.Count (inner.ReadAllBytes ("/a.aa"), title), failure.GetType ().Name);
+			CollectionAssert.AreEqual (inner.ReadAllBytes ("/a.aa"), inner.ReadAllBytes ("/b.aa"), failure.GetType ().Name);
 		}
 	}
 

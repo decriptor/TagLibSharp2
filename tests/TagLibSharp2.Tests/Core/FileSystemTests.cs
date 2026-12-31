@@ -274,17 +274,23 @@ sealed class RecordingFileSystem (IFileSystem inner) : IFileSystem, IFileSystemT
 /// </summary>
 sealed class FlushRecordingFileStream : FileStream
 {
-	public FlushRecordingFileStream (string path)
+	readonly Action? _onFlushToDisk;
+
+	public FlushRecordingFileStream (string path, Action? onFlushToDisk = null)
 		: base (path, FileMode.Create, FileAccess.ReadWrite, FileShare.None)
 	{
+		_onFlushToDisk = onFlushToDisk;
 	}
 
 	public bool FlushedToDisk { get; private set; }
 
 	public override void Flush (bool flushToDisk)
 	{
-		if (flushToDisk)
+		if (flushToDisk) {
 			FlushedToDisk = true;
+			_onFlushToDisk?.Invoke ();
+		}
+
 		base.Flush (flushToDisk);
 	}
 
@@ -310,7 +316,7 @@ sealed class FlushOrderingFileSystem (List<string> events) : IFileSystem, IFileS
 
 	public Stream OpenReadWrite (string path) => _inner.OpenReadWrite (path);
 
-	public Stream Create (string path) => _inner.Create (path);
+	public Stream Create (string path) => new FlushRecordingFileStream (path, () => events.Add ("flush-to-disk"));
 
 	public byte[] ReadAllBytes (string path) => _inner.ReadAllBytes (path);
 
@@ -353,10 +359,13 @@ sealed class FlushOrderingFileSystem (List<string> events) : IFileSystem, IFileS
 }
 
 /// <summary>
-/// Lists files but never reports a last-write time, so a sweep must not delete by name.
+/// Lists files, and reports a last-write time only for the paths in <see cref="LastWrite"/>. With none set it never
+/// reports one, so a sweep must not delete by name.
 /// </summary>
 sealed class NullTimestampFileSystem (MockFileSystem inner) : IFileSystem, IFileSystemTimestamps
 {
+	public Dictionary<string, DateTime> LastWrite { get; } = new (StringComparer.Ordinal);
+
 	public bool FileExists (string path) => inner.FileExists (path);
 
 	public Stream OpenRead (string path) => inner.OpenRead (path);
@@ -407,7 +416,7 @@ sealed class NullTimestampFileSystem (MockFileSystem inner) : IFileSystem, IFile
 			&& name.Length >= prefix.Length + suffix.Length;
 	}
 
-	public DateTime? GetLastWriteTimeUtc (string path) => null;
+	public DateTime? GetLastWriteTimeUtc (string path) => LastWrite.TryGetValue (path, out var time) ? time : null;
 }
 
 [TestClass]
@@ -860,6 +869,33 @@ public sealed class AtomicFileWriterTests
 			Assert.HasCount (2, events);
 			Assert.AreEqual ("flush-to-disk", events[0]);
 			Assert.AreEqual ("move", events[1]);
+			CollectionAssert.AreEqual (new byte[] { 1, 2, 3 }, File.ReadAllBytes (destination));
+		} finally {
+			Directory.Delete (dir, true);
+		}
+	}
+
+	// A save that streams its file (WriteStream, which the path saves of the audio formats write through) flushes
+	// the temporary file to disk before it takes the destination's name, as its summary says ("A FileStream is
+	// flushed to disk first"): a rename that reaches the disk before the data leaves an empty or partial file
+	// under the destination's name after a crash.
+	[TestMethod]
+	public void WriteStream_FlushesToDiskBeforeTheMove ()
+	{
+		var dir = Path.Combine (Path.GetTempPath (), "tls-" + Guid.NewGuid ().ToString ("N"));
+		Directory.CreateDirectory (dir);
+		try {
+			var destination = Path.Combine (dir, "song.bin");
+			var events = new List<string> ();
+			var fs = new FlushOrderingFileSystem (events);
+
+			var result = AtomicFileWriter.WriteStream (destination, fs, stream => {
+				stream.Write ([1, 2, 3]);
+				events.Add ("written");
+			});
+
+			Assert.IsTrue (result.IsSuccess, result.Error);
+			CollectionAssert.AreEqual ((string[])["written", "flush-to-disk", "move"], events);
 			CollectionAssert.AreEqual (new byte[] { 1, 2, 3 }, File.ReadAllBytes (destination));
 		} finally {
 			Directory.Delete (dir, true);
@@ -1574,6 +1610,55 @@ public sealed class AtomicFileWriterTests
 			}
 		} finally {
 			Directory.Delete (dir, true);
+		}
+	}
+
+	// The test above with the files and their ages in memory and the clock the test's, so nothing here depends on a
+	// disk or the time of day. It also checks what the third save wrote and that nothing else is left.
+	[TestMethod]
+	public void Write_SecondSaveInSameDirectoryOfFilesInMemory_DoesNotDeleteTempAgedAfterFirstSave ()
+	{
+		var dir = Path.DirectorySeparatorChar + "tls-" + Guid.NewGuid ().ToString ("N");
+		var destination = Path.Combine (dir, "song.bin");
+		var mock = new MockFileSystem ();
+		mock.AddFile (destination, [1]);
+		var aging = new NullTimestampFileSystem (mock);
+		var fs = new RecordingFileSystem (aging);
+		var now = new DateTime (2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+		using (AtomicFileWriter.OverrideSweepClockForTests (() => now, TimeSpan.FromHours (1))) {
+			var first = AtomicFileWriter.Write (destination, [1, 2], fs);
+			Assert.IsTrue (first.IsSuccess, first.Error);
+			Assert.AreEqual (1, fs.EnumerateCount);
+			Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
+
+			// Both are older than the day a temp file is left alone: one with the name a save gives its temp file, one
+			// with the name an older version gave it.
+			var aged = Path.Combine (dir, HexTempName ('a'));
+			var legacy = Path.Combine (dir, ".taglib_song.bin.tmp");
+			mock.AddFile (aged, [9]);
+			mock.AddFile (legacy, [7]);
+			aging.LastWrite[aged] = now.AddHours (-25);
+			aging.LastWrite[legacy] = now.AddHours (-48);
+
+			var second = AtomicFileWriter.Write (destination, [3, 4], fs);
+
+			Assert.IsTrue (second.IsSuccess, second.Error);
+			Assert.AreEqual (1, fs.EnumerateCount);
+			Assert.IsTrue (mock.FileExists (aged), "second save swept a temp that aged after the first sweep");
+			CollectionAssert.AreEqual (new byte[] { 9 }, mock.ReadAllBytes (aged));
+			Assert.IsTrue (mock.FileExists (legacy));
+			CollectionAssert.AreEqual (new byte[] { 3, 4 }, mock.ReadAllBytes (destination));
+
+			now = now.AddHours (2);
+			var third = AtomicFileWriter.Write (destination, [5], fs);
+			Assert.IsTrue (third.IsSuccess, third.Error);
+			Assert.AreEqual (2, fs.EnumerateCount);
+			Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
+			Assert.IsFalse (mock.FileExists (aged));
+			Assert.IsTrue (mock.FileExists (legacy), "legacy temp was deleted while its file was not the only name filter");
+			CollectionAssert.AreEqual (new byte[] { 7 }, mock.ReadAllBytes (legacy));
+			CollectionAssert.AreEqual (new byte[] { 5 }, mock.ReadAllBytes (destination));
+			CollectionAssert.AreEquivalent (new[] { destination, legacy }, mock.GetAllFiles ().Keys.ToArray (), "nothing else is left");
 		}
 	}
 
