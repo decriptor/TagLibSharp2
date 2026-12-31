@@ -1567,11 +1567,56 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (fs.FileExists (destination));
 	}
 
-	// A directory is swept at most once an interval. The files and their ages are in memory and the clock is the
-	// test's, so nothing here depends on a disk or the time of day: on a disk, where the three saves replace one
-	// file within milliseconds, this test failed now and then on a loaded machine (#382).
 	[TestMethod]
 	public void Write_SecondSaveInSameDirectory_DoesNotDeleteTempAgedAfterFirstSave ()
+	{
+		var dir = Path.Combine (Path.GetTempPath (), "tls-" + Guid.NewGuid ().ToString ("N"));
+		Directory.CreateDirectory (dir);
+		try {
+			var destination = Path.Combine (dir, "song.bin");
+			File.WriteAllBytes (destination, [1]);
+			var fs = new RecordingFileSystem (DefaultFileSystem.Instance);
+			var now = DateTime.UtcNow;
+			using (AtomicFileWriter.OverrideSweepClockForTests (() => now, TimeSpan.FromHours (1))) {
+				var first = AtomicFileWriter.Write (destination, [1, 2], fs);
+				Assert.IsTrue (first.IsSuccess, first.Error);
+				Assert.AreEqual (1, fs.EnumerateCount);
+				Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
+
+				var aged = Path.Combine (dir, HexTempName ('a'));
+				var legacy = Path.Combine (dir, ".taglib_song.bin.tmp");
+				File.WriteAllBytes (aged, [9]);
+				File.WriteAllBytes (legacy, [7]);
+				File.SetLastWriteTimeUtc (aged, now.AddHours (-25));
+				File.SetLastWriteTimeUtc (legacy, now.AddHours (-48));
+
+				var second = AtomicFileWriter.Write (destination, [3, 4], fs);
+
+				Assert.IsTrue (second.IsSuccess, second.Error);
+				Assert.AreEqual (1, fs.EnumerateCount);
+				Assert.IsTrue (File.Exists (aged), "second save swept a temp that aged after the first sweep");
+				CollectionAssert.AreEqual (new byte[] { 9 }, File.ReadAllBytes (aged));
+				Assert.IsTrue (File.Exists (legacy));
+				CollectionAssert.AreEqual (new byte[] { 3, 4 }, File.ReadAllBytes (destination));
+
+				now = now.AddHours (2);
+				var third = AtomicFileWriter.Write (destination, [5], fs);
+				Assert.IsTrue (third.IsSuccess, third.Error);
+				Assert.AreEqual (2, fs.EnumerateCount);
+				Assert.AreEqual (".taglib_*.tmp", fs.EnumeratePattern);
+				Assert.IsFalse (File.Exists (aged));
+				Assert.IsTrue (File.Exists (legacy), "legacy temp was deleted while its file was not the only name filter");
+				CollectionAssert.AreEqual (new byte[] { 7 }, File.ReadAllBytes (legacy));
+			}
+		} finally {
+			Directory.Delete (dir, true);
+		}
+	}
+
+	// The test above with the files and their ages in memory and the clock the test's, so nothing here depends on a
+	// disk or the time of day. It also checks what the third save wrote and that nothing else is left.
+	[TestMethod]
+	public void Write_SecondSaveInSameDirectoryOfFilesInMemory_DoesNotDeleteTempAgedAfterFirstSave ()
 	{
 		var dir = Path.DirectorySeparatorChar + "tls-" + Guid.NewGuid ().ToString ("N");
 		var destination = Path.Combine (dir, "song.bin");
