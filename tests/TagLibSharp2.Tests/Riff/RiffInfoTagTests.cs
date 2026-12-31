@@ -39,15 +39,10 @@ public class RiffInfoTagTests
 		from value in id == "ITRK" ? Numbers : Texts
 		select new object[] { id, value };
 
-	// A LIST chunk of type INFO with one sub-chunk, written out from the RIFF rules: an identifier, a little-endian
-	// size that does not count the pad, the data, and a zero pad byte after data of odd size. An INFO text is a ZSTR,
-	// its characters and a terminating NUL, which the size counts.
-	static byte[] InfoList (string id, string text)
-	{
-		byte[] data = [.. System.Text.Encoding.ASCII.GetBytes (text), 0];
-		byte[] chunk = [.. System.Text.Encoding.ASCII.GetBytes (id), (byte)data.Length, 0, 0, 0, .. data, .. new byte[data.Length % 2]];
-		return [.. "LIST"u8, (byte)(4 + chunk.Length), 0, 0, 0, .. "INFO"u8, .. chunk];
-	}
+	// A LIST chunk of type INFO with one sub-chunk, from the Kit's RIFF builders: an INFO text is a ZSTR, its
+	// characters and a terminating NUL that the size counts, and a zero pad byte follows data of odd size.
+	static byte[] InfoList (string id, string text) =>
+		TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData ((id, text)));
 
 	[TestMethod]
 	[DynamicData (nameof (MemberRows))]
