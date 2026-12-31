@@ -474,12 +474,11 @@ public class Id3v2TagTests
 	public void Read_V23_UsesBigEndianFrameSize ()
 	{
 		var title = new string ('A', 384);
-		byte[] frames = [
-			.. "TIT2"u8, 0x00, 0x00, 0x01, 0x81, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (title),
-			.. "TALB"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, (byte)'B',
-		];
-		Assert.HasCount (407, frames);
-		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version3, 407), .. frames];
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3,
+			TestBuilders.Id3v2.CreateFrameWithRawSize ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, title), 0x00, 0x00, 0x01, 0x81),
+			TestBuilders.Id3v2.CreateTextFrame ("TALB", "B", TestConstants.Id3v2.Version3));
+		// A header, then frames of 10 + 385 and 10 + 2 bytes: 407.
+		Assert.HasCount (10 + 407, data);
 		// The tag's own size is syncsafe in v2.3 as well (§3.1): 407 is 3 x 128 + 23, 00 00 03 17.
 		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x03, 0x17], data[..10]);
 
@@ -498,12 +497,11 @@ public class Id3v2TagTests
 	public void Read_V23_FrameSizeThatCouldBeSyncsafe_IsBigEndianWhenThatFits ()
 	{
 		var title = new string ('A', 327);
-		byte[] frames = [
-			.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (title),
-			.. "TALB"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, (byte)'B',
-		];
-		Assert.HasCount (350, frames);
-		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version3, 350), .. frames];
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version3,
+			TestBuilders.Id3v2.CreateFrameWithRawSize ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, title), 0x00, 0x00, 0x01, 0x48),
+			TestBuilders.Id3v2.CreateTextFrame ("TALB", "B", TestConstants.Id3v2.Version3));
+		// A header, then frames of 10 + 328 and 10 + 2 bytes: 350.
+		Assert.HasCount (10 + 350, data);
 		// The tag's own size, syncsafe (§3.1): 350 is 2 x 128 + 94, 00 00 02 5E.
 		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x02, 0x5E], data[..10]);
 
@@ -522,12 +520,12 @@ public class Id3v2TagTests
 	public void Read_V24_UsesSyncsafeFrameSize ()
 	{
 		var title = new string ('A', 199);
-		byte[] frames = [
-			.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x00, .. System.Text.Encoding.ASCII.GetBytes (title),
-			.. "TALB"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, (byte)'B',
-		];
-		Assert.HasCount (222, frames);
-		byte[] data = [.. TestBuilders.Id3v2.CreateHeader (TestConstants.Id3v2.Version4, 350), .. frames, .. new byte[128]];
+		// The frame header with no flag set is the same ten bytes in v2.3 and v2.4 but for how the size is read. After
+		// the frames of 10 + 200 and 10 + 2 bytes, 222, come 128 zero bytes of padding.
+		var data = TestBuilders.Id3v2.CreateTag (TestConstants.Id3v2.Version4,
+			TestBuilders.Id3v2.CreateFrameWithRawSize ("TIT2", TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, title), 0x00, 0x00, 0x01, 0x48),
+			TestBuilders.Id3v2.CreateTextFrame ("TALB", "B", TestConstants.Id3v2.Version4),
+			new byte[128]);
 		// The tag's own size, syncsafe: 350 is 2 x 128 + 94, 00 00 02 5E.
 		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x5E], data[..10]);
 		Assert.HasCount (360, data);
@@ -568,7 +566,9 @@ public class Id3v2TagTests
 		Assert.AreEqual (10 + 10 + 200, data.Length);
 		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, major, 0x00, 0x00, 0x00, 0x00, 0x01, 0x52], data[..10]);
 		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, .. size, 0x00, 0x00], data[10..20]);
-		Assert.IsTrue (data[20] == 0 || (data[20] == 3 && major == 4), $"encoding {data[20]}");
+		// A title set on the tag is UTF-8, encoding 3, this library's documented default for a frame it creates; v2.3
+		// does not define UTF-8 (ID3v2.3.0 §3.3), so there text that fits ISO-8859-1 is written in it, encoding 0.
+		Assert.AreEqual (major == 4 ? 3 : 0, data[20], "encoding");
 		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..]);
 	}
 
@@ -707,37 +707,37 @@ public class Id3v2TagTests
 
 	// id3v2.4.0-structure §3.1: "ID3", version 04 00, flags, and the size as a syncsafe integer that counts the frames
 	// and the padding, not the header or the footer. §3.4: the footer is a copy of the header with the identifier "3DI",
-	// and flag bit 4 (10) says it is there. The one frame is 12 bytes: TIT2, size 2, no flags, encoding and "X".
+	// and flag bit 4 (10) says it is there. The one frame is 210 bytes: TIT2, the syncsafe size 200 (00 00 01 48), no
+	// flags, the encoding byte and 199 letters. 210 is 1 x 128 + 82, 00 00 01 52. A title set on the tag is UTF-8,
+	// encoding 3, this library's documented default for a frame it creates.
 	[TestMethod]
 	public void Render_WithFooter_IsTheHeaderTheFramesAndTheHeaderAgainAs3DI ()
 	{
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = new string ('A', 199) };
 
 		var data = tag.Render (paddingSize: 0, withFooter: true).ToArray ();
 
-		Assert.AreEqual (32, data.Length);
-		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x0C], data[..10]);
-		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00], data[10..20]);
-		Assert.IsTrue (data[20] is 0 or 3, "ISO-8859-1 or UTF-8: one byte for X in either");
-		Assert.AreEqual ((byte)'X', data[21]);
-		CollectionAssert.AreEqual ((byte[])[.. "3DI"u8, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00, 0x0C], data[22..]);
+		Assert.AreEqual (10 + 210 + 10, data.Length);
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x10, 0x00, 0x00, 0x01, 0x52], data[..10]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x03], data[10..21]);
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..220]);
+		CollectionAssert.AreEqual ((byte[])[.. "3DI"u8, 0x04, 0x00, 0x10, 0x00, 0x00, 0x01, 0x52], data[220..]);
 	}
 
-	// §3.1 and §3.3: the size counts the padding (12 + 100 = 112, 00 00 00 70), and the padding is zero bytes after the
-	// last frame. No footer, so no flag.
+	// §3.1 and §3.3: the size counts the padding (210 + 200 = 410, which is 3 x 128 + 26, 00 00 03 1A), and the padding
+	// is zero bytes after the last frame. No footer, so no flag.
 	[TestMethod]
 	public void Render_WithPadding_CountsItInTheSizeAndWritesZerosAfterTheFrames ()
 	{
-		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = new string ('A', 199) };
 
-		var data = tag.Render (paddingSize: 100).ToArray ();
+		var data = tag.Render (paddingSize: 200).ToArray ();
 
-		Assert.AreEqual (10 + 12 + 100, data.Length);
-		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70], data[..10]);
-		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00], data[10..20]);
-		Assert.IsTrue (data[20] is 0 or 3, "ISO-8859-1 or UTF-8: one byte for X in either");
-		Assert.AreEqual ((byte)'X', data[21]);
-		CollectionAssert.AreEqual (new byte[100], data[22..]);
+		Assert.AreEqual (10 + 210 + 200, data.Length);
+		CollectionAssert.AreEqual ((byte[])[.. "ID3"u8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x03, 0x1A], data[..10]);
+		CollectionAssert.AreEqual ((byte[])[.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x03], data[10..21]);
+		CollectionAssert.AreEqual (Enumerable.Repeat ((byte)'A', 199).ToArray (), data[21..220]);
+		CollectionAssert.AreEqual (new byte[200], data[220..]);
 	}
 
 	[TestMethod]

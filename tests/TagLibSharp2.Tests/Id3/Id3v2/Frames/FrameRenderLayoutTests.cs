@@ -139,15 +139,17 @@ public sealed class FrameRenderLayoutTests
 	public void Popularimeter_NoCounter_EndsAtTheRating () =>
 		AssertBody ([.. "a@b.com"u8, 0x00, 0x80], new PopularimeterFrame ("a@b.com", 128, 0).RenderContent ());
 
-	// §4.17: the largest 32-bit count is four bytes of ones.
+	// §4.17: the counter is a big-endian integer of at least 32 bits (structure §2: "multibyte numbers ... are
+	// big-endian"; §4.17's layout shows four counter bytes): 0x01020304 is 01 02 03 04. The rating is 0xC4.
 	[TestMethod]
-	public void Popularimeter_LargestThirtyTwoBitCounter_IsFourBytes () =>
-		AssertBody ([.. "a@b.com"u8, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], new PopularimeterFrame ("a@b.com", 255, 0xFFFFFFFF).RenderContent ());
+	public void Popularimeter_ThirtyTwoBitCounter_IsFourBigEndianBytes () =>
+		AssertBody ([.. "a@b.com"u8, 0x00, 0xC4, 0x01, 0x02, 0x03, 0x04], new PopularimeterFrame ("a@b.com", 196, 0x01020304).RenderContent ());
 
-	// §4.17: "When the counter reaches all one's, one byte is inserted in front of the counter": 2^32 is five bytes.
+	// §4.17: "When the counter reaches all one's, one byte is inserted in front of the counter thus making the counter
+	// eight bits bigger": a count past 32 bits has as many bytes as it needs, so 0x0102030405 is 01 02 03 04 05.
 	[TestMethod]
-	public void Popularimeter_CounterPastThirtyTwoBits_GrowsByOneByte () =>
-		AssertBody ([.. "a@b.com"u8, 0x00, 0xFF, 0x01, 0x00, 0x00, 0x00, 0x00], new PopularimeterFrame ("a@b.com", 255, 0x1_0000_0000).RenderContent ());
+	public void Popularimeter_CounterPastThirtyTwoBits_IsFiveBigEndianBytes () =>
+		AssertBody ([.. "a@b.com"u8, 0x00, 0xC4, 0x01, 0x02, 0x03, 0x04, 0x05], new PopularimeterFrame ("a@b.com", 196, 0x01_0203_0405).RenderContent ());
 
 	// §4.27 PRIV: owner identifier, 00, the private data.
 	[TestMethod]
@@ -225,6 +227,22 @@ public sealed class FrameRenderLayoutTests
 			0xFF, 0xFF, 0xFF, 0xFF,
 			0xFF, 0xFF, 0xFF, 0xFF,
 			.. "TIT2"u8, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x03, .. "Intro"u8], chapter.RenderContent ());
+	}
+
+	// An embedded frame of 128 bytes or more, where a syncsafe size and a big-endian one differ: the title's body is
+	// the encoding byte and 199 letters, 200 bytes, which is 00 00 01 48 syncsafe (id3v2.4.0-structure §4.1) and
+	// would be 00 00 00 C8 as a plain integer.
+	[TestMethod]
+	public void Chapter_EmbeddedTitleOfTwoHundredBytes_HasASyncsafeSize ()
+	{
+		var chapter = new ChapterFrame ("c", 2, 3) { Title = new string ('t', 199) };
+
+		AssertBody ([(byte)'c', 0x00,
+			0x00, 0x00, 0x00, 0x02,
+			0x00, 0x00, 0x00, 0x03,
+			0xFF, 0xFF, 0xFF, 0xFF,
+			0xFF, 0xFF, 0xFF, 0xFF,
+			.. "TIT2"u8, 0x00, 0x00, 0x01, 0x48, 0x00, 0x00, 0x03, .. Enumerable.Repeat ((byte)'t', 199)], chapter.RenderContent ());
 	}
 
 	// §3.1: byte offsets are 32-bit big-endian, from the start of the file: 5000 is 00 00 13 88, 15000 is 00 00 3A 98.
@@ -362,7 +380,7 @@ public sealed class FrameRenderLayoutTests
 			0x00, 0x01, 0x5F, 0x90,
 			0x00, 0x00, 0x13, 0x88,
 			0x00, 0x00, 0x3A, 0x98,
-			.. "TIT2"u8, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x03, .. "Intro"u8], Id3v2Version.V24).Frame!;
+			.. TestBuilders.Id3v2.CreateTextFrame ("TIT2", "Intro", 4, TextEncodingType.Utf8)], Id3v2Version.V24).Frame!;
 
 		Assert.AreEqual ("ch1", frame.ElementId);
 		Assert.AreEqual (400u, frame.StartTimeMs);
@@ -380,7 +398,7 @@ public sealed class FrameRenderLayoutTests
 	public void Read_TableOfContents_TakesEachFlagTheChildrenAndTheTitle (byte flags, bool topLevel, bool ordered)
 	{
 		var frame = TableOfContentsFrame.Read ([.. "toc"u8, 0x00, flags, 0x02, .. "ch1"u8, 0x00, .. "ch2"u8, 0x00,
-			.. "TIT2"u8, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x03, .. "TOC"u8], Id3v2Version.V24).Frame!;
+			.. TestBuilders.Id3v2.CreateTextFrame ("TIT2", "TOC", 4, TextEncodingType.Utf8)], Id3v2Version.V24).Frame!;
 
 		Assert.AreEqual ("toc", frame.ElementId);
 		Assert.AreEqual (topLevel, frame.IsTopLevel);

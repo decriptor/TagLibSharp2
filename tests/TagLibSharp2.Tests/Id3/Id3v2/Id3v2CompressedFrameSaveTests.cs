@@ -204,7 +204,7 @@ public sealed class Id3v2CompressedFrameSaveTests
 	// A render re-encodes the frames a CHAP embeds within one save budget, 16 MiB, however many frames ask (#275). Each
 	// TIT3 here is UTF-8 in a v2.3 tag, so a render writes it again in an encoding v2.3 defines (#255), which means
 	// inflating its 16 MiB: the whole budget. So exactly one of the forty is written again, uncompressed, in
-	// ISO-8859-1 or UTF-16; the other thirty-nine cannot be inflated and are written as stored, byte for byte. A second
+	// ISO-8859-1; the other thirty-nine cannot be inflated and are written as stored, byte for byte. A second
 	// budget granted anywhere in the render writes a second TIT3 again. Each CHAP is itself written again, uncompressed,
 	// as Save_CompressedV23ChapterEmbeddingAUtf8Frame_IsWrittenAgain shows, so its TIT3 lies open in the tag.
 	[TestMethod]
@@ -244,16 +244,11 @@ public sealed class Id3v2CompressedFrameSaveTests
 		CollectionAssert.AreEqual ((byte[])[.. "TIT3"u8], again[..4]);
 		Assert.AreEqual (again.Length - 10, (again[4] << 24) | (again[5] << 16) | (again[6] << 8) | again[7]);
 		Assert.AreEqual (0, again[8] | again[9], "TIT3 flags");
-		// ID3v2.3.0 §3.3: encoding 0 is ISO-8859-1; encoding 1 is UTF-16 that starts with its byte order mark, FF FE
-		// for little-endian text and FE FF for big-endian. Any other encoding or mark is not v2.3 text.
-		var text = (again[10], again[11], again[12]) switch {
-			(0, _, _) => Encoding.Latin1.GetString (again, 11, again.Length - 11),
-			(1, 0xFF, 0xFE) => Encoding.Unicode.GetString (again, 13, again.Length - 13),
-			(1, 0xFE, 0xFF) => Encoding.BigEndianUnicode.GetString (again, 13, again.Length - 13),
-			_ => null,
-		};
-		Assert.AreEqual (16 * MiB - 1, text?.Length, $"TIT3 encoding {again[10]}, then {again[11]:X2} {again[12]:X2}");
-		Assert.AreEqual (-1, text.AsSpan ().IndexOfAnyExcept ('a'));
+		// ID3v2.3.0 §3.3 defines encodings 0, ISO-8859-1, and 1, UTF-16. Text that fits ISO-8859-1 is written in it
+		// (#255), so the body is the byte 00 and the 16 MiB - 1 letters, one byte each.
+		Assert.AreEqual (0, again[10], "TIT3 encoding");
+		Assert.HasCount (10 + 16 * MiB, again);
+		Assert.AreEqual (-1, again.AsSpan (11).IndexOfAnyExcept ((byte)'a'));
 	}
 
 	// Only compression keeps a frame as stored. A frame with other format flags and no compression is written again with

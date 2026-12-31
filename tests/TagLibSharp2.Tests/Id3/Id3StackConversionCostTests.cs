@@ -64,8 +64,9 @@ public sealed class Id3StackConversionCostTests
 			others.Select (f => (f.Body[0] << 8) | f.Body[1]).ToList ());
 		// The outer tag's title is the one other frame: no RVAD (it is not a v2.4 frame, id3v2.4.0-changes).
 		var title = frames.Single (f => f.Id == "TIT2").Body;
-		// ASCII text is the same bytes in ISO-8859-1 (encoding 0) and UTF-8 (encoding 3), the two a v2.4 tag may use.
-		Assert.IsTrue (title[0] is 0 or 3, $"TIT2 encoding {title[0]}");
+		// The outer tag's title was set on the tag, so it is UTF-8, encoding 3 (id3v2.4.0-structure §4), this library's
+		// documented default for a frame it creates, and a read and a render keep a v2.4 frame's encoding.
+		Assert.AreEqual (3, title[0], "TIT2 encoding");
 		Assert.AreEqual ("Outer", System.Text.Encoding.ASCII.GetString (title, 1, title.Length - 1));
 	}
 
@@ -99,20 +100,19 @@ public sealed class Id3StackConversionCostTests
 		return file;
 	}
 
-	// v2.3 frames (ID3v2.3.0 §3.3): a 4-byte ID, a 4-byte big-endian size, 2 flag bytes and the content. Even positions
-	// are RVAD (§4.12): 03 (both channels are increments), 10 (16 bits a field), then the right and left volume changes
-	// and the two peaks, 10 bytes. Odd positions are XXXX, an experimental ID (§4), with 2 bytes. Each frame holds its
-	// position as a 16-bit big-endian integer, in the RVAD's right change or as the XXXX's content.
+	// A v2.3 tag of frames. Even positions are RVAD (ID3v2.3.0 §4.12): 03 (both channels are increments), 10 (16 bits
+	// a field), then the right and left volume changes and the two peaks, 10 bytes. Odd positions are XXXX, an
+	// experimental ID (§4), with 2 bytes. Each frame holds its position as a 16-bit big-endian integer, in the RVAD's
+	// right change or as the XXXX's content.
 	static byte[] NumberedStack (byte[] outer, byte[] audio, int frames)
 	{
-		var body = new List<byte> (frames * 16);
+		var built = new byte[frames][];
 		for (var i = 0; i < frames; i++) {
-			if ((i & 1) == 0)
-				body.AddRange ([.. "RVAD"u8, 0, 0, 0, 10, 0, 0, 0x03, 0x10, (byte)(i >> 8), (byte)i, 0, 0, 0, 0, 0, 0]);
-			else
-				body.AddRange ([.. "XXXX"u8, 0, 0, 0, 2, 0, 0, (byte)(i >> 8), (byte)i]);
+			built[i] = (i & 1) == 0
+				? TestBuilders.Id3v2.CreateFrame ("RVAD", [0x03, 0x10, (byte)(i >> 8), (byte)i, 0, 0, 0, 0, 0, 0], 3)
+				: TestBuilders.Id3v2.CreateFrame ("XXXX", [(byte)(i >> 8), (byte)i], 3);
 		}
 
-		return [.. outer, .. TestBuilders.Id3v2.CreateHeader (3, (uint)body.Count), .. body, .. audio];
+		return [.. outer, .. TestBuilders.Id3v2.CreateTag (3, built), .. audio];
 	}
 }

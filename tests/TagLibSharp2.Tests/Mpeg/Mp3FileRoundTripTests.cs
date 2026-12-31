@@ -81,14 +81,17 @@ public class Mp3FileRoundTripTests
 		];
 		foreach (var (id, text) in expected) {
 			var body = frames.Single (f => f.Id == id).Body;
-			// ASCII text is the same bytes in ISO-8859-1 (encoding 0) and UTF-8 (encoding 3), the two a v2.4 tag may use.
-			Assert.IsTrue (body[0] is 0 or 3, $"{id} encoding {body[0]}");
+			// A value set on the tag is a new frame in UTF-8, encoding 3 (id3v2.4.0-structure §4), this library's
+			// documented default for a frame it creates (TextFrame's and CommentFrame's constructors).
+			Assert.AreEqual (3, body[0], $"{id} encoding");
 			Assert.AreEqual (text, System.Text.Encoding.ASCII.GetString (body, 1, body.Length - 1), id);
 		}
 
 		var comment = frames.Single (f => f.Id == "COMM").Body;
-		Assert.IsTrue (comment[0] is 0 or 3, $"COMM encoding {comment[0]}");
-		Assert.IsTrue (comment[1..4].All (b => char.IsAsciiLetter ((char)b)), "the language is three letters (§4.10: ISO-639-2, or XXX when it is not known)");
+		Assert.AreEqual (3, comment[0], "COMM encoding");
+		// §4.10: the language is three ISO-639-2 letters. A comment set with no language is "eng", CommentFrame's
+		// documented default, which is the "comment-eng" ffprobe shows above.
+		CollectionAssert.AreEqual ((byte[])[.. "eng"u8], comment[1..4], "the language");
 		Assert.AreEqual (0, comment[4], "an empty description: its terminator follows the three language bytes");
 		Assert.AreEqual ("This is a comment", System.Text.Encoding.ASCII.GetString (comment, 5, comment.Length - 5));
 		Assert.HasCount (expected.Length + 1, frames, string.Join (" ", frames.Select (f => f.Id)));
