@@ -99,34 +99,63 @@ public static partial class TestBuilders
 
 		/// <summary>
 		/// Builds one WavPack metadata sub-block (WavPack block format): the ID byte, the data size in 16-bit words,
-		/// then the data. <paramref name="data"/> must be an even number of bytes, so no odd-size flag is set.
+		/// then the data. Data of an odd number of bytes sets ID_ODD_SIZE (0x40) in the ID and is followed by one
+		/// padding byte, as the format says; data of an even number is written as it is, with the ID as given. At most
+		/// 510 bytes, what a one-byte size counts.
 		/// </summary>
-		/// <param name="id">The ID byte, the function in the low 6 bits and flags in the top 2 plus the optional bit 0x20.</param>
-		/// <param name="data">The sub-block data, an even number of bytes.</param>
+		/// <param name="id">The function in the low 5 bits and ID_OPTIONAL_DATA (0x20); the two size flags above them are refused.</param>
+		/// <param name="data">The sub-block data, at most 510 bytes.</param>
 		public static byte[] CreateSubBlock (byte id, byte[] data)
 		{
-			if ((data.Length & 1) != 0)
-				throw new ArgumentException ("A sub-block without the odd-size flag holds a whole number of words.", nameof (data));
+			// One size byte counts up to 255 words. A longer sub-block needs ID_LARGE and a 3-byte count, which this
+			// builder does not write: it refuses, so a fixture never holds a count that wrapped.
+			if (data.Length > 510)
+				throw new ArgumentOutOfRangeException (nameof (data), data.Length, "A sub-block with a one-byte size holds at most 510 bytes.");
+			// ID_LARGE (0x80) says the size is three bytes, which this builder does not write, and ID_ODD_SIZE (0x40) is
+			// set here from the data: an ID that carries either would not describe the bytes that follow it.
+			if ((id & 0xC0) != 0)
+				throw new ArgumentOutOfRangeException (nameof (id), id, "The ID is the function and the optional bit; the size flags are set from the data.");
 
-			return [id, (byte)(data.Length / 2), .. data];
+			return (data.Length & 1) == 0
+				? [id, (byte)(data.Length / 2), .. data]
+				: [(byte)(id | 0x40), (byte)((data.Length + 1) / 2), .. data, 0];
 		}
 
 		/// <summary>
-		/// Builds one WavPack block whose metadata holds a custom sample rate (sub-block 0x07, optional) as a 3-byte
-		/// little-endian value padded to a whole word. The sample rate index is 15, stereo, 16-bit.
+		/// Builds one WavPack block whose metadata holds a custom sample rate: ID_SAMPLE_RATE, 0x27 (function 7 with
+		/// ID_OPTIONAL_DATA 0x20), with the rate little-endian. The sample rate index is 15, stereo, 16-bit.
 		/// </summary>
-		public static byte[] CreateWithCustomSampleRate (int sampleRate)
+		/// <param name="sampleRate">The rate in Hz, at most 0xFFFFFF: the 3 bytes written hold no more.</param>
+		/// <param name="oddSize">The 3 rate bytes as a writer stores them, so the sub-block has the odd-size flag (0x67)
+		/// and a padding byte; otherwise the same 3 bytes and a zero byte counted as data, with no flag.</param>
+		public static byte[] CreateWithCustomSampleRate (int sampleRate, bool oddSize = false)
 		{
-			var subBlock = CreateSubBlock (0x27, [(byte)(sampleRate & 0xFF), (byte)((sampleRate >> 8) & 0xFF), (byte)((sampleRate >> 16) & 0xFF), 0]);
+			// The rate is 3 bytes in either form: one it does not fit is refused, so no fixture holds another rate.
+			if (sampleRate is < 0 or > 0xFFFFFF)
+				throw new ArgumentOutOfRangeException (nameof (sampleRate), sampleRate, "The rate is three bytes.");
+
+			byte[] rate = [(byte)sampleRate, (byte)(sampleRate >> 8), (byte)(sampleRate >> 16)];
+			var subBlock = CreateSubBlock (0x27, oddSize ? rate : [.. rate, 0]);
 			return CreateBlock (blockSize: (uint)(24 + subBlock.Length), sampleRateIndex: 15, payload: subBlock);
 		}
 
 		/// <summary>
-		/// Builds one WavPack block whose metadata holds a multi-channel info sub-block (0x0D, optional) with
-		/// <paramref name="channelCount"/> in the first byte and a padding byte. The block is 44100 Hz, stereo, 16-bit.
+		/// Builds one WavPack block whose metadata holds a channel info sub-block, ID_CHANNEL_INFO (0x0D), with
+		/// <paramref name="channelCount"/> in the first byte and <paramref name="channelMask"/> in the second. The
+		/// block header is 44100 Hz, stereo, 16-bit.
 		/// </summary>
-		public static byte[] CreateWithChannelInfo (int channelCount) =>
-			CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x2D, [(byte)channelCount, 0]));
+		/// <param name="channelCount">The channel count, 0 to 255: the one byte written holds no more.</param>
+		/// <param name="channelMask">The speaker bits, at most one for each channel; 0 names no speaker.</param>
+		public static byte[] CreateWithChannelInfo (int channelCount, byte channelMask = 0)
+		{
+			if (channelCount is < 0 or > 255)
+				throw new ArgumentOutOfRangeException (nameof (channelCount), channelCount, "The count is one byte.");
+			// A mask that names more speakers than there are channels would not describe the count beside it.
+			if (System.Numerics.BitOperations.PopCount (channelMask) > channelCount)
+				throw new ArgumentOutOfRangeException (nameof (channelMask), channelMask, "The mask names more speakers than the count has channels.");
+
+			return CreateBlock (blockSize: 24 + 4, payload: CreateSubBlock (0x0D, [(byte)channelCount, channelMask]));
+		}
 
 		/// <summary>
 		/// Builds a RIFF/WAVE file (44100 Hz, 16-bit, <paramref name="channels"/> channels) whose data chunk holds a
@@ -266,6 +295,9 @@ public static partial class TestBuilders
 		const int DescriptorSize = 52;
 		const int HeaderSize = 24;
 
+		/// <summary>The longest new-format file <see cref="CreateNewFormat"/> writes: 16 MiB, far more than a fixture needs.</summary>
+		public const int MaxFileBytes = 1 << 24;
+
 		/// <summary>
 		/// Creates a minimal valid Monkey's Audio file (new format >=3980).
 		/// </summary>
@@ -290,7 +322,10 @@ public static partial class TestBuilders
 		/// Builds a new-format (3.98 and later) Monkey's Audio file (Monkey's Audio header): "MAC ", the version, the
 		/// 52-byte APE_DESCRIPTOR, then the 24-byte APE_HEADER and <paramref name="trailingBytes"/> zero bytes of
 		/// audio. The defaults are the fixture the Monkey's Audio tests read: a descriptor that is 52 bytes from the
-		/// start of the file, 100 frames, and a 4410-block final frame.
+		/// start of the file, 100 frames, and a 4410-block final frame. That fixture declares 1000 bytes of frame data
+		/// whatever <paramref name="trailingBytes"/> is; a file whose descriptor agrees with its bytes gives
+		/// <paramref name="frameDataBytes"/> instead. Every section size given is both the descriptor's field and the
+		/// number of zero bytes written, so a size the builder cannot write is refused.
 		/// </summary>
 		/// <param name="version">The file version, such as 3990.</param>
 		/// <param name="sampleRate">The sample rate.</param>
@@ -301,7 +336,22 @@ public static partial class TestBuilders
 		/// <param name="blocksPerFrame">Blocks per frame.</param>
 		/// <param name="finalFrameBlocks">Blocks in the final frame.</param>
 		/// <param name="descriptorBytes">The descriptor bytes field, the offset of the header. Zeros pad the descriptor out to it.</param>
-		/// <param name="trailingBytes">Zero bytes of audio after the header.</param>
+		/// <param name="trailingBytes">
+		/// Zero bytes of audio after the header, under a frame data bytes field of 1000; null is 100 of them. Not to be
+		/// given with <paramref name="frameDataBytes"/>.
+		/// </param>
+		/// <param name="seekTableBytes">The seek table bytes field, and the zero bytes written after the header for it.</param>
+		/// <param name="waveHeaderBytes">The WAV header bytes field, and the zero bytes written after the seek table for it.</param>
+		/// <param name="frameDataBytes">
+		/// The frame data bytes field, and the zero bytes written for the frames in place of
+		/// <paramref name="trailingBytes"/>; or null for a field of 1000 and <paramref name="trailingBytes"/> zero bytes.
+		/// </param>
+		/// <param name="terminatingBytes">The terminating data bytes field, and the zero bytes written after the frames for it.</param>
+		/// <exception cref="ArgumentException">Both <paramref name="trailingBytes"/> and <paramref name="frameDataBytes"/> are given.</exception>
+		/// <exception cref="ArgumentOutOfRangeException">
+		/// <paramref name="trailingBytes"/> is negative, or the sections together make a file longer than
+		/// <see cref="MaxFileBytes"/>.
+		/// </exception>
 		public static byte[] CreateNewFormat (
 			int version = 3990,
 			int sampleRate = 44100,
@@ -312,8 +362,33 @@ public static partial class TestBuilders
 			uint blocksPerFrame = 73728,
 			uint finalFrameBlocks = 4410,
 			uint descriptorBytes = DescriptorSize,
-			int trailingBytes = 100)
+			int? trailingBytes = null,
+			uint seekTableBytes = 0,
+			uint waveHeaderBytes = 0,
+			uint? frameDataBytes = null,
+			uint terminatingBytes = 0)
 		{
+			if (trailingBytes is not null && frameDataBytes is not null)
+				throw new ArgumentException ("Give the frame data as trailingBytes or as frameDataBytes, not both.", nameof (trailingBytes));
+			if (trailingBytes < 0)
+				throw new ArgumentOutOfRangeException (nameof (trailingBytes), trailingBytes, "The audio cannot be fewer than no bytes.");
+
+			// The bytes written for the frames, and the whole file, counted in 64 bits: five 32-bit sizes cannot overflow one.
+			var frameBytes = frameDataBytes ?? (uint)(trailingBytes ?? 100);
+			var fileBytes = Math.Max (descriptorBytes, (long)DescriptorSize) + HeaderSize + seekTableBytes + waveHeaderBytes + frameBytes + terminatingBytes;
+			if (fileBytes > MaxFileBytes) {
+				// The largest section is the one named, with its own size: the limit is on their sum.
+				(string Name, long Bytes)[] sections = [
+					(nameof (descriptorBytes), descriptorBytes),
+					(nameof (seekTableBytes), seekTableBytes),
+					(nameof (waveHeaderBytes), waveHeaderBytes),
+					(frameDataBytes is null ? nameof (trailingBytes) : nameof (frameDataBytes), frameBytes),
+					(nameof (terminatingBytes), terminatingBytes),
+				];
+				var largest = sections.MaxBy (section => section.Bytes);
+				throw new ArgumentOutOfRangeException (largest.Name, largest.Bytes, $"The sections make a file of {fileBytes} bytes, and the builder writes no more than {MaxFileBytes}.");
+			}
+
 			using var builder = new BinaryDataBuilder ();
 
 			// Magic "MAC ", version, padding
@@ -324,13 +399,13 @@ public static partial class TestBuilders
 			// Descriptor bytes (offset where the header starts), header bytes, seek table bytes, wave header bytes
 			builder.AddUInt32LE (descriptorBytes);
 			builder.AddUInt32LE (HeaderSize);
-			builder.AddUInt32LE (0);
-			builder.AddUInt32LE (0);
+			builder.AddUInt32LE (seekTableBytes);
+			builder.AddUInt32LE (waveHeaderBytes);
 
 			// Audio data bytes (low, high), terminating data bytes
-			builder.AddUInt32LE (1000);
+			builder.AddUInt32LE (frameDataBytes ?? 1000);
 			builder.AddUInt32LE (0);
-			builder.AddUInt32LE (0);
+			builder.AddUInt32LE (terminatingBytes);
 
 			// MD5 (16 bytes), then padding to reach the descriptor size
 			builder.AddZeros (16);
@@ -348,7 +423,11 @@ public static partial class TestBuilders
 			builder.AddUInt16LE ((ushort)channels);
 			builder.AddUInt32LE ((uint)sampleRate);
 
-			builder.AddZeros (trailingBytes);
+			// The seek table, the WAV header, the frames and the terminating data, in the order the descriptor lists them.
+			builder.AddZeros ((int)seekTableBytes);
+			builder.AddZeros ((int)waveHeaderBytes);
+			builder.AddZeros ((int)frameBytes);
+			builder.AddZeros ((int)terminatingBytes);
 			return builder.ToArray ();
 		}
 

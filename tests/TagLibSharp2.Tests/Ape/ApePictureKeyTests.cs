@@ -31,6 +31,10 @@ public class ApePictureKeyTests
 
 	[TestMethod]
 	[DataRow ("Cover Art (Front)", PictureType.FrontCover)]
+	[DataRow ("COVER ART (FRONT)", PictureType.FrontCover)]
+	[DataRow ("Cover Art (Back)", PictureType.BackCover)]
+	[DataRow ("cover art (back)", PictureType.BackCover)]
+	[DataRow ("Cover Art (Media)", PictureType.Media)]
 	[DataRow ("Cover Art (Artist)", PictureType.Artist)]
 	[DataRow ("Cover Art (LeadArtist)", PictureType.LeadArtist)]
 	[DataRow ("cover art (leadartist)", PictureType.LeadArtist)]
@@ -45,6 +49,7 @@ public class ApePictureKeyTests
 	[DataRow ("Cover Art (Lead  Artist)", PictureType.Other)]
 	[DataRow ("Cover Art ()", PictureType.Other)]
 	[DataRow ("Cover Art (Unknown)", PictureType.Other)]
+	[DataRow ("SomethingElse", PictureType.Other)]
 	public void Key_ReadsAsTheRoleItNames (string key, PictureType expected)
 	{
 		Assert.AreEqual (expected, ApePicture.GetPictureTypeForKey (key));

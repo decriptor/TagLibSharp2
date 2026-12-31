@@ -141,6 +141,28 @@ public class AiffFileRoundTripTests
 	}
 
 	[TestMethod]
+	public void RenderOfARenderedFile_WithNoEdit_IsByteIdentical ()
+	{
+		// Arrange
+		var original = CreateMinimalAiff ();
+
+		// Act: Write multiple times
+		Assert.IsTrue (AiffFile.TryRead (original, out var file1));
+		file1!.Id3v2Tag = new Id3v2Tag { Title = "Title", Artist = "Artist" };
+		var written1 = file1.Render ();
+
+		Assert.IsTrue (AiffFile.TryRead (written1, out var file2));
+		var written2 = file2!.Render ();
+
+		Assert.IsTrue (AiffFile.TryRead (written2, out var file3));
+		var written3 = file3!.Render ();
+
+		// A file this library wrote, read and written again with no edit, is the same bytes.
+		CollectionAssert.AreEqual (written1.ToArray (), written2.ToArray ());
+		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray ());
+	}
+
+	[TestMethod]
 	public void MultipleWrites_NoSignificantDataGrowth ()
 	{
 		// Arrange
