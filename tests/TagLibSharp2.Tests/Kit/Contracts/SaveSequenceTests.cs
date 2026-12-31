@@ -51,7 +51,9 @@ public sealed class SaveSequenceTests
 		// into it beside the new APE tag; a fresh read has the APE tag alone.
 		new (406, "aac", "*", "new:ApeTag", SequenceProperty.BytesFreshShorter, "an ID3v2 tag a save dropped as empty stays in the object, and a later edit through the view writes it again") {
 			AfterASaveOnly = true,
-			Expect = "a fresh read is shorter",
+			// The two files of the one row that reaches it (seed 3), by length and hash: the object's save with the ID3v2
+			// tag it kept, and the fresh read's with the APE tag alone. Any other difference is another failure.
+			Expect = "the save wrote 1673B:62C5A2CCE4, a fresh read is shorter: 593B:7159BC7C4C",
 		},
 	];
 
