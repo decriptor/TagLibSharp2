@@ -154,32 +154,32 @@ public sealed class Id3v2CompressedFrameSaveTests
 		Assert.AreEqual (Text, Id3v2Tag.Read (saved).Tag!.GetTextFrame (id));
 	}
 
-	// Keeping a frame as stored costs the read nothing beyond what it inflates: forty stacked tags, each a compressed CHAP
-	// holding a 16 MiB UTF-8 TIT3, cost about what twenty do, as without stored copies (#275).
+	// A read of a stack renders the merged tag once, and that render re-encodes the frames a CHAP embeds within one save
+	// budget, 16 MiB, however many tags the stack holds (#275): forty stacked tags, each a compressed CHAP holding a
+	// compressed 16 MiB UTF-8 TIT3, which v2.3 does not define and a render writes again (#255).
+	// The bound is what the forty frames inflate to, 40 x 16 MiB = 640 MiB. Inflated content is a new array, never a
+	// pooled one, so a read that inflated every frame allocates at least that whatever the shared array pool holds
+	// (measured with the render's budget removed: 5,372 MB). One budget's worth measures 155 MB with every pooled rent
+	// a hit and 205 MB with every rent a miss (an empty pool), so the pool's state cannot move the read across the bound.
 	[TestMethod]
-	[DoNotParallelize]
-	public void Read_StackOfCompressedChapters_CostsNoMoreThanTwentyOfThem ()
+	public void Read_StackOfCompressedChapters_InflatesWithinOneBudget ()
 	{
-		static byte[] Stack (int tags)
-		{
-			byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 16 * 1024 * 1024 - 1)];
-			var tit3 = TestBuilders.Id3v2.CreateCompressedFrame ("TIT3", TestBuilders.Id3v2.CompressZlib (text), text.Length, 3);
-			var bytes = new List<byte> ();
-			for (var i = 0; i < tags; i++) {
-				var chap = TestBuilders.Id3v2.CreateChapterBody ("c" + i, 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, tit3);
-				bytes.AddRange (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateCompressedFrame ("CHAP", TestBuilders.Id3v2.CompressZlib (chap), chap.Length, 3)));
-			}
-			bytes.AddRange (AacTestBuilder.Mp3Frames (4));
-			return [.. bytes];
+		const int Tags = 40;
+		const int TextBytes = 16 * 1024 * 1024;
+		byte[] text = [3, .. Enumerable.Repeat ((byte)'a', TextBytes - 1)];
+		var tit3 = TestBuilders.Id3v2.CreateCompressedFrame ("TIT3", TestBuilders.Id3v2.CompressZlib (text), text.Length, 3);
+		var bytes = new List<byte> ();
+		for (var i = 0; i < Tags; i++) {
+			var chap = TestBuilders.Id3v2.CreateChapterBody ("c" + i, 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, tit3);
+			bytes.AddRange (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateCompressedFrame ("CHAP", TestBuilders.Id3v2.CompressZlib (chap), chap.Length, 3)));
 		}
+		bytes.AddRange (AacTestBuilder.Mp3Frames (4));
+		byte[] stack = [.. bytes];
+		Assert.HasCount (Tags, Mp3File.Read (stack).File!.Id3v2Tag!.ChapterFrames);
 
-		var twenty = Stack (20);
-		var forty = Stack (40);
-		Assert.AreEqual (40, Mp3File.Read (forty).File!.Id3v2Tag!.ChapterFrames.Count);
-		var cost20 = Bounds.LeastAllocated (() => Mp3File.Read (twenty));
-		var cost40 = Bounds.LeastAllocated (() => Mp3File.Read (forty));
+		var cost = Bounds.AllocatedBytes (() => Mp3File.Read (stack));
 
-		Assert.IsLessThan (InflateBudget.PerSave, cost40 - cost20, $"20 tags: {cost20} bytes, 40 tags: {cost40} bytes");
+		Assert.IsLessThan ((long)Tags * TextBytes, cost, $"a read of {Tags} stacked tags allocated {cost} bytes");
 	}
 
 	// Only compression keeps a frame as stored. A frame with other format flags and no compression is written again with

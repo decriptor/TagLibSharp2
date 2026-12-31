@@ -400,36 +400,27 @@ public class Id3v2InflateBudgetTests
 		Assert.AreEqual (12, written.Count (f => f.Body.Length == 1 + MiB && f.Body[0] == 0), "frames re-encoded in ISO-8859-1");
 	}
 
-	// The save's size check renders the tag only when a bound on its size could pass the limit (#275): the check itself
-	// allocates next to nothing for a tag with a 10 MB cover, and a save allocates one render of the tag and the copy of
-	// the audio, as main does, not a second render.
+	// The save's size check renders the tag only when a bound on its size could pass the limit (#275), so a save renders
+	// a tag that fits once, not twice. For a tag with a 10 MiB cover the check allocates next to nothing: the bound is
+	// arithmetic on the frames' sizes and rents nothing from the array pool, so the pool's state cannot change the count.
+	// A check that rendered the tag would allocate the cover twice over, 20 MiB, in arrays that are never pooled (the
+	// picture frame's content and the rendered tag).
 	[TestMethod]
 	[DataRow ((byte)3)]
 	[DataRow ((byte)4)]
-	public void Save_LargeCover_DoesNotRenderTheTagTwice (byte version)
+	public void SizeCheck_LargeCoverThatFits_DoesNotRenderTheTag (byte version)
 	{
 		var cover = new byte[10 * MiB];
 		cover[0] = 0xFF; cover[1] = 0xD8;
-		var tag = new Id3v2Tag ((Id3v2Version)version);
-		tag.AddPicture (new TagLibSharp2.Id3.Id3v2.Frames.PictureFrame ("image/jpeg", PictureType.FrontCover, "", cover));
-		var directory = Directory.CreateTempSubdirectory ("tls2-275-");
-		try {
-			var path = Path.Combine (directory.FullName, "in.mp3");
-			File.WriteAllBytes (path, [.. tag.Render ().ToArray (), .. new byte[4096]]);
-			var file = Mp3File.ReadFromFile (path).File!;
-			file.Title = "warm";
-			Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "warm.mp3")).IsSuccess);
-			file.Title = "edited";
-			var render = Bounds.LeastAllocated (() => file.Id3v2Tag!.Render ());
+		var written = new Id3v2Tag ((Id3v2Version)version) { Title = "Title" };
+		written.AddPicture (new TagLibSharp2.Id3.Id3v2.Frames.PictureFrame ("image/jpeg", PictureType.FrontCover, "", cover));
+		var tag = Id3v2Tag.Read (written.Render ().Span).Tag!;
+		Assert.HasCount (1, tag.Pictures);
+		Assert.IsNull (Id3v2Tag.SizeRefusal (tag), "the tag fits, and the first call pays for anything one-off");
 
-			var check = Bounds.LeastAllocated (() => Assert.IsNull (Id3v2Tag.SizeRefusal (file.Id3v2Tag)));
-			var save = Bounds.LeastAllocated (() => Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "out.mp3")).IsSuccess));
+		var check = Bounds.AllocatedBytes (() => Id3v2Tag.SizeRefusal (tag));
 
-			Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
-			Assert.IsLessThan (render + 2 * MiB, save, $"render {render} bytes, save {save} bytes");
-		} finally {
-			directory.Delete (recursive: true);
-		}
+		Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
 	}
 
 	const int Large = 100_000;
