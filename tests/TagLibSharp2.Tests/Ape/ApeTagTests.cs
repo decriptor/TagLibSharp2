@@ -79,7 +79,7 @@ public class ApeTagTests
 		// Arrange - valid APEv2 header with header flag set (bit 31)
 		var flags = 0x80000000u; // Header present flag
 		flags |= 0x20000000u; // This is a header (bit 29)
-		var header = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 64, itemCount: 1, flags: flags);
+		var header = TestBuilders.Ape.CreateFooter (version: 2000, tagSize: 200, itemCount: 10, flags: flags);
 
 		// Act
 		var result = ApeTagHeader.Parse (header);
@@ -88,6 +88,9 @@ public class ApeTagTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsTrue (result.Header!.IsHeader);
 		Assert.IsTrue (result.Header.HasHeader);
+		Assert.AreEqual (2000u, result.Header.Version);
+		Assert.AreEqual (200u, result.Header.TagSize);
+		Assert.AreEqual (10u, result.Header.ItemCount);
 	}
 
 	[TestMethod]
@@ -148,7 +151,11 @@ public class ApeTagTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("Cover Art (Front)", result.Item!.Key);
 		Assert.AreEqual (ApeItemType.Binary, result.Item.ItemType);
+		// The value of a cover item is a file name, a zero byte and the image, as ExifTool 13.71 and ffprobe 9.1
+		// read one (ApeTagBytesTests.Pictures_AreWrittenAsBinaryItemsOfFileNameAndImage).
 		Assert.IsNotNull (result.Item.BinaryValue);
+		Assert.AreEqual ("cover.jpg", result.Item.BinaryValue.Filename);
+		CollectionAssert.AreEqual (imageData, result.Item.BinaryValue.Data);
 	}
 
 	[TestMethod]
