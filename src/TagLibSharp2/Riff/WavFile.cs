@@ -745,9 +745,10 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <returns>The complete WAV file as binary data.</returns>
 	/// <exception cref="InvalidOperationException">
-	/// Thrown if the file is not valid or has no data chunk, or if its sample data was read from a stream (including
+	/// Thrown if the file is not valid or has no data chunk, if its sample data was read from a stream (including
 	/// <see cref="MediaFile.ReadFromData(ReadOnlyMemory{byte}, MediaReadOptions, string?)"/> with
-	/// <see cref="MediaReadOptions.SkipPictures"/>) and was not kept.
+	/// <see cref="MediaReadOptions.SkipPictures"/>) and was not kept, or if a text field of its
+	/// <see cref="BextTag"/> has a character Latin-1 cannot hold.
 	/// </exception>
 	public BinaryData Render () => RenderCore (out _);
 
@@ -758,6 +759,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 
 		if (!HasDataChunk)
 			throw new InvalidOperationException ("Cannot render a WAV file that has no data chunk.");
+
+		if (BextTag?.Latin1Refusal () is { } refusal)
+			throw new InvalidOperationException (refusal);
 
 		if (!TryLoadSkippedSamples (out var skipped))
 			throw new InvalidOperationException (skipped);
@@ -943,6 +947,9 @@ public sealed class WavFile : IMediaFile, IPictureSkippable
 			return FileWriteResult.Failure ("Cannot save a WAV file that has no sample rate.");
 		if (!HasDataChunk)
 			return FileWriteResult.Failure ("Cannot save a WAV file that has no data chunk.");
+		// bext text is written as Latin-1: a character it cannot hold fails the save (BextTag.Latin1Refusal, #386).
+		if (BextTag?.Latin1Refusal () is { } refusal)
+			return FileWriteResult.Failure (refusal);
 		return null;
 	}
 

@@ -235,24 +235,49 @@ public class BextTag
 	}
 
 	/// <summary>
-	/// Renders this tag to binary data.
+	/// Why a save that writes this tag is refused, or null. EBU Tech 3285 calls the text fields ASCII; this library reads
+	/// and writes them as Latin-1 (ISO 8859-1), so a byte above 0x7F that was read is written back, and a character
+	/// beyond U+00FF, which would be written as '?', fails the save, as it does for an ID3v1 field. Only the characters
+	/// a field writes count: text past the field's size is cut off.
+	/// </summary>
+	internal string? Latin1Refusal ()
+	{
+		foreach (var (name, value, size) in new[] {
+			(nameof (Description), Description, DescriptionSize),
+			(nameof (Originator), Originator, OriginatorSize),
+			(nameof (OriginatorReference), OriginatorReference, OriginatorReferenceSize),
+			(nameof (OriginationDate), OriginationDate, OriginationDateSize),
+			(nameof (OriginationTime), OriginationTime, OriginationTimeSize),
+			(nameof (CodingHistory), CodingHistory, int.MaxValue),
+		}) {
+			for (var i = 0; value is not null && i < value.Length && i < size; i++) {
+				if (value[i] > '\u00FF')
+					return $"Cannot save the WAV file: its bext chunk stores Latin-1 text, and {name} ('{value}') has a character Latin-1 cannot hold.";
+			}
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// Renders this tag to binary data. Text is written as Latin-1, and a character beyond U+00FF as '?'.
 	/// </summary>
 	/// <returns>The complete bext chunk data.</returns>
 	public BinaryData Render ()
 	{
 		var codingHistoryBytes = string.IsNullOrEmpty (CodingHistory)
 			? Array.Empty<byte> ()
-			: System.Text.Encoding.ASCII.GetBytes (CodingHistory + "\r\n");
+			: Polyfills.Latin1.GetBytes (CodingHistory + "\r\n");
 
 		var totalSize = MinimumSize + codingHistoryBytes.Length;
 		using var builder = new BinaryDataBuilder (totalSize);
 
 		// Write fixed-length fields
-		WriteAsciiField (builder, Description, DescriptionSize);
-		WriteAsciiField (builder, Originator, OriginatorSize);
-		WriteAsciiField (builder, OriginatorReference, OriginatorReferenceSize);
-		WriteAsciiField (builder, OriginationDate, OriginationDateSize);
-		WriteAsciiField (builder, OriginationTime, OriginationTimeSize);
+		WriteField (builder, Description, DescriptionSize);
+		WriteField (builder, Originator, OriginatorSize);
+		WriteField (builder, OriginatorReference, OriginatorReferenceSize);
+		WriteField (builder, OriginationDate, OriginationDateSize);
+		WriteField (builder, OriginationTime, OriginationTimeSize);
 
 		// TimeReference (64-bit LE as low + high DWORDs)
 		builder.AddUInt32LE ((uint)(TimeReference & 0xFFFFFFFF));
@@ -329,11 +354,11 @@ public class BextTag
 		return string.IsNullOrEmpty (str) ? null : str;
 	}
 
-	static void WriteAsciiField (BinaryDataBuilder builder, string? value, int size)
+	static void WriteField (BinaryDataBuilder builder, string? value, int size)
 	{
 		var bytes = new byte[size];
 		if (!string.IsNullOrEmpty (value)) {
-			var encoded = System.Text.Encoding.ASCII.GetBytes (value);
+			var encoded = Polyfills.Latin1.GetBytes (value);
 			var copyLen = Math.Min (encoded.Length, size);
 			Array.Copy (encoded, bytes, copyLen);
 		}
