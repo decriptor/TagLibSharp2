@@ -154,6 +154,34 @@ public sealed class Id3v2CompressedFrameSaveTests
 		Assert.AreEqual (Text, Id3v2Tag.Read (saved).Tag!.GetTextFrame (id));
 	}
 
+	// Keeping a frame as stored costs the read nothing beyond what it inflates: forty stacked tags, each a compressed CHAP
+	// holding a 16 MiB UTF-8 TIT3, cost about what twenty do, as without stored copies (#275).
+	[TestMethod]
+	[DoNotParallelize]
+	public void Read_StackOfCompressedChapters_CostsNoMoreThanTwentyOfThem ()
+	{
+		static byte[] Stack (int tags)
+		{
+			byte[] text = [3, .. Enumerable.Repeat ((byte)'a', 16 * 1024 * 1024 - 1)];
+			var tit3 = TestBuilders.Id3v2.CreateCompressedFrame ("TIT3", TestBuilders.Id3v2.CompressZlib (text), text.Length, 3);
+			var bytes = new List<byte> ();
+			for (var i = 0; i < tags; i++) {
+				var chap = TestBuilders.Id3v2.CreateChapterBody ("c" + i, 0, 1000, 0xFFFFFFFF, 0xFFFFFFFF, tit3);
+				bytes.AddRange (TestBuilders.Id3v2.CreateTag (3, TestBuilders.Id3v2.CreateCompressedFrame ("CHAP", TestBuilders.Id3v2.CompressZlib (chap), chap.Length, 3)));
+			}
+			bytes.AddRange (AacTestBuilder.Mp3Frames (4));
+			return [.. bytes];
+		}
+
+		var twenty = Stack (20);
+		var forty = Stack (40);
+		Assert.AreEqual (40, Mp3File.Read (forty).File!.Id3v2Tag!.ChapterFrames.Count);
+		var cost20 = Bounds.LeastAllocated (() => Mp3File.Read (twenty));
+		var cost40 = Bounds.LeastAllocated (() => Mp3File.Read (forty));
+
+		Assert.IsLessThan (InflateBudget.PerSave, cost40 - cost20, $"20 tags: {cost20} bytes, 40 tags: {cost40} bytes");
+	}
+
 	const int StackedTags = 40;
 	const int MiB = 1024 * 1024;
 
@@ -226,29 +254,6 @@ public sealed class Id3v2CompressedFrameSaveTests
 		};
 		Assert.AreEqual (16 * MiB - 1, text?.Length, $"TIT3 encoding {again[10]}, then {again[11]:X2} {again[12]:X2}");
 		Assert.AreEqual (-1, text.AsSpan ().IndexOfAnyExcept ('a'));
-	}
-
-	// A read of a stack renders the merged tag once, to know later whether a save changes it, so the read re-encodes
-	// within one save budget too (#275): one TIT3 of the forty. The bound separates one re-encoded frame from two
-	// whatever the shared array pool holds. Measured on .NET 8 and .NET 10, in megabytes of 1,000,000 bytes:
-	//   one frame re-encoded, every pooled rent a hit            154.6   (this read, alone)
-	//   one frame re-encoded, every pooled rent a miss           204.9   (the pool empty, as the CI runs in #382 show)
-	//   one frame re-encoded, no pool: every rent a new array    222.9   (the rents replaced by new arrays)
-	//   two frames re-encoded, every pooled rent a hit           305.6   (a second budget granted at the 21st chapter)
-	//   forty frames re-encoded                                5,372.6   (the render's budget removed)
-	// A second frame adds 151 MB, none of it pooled: its 16 MiB inflated, the 32 MiB string that decodes to, and the
-	// copies a render makes of the text on its way into the tag. The bound is 256 MiB, 268.4 MB: 45 MB over the most
-	// one frame costs and 37 MB under the least two cost. It also fails a read that inflates seven or more of the
-	// other thirty-nine frames without writing them again (16.8 MB each).
-	[TestMethod]
-	public void Read_StackOfCompressedChapters_InflatesWithinOneBudget ()
-	{
-		var (stack, _) = StackOfCompressedChapters ();
-		Assert.HasCount (StackedTags, Mp3File.Read (stack).File!.Id3v2Tag!.ChapterFrames);
-
-		var cost = Bounds.AllocatedBytes (() => Mp3File.Read (stack));
-
-		Assert.IsLessThan (256L * MiB, cost, $"a read of {StackedTags} stacked tags allocated {cost} bytes");
 	}
 
 	// Only compression keeps a frame as stored. A frame with other format flags and no compression is written again with

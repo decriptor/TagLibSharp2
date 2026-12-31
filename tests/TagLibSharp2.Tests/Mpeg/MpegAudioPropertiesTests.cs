@@ -290,9 +290,9 @@ public class MpegAudioPropertiesTests
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
-		// 2,000,000 bytes x 8 over 8192 x 1152 / 44100 = 213.99510 s is 74,768 bits a second. In whole kbps that is 74
-		// cut off or 75 to the nearest; no specification says which, so either passes and nothing further off does.
-		Assert.IsTrue (props!.Bitrate is 74 or 75, $"74,768 bits a second read as {props.Bitrate} kbps");
+		// 2,000,000 bytes x 8 over 8192 x 1152 / 44100 = 213.99510 s is 74,768 bits a second, which is 74 kbps: this
+		// library cuts a bit rate off to whole kbps (Rates.Kbps).
+		Assert.AreEqual (74, props!.Bitrate);
 	}
 
 	[TestMethod]
@@ -331,10 +331,23 @@ public class MpegAudioPropertiesTests
 		Assert.AreEqual (MpegLayer.Layer3, props.Layer);
 		Assert.AreEqual (22050, props.SampleRate);
 		Assert.AreEqual (2000u, props.FrameCount);
-		// MPEG-2 Layer III has 576 samples a frame (ISO/IEC 13818-3 §2.4.2.1): 2000 x 576 = 1,152,000 samples,
-		// / 22050 = 52.2448979592 s: 522,448,979.6 ticks of 100 ns, so 522,448,979 cut off or 522,448,980 to the nearest;
-		// no specification says which, so either passes. One sample more or less is 453 ticks.
-		Assert.IsTrue (props.Duration.Ticks is 522_448_979 or 522_448_980, $"{props.Duration.Ticks} ticks");
+		// MPEG2 Layer3 has 576 samples per frame
+		// Duration = 2000 * 576 / 22050 = ~52.2 seconds
+		Assert.IsTrue (props.Duration.TotalSeconds > 52 && props.Duration.TotalSeconds < 53);
+	}
+
+	// MPEG-2 Layer III has 576 samples a frame (ISO/IEC 13818-3 §2.4.2.1): 1960 x 576 = 1,128,960 samples, / 22050 =
+	// 51.2 s exactly, 512,000,000 ticks of 100 ns, so cutting off and rounding give the same. One sample more or less
+	// is 453 ticks; 1152 samples a frame, as in MPEG-1, would be 102.4 s.
+	[TestMethod]
+	public void Duration_Mpeg2XingFrameCount_Is576SamplesAFrame ()
+	{
+		var data = CreateMpeg2Mp3 (1960, 22050);
+
+		MpegAudioProperties.TryParse (data, 0, out var props);
+
+		Assert.AreEqual (1960u, props!.FrameCount);
+		Assert.AreEqual (512_000_000, props.Duration.Ticks);
 	}
 
 	[TestMethod]

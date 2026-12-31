@@ -63,9 +63,11 @@ public class AacFileTests
 	{
 		var props = Properties (Adts (431, length: 400));
 
-		// 431 frames of 400 bytes over 431 x 1024 / 44100 s: 400 x 8 x 44100 / 1024 = 137,812.5 bits a second. In whole
-		// kbps that is 137 cut off or 138 to the nearest; no specification says which, so either passes.
-		Assert.IsTrue (props.Bitrate is 137 or 138, $"137,812.5 bits a second read as {props.Bitrate} kbps");
+		var expected = (int)(431 * 400 * 8 / props.Duration.TotalSeconds / 1000);
+		Assert.AreEqual (expected, props.Bitrate);
+		// 431 frames of 400 bytes over 431 x 1024 / 44100 s: 400 x 8 x 44100 / 1024 = 137,812.5 bits a second, which
+		// is 137 kbps: this library cuts a bit rate off to whole kbps (Rates.Kbps), as the line above does.
+		Assert.AreEqual (137, props.Bitrate);
 	}
 
 	[TestMethod]

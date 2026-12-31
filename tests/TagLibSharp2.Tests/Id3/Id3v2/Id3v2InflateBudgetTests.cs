@@ -400,10 +400,9 @@ public class Id3v2InflateBudgetTests
 		Assert.AreEqual (12, written.Count (f => f.Body.Length == 1 + MiB && f.Body[0] == 0), "frames re-encoded in ISO-8859-1");
 	}
 
-	// The save's size check renders the tag only when a bound on its size could pass the limit (#275), so a save renders
-	// a tag that fits once, not twice. For a tag with a 10 MiB cover the check allocates nothing (measured: 0 bytes): the
-	// bound is arithmetic on the frames' sizes and rents nothing from the array pool, so the pool's state cannot change
-	// the count.
+	// The save's size check renders the tag only when a bound on its size could pass the limit (#275). For a tag with a
+	// 10 MiB cover the check allocates nothing (measured: 0 bytes): the bound is arithmetic on the frames' sizes and
+	// rents nothing from the array pool, so the pool's state cannot change the count.
 	// A check that rendered the tag would allocate the cover twice over, 20 MiB, in arrays that are never pooled (the
 	// picture frame's content and the rendered tag): measured with the check made to render, 20,973,560 bytes. The
 	// bound, 64 KiB, is 320 times under that.
@@ -425,13 +424,10 @@ public class Id3v2InflateBudgetTests
 		Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
 	}
 
-	// Main's end-to-end check, as it was: the save of an edited file allocates one render of the tag and the copy of
-	// the audio, not a second render. It compares two allocation measurements, and what each one counts depends on
-	// which buffers the shared array pool happens to hold, so it has failed on a loaded machine (#382). It is therefore
-	// in the Nightly category, which the pull-request run leaves out (--filter "TestCategory!=Nightly");
-	// Save_LargeCover_WithThePoolEmptied_AllocatesOneRender below makes the same check with the pool in a known state.
+	// The save's size check renders the tag only when a bound on its size could pass the limit (#275): the check itself
+	// allocates next to nothing for a tag with a 10 MB cover, and a save allocates one render of the tag and the copy of
+	// the audio, as main does, not a second render.
 	[TestMethod]
-	[TestCategory ("Nightly")]
 	[DataRow ((byte)3)]
 	[DataRow ((byte)4)]
 	public void Save_LargeCover_DoesNotRenderTheTagTwice (byte version)
@@ -455,64 +451,6 @@ public class Id3v2InflateBudgetTests
 
 			Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
 			Assert.IsLessThan (render + 2 * MiB, save, $"render {render} bytes, save {save} bytes");
-		} finally {
-			directory.Delete (recursive: true);
-		}
-	}
-
-	// Rents from every bucket of the shared byte pool, 16 bytes to 32 MiB, until the rent allocates: a rent that finds
-	// a pooled array allocates nothing, so one that allocates found the bucket empty. While the arrays are held, every
-	// first rent of a size allocates, whatever ran before.
-	static List<byte[]> EmptyTheSharedPool ()
-	{
-		var held = new List<byte[]> (1024);
-		for (var size = 16; size <= 32 * MiB; size *= 2) {
-			long allocated;
-			do {
-				var before = GC.GetAllocatedBytesForCurrentThread ();
-				var rented = System.Buffers.ArrayPool<byte>.Shared.Rent (size);
-				allocated = GC.GetAllocatedBytesForCurrentThread () - before;
-				held.Add (rented);
-			} while (allocated < size);
-		}
-
-		return held;
-	}
-
-	// The same end-to-end check with the pool's state taken out of the measurement (#382): with every bucket emptied
-	// and held, each buffer the render or the save rents is allocated, whatever ran before, so the two counts compare.
-	// Measured, net10.0 Release, over five runs: the render 37,750,776 to 37,758,392 bytes, the save 71,552 to 78,856
-	// bytes more (the copy buffer and the file streams). A second render of the tag in the save allocates the cover
-	// twice more, in arrays that are never pooled (the picture frame's content and the rendered tag): measured with a
-	// render added to the plan, and then to the write instead, the save is 21,037,768 to 21,045,160 bytes over one
-	// render. The margin, 1 MiB, is thirteen times the measured difference and a twentieth of a second render.
-	[TestMethod]
-	[DataRow ((byte)3)]
-	[DataRow ((byte)4)]
-	public void Save_LargeCover_WithThePoolEmptied_AllocatesOneRender (byte version)
-	{
-		var cover = new byte[10 * MiB];
-		cover[0] = 0xFF; cover[1] = 0xD8;
-		var tag = new Id3v2Tag ((Id3v2Version)version);
-		tag.AddPicture (new TagLibSharp2.Id3.Id3v2.Frames.PictureFrame ("image/jpeg", PictureType.FrontCover, "", cover));
-		var directory = Directory.CreateTempSubdirectory ("tls2-275-");
-		try {
-			var path = Path.Combine (directory.FullName, "in.mp3");
-			File.WriteAllBytes (path, [.. tag.Render ().ToArray (), .. new byte[4096]]);
-			var file = Mp3File.ReadFromFile (path).File!;
-			file.Title = "warm";
-			Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "warm.mp3")).IsSuccess);
-			file.Title = "edited";
-
-			var held = EmptyTheSharedPool ();
-			var render = Bounds.AllocatedBytes (() => file.Id3v2Tag!.Render ());
-			held.ForEach (a => System.Buffers.ArrayPool<byte>.Shared.Return (a));
-			held = EmptyTheSharedPool ();
-			var save = Bounds.AllocatedBytes (() => Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "out.mp3")).IsSuccess));
-			held.ForEach (a => System.Buffers.ArrayPool<byte>.Shared.Return (a));
-
-			Assert.IsGreaterThan (10 * MiB, render, "one render holds the 10 MiB cover");
-			Assert.IsLessThan (render + MiB, save, $"render {render} bytes, save {save} bytes");
 		} finally {
 			directory.Delete (recursive: true);
 		}

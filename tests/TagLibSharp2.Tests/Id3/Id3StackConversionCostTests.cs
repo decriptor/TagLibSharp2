@@ -10,32 +10,47 @@ namespace TagLibSharp2.Tests.Id3;
 
 /// <summary>
 /// A v2.4 tag in front of a v2.3 tag whose frames alternate RVAD (defined only in v2.3, id3v2.4.0-changes, so it
-/// is dropped on the way into v2.4) and an unknown frame (kept). The read keeps every other frame, in order, and
-/// what it allocates grows with the frames, measured in bytes allocated and never by a clock
-/// (<see cref="Bounds.AssertLinearAllocation"/>): a drop that copies the frames kept so far for each frame it drops
-/// allocates four times as much for twice the frames.
+/// is dropped on the way into v2.4) and an unknown frame (kept). Dropping every other frame of a list by removing
+/// it in place is quadratic. The list shift neither allocates nor has a count to observe, so this compares times
+/// (<see cref="Bounds.AssertTimeGrowsSubquadratically"/>).
 /// </summary>
-/// <remarks>
-/// A drop that shifts the list in place (<c>RemoveAt</c> for each dropped frame) is quadratic too, but it allocates
-/// nothing and calls nothing a test can count, so only a clock shows it. The suite a pull request runs does not assert
-/// on time (#382), so that one check is in the Nightly category, which that run leaves out
-/// (<c>--filter "TestCategory!=Nightly"</c>).
-/// </remarks>
 [TestClass]
 [DoNotParallelize]
 [TestCategory ("Unit")]
 [TestCategory ("Id3")]
 public sealed class Id3StackConversionCostTests
 {
-	// Each frame's content is its position in the v2.3 tag as a 16-bit big-endian integer, so every kept frame differs
-	// from every other: frames out of order, one written twice or one missing all show. The merged tag is v2.4
-	// (id3v2.4.0-structure §4): a frame is its ID, a syncsafe size (2 is 00 00 00 02), two flag bytes and the content.
+	[TestMethod]
+	public void MixedStack_DroppedAndKeptFrames_ReadTimeGrowsLinearly ()
+	{
+		var audio = AacTestBuilder.Mp3Frames (1);
+		var outer = new Id3v2Tag (Id3v2Version.V24) { Title = "Outer" }.Render ().ToArray ();
+
+		Bounds.AssertTimeGrowsSubquadratically (frames => Stack (outer, audio, frames), Read, 20_000);
+	}
+
+	// What the read allocates grows with the frames, in bytes allocated (Bounds.AssertLinearAllocation): a drop that
+	// copies the frames kept so far for each frame it drops allocates four times as much for twice the frames. A drop
+	// that shifts the list in place allocates nothing, so the time test above is the one that shows that.
+	[TestMethod]
+	public void MixedStack_DroppedAndKeptFrames_ReadAllocationGrowsLinearly ()
+	{
+		var audio = AacTestBuilder.Mp3Frames (1);
+		var outer = new Id3v2Tag (Id3v2Version.V24) { Title = "Outer" }.Render ().ToArray ();
+
+		Bounds.AssertLinearAllocation (frames => Stack (outer, audio, frames), Read, 20_000, runs: 3);
+	}
+
+	// The read keeps every other frame, in order. Each frame's content is its position in the v2.3 tag as a 16-bit
+	// big-endian integer, so every kept frame differs from every other: frames out of order, one written twice or one
+	// missing all show. The merged tag is v2.4 (id3v2.4.0-structure §4): a frame is its ID, a syncsafe size (2 is
+	// 00 00 00 02), two flag bytes and the content.
 	[TestMethod]
 	public void MixedStack_DroppedAndKeptFrames_KeepsEveryOtherFrameInOrder ()
 	{
 		var outer = new Id3v2Tag (Id3v2Version.V24) { Title = "Outer" }.Render ().ToArray ();
 
-		var result = MediaFile.ReadFromData (Stack (outer, AacTestBuilder.Mp3Frames (1), 2000), "x.mp3");
+		var result = MediaFile.ReadFromData (NumberedStack (outer, AacTestBuilder.Mp3Frames (1), 2000), "x.mp3");
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		var saved = ((TagLibSharp2.Mpeg.Mp3File)result.File!).Id3v2Tag!.Render ().ToArray ();
@@ -54,29 +69,6 @@ public sealed class Id3StackConversionCostTests
 		Assert.AreEqual ("Outer", System.Text.Encoding.ASCII.GetString (title, 1, title.Length - 1));
 	}
 
-	[TestMethod]
-	public void MixedStack_DroppedAndKeptFrames_ReadAllocationGrowsLinearly ()
-	{
-		var audio = AacTestBuilder.Mp3Frames (1);
-		var outer = new Id3v2Tag (Id3v2Version.V24) { Title = "Outer" }.Render ().ToArray ();
-
-		Bounds.AssertLinearAllocation (frames => Stack (outer, audio, frames), Read, 20_000, runs: 3);
-	}
-
-	// The one check only a clock can make: a drop that removes each dropped frame in place shifts the frames after it,
-	// which is quadratic in the frames and allocates nothing. Eight times the frames take about eight times as long when
-	// the drop is one pass and about sixty-four times when it shifts (Bounds.AssertTimeGrowsSubquadratically compares
-	// the two times, least of several runs, and fails at 24 times). Nightly: a time ratio is not for a loaded machine.
-	[TestMethod]
-	[TestCategory ("Nightly")]
-	public void MixedStack_DroppedAndKeptFrames_ReadTimeGrowsLinearly ()
-	{
-		var audio = AacTestBuilder.Mp3Frames (1);
-		var outer = new Id3v2Tag (Id3v2Version.V24) { Title = "Outer" }.Render ().ToArray ();
-
-		Bounds.AssertTimeGrowsSubquadratically (frames => Stack (outer, audio, frames), Read, 20_000);
-	}
-
 	static void Read (byte[] bytes)
 	{
 		var result = MediaFile.ReadFromData (bytes, "x.mp3");
@@ -84,12 +76,34 @@ public sealed class Id3StackConversionCostTests
 		(result.File as IDisposable)?.Dispose ();
 	}
 
+	// v2.3 frame: 4-byte id, 4-byte size, 2 flag bytes, 1 content byte. Even slots are RVAD, odd slots are XXXX.
+	static byte[] Stack (byte[] outer, byte[] audio, int frames)
+	{
+		var body = new byte[frames * 11];
+		for (var i = 0; i < frames; i++) {
+			var id = (i & 1) == 0 ? "RVAD" : "XXXX";
+			var at = i * 11;
+			body[at] = (byte)id[0];
+			body[at + 1] = (byte)id[1];
+			body[at + 2] = (byte)id[2];
+			body[at + 3] = (byte)id[3];
+			body[at + 7] = 1;
+		}
+
+		var header = TestBuilders.Id3v2.CreateHeader (3, (uint)body.Length);
+		var file = new byte[outer.Length + header.Length + body.Length + audio.Length];
+		outer.CopyTo (file, 0);
+		header.CopyTo (file, outer.Length);
+		body.CopyTo (file, outer.Length + header.Length);
+		audio.CopyTo (file, file.Length - audio.Length);
+		return file;
+	}
+
 	// v2.3 frames (ID3v2.3.0 §3.3): a 4-byte ID, a 4-byte big-endian size, 2 flag bytes and the content. Even positions
 	// are RVAD (§4.12): 03 (both channels are increments), 10 (16 bits a field), then the right and left volume changes
 	// and the two peaks, 10 bytes. Odd positions are XXXX, an experimental ID (§4), with 2 bytes. Each frame holds its
-	// position as a 16-bit big-endian integer, in the RVAD's right change or as the XXXX's content; it wraps past
-	// 65,535, where only the cost is measured.
-	static byte[] Stack (byte[] outer, byte[] audio, int frames)
+	// position as a 16-bit big-endian integer, in the RVAD's right change or as the XXXX's content.
+	static byte[] NumberedStack (byte[] outer, byte[] audio, int frames)
 	{
 		var body = new List<byte> (frames * 16);
 		for (var i = 0; i < frames; i++) {
