@@ -44,9 +44,10 @@ public class Id3v2EdgeCaseTests
 
 		var result = Id3v2Tag.Read (tagData);
 
+		// The size bytes are 00 00 01 00: 256 as the big-endian integer ID3v2.3.0 §3.3 defines, more than the tag holds,
+		// and 128 as a syncsafe one. Reading the frame at all is this library's leniency; the specification gives none.
 		Assert.IsTrue (result.IsSuccess, $"Failed to parse: {result.Error}");
-		Assert.IsNotNull (result.Tag!.Title, "Title should not be null");
-		Assert.IsTrue (result.Tag.Title.StartsWith ('A'), "Title should start with 'A'");
+		Assert.AreEqual ("A" + new string ('X', 126), result.Tag!.Title);
 	}
 
 	[TestMethod]
@@ -67,12 +68,9 @@ public class Id3v2EdgeCaseTests
 	[TestMethod]
 	public void Read_V23FrameWithMsbSetInSize_DetectsSyncsafeFallback ()
 	{
-		// When a v2.3 frame has a size byte with MSB set (>= 0x80), it might be
-		// from a buggy tagger using syncsafe. Test that we can detect and handle this.
-
-		// Create frame where big-endian size would have MSB set but syncsafe doesn't
-		// Size = 200 bytes: Big-endian = 0x00 0x00 0x00 0xC8 (MSB set in last byte)
-		// Syncsafe 200 = 0x00 0x00 0x01 0x48
+		// A v2.3 frame of 200 bytes whose size is written as the syncsafe integer of v2.4, 00 00 01 48. As the
+		// big-endian integer ID3v2.3.0 §3.3 defines those bytes say 328, more than the tag holds, so the frame is read
+		// with the syncsafe size: this library's leniency, which the specification does not give.
 
 		var frameContent = TestBuilders.Id3v2.CreateTextFrameData (TextEncodingType.Latin1, new string ('Y', 199)); // 1 + 199 = 200 bytes
 		var tagData = CreateV23TagWithRawFrameSize ("TIT2", frameContent, 0x00, 0x00, 0x01, 0x48);
@@ -80,7 +78,7 @@ public class Id3v2EdgeCaseTests
 		var result = Id3v2Tag.Read (tagData);
 
 		Assert.IsTrue (result.IsSuccess, $"Failed to parse: {result.Error}");
-		Assert.IsNotNull (result.Tag?.Title);
+		Assert.AreEqual (new string ('Y', 199), result.Tag!.Title);
 	}
 
 	[TestMethod]

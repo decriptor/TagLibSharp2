@@ -92,9 +92,30 @@ public class AsfFileTests
 		var result = AsfFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess);
-		// Duration should be approximately 180 seconds
-		Assert.IsTrue (result.File!.Properties.Duration.TotalSeconds >= 170);
-		Assert.IsTrue (result.File!.Properties.Duration.TotalSeconds <= 190);
+		// Play Duration 1,800,000,000 units of 100 ns, no preroll (ASF specification §3.2): exactly 180 s.
+		Assert.AreEqual (TimeSpan.FromSeconds (180), result.File!.Properties.Duration);
+	}
+
+	[TestMethod]
+	public void Parse_Duration_IsThePlayDurationLessThePreroll ()
+	{
+		// ASF specification §3.2: Play Duration is in 100-nanosecond units and includes the Preroll, which is in
+		// milliseconds. 1,837,500,000 units are 183.75 s; less a preroll of 3,750 ms that is exactly 180 s. The Send
+		// Duration that follows it is a different number, 1,790,000,000 units (179 s), so it is not the one read.
+		var properties = AsfTestBuilder.CreateFilePropertiesObject (1_837_500_000UL, 1_790_000_000UL, 3750, 128000, 0);
+		// The object is its GUID and size (24 bytes), then File ID (16), File Size, Creation Date and Data Packets
+		// Count (8 each): Play Duration is at 64, Send Duration at 72 and Preroll at 80, 64 bits little-endian each.
+		Assert.AreEqual ("6006866D00000000", Convert.ToHexString (properties, 64, 8), "Play Duration, 1,837,500,000");
+		Assert.AreEqual ("803BB16A00000000", Convert.ToHexString (properties, 72, 8), "Send Duration, 1,790,000,000");
+		Assert.AreEqual ("A60E000000000000", Convert.ToHexString (properties, 80, 8), "Preroll, 3,750");
+		var data = AsfTestBuilder.WithFileSize ([
+			.. AsfTestBuilder.CreateHeaderObject (properties, AsfTestBuilder.CreateAudioStreamPropertiesObject ()),
+			.. AsfTestBuilder.CreateDataObject (0)]);
+
+		var result = AsfFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual (TimeSpan.FromSeconds (180), result.File!.Properties.Duration);
 	}
 
 	[TestMethod]
@@ -431,17 +452,18 @@ public class AsfFileTests
 	// ═══════════════════════════════════════════════════════════════
 
 	[TestMethod]
-	public void Read_ChildObjectSizeTooLarge_ReturnsPartialParse ()
+	public void Read_FileThatEndsAfterTheHeaderObject_ReadsTheHeader ()
 	{
-		// Create file where child object claims to be larger than remaining data
-		var data = AsfTestBuilder.CreateMinimalWma ();
-		// Truncate to create inconsistent state - still parses what it can
-		var truncated = data[..^50];
+		// The builder's Data Object is the last 50 bytes (a 24-byte object header and 26 bytes of fields), so this
+		// file is a whole Header Object and nothing else.
+		var data = AsfTestBuilder.CreateMinimalWma (title: "Kept", durationMs: 2500);
+		var headerOnly = data.AsSpan (0, data.Length - 50);
 
-		var result = AsfFile.Read (truncated);
+		var result = AsfFile.Read (headerOnly);
 
-		// Should still succeed with what it could parse
-		Assert.IsTrue (result.IsSuccess || result.Error!.Contains ("size"));
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.AreEqual ("Kept", result.File!.Tag.Title);
+		Assert.AreEqual (TimeSpan.FromMilliseconds (2500), result.File.Properties.Duration);
 	}
 
 	[TestMethod]

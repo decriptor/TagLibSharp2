@@ -158,7 +158,7 @@ public class TableOfContentsFrameTests
 		Assert.AreEqual ("toc", result.Frame!.ElementId);
 		Assert.IsTrue (result.Frame.IsTopLevel);
 		Assert.IsTrue (result.Frame.IsOrdered);
-		Assert.HasCount (3, result.Frame.ChildElementIds);
+		CollectionAssert.AreEqual ((string[])["chp1", "chp2", "chp3"], result.Frame.ChildElementIds.ToArray ());
 	}
 
 	[TestMethod]

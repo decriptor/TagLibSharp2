@@ -97,6 +97,71 @@ public class AsfExtendedContentDescriptionTests
 		CollectionAssert.AreEqual (pictureData, result.Value.Descriptors[0].BinaryValue!.Value.ToArray ());
 	}
 
+	// The data of an Extended Content Description Object holding one descriptor of each value type, written out from
+	// ASF specification rev. 01.20.03 §3.11: Descriptor Value Data Type 0 is a Unicode string, 1 a BYTE array, 2 a
+	// BOOL (32 bits in this object), 3 a DWORD, 4 a QWORD, 5 a WORD. With these bytes as the object of a WMA that
+	// ffmpeg 9.1 wrote, ffprobe 9.1 prints TAG:S=a, TAG:F=1, TAG:D=300, TAG:Q=72623859790382856, TAG:W=4660, and
+	// MediaInfo 26.12 prints S: a, B: (Binary), F: Yes, D: 300, Q: 72623859790382856, W: 4660.
+	static readonly byte[] EveryValueType = [
+		0x06, 0x00,                                     // Content Descriptors Count
+		0x04, 0x00, 0x53, 0x00, 0x00, 0x00,             // name length 4, "S"
+		0x00, 0x00, 0x04, 0x00,                         // type 0 Unicode string, value length 4
+		0x61, 0x00, 0x00, 0x00,                         // "a", terminator
+		0x04, 0x00, 0x42, 0x00, 0x00, 0x00,             // "B"
+		0x01, 0x00, 0x02, 0x00,                         // type 1 BYTE array, value length 2
+		0xDE, 0xAD,
+		0x04, 0x00, 0x46, 0x00, 0x00, 0x00,             // "F"
+		0x02, 0x00, 0x04, 0x00,                         // type 2 BOOL, value length 4
+		0x01, 0x00, 0x00, 0x00,                         // true
+		0x04, 0x00, 0x44, 0x00, 0x00, 0x00,             // "D"
+		0x03, 0x00, 0x04, 0x00,                         // type 3 DWORD, value length 4
+		0x2C, 0x01, 0x00, 0x00,                         // 300
+		0x04, 0x00, 0x51, 0x00, 0x00, 0x00,             // "Q"
+		0x04, 0x00, 0x08, 0x00,                         // type 4 QWORD, value length 8
+		0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // 0x0102030405060708 = 72623859790382856
+		0x04, 0x00, 0x57, 0x00, 0x00, 0x00,             // "W"
+		0x05, 0x00, 0x02, 0x00,                         // type 5 WORD, value length 2
+		0x34, 0x12,                                     // 0x1234 = 4660
+	];
+
+	[TestMethod]
+	public void Parse_EveryValueType_ReadsEachByItsTypeCode ()
+	{
+		var result = AsfExtendedContentDescription.Parse (EveryValueType);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		var d = result.Value.Descriptors;
+		Assert.AreEqual ("S,B,F,D,Q,W", string.Join (",", d.Select (x => x.Name)));
+		Assert.AreEqual (AsfAttributeType.UnicodeString, d[0].Type);
+		Assert.AreEqual ("a", d[0].StringValue);
+		Assert.AreEqual (AsfAttributeType.Binary, d[1].Type);
+		CollectionAssert.AreEqual (new byte[] { 0xDE, 0xAD }, d[1].BinaryValue!.Value.ToArray ());
+		Assert.AreEqual (AsfAttributeType.Bool, d[2].Type);
+		Assert.AreEqual (true, d[2].BoolValue);
+		Assert.AreEqual (AsfAttributeType.Dword, d[3].Type);
+		Assert.AreEqual (300u, d[3].DwordValue);
+		Assert.AreEqual (AsfAttributeType.Qword, d[4].Type);
+		Assert.AreEqual (72623859790382856UL, d[4].QwordValue);
+		Assert.AreEqual (AsfAttributeType.Word, d[5].Type);
+		Assert.AreEqual ((ushort)4660, d[5].WordValue);
+		Assert.AreEqual (EveryValueType.Length, result.BytesConsumed);
+	}
+
+	[TestMethod]
+	public void Render_EveryValueType_WritesItsTypeCodeAndValue ()
+	{
+		var ext = new AsfExtendedContentDescription ([
+			AsfDescriptor.CreateString ("S", "a"),
+			AsfDescriptor.CreateBinary ("B", [0xDE, 0xAD]),
+			AsfDescriptor.CreateBool ("F", true),
+			AsfDescriptor.CreateDword ("D", 300),
+			AsfDescriptor.CreateQword ("Q", 72623859790382856UL),
+			AsfDescriptor.CreateWord ("W", 4660),
+		]);
+
+		CollectionAssert.AreEqual (EveryValueType, ext.Render ().ToArray ());
+	}
+
 	[TestMethod]
 	public void Parse_MultipleDescriptors_ExtractsAll ()
 	{

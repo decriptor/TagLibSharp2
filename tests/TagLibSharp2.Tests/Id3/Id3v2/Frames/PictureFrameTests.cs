@@ -153,27 +153,6 @@ public class PictureFrameTests
 		Assert.AreEqual (expectedType, result.Frame!.PictureType);
 	}
 
-
-
-	[TestMethod]
-	public void Render_BasicFrame_CreatesCorrectData ()
-	{
-		var imageData = new byte[] { 0xFF, 0xD8, 0xFF };
-		var frame = new PictureFrame (
-			mimeType: "image/jpeg",
-			pictureType: PictureType.FrontCover,
-			description: "Test",
-			pictureData: imageData);
-
-		var data = frame.RenderContent ();
-
-		// Should start with encoding byte (UTF-8 is default)
-		Assert.AreEqual (0x03, data[0]); // UTF-8 encoding
-
-		// Should contain MIME type
-		Assert.IsTrue (ContainsSequence (data.Span, "image/jpeg"u8));
-	}
-
 	[TestMethod]
 	public void Render_RoundTrip_PreservesData ()
 	{
@@ -210,6 +189,8 @@ public class PictureFrameTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual ("", result.Frame!.Description);
 	}
+
+
 
 
 
@@ -442,7 +423,25 @@ public class PictureFrameTests
 		Assert.AreEqual ("Back cover", frame.Description);
 	}
 
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Render_BasicFrame_CreatesCorrectData ()
+	{
+		var imageData = new byte[] { 0xFF, 0xD8, 0xFF };
+		var frame = new PictureFrame (
+			mimeType: "image/jpeg",
+			pictureType: PictureType.FrontCover,
+			description: "Test",
+			pictureData: imageData);
 
+		var data = frame.RenderContent ();
+
+		// Should start with encoding byte (UTF-8 is default)
+		Assert.AreEqual (0x03, data[0]); // UTF-8 encoding
+
+		// Should contain MIME type
+		Assert.IsTrue (ContainsSequence (data.Span, "image/jpeg"u8));
+	}
 
 	static bool ContainsSequence (ReadOnlySpan<byte> data, ReadOnlySpan<byte> sequence)
 	{
@@ -452,5 +451,4 @@ public class PictureFrameTests
 		}
 		return false;
 	}
-
 }

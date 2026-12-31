@@ -351,6 +351,100 @@ public class Mp4SetterReplacementTests
 		Assert.AreEqual ("-1.0 dB", Get (Mp4File.Read (bothRendered).File!.Tag!, property));
 	}
 
+	// Further shapes of #393, on one of the four names: the rule is the same for each (ReplayGainSetter_ReplacesAnyCasing).
+	// Only the two spellings a known writer uses are read. Another casing is a custom field, left as it is.
+	[TestMethod]
+	public void ReplayGain_MixedCaseName_IsNotTheProperty ()
+	{
+		var item = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "ReplayGain_Track_Gain", "-2.0 dB");
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (item);
+		var file = Mp4File.Read (data).File!;
+		Assert.IsNull (file.Tag!.ReplayGainTrackGain);
+
+		file.Tag.ReplayGainTrackGain = "-1.0 dB";
+
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (2, Count (rendered, "----"u8));
+		Assert.AreEqual (1, Count (rendered, item));
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", "-1.0 dB")));
+	}
+
+	[TestMethod]
+	public void ReplayGain_LowerCaseItemFirst_IsTheOneRead_AndASetDropsTheOther ()
+	{
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", "-6.5 dB"),
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-9.0 dB"));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("-6.5 dB", file.Tag!.ReplayGainTrackGain);
+
+		file.Tag.ReplayGainTrackGain = "-1.0 dB";
+
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (rendered, "----"u8));
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", "-1.0 dB")));
+	}
+
+	[TestMethod]
+	public void ReplayGain_WritingBackTheValueRead_KeepsTheUpperCaseItem ()
+	{
+		var item = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-6.5 dB");
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (item);
+		var file = Mp4File.Read (data).File!;
+
+		file.Tag!.ReplayGainTrackGain = file.Tag.ReplayGainTrackGain;
+
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (rendered, "----"u8));
+		Assert.AreEqual (1, Count (rendered, item));
+	}
+
+	[TestMethod]
+	public void ReplayGain_EmptyLowerCaseItem_DoesNotHideTheUpperCaseValue_AndAClearRemovesBoth ()
+	{
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", ""),
+			TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-9.0 dB"));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("-9.0 dB", file.Tag!.ReplayGainTrackGain);
+
+		file.Tag.ReplayGainTrackGain = null;
+
+		Assert.IsNull (file.Tag.ReplayGainTrackGain);
+		Assert.AreEqual (0, Count (file.Render (data).ToArray (), "----"u8));
+	}
+
+	[TestMethod]
+	public void ReplayGain_ASet_WritesTheLowerCaseItemWhereTheUpperCaseOneWas ()
+	{
+		var first = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "AAA_FIRST", "1");
+		var last = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "ZZZ_LAST", "2");
+		var data = TestBuilders.Mp4.CreateWithIlstAtoms (
+			first, TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "-9.0 dB"), last);
+		var file = Mp4File.Read (data).File!;
+
+		file.Tag!.ReplayGainTrackGain = "-1.0 dB";
+
+		// The three items follow one another with nothing between: the new one is in the old one's place.
+		byte[] expected = [
+			.. first, .. TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", "-1.0 dB"), .. last];
+		Assert.AreEqual (1, Count (file.Render (data).ToArray (), expected));
+	}
+
+	[TestMethod]
+	public void ReplayGain_UpperCaseNameSetAsACustomField_IsReadByTheProperty ()
+	{
+		var tag = new Mp4Tag ();
+		tag.SetFreeform ("com.apple.iTunes", "REPLAYGAIN_ALBUM_PEAK", "0.9");
+		Assert.AreEqual ("0.9", tag.ReplayGainAlbumPeak);
+
+		tag.ReplayGainAlbumPeak = "0.5";
+
+		Assert.AreEqual ("0.5", tag.ReplayGainAlbumPeak);
+		Assert.IsNull (tag.GetFreeform ("com.apple.iTunes", "REPLAYGAIN_ALBUM_PEAK"));
+		Assert.AreEqual ("0.5", tag.GetFreeform ("com.apple.iTunes", "replaygain_album_peak"));
+	}
+
 	[TestMethod]
 	[DataRow ("BeatsPerMinute", "tmpo", 120u)]
 	[DataRow ("MovementNumber", "©mvi", 2u)]

@@ -183,6 +183,37 @@ public class VorbisCommentFieldTests
 		Assert.ThrowsExactly<ArgumentException> (() => new VorbisCommentField ("HIGH\x80X", "value"));
 	}
 
+	// https://xiph.org/vorbis/doc/v-comment.html: "The field name is case-insensitive and may consist of ASCII 0x20
+	// through 0x7D, 0x3D ('=') excluded." Each row is a character at or beside an end of that range, or '='.
+	[TestMethod]
+	[DataRow (0x1F, false)]
+	[DataRow (0x20, true)]
+	[DataRow (0x3C, true)]
+	[DataRow (0x3D, false)]
+	[DataRow (0x3E, true)]
+	[DataRow (0x7D, true)]
+	[DataRow (0x7E, false)]
+	[DataRow (0x7F, false)]
+	public void FieldName_MayHoldAscii20Through7DExceptEquals (int character, bool allowed)
+	{
+		var name = "A" + (char)character + "B";
+
+		string? refused = null;
+		try {
+			var field = new VorbisCommentField (name, "value");
+			Assert.AreEqual (name, field.Name, "the name is kept as given: none of its characters is a letter to fold");
+		} catch (ArgumentException ex) {
+			refused = ex.Message;
+		}
+		var custom = new VorbisComment ().SetCustomField (name, "value");
+
+		Assert.AreEqual (allowed, refused is null, $"new VorbisCommentField with 0x{character:X2} in the name: {refused ?? "accepted"}");
+		Assert.AreEqual (allowed, custom, $"SetCustomField with 0x{character:X2} in the name");
+		// '=' ends the name of a parsed field, so a name cannot hold it there.
+		if (character != 0x3D)
+			Assert.AreEqual (allowed, VorbisCommentField.Parse (name + "=value").IsSuccess, $"Parse with 0x{character:X2} in the name");
+	}
+
 	[TestMethod]
 	public void Constructor_ValidPrintableAscii_Succeeds ()
 	{

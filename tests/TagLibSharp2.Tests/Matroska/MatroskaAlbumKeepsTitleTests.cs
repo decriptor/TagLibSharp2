@@ -141,7 +141,7 @@ public partial class MatroskaFileTests
 		[("segment title, no Tags", "set album, then title")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 		[("segment title, no Tags", "set title, then album")] = (NewTitle, NewAlbum, [NewTitle], [NewAlbum]),
 
-		// With an explicit album TITLE beside it, ffmpeg's untargeted TITLE is the title, whichever Tag comes first, and a
+		// With an explicit album TITLE beside it, the untargeted TITLE is the title, whichever Tag comes first, and a
 		// new title replaces it there as well as at 30, so no reader shows the old one (#221).
 		[("untargeted TITLE, target 50 TITLE", "set album")] = (OldTitle, NewAlbum, [OldTitle, NewAlbum, OldTitle], []),
 		[("untargeted TITLE, target 50 TITLE", "clear album")] = (OldTitle, null, [OldTitle], []),

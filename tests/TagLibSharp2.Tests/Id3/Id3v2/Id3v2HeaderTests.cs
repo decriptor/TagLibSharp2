@@ -240,19 +240,6 @@ public class Id3v2HeaderTests
 		Assert.AreEqual (expectedSize, result.Header.TagSize);
 	}
 
-
-
-	[TestMethod]
-	public void Render_ValidHeader_Creates10Bytes ()
-	{
-		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.None, 1024);
-
-		var data = header.Render ();
-
-		Assert.AreEqual (10, data.Length);
-		Assert.IsTrue (data.StartsWith ("ID3"u8));
-	}
-
 	[TestMethod]
 	public void Render_RoundTrip_PreservesData ()
 	{
@@ -269,42 +256,47 @@ public class Id3v2HeaderTests
 
 
 
-	// ═══════════════════════════════════════════════════════════════
-	// Footer Tests (TDD - ID3v2.4 footer support)
-	// ═══════════════════════════════════════════════════════════════
-
+	// id3v2.4.0-structure §3.1: "ID3", the version (04 00), the flags (80 is unsynchronisation) and the size as a
+	// syncsafe integer: 5000 = 39 x 128 + 8, so 00 00 27 08.
 	[TestMethod]
-	public void RenderFooter_Creates10BytesWithMagic3DI ()
+	public void Render_IsIdentifierVersionFlagsAndSyncsafeSize ()
 	{
-		// ID3v2.4 footer uses "3DI" magic (reverse of "ID3")
-		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer, 1024);
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Unsynchronization, 5000);
 
-		var footer = header.RenderFooter ();
+		var data = header.Render ().ToArray ();
 
-		Assert.AreEqual (10, footer.Length);
-		Assert.AreEqual ((byte)'3', footer[0]);
-		Assert.AreEqual ((byte)'D', footer[1]);
-		Assert.AreEqual ((byte)'I', footer[2]);
+		CollectionAssert.AreEqual ((byte[])[0x49, 0x44, 0x33, 0x04, 0x00, 0x80, 0x00, 0x00, 0x27, 0x08], data);
 	}
 
+	// §3.4: the footer is "a copy of the header, but with a different identifier", "3DI". 3000 = 23 x 128 + 56, so
+	// 00 00 17 38; flags 90 are unsynchronisation and footer present.
 	[TestMethod]
-	public void RenderFooter_PreservesVersionAndSize ()
+	public void RenderFooter_IsTheHeaderWithTheIdentifier3DI ()
+	{
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer | Id3v2HeaderFlags.Unsynchronization, 3000);
+
+		var footer = header.RenderFooter ().ToArray ();
+
+		CollectionAssert.AreEqual ((byte[])[0x33, 0x44, 0x49, 0x04, 0x00, 0x90, 0x00, 0x00, 0x17, 0x38], footer);
+	}
+
+	// The footer flag alone is 10, and 5000 is 00 00 27 08.
+	[TestMethod]
+	public void RenderFooter_FooterFlagOnly_WritesFlags10AndTheSize ()
 	{
 		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer, 5000);
 
-		var footer = header.RenderFooter ();
+		var footer = header.RenderFooter ().ToArray ();
 
-		// Version bytes at offset 3-4
-		Assert.AreEqual (4, footer[3]);
-		Assert.AreEqual (0, footer[4]);
-		// Flags at offset 5
-		Assert.AreEqual (0x10, footer[5]); // Footer flag
-										   // Syncsafe size at offset 6-9 (5000 = 0x00, 0x00, 0x27, 0x08)
-		Assert.AreEqual (0, footer[6]);
-		Assert.AreEqual (0, footer[7]);
-		Assert.AreEqual (39, footer[8]);  // (5000 >> 7) & 0x7F = 39
-		Assert.AreEqual (8, footer[9]);   // 5000 & 0x7F = 8
+		CollectionAssert.AreEqual ((byte[])[0x33, 0x44, 0x49, 0x04, 0x00, 0x10, 0x00, 0x00, 0x27, 0x08], footer);
 	}
+
+
+
+
+	// ═══════════════════════════════════════════════════════════════
+	// Footer Tests (TDD - ID3v2.4 footer support)
+	// ═══════════════════════════════════════════════════════════════
 
 	[TestMethod]
 	public void ReadFooter_ValidFooter_ParsesCorrectly ()
@@ -368,5 +360,50 @@ public class Id3v2HeaderTests
 		// Should reject non-v2.4 footer
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
+	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Render_ValidHeader_Creates10Bytes ()
+	{
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.None, 1024);
+
+		var data = header.Render ();
+
+		Assert.AreEqual (10, data.Length);
+		Assert.IsTrue (data.StartsWith ("ID3"u8));
+	}
+
+	[TestMethod]
+	public void RenderFooter_Creates10BytesWithMagic3DI ()
+	{
+		// ID3v2.4 footer uses "3DI" magic (reverse of "ID3")
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer, 1024);
+
+		var footer = header.RenderFooter ();
+
+		Assert.AreEqual (10, footer.Length);
+		Assert.AreEqual ((byte)'3', footer[0]);
+		Assert.AreEqual ((byte)'D', footer[1]);
+		Assert.AreEqual ((byte)'I', footer[2]);
+	}
+
+	[TestMethod]
+	public void RenderFooter_PreservesVersionAndSize ()
+	{
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer, 5000);
+
+		var footer = header.RenderFooter ();
+
+		// Version bytes at offset 3-4
+		Assert.AreEqual (4, footer[3]);
+		Assert.AreEqual (0, footer[4]);
+		// Flags at offset 5
+		Assert.AreEqual (0x10, footer[5]); // Footer flag
+										   // Syncsafe size at offset 6-9 (5000 = 0x00, 0x00, 0x27, 0x08)
+		Assert.AreEqual (0, footer[6]);
+		Assert.AreEqual (0, footer[7]);
+		Assert.AreEqual (39, footer[8]);  // (5000 >> 7) & 0x7F = 39
+		Assert.AreEqual (8, footer[9]);   // 5000 & 0x7F = 8
 	}
 }

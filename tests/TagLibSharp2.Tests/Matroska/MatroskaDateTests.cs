@@ -36,6 +36,45 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("2000", tag.Year);
 	}
 
+	// The Tag as ffmpeg 9.1 orders it: `ffmpeg -f lavfi -i sine=duration=1 -c:a libopus -metadata artist=Old
+	// -metadata date=1999 x.mka` writes an empty Targets, the values in the order given, then ENCODER last (the file's
+	// Tags element holds a CRC-32 and a second Tag for the track as well). With the muxer name after the values, a value
+	// replaced in place stays before ENCODER and one removed and added again lands after it.
+	static byte[] FfmpegOrderedTag (params byte[][] simpleTags) =>
+		Master (0x7373, [Master (0x63C0, Array.Empty<byte> ()), .. simpleTags, SimpleTag ("ENCODER", "Lavf63.16.100")]);
+
+	[TestMethod]
+	[DataRow ("year")]
+	[DataRow ("artist")]
+	[DataRow ("performers")]
+	[DataRow ("album")]
+	public async Task FfmpegOrderedTag_ANewValueTakesTheOldOnesPlace (string edit)
+	{
+		var original = AlbumLayout (null, FfmpegOrderedTag (SimpleTag ("ARTIST", "Old"), SimpleTag ("DATE", "1999"), SimpleTag ("ALBUM", "Alb")));
+
+		var saved = await EditAndSave (original, "path", tag => {
+			switch (edit) {
+				case "year": tag.Year = "2024"; break;
+				case "artist": tag.Artist = "New"; break;
+				case "performers": tag.Performers = ["New"]; break;
+				default: tag.Album = "New"; break;
+			}
+		});
+
+		Assert.AreEqual ("ARTIST,DATE,ALBUM,ENCODER", TagShapes (saved), edit);
+		// The whole Tags element: the one Tag, untargeted as it was, with the new value where the old one was.
+		CollectionAssert.AreEqual (
+			FfmpegOrderedTag (SimpleTag ("ARTIST", edit is "artist" or "performers" ? "New" : "Old"), SimpleTag ("DATE", edit == "year" ? "2024" : "1999"), SimpleTag ("ALBUM", edit == "album" ? "New" : "Alb")),
+			TagsBody (saved), edit);
+		var (name, old, replaced) = edit switch {
+			"year" => ("DATE", "1999", "2024"),
+			"album" => ("ALBUM", "Alb", "New"),
+			_ => ("ARTIST", "Old", "New"),
+		};
+		CollectionAssert.AreEqual (new[] { replaced }, FileLevelTexts (saved, name), edit);
+		Assert.AreEqual (0, Kit.Bytes.Count (saved, SimpleTag (name, old)), $"{edit}: the old {name} is still in the file");
+	}
+
 	public static IEnumerable<object[]> DateEditCases ()
 	{
 		foreach (var entry in MatroskaEntryPoints)

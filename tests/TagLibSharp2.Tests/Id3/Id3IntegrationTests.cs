@@ -92,36 +92,6 @@ public class Id3IntegrationTests : FileFormatTestBase
 	}
 
 	[TestMethod]
-	public void Read_RealMp3_ChecksForId3v1 ()
-	{
-		var path = SkipIfNoTestFile (TestFileEnvVar, "MP3");
-
-		var buffer = new byte[128];
-		using (var fs = File.OpenRead (path)) {
-			fs.Seek (-128, SeekOrigin.End);
-			_ = fs.Read (buffer, 0, 128);
-		}
-
-		var result = Id3v1Tag.Read (buffer);
-
-		Console.WriteLine ($"ID3v1 Tag Found: {!result.IsNotFound}");
-		if (result.IsSuccess) {
-			var tag = result.Tag!;
-			Console.WriteLine ($"  Title: {tag.Title ?? "(none)"}");
-			Console.WriteLine ($"  Artist: {tag.Artist ?? "(none)"}");
-			Console.WriteLine ($"  Album: {tag.Album ?? "(none)"}");
-			Console.WriteLine ($"  Year: {tag.Year ?? "(none)"}");
-			Console.WriteLine ($"  Genre: {tag.Genre ?? "(none)"}");
-			Console.WriteLine ($"  Track: {tag.Track?.ToString (CultureInfo.InvariantCulture) ?? "(none)"}");
-			Console.WriteLine ($"  Is v1.1: {tag.IsVersion11}");
-		} else if (result.IsNotFound) {
-			Console.WriteLine ("  No ID3v1 tag present (common for modern files)");
-		}
-
-		// Don't fail if no ID3v1 - many modern files only have ID3v2
-	}
-
-	[TestMethod]
 	public void Read_RealMp3_ParsesAlbumArt ()
 	{
 		var path = SkipIfNoTestFile (TestFileEnvVar, "MP3");

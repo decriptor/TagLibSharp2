@@ -107,15 +107,19 @@ public sealed class OggChainedPropertiesTests
 		var link3 = BuildOpusLink (0x1003, 312, (48000 * 5) + 312, 40000, "Link 3");
 		byte[] chain = [.. link1, .. link2, .. link3];
 
-		// Audio page sizes exclude OpusHead + OpusTags pages of all 3 links.
-		var audioPage1 = OggPageHelper.BuildOggPage ([new byte[16000]], OggPageFlags.EndOfStream, (48000 * 2) + 312, 0x1001, 2).Length;
-		var audioPage2 = OggPageHelper.BuildOggPage ([new byte[24000]], OggPageFlags.EndOfStream, (48000 * 3) + 400, 0x1002, 2).Length;
-		var audioPage3 = OggPageHelper.BuildOggPage ([new byte[40000]], OggPageFlags.EndOfStream, (48000 * 5) + 312, 0x1003, 2).Length;
-		var expectedBitrate = (int)Math.Round ((audioPage1 + audioPage2 + audioPage3) * 8.0 / 10.0 / 1000.0);
-
 		var fromSpan = OggOpusFile.Read (chain).File!;
 		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
-		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
+
+		// The audio bytes by hand, with no page the library built. A page is 27 bytes, a lacing value for each 255
+		// bytes of a packet and one for its rest, and the packets (RFC 3533 §6). TestBuilders.Opus.AudioPackets gives a
+		// link one packet for each 960 samples of its granule, rounded up, of equal size but for the last:
+		//   link 1: 96312 samples, 101 packets: 100 of 158 bytes and one of 200; 101 lacing values; 27 + 101 + 16000 = 16128
+		//   link 2: 144400 samples, 151 packets: 150 of 158 bytes and one of 300 (255 + 45); 152 values; 27 + 152 + 24000 = 24179
+		//   link 3: 240312 samples, 251 packets: 250 of 159 bytes and one of 250; 251 values; 27 + 251 + 40000 = 40278
+		// 80585 bytes * 8 / 10 s = 64468 bps, / 1000 = 64.468, truncated: 64 kbps. The six header pages are not audio (RFC 7845 §3).
+		Assert.AreEqual (80585L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Opus)!.Value.AudioBytes);
+		Assert.AreEqual (TimeSpan.FromSeconds (10), fromSpan.Properties.Duration, "(96312 - 312) + (144400 - 400) + (240312 - 312) samples at 48 kHz (RFC 7845 §4.3)");
+		Assert.AreEqual (64, fromSpan.Properties.Bitrate);
 
 		// Seekable stream, non-seekable stream, path, and SkipPictures all agree.
 		var fs = new MockFileSystem ();
@@ -184,6 +188,7 @@ public sealed class OggChainedPropertiesTests
 		var fromSpan = OggVorbisFile.Read (chain).File!;
 		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
 		Assert.AreEqual (16, fromSpan.Properties.Bitrate);
+		Assert.AreEqual (20161L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Vorbis)!.Value.AudioBytes, "the three audio pages, as the comment above adds them up");
 
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/chain.ogg", chain);
@@ -205,19 +210,17 @@ public sealed class OggChainedPropertiesTests
 		var link2 = BuildOggFlacLink (0x3002, 48000, 0, 48000 * 3, 30000, "F2");
 		byte[] chain = [.. link1, .. link2];
 
-		var audioPacket1 = new byte[20000];
-		audioPacket1[0] = 0xFF;
-		audioPacket1[1] = 0xF8;
-		var audioPacket2 = new byte[30000];
-		audioPacket2[0] = 0xFF;
-		audioPacket2[1] = 0xF8;
-		var audioBytes = OggPageHelper.BuildOggPage ([audioPacket1], OggPageFlags.EndOfStream, 44100 * 2, 0x3001, 2).Length
-			+ OggPageHelper.BuildOggPage ([audioPacket2], OggPageFlags.EndOfStream, 48000 * 3, 0x3002, 2).Length;
-		var expectedBitrate = (int)Math.Round (audioBytes * 8.0 / 5.0 / 1000.0);
-
 		var fromSpan = OggFlacFile.Read (chain).File!;
 		Assert.AreEqual (5.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
-		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
+
+		// The audio bytes by hand, with no page the library built (RFC 3533 §6: a page is 27 bytes, its lacing values
+		// and its body; a packet takes a lacing value for each 255 bytes and one for its rest):
+		//   link 1: one packet of 20000 bytes, 78 × 255 + 110, 79 lacing values: 27 + 79 + 20000 = 20106
+		//   link 2: one packet of 30000 bytes, 117 × 255 + 165, 118 lacing values: 27 + 118 + 30000 = 30145
+		// 50251 bytes * 8 / 5 s = 80401.6 bps, / 1000 = 80.4016, truncated: 80 kbps. The four header pages are not audio.
+		Assert.AreEqual (50251L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Flac)!.Value.AudioBytes);
+		Assert.AreEqual (TimeSpan.FromSeconds (5), fromSpan.Properties.Duration, "88200 samples at 44100 Hz and 144000 at 48000 Hz");
+		Assert.AreEqual (80, fromSpan.Properties.Bitrate);
 
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/chain.oga", chain);
@@ -229,6 +232,67 @@ public sealed class OggChainedPropertiesTests
 			Assert.AreEqual (fromSpan.Properties.Duration, flac.Properties.Duration);
 			Assert.AreEqual (fromSpan.Properties.Bitrate, flac.Properties.Bitrate);
 		}
+	}
+
+	// A Vorbis stream of 3000 samples at 44100 Hz, written from the Vorbis I specification with no page from the
+	// library's writer: the identification header alone on the first page, the comment and setup headers on the
+	// second, then two audio pages whose granule positions count the samples (§A.2). An audio packet's first bit is 0
+	// (§4.3.1); with block sizes of 256 and 2048 (the byte 0xB8, §4.2.2) a packet returns at most 1024 samples and
+	// the first returns none (§1.3.2), so the first page's two packets end at 1024 and the last page, which may cut
+	// its last packet short, at 3000.
+	static byte[] SpecVorbisLink (uint serial)
+	{
+		byte[][] audio = [[0x00, 1, 1], [0x02, 2, 2, 2], [0x04, 3], [0x06, 4, 4, 4, 4]];
+		return [
+			.. TestBuilders.Ogg.CreatePage (TestBuilders.Ogg.CreateIdentificationPacket (44100, 2, 128000), 0, OggPageFlags.BeginOfStream, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (
+				[[0x03, .. "vorbis"u8, .. Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=Link"), 0x01], TestBuilders.Ogg.CreateSetupPacket (20)],
+				1, OggPageFlags.None, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[..2], 2, OggPageFlags.None, serial, 1024),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[2..], 3, OggPageFlags.EndOfStream, serial, 3000)];
+	}
+
+	// An Ogg FLAC stream of 9000 samples at 44100 Hz, written from the Ogg FLAC mapping
+	// (https://xiph.org/flac/ogg_mapping.html) with no page from the library's writer: the first packet (0x7F, "FLAC",
+	// version 1.0, one header packet to follow, "fLaC", STREAMINFO with that total and a block size of 4096), a
+	// VORBIS_COMMENT block flagged last, then two audio pages of frames (sync code 0xFF 0xF8, RFC 9639 §9.1) whose
+	// granule positions count the samples: two frames end at 8192, the third at 9000.
+	static byte[] SpecOggFlacLink (uint serial)
+	{
+		var streamInfo = TestBuilders.Flac.CreateMetadataBlock (0, TestBuilders.Flac.CreateStreamInfoBody (44100, 2, 16, 9000));
+		byte[][] audio = [[0xFF, 0xF8, 1, 1], [0xFF, 0xF8, 2, 2, 2], [0xFF, 0xF8, 3]];
+		return [
+			.. TestBuilders.Ogg.CreatePage ([0x7F, .. "FLAC"u8, 0x01, 0x00, 0x00, 0x01, .. "fLaC"u8, .. streamInfo], 0, OggPageFlags.BeginOfStream, serial),
+			.. TestBuilders.Ogg.CreatePage (TestBuilders.Flac.CreateMetadataBlock (4, Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=Link"), last: true), 1, OggPageFlags.None, serial),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[..2], 2, OggPageFlags.None, serial, 8192),
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[2..], 3, OggPageFlags.EndOfStream, serial, 9000)];
+	}
+
+	// `cat a.ogg a.ogg` gives a chain whose two links share a serial number. RFC 3533 §4 wants the serial numbers of a
+	// chain's links to differ, but readers play such a file whole: ffmpeg 9.1 decodes 538952 samples of two copies of
+	// the corpus's vorbis/Example.ogg (269188 samples each) and 1920000 of two copies of
+	// oggflac/tearsofsteel-24bit-20s.oga (960000 each), as #351 measured. Two Vorbis links of 3000 samples are 6000,
+	// and two Ogg FLAC links of 9000 are 18000, at 44100 Hz; a reader that takes the file for one stream reports half.
+	[TestMethod]
+	[DataRow ("vorbis", "data", false, 6000)]
+	[DataRow ("vorbis", "data", true, 6000)]
+	[DataRow ("vorbis", "stream", true, 6000)]
+	[DataRow ("flac", "data", false, 18000)]
+	[DataRow ("flac", "data", true, 18000)]
+	[DataRow ("flac", "stream", true, 18000)]
+	public void TwoLinks_SharingASerialOrNot_Duration_SumsBoth (string codec, string entry, bool sameSerial, int samples)
+	{
+		var second = sameSerial ? 0x6001u : 0x6002u;
+		byte[] chain = codec == "vorbis"
+			? [.. SpecVorbisLink (0x6001), .. SpecVorbisLink (second)]
+			: [.. SpecOggFlacLink (0x6001), .. SpecOggFlacLink (second)];
+		var name = codec == "vorbis" ? "/x.ogg" : "/x.oga";
+
+		var file = entry == "data" ? MediaFile.ReadFromData (chain, name).File! : MediaFile.Read (new MemoryStream (chain), name).File!;
+
+		Assert.IsInstanceOfType (file, codec == "vorbis" ? typeof (OggVorbisFile) : typeof (OggFlacFile));
+		// To the 100 ns a TimeSpan holds; one sample is 22.7 µs.
+		Assert.AreEqual (samples / 44100.0, ((IMediaFile)file).AudioProperties!.Duration.TotalSeconds, 1e-7);
 	}
 
 	[TestMethod]
@@ -250,6 +314,11 @@ public sealed class OggChainedPropertiesTests
 		// The bitrate counts the Opus stream's audio page (header, lacing and 16,000 bytes of packets) over its 2 s,
 		// truncated to whole kbps; the Skeleton stream's pages are not audio.
 		Assert.AreEqual ((int)(p2.Length * 8 / 2.0 / 1000), fromSpan.Properties.Bitrate, $"audio page {p2.Length} bytes");
+		// By hand: the audio page holds 101 packets (96312 samples, 960 a packet, rounded up), 100 of 158 bytes and one
+		// of 200, so 101 lacing values: 27 + 101 + 16000 = 16128 bytes (RFC 3533 §6). Over (96312 - 312) / 48000 = 2 s
+		// that is 64512 bits a second, 64 kbps.
+		Assert.AreEqual (TimeSpan.FromSeconds (2), fromSpan.Properties.Duration);
+		Assert.AreEqual (64, fromSpan.Properties.Bitrate);
 
 		using var streamRead = (OggOpusFile)MediaFile.Read (new MemoryStream (mux), "/mux.opus").File!;
 		Assert.AreEqual (fromSpan.Properties.Duration, streamRead.Properties.Duration);

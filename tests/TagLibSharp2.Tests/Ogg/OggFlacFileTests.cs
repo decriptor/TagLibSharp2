@@ -98,6 +98,8 @@ public class OggFlacFileTests
 		Assert.IsNotNull (result.File!.Properties);
 		var duration = result.File.Properties!.Duration;
 		Assert.IsTrue (duration.TotalSeconds > 9.9 && duration.TotalSeconds < 10.1);
+		// STREAMINFO's total samples over its sample rate (RFC 9639 §8.2): 441000 / 44100 is 10 s exactly.
+		Assert.AreEqual (TimeSpan.FromSeconds (10), duration);
 	}
 
 	[TestMethod]
