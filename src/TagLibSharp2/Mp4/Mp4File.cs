@@ -721,7 +721,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <param name="mean">The mean (namespace) identifier.</param>
 	/// <param name="name">The name identifier.</param>
-	/// <returns>The value, or null if not present.</returns>
+	/// <returns>
+	/// The first value that is text, or null if there is none: a <c>data</c> atom of a type other than 1 (UTF-8) or 0
+	/// (no type stated) is not text.
+	/// </returns>
 	public string? GetFreeformTag (string mean, string name)
 	{
 		if (Tag is null)
