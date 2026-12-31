@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using TagLibSharp2.Musepack;
 using TagLibSharp2.Tests.Asf;
+using TagLibSharp2.Tests.Kit.Builders;
 using TagLibSharp2.Tests.Mp4;
 
 namespace TagLibSharp2.Tests;
@@ -389,6 +390,27 @@ public sealed class BuilderTests
 		}, box);
 	}
 
+	// An iTunes freeform item: a "----" box holding a "mean" and a "name" box, each version and flags then the text, and
+	// a "data" box: one zero byte, the three-byte type (21 here, a signed integer in Apple's QuickTime File Format
+	// "Well-known types"), the four-byte locale, then the value. A type past three bytes cannot be written.
+	[TestMethod]
+	public void Mp4FreeformAtom_WritesTheMeanTheNameAndTheTypedData ()
+	{
+		var box = TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", 21, [0x06], locale: 0x01020304);
+
+		CollectionAssert.AreEqual (new byte[] {
+			0, 0, 0, 53, (byte)'-', (byte)'-', (byte)'-', (byte)'-',
+			0, 0, 0, 15, (byte)'m', (byte)'e', (byte)'a', (byte)'n', 0, 0, 0, 0, (byte)'m', (byte)'.', (byte)'n',
+			0, 0, 0, 13, (byte)'n', (byte)'a', (byte)'m', (byte)'e', 0, 0, 0, 0, (byte)'K',
+			0, 0, 0, 17, (byte)'d', (byte)'a', (byte)'t', (byte)'a', 0, 0, 0, 21, 1, 2, 3, 4, 0x06,
+		}, box);
+		CollectionAssert.AreEqual (
+			TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", 1, [(byte)'v']), TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", "v"));
+		var tooWide = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", 0x1000000, []));
+		Assert.AreEqual ("typeIndicator", tooWide.ParamName);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", -1, []));
+	}
+
 	// ASF specification rev. 01.20.03 section 3.11, the Extended Content Description Object: a Content Descriptors Count
 	// WORD, then per descriptor a Descriptor Name Length WORD, the name in UTF-16LE with its terminator, a Descriptor
 	// Value Data Type WORD, a Descriptor Value Length WORD and the value. Every WORD is little-endian.
@@ -429,6 +451,85 @@ public sealed class BuilderTests
 		CollectionAssert.AreEqual (new byte[] { 0x06, 0x00, 0x3C, 0xD8, 0xB5, 0xDF, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0xAA }, descriptor[..13]);
 		Assert.AreEqual (12 + 0x0102, descriptor.Length);
 		Assert.AreEqual ((byte)0xBB, descriptor[^1]);
+	}
+
+	[TestMethod]
+	public void Mp4LayoutBuilder_TrexAndAFragmentWithoutDefaults_WriteTheirFields ()
+	{
+		// trex (ISO/IEC 14496-12 §8.8.3): version and flags, track_ID, default_sample_description_index,
+		// default_sample_duration, default_sample_size, default_sample_flags.
+		CollectionAssert.AreEqual (
+			new byte[] {
+				0x00, 0x00, 0x00, 0x20, 0x74, 0x72, 0x65, 0x78, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x07, // track_ID 7
+				0x00, 0x00, 0x00, 0x01, // sample description 1
+				0x00, 0x00, 0x09, 0x60, // duration 2,400
+				0x00, 0x00, 0x01, 0x2C, // size 300
+				0x00, 0x00, 0x00, 0x00,
+			},
+			Mp4LayoutBuilder.Trex (7, 2400, 300));
+
+		// moof (§8.8.4) of mfhd (§8.8.5) and a traf (§8.8.6) of tfhd (§8.8.7) and trun (§8.8.8).
+		CollectionAssert.AreEqual (
+			new byte[] {
+				0x00, 0x00, 0x00, 0x44, 0x6D, 0x6F, 0x6F, 0x66,
+				0x00, 0x00, 0x00, 0x10, 0x6D, 0x66, 0x68, 0x64, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x05, // sequence_number 5
+				0x00, 0x00, 0x00, 0x2C, 0x74, 0x72, 0x61, 0x66,
+				0x00, 0x00, 0x00, 0x10, 0x74, 0x66, 0x68, 0x64,
+				0x00, 0x02, 0x00, 0x00, // default-base-is-moof and no other flag: no defaults
+				0x00, 0x00, 0x00, 0x07, // track_ID 7
+				0x00, 0x00, 0x00, 0x14, 0x74, 0x72, 0x75, 0x6E,
+				0x00, 0x00, 0x00, 0x01, // data-offset-present and no per-sample fields
+				0x00, 0x00, 0x00, 0x32, // sample_count 50
+				0x00, 0x00, 0x00, 0x4C, // data_offset 76: the 68 bytes of this moof and the 8 of an mdat header
+			},
+			Mp4LayoutBuilder.Fragment (5, 7, 50));
+	}
+
+	[TestMethod]
+	public void Mp4ChapterTestBuilder_TrexDefaults_WritesTheGivenTrexAndATextTrafWithoutDefaults ()
+	{
+		var options = new Mp4ChapterTestBuilder.Options {
+			Track = [("Ch A", 900), ("Ch B", 900)],
+			Fragment = Mp4ChapterTestBuilder.FragmentBase.TrexDefaults,
+			Trex = [(2, 900, 18), (1, 0, 0), (2, 1500, 6)],
+		};
+		var file = Mp4ChapterTestBuilder.Build (options);
+
+		// The mvex (ISO/IEC 14496-12 §8.8.1) holds the trex boxes (§8.8.3) as given, in order.
+		CollectionAssert.AreEqual (
+			new byte[] {
+				0x00, 0x00, 0x00, 0x20, 0x74, 0x72, 0x65, 0x78, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x03, 0x84, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x20, 0x74, 0x72, 0x65, 0x78, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x20, 0x74, 0x72, 0x65, 0x78, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x05, 0xDC, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00,
+			},
+			Mp4ChapterTestBuilder.Moov (file).FindChild ("mvex")!.Data.ToArray ());
+
+		// The file ends with the moof and an mdat of the two 18-byte text samples: 8 + 16 (mfhd) + 64 (traf) + 8 + 36.
+		// The traf is a tfhd (§8.8.7) with default-base-is-moof alone, a tfdt (§8.8.12) and a trun (§8.8.8) with only
+		// a data_offset, from the moof to the first text sample.
+		CollectionAssert.AreEqual (
+			new byte[] {
+				0x00, 0x00, 0x00, 0x40, 0x74, 0x72, 0x61, 0x66,
+				0x00, 0x00, 0x00, 0x10, 0x74, 0x66, 0x68, 0x64, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+				0x00, 0x00, 0x00, 0x14, 0x74, 0x66, 0x64, 0x74, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x14, 0x74, 0x72, 0x75, 0x6E, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x02, // sample_count 2
+				0x00, 0x00, 0x00, 0x60, // data_offset 96: the 88 bytes of the moof and the 8 of the mdat header
+			},
+			file[^(64 + 8 + 36)..^(8 + 36)]);
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x00, 0x00, 0x2C, 0x6D, 0x64, 0x61, 0x74, 0x00, 0x04, 0x43, 0x68, 0x20, 0x41 }, file[^(8 + 36)..^30]);
+
+		// It cannot say sizes that differ, or any size without a trex.
+		options.Track = [("Ch A", 900), ("Chapter B", 900)];
+		Assert.ThrowsExactly<ArgumentException> (() => Mp4ChapterTestBuilder.Build (options));
+		options.Track = [("Ch A", 900), ("Ch B", 900)];
+		options.Trex = null;
+		Assert.ThrowsExactly<ArgumentException> (() => Mp4ChapterTestBuilder.Build (options));
 	}
 
 	[TestMethod]

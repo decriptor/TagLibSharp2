@@ -56,17 +56,18 @@ public sealed class ApeTagTotalsTests
 
 	// Id3 null: the copy into ID3v2 is LoneTotal_CopiedIntoId3v2_StaysALoneTotal. Mp4 number null beside a total
 	// with no number is not asserted (AnyNumber): the number Mp4Tag reports there is its own rule, not this branch's.
+	// Mp4 reads a number of 0 as no number, since 0 is how its items store a total alone (#384).
 	// A part that reads as no number writes back as null, which removes its text.
 	static readonly Stored[] Table = [
 		Row (null, None, new ("7", 7, null), new ("/9", null, 9), Gone, Gone),
 		Row ("", None, new ("7", 7, null), new ("/9", null, 9), new ("", null, null), new ("", null, null)),
 		Row ("5", new (5, null), new ("7", 7, null), new ("5/9", 5, 9), Gone, new ("5", 5, null)),
 		Row ("5/12", new (5, 12), new ("7/12", 7, 12), new ("5/9", 5, 9), new ("/12", null, 12), new ("5", 5, null)),
-		Row ("0/12", new (0, 12), new ("7/12", 7, 12), new ("0/9", 0, 9), new ("/12", null, 12), new ("0", 0, null)),
+		Row ("0/12", new (0, 12), new ("7/12", 7, 12), new ("0/9", 0, 9), new ("/12", null, 12), new ("0", 0, null), mp4: new (null, 12)),
 		Row ("/12", new (null, 12), new ("7/12", 7, 12), new ("/9", null, 9), new ("/12", null, 12), Gone,
 			loneTotal: true),
-		Row ("0", new (0, null), new ("7", 7, null), new ("0/9", 0, 9), Gone, new ("0", 0, null)),
-		Row ("0/0", new (0, 0), new ("7/0", 7, 0), new ("0/9", 0, 9), new ("/0", null, 0), new ("0", 0, null), mp4: new (0, null)),
+		Row ("0", new (0, null), new ("7", 7, null), new ("0/9", 0, 9), Gone, new ("0", 0, null), mp4: None),
+		Row ("0/0", new (0, 0), new ("7/0", 7, 0), new ("0/9", 0, 9), new ("/0", null, 0), new ("0", 0, null), mp4: None),
 		Row ("A1", None, new ("7", 7, null), new ("A1/9", null, 9), Gone, new ("A1", null, null), writeBack: Gone),
 		Row ("A1/12", new (null, 12), new ("7/12", 7, 12), new ("A1/9", null, 9), new ("/12", null, 12), new ("A1", null, null),
 			loneTotal: true, writeBack: new ("/12", null, 12)),

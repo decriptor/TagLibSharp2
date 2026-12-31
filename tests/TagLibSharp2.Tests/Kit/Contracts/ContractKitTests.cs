@@ -694,7 +694,7 @@ public sealed class ContractKitTests
 	// failures that match it are applied to how it ended (ContractTestMethodAttribute.ExecuteAsync does the same with
 	// the result).
 	static (UnitTestOutcome Outcome, string? Message, string? Failure) ReadBackOutcome (ContractFixture fixture, object[] row,
-		Func<byte[], byte[]>? clearedFile = null, Func<PropertyInfo, object?>? cleared = null)
+		Func<byte[], byte[]>? clearedFile = null, Func<PropertyInfo, object?>? cleared = null, IReadOnlyList<KnownFailureAttribute>? alsoKnown = null)
 	{
 		var outcome = UnitTestOutcome.Passed;
 		string? failure = null;
@@ -704,32 +704,38 @@ public sealed class ContractKitTests
 			(outcome, failure) = (UnitTestOutcome.Failed, ex.Message);
 		}
 
-		var known = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Matches (row)).ToList ();
+		// alsoKnown: entries a test supplies, as if they were on the row's method.
+		var known = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Matches (row)).Concat (alsoKnown ?? []).ToList ();
 		var (applied, message) = ContractTestMethodAttribute.Apply (known, outcome, failure, corpus: false);
 		return (applied, message, failure);
 	}
 
 	/// <summary>
 	/// A read-back row that a known failure covers still has the file its cleared save wrote looked through: with a
-	/// sample's text left in that file the row fails, and is not inconclusive under the known failure (#384 in MP4).
-	/// The text is planted in the bytes the check is given, since no writer
-	/// leaves it today.
+	/// sample's text left in that file the row fails, and is not inconclusive under the known failure. No entry covers
+	/// a read-back row whose cleared save is reached now (#370 and #384 are fixed), so the row is made to keep its disc
+	/// number, by clearing that member with the value it holds, and is given an entry that says so. The text is planted
+	/// in the bytes the check is given, since no writer leaves it today.
 	/// </summary>
 	[TestMethod]
-	[DataRow ("m4a", "view", 384, 2)]
-	public void ReadBack_ARowWithAKnownFailure_FailsWhenItsClearedFileStillHoldsASample (string fixtureName, string variant, int issue, int disc)
+	[DataRow ("m4a", "view")]
+	[DataRow ("mp3.bare", "Id3v2Tag.v4")]
+	[DataRow ("mp3.v24", "view")]
+	public void ReadBack_ARowWithAKnownFailure_FailsWhenItsClearedFileStillHoldsASample (string fixtureName, string variant)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
 		var row = ReadBackRowOf (fixtureName, variant);
+		object? KeepsTheDisc (PropertyInfo member) => member.Name == "DiscNumber" ? ReadBackContract.Sample (member, "ascii") : TagMemberSamples.Cleared (member);
+		KnownFailureAttribute[] entry = [DiscNumberKept (fixtureName, variant)];
 
-		var asItIs = ReadBackOutcome (fixture, row);
-		var withText = ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8]);
+		var asItIs = ReadBackOutcome (fixture, row, cleared: KeepsTheDisc, alsoKnown: entry);
+		var withText = ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8], KeepsTheDisc, entry);
 
 		Assert.AreEqual (UnitTestOutcome.Inconclusive, asItIs.Outcome, asItIs.Message);
-		StringAssert.Contains (asItIs.Message, $"known failure #{issue} ", StringComparison.Ordinal);
+		StringAssert.Contains (asItIs.Message, "known failure #384 ", StringComparison.Ordinal);
 		Assert.AreEqual (UnitTestOutcome.Failed, withText.Outcome, withText.Message);
 		StringAssert.Contains (withText.Message, "the row fails otherwise than its Expect", StringComparison.Ordinal);
-		StringAssert.Contains (withText.Message, $"cleared DiscNumber: the tag still reports {disc} after it was set to <null>", StringComparison.Ordinal);
+		StringAssert.Contains (withText.Message, "cleared DiscNumber: the tag still reports 2 after it was set to <null>", StringComparison.Ordinal);
 		StringAssert.Contains (withText.Message, "cleared Mood: the saved file still holds \"v-Mood\" (utf-8)", StringComparison.Ordinal);
 	}
 
@@ -826,23 +832,28 @@ public sealed class ContractKitTests
 		Assert.AreEqual ("cleared PerformersRole: the tag still reports 1 value(s) [] after it was set to []", string.Join ("; ", held));
 	}
 
-	// The entry for the disc number that outlives a null says the number: the 2 that was set, where MP4 keeps it
-	// (#384). A row that ends with another number, or a fraction that starts with it, is not
-	// that failure. None of them takes a corpus row, on which the cleared step that shows the failure does not run.
+	// An entry for a disc number that outlives a null says the number: here the 2 the rows set. A row that ends with
+	// another number, or a fraction that starts with it, is not that failure, and the entry takes no corpus row, on
+	// which the cleared step that shows the failure does not run. (No such entry is in force now: #370 and #384, which
+	// had them, are fixed.)
 	[TestMethod]
 	public void ReadBack_AnotherDiscNumberKept_IsNotTheKnownFailure ()
 	{
-		var entries = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Issue is 384).ToList ();
+		const string number = "2";
+		var entry = DiscNumberKept ("m4a|m4a.*", "*");
 
-		Assert.HasCount (1, entries);
-		foreach (var entry in entries) {
-			var number = "2";
-			Assert.IsTrue (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {number} after it was set to <null>"), entry.Expect);
-			foreach (var other in new[] { number == "1" ? "2" : "1", "3", number + "2", number + "00", number + ".5", $"\"{number}\"", "2" + number })
-				Assert.IsFalse (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {other} after it was set to <null>"), $"{entry.Expect} explains {other}");
-			Assert.IsFalse (entry.ExplainsLine ($"  cleared TotalDiscs: the tag still reports {number} after it was set to <null>"), entry.Expect);
-			foreach (var corpus in new[] { "corpus:song.mp3", "corpus:song.m4a", "corpus:m4a.x", "corpus:mp3.v24" })
-				Assert.IsFalse (entry.Matches ([corpus, entry.Row[1].Split ('|')[0]]), $"#{entry.Issue} takes {corpus}");
-		}
+		Assert.IsTrue (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {number} after it was set to <null>"), entry.Expect);
+		foreach (var other in new[] { "1", "3", number + "2", number + "00", number + ".5", $"\"{number}\"", "1" + number })
+			Assert.IsFalse (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {other} after it was set to <null>"), $"{entry.Expect} explains {other}");
+		Assert.IsFalse (entry.ExplainsLine ($"  cleared TotalDiscs: the tag still reports {number} after it was set to <null>"), entry.Expect);
+		foreach (var corpus in new[] { "corpus:song.mp3", "corpus:song.m4a", "corpus:m4a.x", "corpus:mp3.v24" })
+			Assert.IsFalse (entry.Matches ([corpus, entry.Row[1].Split ('|')[0]]), $"#{entry.Issue} takes {corpus}");
 	}
+
+	// An entry of the kind #370 and #384 had: the number is followed by the rest of the sentence, so the text is in no
+	// line that reports 22 or 2.5.
+	static KnownFailureAttribute DiscNumberKept (params string[] row) => new (384, row) {
+		Expect = "cleared DiscNumber: the tag still reports 2 after it was set to <null>",
+		Why = "an entry for the Kit's own tests: a tag that keeps the disc number a null was set over",
+	};
 }

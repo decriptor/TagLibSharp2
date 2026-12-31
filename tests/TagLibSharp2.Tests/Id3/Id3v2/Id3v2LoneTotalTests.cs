@@ -343,25 +343,24 @@ public class Id3v2LoneTotalTests
 		from version in Versions
 		select new object[] { part, version };
 
-	// An MP4 tag has no total alone: its trkn and disk atoms hold a number beside the total, and Mp4Tag reads the 0
-	// there as a number, which CopyTo copies like any other. The ID3v2 tag holds the 0 the source reports and invents
-	// no 1. A total alone in ID3v2 gives the MP4 tag its total, and the number an MP4 tag reads beside one.
+	// An MP4 tag's trkn and disk atoms hold a number beside the total, and a total alone is stored as 0 of the total,
+	// which Mp4Tag reads as no number (#384). So a total alone copies as a total alone, in both directions.
 	[TestMethod]
 	[DynamicData (nameof (Mp4Rows))]
-	public void CopyTo_AnMp4Total_IntoId3v2AndBack_BringsTheNumberMp4Reads (Part part, byte version)
+	public void CopyTo_AnMp4Total_IntoId3v2AndBack_IsATotalAlone (Part part, byte version)
 	{
 		var source = new Mp4Tag ();
 		part.SetTotal (source, 12);
-		Assert.AreEqual (0u, part.Number (source), "the number an MP4 tag reads beside a total alone");
+		Assert.IsNull (part.Number (source), "the number an MP4 tag reads beside a total alone");
 		var target = TagOf (part, null, version);
 
 		source.CopyTo (target);
 
-		Assert.AreEqual (1, Bytes.Count (target.Render ().ToArray (), Frame (part.Frame, "0/12", version)), "the frame, whole");
+		Assert.AreEqual (1, Bytes.Count (target.Render ().ToArray (), Frame (part.Frame, "/12", version)), "the frame, whole");
 
 		var back = new Mp4Tag ();
 		TagOf (part, "/12", version).CopyTo (back);
-		Assert.AreEqual (0u, part.Number (back), "number, from a total alone in ID3v2");
+		Assert.IsNull (part.Number (back), "number, from a total alone in ID3v2");
 		Assert.AreEqual (12u, part.Total (back), "total, from a total alone in ID3v2");
 	}
 

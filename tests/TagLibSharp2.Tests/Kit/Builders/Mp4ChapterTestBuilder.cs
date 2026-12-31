@@ -116,6 +116,12 @@ internal static class Mp4ChapterTestBuilder
 		/// that does not parse in front of the text traf (3), which leaves that traf unread.
 		/// </summary>
 		public int FragmentTail { get; set; }
+
+		/// <summary>
+		/// The trex boxes of the mvex (§8.8.3), in this order: track_ID, default sample duration and default sample
+		/// size. Null: one for each track, with no defaults.
+		/// </summary>
+		public (uint TrackId, uint Duration, uint Size)[]? Trex { get; set; }
 	}
 
 	/// <summary>How a test traf locates its data (ISO 14496-12 §8.8.7).</summary>
@@ -135,6 +141,12 @@ internal static class Mp4ChapterTestBuilder
 		/// the trun has only a data_offset. Every sample takes the first sample's size and duration.
 		/// </summary>
 		TfhdDefaults,
+
+		/// <summary>
+		/// default-base-is-moof and no defaults in the tfhd; the trun has only a data_offset. Every sample takes the
+		/// size and duration of the track's trex (<see cref="Options.Trex"/>).
+		/// </summary>
+		TrexDefaults,
 	}
 
 	internal static byte[] AudioPayload (int sampleSize = AudioSampleSize)
@@ -181,6 +193,8 @@ internal static class Mp4ChapterTestBuilder
 	{
 		var audio = AudioPayload (options.AudioSampleSize);
 		var text = TextPayload (options, out var textSizes);
+		if (options.Fragment == FragmentBase.TrexDefaults && (options.Trex is null || textSizes.Distinct ().Count () != 1))
+			throw new ArgumentException ("TrexDefaults needs Trex and text samples of one size: the tfhd and the trun give no size.", nameof (options));
 		var durations = options.Track?.Select (t => t.Duration).ToArray () ?? [.. textSizes.Select (_ => 600u)];
 		var ftyp = Mp4TestBuilder.CreateFtypBox (options.MajorBrand, 0, options.MajorBrand, "iso6");
 		var audioMdat = Mp4TestBuilder.CreateBox ("mdat", audio);
@@ -209,13 +223,14 @@ internal static class Mp4ChapterTestBuilder
 		}
 
 		var entries = new List<byte> ();
-		for (var i = 0; mode != FragmentBase.TfhdDefaults && i < sizes.Length; i++)
+		for (var i = 0; mode is not (FragmentBase.TfhdDefaults or FragmentBase.TrexDefaults) && i < sizes.Length; i++)
 			entries.AddRange ([.. U32 (durations[i]), .. U32 (sizes[i])]);
 
 		var (tfhdFlags, tfhdBody, trunFlags, trunOffset) = mode switch {
 			FragmentBase.Moof => (0x020000u, U32 (TextTrackId), 0x301u, U32 ((uint)(textStart - moofStart))),
 			FragmentBase.Explicit => (0x1u, [.. U32 (TextTrackId), .. U64 ((ulong)textStart)], 0x300u, Array.Empty<byte> ()),
 			FragmentBase.TfhdDefaults => (0x02001Au, [.. U32 (TextTrackId), .. U32 (1), .. U32 (durations[0]), .. U32 (sizes[0])], 0x1u, U32 ((uint)(textStart - moofStart))),
+			FragmentBase.TrexDefaults => (0x020000u, U32 (TextTrackId), 0x1u, U32 ((uint)(textStart - moofStart))),
 			_ => (0u, U32 (TextTrackId), 0x300u, Array.Empty<byte> ()),
 		};
 		if (tail == 3)
@@ -299,9 +314,12 @@ internal static class Mp4ChapterTestBuilder
 			children.Add (EmptyTrak (SoundTrackId, "soun"));
 
 		if (options.Fragment is not null || options.Mvex) {
-			static byte[] Trex (uint id) => Mp4TestBuilder.CreateFullBox ("trex", 0, 0, [.. U32 (id), .. U32 (1), .. new byte[12]]);
+			static byte[] Trex (uint id, uint duration = 0, uint size = 0) =>
+				Mp4TestBuilder.CreateFullBox ("trex", 0, 0, [.. U32 (id), .. U32 (1), .. U32 (duration), .. U32 (size), .. new byte[4]]);
 			var includeText = options.Fragment is not null || hasTrack;
-			children.Add (Mp4TestBuilder.CreateBox ("mvex", [.. Trex (AudioTrackId), .. (includeText ? Trex (TextTrackId) : [])]));
+			children.Add (Mp4TestBuilder.CreateBox ("mvex", options.Trex is { } trex
+				? [.. trex.SelectMany (t => Trex (t.TrackId, t.Duration, t.Size))]
+				: [.. Trex (AudioTrackId), .. (includeText ? Trex (TextTrackId) : [])]));
 		}
 
 		var udta = new List<byte[]> ();

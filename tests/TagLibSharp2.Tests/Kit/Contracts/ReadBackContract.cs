@@ -31,10 +31,6 @@ public sealed class ReadBackContract
 {
 	static readonly IReadOnlyList<PropertyInfo> Members = TagMemberSamples.Settable;
 
-	// What the cleared step says of the disc number after a null: MP4 keeps the number that was set (#384). The value is
-	// followed by the rest of the sentence, so the text is in no line that reports 22 or 2.5.
-	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 2 after it was set to <null>";
-
 	// The value a member is set to: its TagMemberSamples value, but a disc number of 2 of 4 (there 1 of 2). No other
 	// number sample is 2 or 4 (the track is 3 of 9), so a writer that puts one number where another belongs shows.
 	internal static object Sample (PropertyInfo member, string samples) => member.Name switch {
@@ -71,8 +67,6 @@ public sealed class ReadBackContract
 	[DynamicData (nameof (Rows))]
 	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
 		Expect = "has a character Latin-1 cannot hold", Why = "an MP3 with only an ID3v1 tag refuses a save of a value ID3v1 cannot hold")]
-	[KnownFailure (384, "m4a|m4a.*", "*",
-		Expect = DiscNumberKept, Why = "DiscNumber = null on an MP4 tag whose disk atom holds a total keeps the number")]
 	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples) =>
 		Check (FormatRegistry.Named (fixtureName), variantName, saveName, readName, samples);
 

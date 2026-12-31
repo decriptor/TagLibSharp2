@@ -721,7 +721,10 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 	/// </summary>
 	/// <param name="mean">The mean (namespace) identifier.</param>
 	/// <param name="name">The name identifier.</param>
-	/// <returns>The value, or null if not present.</returns>
+	/// <returns>
+	/// The first value that is text, or null if there is none: a <c>data</c> atom of a type other than 1 (UTF-8) or 0
+	/// (no type stated) is not text.
+	/// </returns>
 	public string? GetFreeformTag (string mean, string name)
 	{
 		if (Tag is null)
@@ -1384,9 +1387,11 @@ public sealed class Mp4File : IMediaFile, IPictureSkippable
 
 		uint defaultDuration = 0;
 		uint defaultSize = 0;
+		// A track has one trex (§8.8.3). Of two, the first gives the defaults, as ffprobe 9.1 reads such a file and as
+		// the chapter reader does (#402).
 		foreach (var trex in mvex.Children) {
-			if (trex.Type == "trex")
-				Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize);
+			if (trex.Type == "trex" && Mp4SampleTable.ApplyTrex (trex.Data.Span, trackId, ref defaultDuration, ref defaultSize))
+				break;
 		}
 
 		return Mp4SampleTable.FragmentSamples (moofs, trackId, defaultDuration, defaultSize, fileLength);

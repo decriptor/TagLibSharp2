@@ -78,6 +78,10 @@ public sealed class PicardTagMappingTests
 		("ID3v2.3", "AcoustIdFingerprint", "ACOUSTID_FINGERPRINT"),
 		("APEv2", "MusicBrainzRecordingId", "MUSICBRAINZ_RECORDINGID"),
 		("APEv2", "MusicBrainzTrackId", "MUSICBRAINZ_RECORDINGID"),
+		// Not names this library wrote: the APE key table's own (https://wiki.hydrogenaud.io/index.php?title=APE_key,
+		// rows "EAN/UPC | EAN-13/UPC-A bar code identifier" and "Catalog | Catalog number"), under the same rule (#383).
+		("APEv2", "Barcode", "EAN/UPC"),
+		("APEv2", "CatalogNumber", "Catalog"),
 		("ASF", "MusicBrainzRecordingId", "MusicBrainz/Recording Id"),
 		("ASF", "MusicBrainzTrackId", "MusicBrainz/Recording Id"),
 		("MP4", "MusicBrainzRecordingId", "com.apple.iTunes|MusicBrainz Recording Id"),
