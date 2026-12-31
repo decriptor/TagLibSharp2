@@ -413,7 +413,7 @@ public class TagCopyExtendedTests
 	// A Vorbis comment holds the flag as a COMPILATION field, and this source has none, so the target's field stays
 	// as it was written.
 	[TestMethod]
-	public void CopyTo_SourceWithoutACompilationField_LeavesTheTargetsField ()
+	public void CopyTo_IsCompilationFalse_DoesNotOverwrite ()
 	{
 		var source = new VorbisComment { IsCompilation = false };
 		Assert.IsNull (source.GetValue ("COMPILATION"), "the source holds no COMPILATION field");
@@ -421,6 +421,7 @@ public class TagCopyExtendedTests
 
 		source.CopyTo (target);
 
+		Assert.IsTrue (target.IsCompilation);
 		Assert.AreEqual ("1", target.GetValue ("COMPILATION"));
 	}
 

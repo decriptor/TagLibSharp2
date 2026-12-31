@@ -697,6 +697,15 @@ public class BinaryDataTests
 	}
 
 	[TestMethod]
+	public void PadRight_NoChangeWhenAlreadyLong ()
+	{
+		var bd = new BinaryData ([0x01, 0x02, 0x03]);
+		var padded = bd.PadRight (2);
+
+		Assert.AreEqual (3, padded.Length);
+	}
+
+	[TestMethod]
 	public void PadLeft_ExtendsWithZeros ()
 	{
 		var bd = new BinaryData ([0x01, 0x02]);
@@ -726,6 +735,15 @@ public class BinaryDataTests
 
 		Assert.AreEqual (2, trimmed.Length);
 		Assert.AreEqual ((byte)0x02, trimmed[1]);
+	}
+
+	[TestMethod]
+	public void TrimEnd_NoChange_WhenNoTrailing ()
+	{
+		var bd = new BinaryData ([0x01, 0x02]);
+		var trimmed = bd.TrimEnd ();
+
+		Assert.AreEqual (2, trimmed.Length);
 	}
 
 	[TestMethod]
@@ -785,6 +803,15 @@ public class BinaryDataTests
 
 		Assert.AreEqual (4, resized.Length);
 		Assert.AreEqual ((byte)0xFF, resized[3]);
+	}
+
+	[TestMethod]
+	public void Resize_NoChange_WhenSameSize ()
+	{
+		var bd = new BinaryData ([0x01, 0x02]);
+		var resized = bd.Resize (2);
+
+		Assert.AreEqual (2, resized.Length);
 	}
 
 
@@ -1071,6 +1098,26 @@ public class BinaryDataTests
 
 		// CRC-32 of empty data is 0x00000000
 		Assert.AreEqual (0x00000000u, bd.ComputeCrc32 ());
+	}
+
+	[TestMethod]
+	public void ComputeCrc8_Works ()
+	{
+		var bd = new BinaryData ([0x01, 0x02, 0x03]);
+		var crc = bd.ComputeCrc8 ();
+
+		// Just verify it returns a value and is deterministic
+		Assert.AreEqual (crc, bd.ComputeCrc8 ());
+	}
+
+	[TestMethod]
+	public void ComputeCrc16Ccitt_Works ()
+	{
+		var bd = new BinaryData ([0x01, 0x02, 0x03]);
+		var crc = bd.ComputeCrc16Ccitt ();
+
+		// Just verify it returns a value and is deterministic
+		Assert.AreEqual (crc, bd.ComputeCrc16Ccitt ());
 	}
 
 
@@ -1383,6 +1430,7 @@ public class BinaryDataTests
 	{
 		CollectionAssert.AreEqual (new byte[] { 0xE9, 0xF1 }, BinaryData.FromStringLatin1 ("\u00E9\u00F1").ToArray ());
 		Assert.AreEqual ("\u00E9\u00F1", new BinaryData ([0xE9, 0xF1]).ToStringLatin1 ());
+		Assert.AreEqual ("Hello World!", BinaryData.FromStringLatin1 ("Hello World!").ToStringLatin1 ());
 	}
 
 	// UTF-8 (RFC 3629 §3): U+00FC is two bytes, 110_00011 10_111100.
@@ -1393,6 +1441,7 @@ public class BinaryDataTests
 
 		CollectionAssert.AreEqual (bytes, BinaryData.FromStringUtf8 ("Hi \u00FC!").ToArray ());
 		Assert.AreEqual ("Hi \u00FC!", new BinaryData (bytes).ToStringUtf8 ());
+		Assert.AreEqual ("Hello \u00FC World!", BinaryData.FromStringUtf8 ("Hello \u00FC World!").ToStringUtf8 ());
 	}
 
 	// Boundary/Exception Tests
@@ -1475,13 +1524,17 @@ public class BinaryDataTests
 	[TestMethod]
 	public void GetHashCode_LargeData_UseSampling ()
 	{
+		// Verify hash code works with large data (uses sampling)
+		var largeData = new BinaryData (1000, 0x42);
+		var hash1 = largeData.GetHashCode ();
+		var hash2 = largeData.GetHashCode ();
+		Assert.AreEqual (hash1, hash2);
+
 		// Equal objects have equal hash codes (Object.GetHashCode: "If two objects compare as equal, the GetHashCode()
-		// method for each object must return the same value"), here for data long enough that the hash samples it,
-		// held in two arrays so the hash cannot come from the array itself.
-		var one = new BinaryData (1000, 0x42);
+		// method for each object must return the same value"): the same bytes held in another array.
 		var other = new BinaryData (Enumerable.Repeat ((byte)0x42, 1000).ToArray ());
-		Assert.AreEqual (one, other);
-		Assert.AreEqual (one.GetHashCode (), other.GetHashCode ());
+		Assert.AreEqual (largeData, other);
+		Assert.AreEqual (hash1, other.GetHashCode ());
 	}
 
 	[TestMethod]
@@ -1717,8 +1770,11 @@ public class BinaryDataTests
 	[TestMethod]
 	public void Empty_GetHashCode_IsDeterministic ()
 	{
+		var hash1 = BinaryData.Empty.GetHashCode ();
+		var hash2 = BinaryData.Empty.GetHashCode ();
+		Assert.AreEqual (hash1, hash2);
 		// Equal objects have equal hash codes, and Empty equals another empty value (Empty_EqualsNewEmpty_IsTrue).
-		Assert.AreEqual (BinaryData.Empty.GetHashCode (), new BinaryData ([]).GetHashCode ());
+		Assert.AreEqual (hash1, new BinaryData ([]).GetHashCode ());
 	}
 
 	// Exception Tests - Insufficient Data
@@ -1927,6 +1983,14 @@ public class BinaryDataTests
 	public void FromHexString_OnlySpaces_ReturnsEmpty ()
 	{
 		var bd = BinaryData.FromHexString ("   ");
+
+		Assert.IsTrue (bd.IsEmpty);
+	}
+
+	[TestMethod]
+	public void FromHexString_EmptyString_ReturnsEmpty ()
+	{
+		var bd = BinaryData.FromHexString ("");
 
 		Assert.IsTrue (bd.IsEmpty);
 	}

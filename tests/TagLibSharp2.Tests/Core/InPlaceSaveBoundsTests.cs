@@ -124,9 +124,9 @@ public sealed class InPlaceSaveBoundsTests
 	// (PoolAllocations), so those bytes are taken out and what is left is what the save itself allocates. A pooled
 	// buffer over the ceiling, as one the size of the payload would be, fails by itself.
 	//
-	// The file is in memory (FixedFiles), in buffers made before anything is measured. On a disk, saves that follow
-	// each other within milliseconds fail now and then on Windows with "Unable to remove the file to be replaced",
-	// while a scanner still holds the file just written.
+	// The file is in memory (FixedFiles), in buffers made before anything is measured, so the four saves that follow
+	// each other do not depend on a disk either: #382 lists saves over a real file that fail on a loaded Windows
+	// machine with "Unable to remove the file to be replaced".
 	static long InPlaceSave (byte[] bytes, string extension, Action? beforeEachSave = null, Action<PoolAllocations>? afterEachSave = null)
 	{
 		var files = new FixedFiles (bytes.Length + 64 * 1024);

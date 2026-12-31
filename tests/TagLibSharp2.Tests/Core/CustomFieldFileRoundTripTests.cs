@@ -199,7 +199,7 @@ public class CustomFieldFileRoundTripTests
 	// MediaInfo 26.12 show "a" alone, and so does ffprobe 9.1 (TAG:MY_CUSTOM_FIELD=a) once the one audio frame is
 	// repeated twenty times so that it opens the file.
 	[TestMethod]
-	public void Mp3_Id3v23Tag_SeveralValues_AreStoredNulJoined_AndAV23ReaderShowsTheFirst ()
+	public void Mp3_Id3v23Tag_RoundTripsSeveralValues ()
 	{
 		var original = CreateMinimalMp3 (version: 3);
 		var file = Mp3File.Read (original).File!;
@@ -216,7 +216,9 @@ public class CustomFieldFileRoundTripTests
 		Assert.AreEqual ("a", System.Text.Encoding.Latin1.GetString (value.Slice (0, value.IndexOf ((byte)0))), "what a v2.3 reader shows");
 
 		// This library reads its own list back.
-		AssertValues (Mp3File.Read (saved).File!.Tag!.GetCustomField (Name), "a", "b");
+		var reopened = Mp3File.Read (saved).File!;
+		Assert.AreEqual (3, reopened.Id3v2Tag!.Version);
+		AssertValues (reopened.Tag!.GetCustomField (Name), "a", "b");
 	}
 
 	[TestMethod]

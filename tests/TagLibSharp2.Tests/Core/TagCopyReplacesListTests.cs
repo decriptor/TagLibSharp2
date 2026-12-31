@@ -371,7 +371,9 @@ public class TagCopyReplacesListTests
 		ape.CopyTo (ape, TagCopyOptions.All);
 		Assert.AreEqual ("P1|P2", string.Join ("|", ape.Performers));
 		Assert.AreEqual ("Rock|Pop", string.Join ("|", ape.Genres));
-		// Publisher has no list member, so its two values are checked where they are stored: an APEv2 item holds a
+		// The single-value getter joins a list with ", ", a rule of this library's with no outside source (#345).
+		Assert.AreEqual ("Lab1, Lab2", ape.GetValue ("Publisher"));
+		// Publisher has no list member, so its two values are also checked where they are stored: an APEv2 item holds a
 		// list as UTF-8 strings separated by one zero byte (APEv2 specification, the item value), which is what
 		// SetValue was given.
 		Assert.AreEqual (1, Bytes.Count (ape.RenderWithOptions (includeHeader: true).ToArray (), "Lab1\0Lab2"u8));

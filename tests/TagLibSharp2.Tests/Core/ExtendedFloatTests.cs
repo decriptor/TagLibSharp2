@@ -154,6 +154,30 @@ public class ExtendedFloatTests
 			Assert.AreEqual (0, b);
 	}
 
+	[TestMethod]
+	public void FromDouble_RoundTrip_PreservesValue ()
+	{
+		var values = new[] { 44100.0, 48000.0, 96000.0, 192000.0, 22050.0, 8000.0, 1.0, 0.5 };
+
+		foreach (var original in values) {
+			var bytes = ExtendedFloat.FromDouble (original);
+			var roundTripped = ExtendedFloat.ToDouble (bytes);
+
+			Assert.AreEqual (original, roundTripped, original * 0.0001,
+				$"Round-trip failed for {original}");
+		}
+	}
+
+	[TestMethod]
+	public void FromDouble_NegativeValues_RoundTrip ()
+	{
+		var original = -44100.0;
+		var bytes = ExtendedFloat.FromDouble (original);
+		var roundTripped = ExtendedFloat.ToDouble (bytes);
+
+		Assert.AreEqual (original, roundTripped, 0.001);
+	}
+
 	// Each value as its ten bytes, worked out by hand from the layout above: the value is 1.f x 2^e, the exponent
 	// field is e + 16383 (0x3FFF) and the mantissa is the value's bits from its leading 1, left-aligned in 64 bits.
 	// 48000 = 0xBB80 has 16 bits, so e = 15: 0x400E, mantissa BB80; 96000 and 192000 are that doubled (0x400F,

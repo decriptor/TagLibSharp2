@@ -304,10 +304,10 @@ public class CombinedTagTests
 	[TestMethod]
 	[DataRow ("0", DisplayName = "TCMP of 0 in the first tag")]
 	[DataRow (null, DisplayName = "no TCMP in the first tag")]
-	public void IsCompilation_FirstTagFalse_IsNotReplacedByALaterTag (string? tcmp)
+	public void IsCompilation_PrimaryFalseWins (string? tcmp)
 	{
 		var primary = tcmp is null
-			? new Id3v2Tag ()
+			? new Id3v2Tag { IsCompilation = false }
 			: Id3v2Tag.Read (TestBuilders.Id3v2.CreateTagWithTextFrame ("TCMP", tcmp, version: 4)).Tag!;
 		Assert.AreEqual (tcmp, primary.GetTextFrame ("TCMP"), "the fixture stores the flag as the row says");
 		var secondary = new Id3v2Tag { IsCompilation = true };

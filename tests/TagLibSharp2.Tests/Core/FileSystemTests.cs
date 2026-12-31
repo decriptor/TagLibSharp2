@@ -1568,9 +1568,8 @@ public sealed class AtomicFileWriterTests
 	}
 
 	// A directory is swept at most once an interval. The files and their ages are in memory and the clock is the
-	// test's, so nothing here waits on a disk, a scanner or the time of day (#382): on a disk the three saves replace
-	// one file within milliseconds, which fails now and then on Windows with "Unable to remove the file to be
-	// replaced".
+	// test's, so nothing here depends on a disk or the time of day: on a disk, where the three saves replace one
+	// file within milliseconds, this test failed now and then on a loaded machine (#382).
 	[TestMethod]
 	public void Write_SecondSaveInSameDirectory_DoesNotDeleteTempAgedAfterFirstSave ()
 	{

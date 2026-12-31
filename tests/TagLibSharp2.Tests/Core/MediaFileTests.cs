@@ -329,6 +329,28 @@ public class MediaFileTests
 	}
 
 	[TestMethod]
+	public void GetFileAs_DsfFile_ReturnsCorrectType ()
+	{
+		var data = CreateMinimalDsf ();
+		var result = MediaFile.ReadFromData (data);
+
+		var dsfFile = result.GetFileAs<DsfFile> ();
+
+		Assert.IsNotNull (dsfFile);
+	}
+
+	[TestMethod]
+	public void GetFileAs_DffFile_ReturnsCorrectType ()
+	{
+		var data = CreateMinimalDff ();
+		var result = MediaFile.ReadFromData (data);
+
+		var dffFile = result.GetFileAs<DffFile> ();
+
+		Assert.IsNotNull (dffFile);
+	}
+
+	[TestMethod]
 	public void OpenFromData_ValidAsf_ReturnsAsfFile ()
 	{
 		var data = AsfTestBuilder.CreateMinimalWma (title: "MediaFile Test");
@@ -399,6 +421,17 @@ public class MediaFileTests
 		Assert.AreEqual (MediaFormat.Musepack, result.Format);
 		Assert.IsNotNull (result.File);
 		Assert.IsInstanceOfType<MusepackFile> (result.File);
+	}
+
+	[TestMethod]
+	public void GetFileAs_MusepackFile_ReturnsCorrectType ()
+	{
+		var data = TestBuilders.Musepack.CreateSv7 ();
+		var result = MediaFile.ReadFromData (data);
+
+		var mpcFile = result.GetFileAs<MusepackFile> ();
+
+		Assert.IsNotNull (mpcFile);
 	}
 
 	// DSD chunk (28) + fmt chunk (52) + data chunk (12 header + 88 audio): 180 bytes.
