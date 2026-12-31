@@ -335,19 +335,23 @@ static class SvgSize
 		if (end < 0)
 			return false;
 		var parts = tag.Substring (i, end - i).Replace (',', ' ').Split ((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-		return parts.Length >= 4 && TryWhole (parts[2], out width) && TryWhole (parts[3], out height);
+		return parts.Length >= 4 && TryViewBoxSize (parts[2], out width) && TryViewBoxSize (parts[3], out height);
 	}
 
-	static bool TryWhole (string text, out int value)
+	// A viewBox width or height as a whole size. The text is one <number> (SVG 1.1 §4.2: an optional sign, digits with
+	// an optional fraction, an optional exponent) and nothing else, so "30.5px" is not a size. A fraction rounds to the
+	// nearest whole number and a half rounds up, as ImageMagick 7.1.2 reports it (30.4 is 30, 30.5 is 31, 0.5 is 1).
+	static bool TryViewBoxSize (string text, out int value)
 	{
-		var length = 0;
-		while (length < text.Length && text[length] != '.')
-			length++;
-#if NETSTANDARD2_0
-		var whole = length == text.Length ? text : text.Substring (0, length);
-		return int.TryParse (whole, NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value > 0;
-#else
-		return int.TryParse (text.AsSpan (0, length), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value > 0;
-#endif
+		value = 0;
+		var start = text[0] == '+' ? 1 : 0;
+		var end = start;
+		if (!TrySkipNumber (text, ref end) || end != text.Length || !TryParseNumber (text, start, end - start, out var number))
+			return false;
+		var rounded = Math.Round (number, MidpointRounding.AwayFromZero);
+		if (!(rounded >= 1 && rounded <= int.MaxValue))
+			return false;
+		value = (int)rounded;
+		return true;
 	}
 }
