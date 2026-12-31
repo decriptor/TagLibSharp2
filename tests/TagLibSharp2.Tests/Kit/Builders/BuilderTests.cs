@@ -389,6 +389,27 @@ public sealed class BuilderTests
 		}, box);
 	}
 
+	// An iTunes freeform item: a "----" box holding a "mean" and a "name" box, each version and flags then the text, and
+	// a "data" box: one zero byte, the three-byte type (21 here, a signed integer in Apple's QuickTime File Format
+	// "Well-known types"), the four-byte locale, then the value. A type past three bytes cannot be written.
+	[TestMethod]
+	public void Mp4FreeformAtom_WritesTheMeanTheNameAndTheTypedData ()
+	{
+		var box = TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", 21, [0x06], locale: 0x01020304);
+
+		CollectionAssert.AreEqual (new byte[] {
+			0, 0, 0, 53, (byte)'-', (byte)'-', (byte)'-', (byte)'-',
+			0, 0, 0, 15, (byte)'m', (byte)'e', (byte)'a', (byte)'n', 0, 0, 0, 0, (byte)'m', (byte)'.', (byte)'n',
+			0, 0, 0, 13, (byte)'n', (byte)'a', (byte)'m', (byte)'e', 0, 0, 0, 0, (byte)'K',
+			0, 0, 0, 17, (byte)'d', (byte)'a', (byte)'t', (byte)'a', 0, 0, 0, 21, 1, 2, 3, 4, 0x06,
+		}, box);
+		CollectionAssert.AreEqual (
+			TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", 1, [(byte)'v']), TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", "v"));
+		var tooWide = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", 0x1000000, []));
+		Assert.AreEqual ("typeIndicator", tooWide.ParamName);
+		Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.Mp4.CreateFreeformAtom ("m.n", "K", -1, []));
+	}
+
 	// ASF specification rev. 01.20.03 section 3.11, the Extended Content Description Object: a Content Descriptors Count
 	// WORD, then per descriptor a Descriptor Name Length WORD, the name in UTF-16LE with its terminator, a Descriptor
 	// Value Data Type WORD, a Descriptor Value Length WORD and the value. Every WORD is little-endian.

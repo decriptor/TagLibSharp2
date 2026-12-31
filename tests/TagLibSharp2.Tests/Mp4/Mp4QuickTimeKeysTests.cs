@@ -1401,6 +1401,168 @@ public class Mp4QuickTimeKeysTests
 		Assert.IsNull (plainTag.QuickTimeKeys, "saving into a keyed target must not mutate the assigned tag");
 	}
 
+	// ── #404: a freeform field read under an older name and set is written under its current name ──
+
+	// The key a keyed meta names each field by, under the name a set replaces and under the name a set writes. A key
+	// that is no known name is a com.apple.iTunes freeform field of that name, and "mean:name" one of another mean.
+	// The upper-case ReplayGain names are Picard's (#393); the org.musicbrainz mean and "MusicBrainz Recording Id" are
+	// what this library wrote before 0.8.0 (#364).
+	public static IEnumerable<object[]> RenamedFreeformFields () => [
+		["ReplayGainTrackGain", "REPLAYGAIN_TRACK_GAIN", "replaygain_track_gain"],
+		["ReplayGainAlbumPeak", "REPLAYGAIN_ALBUM_PEAK", "replaygain_album_peak"],
+		["MusicBrainzReleaseId", "org.musicbrainz:MusicBrainz Album Id", "MusicBrainz Album Id"],
+		["MusicBrainzRecordingId", "org.musicbrainz:MusicBrainz Track Id", "MusicBrainz Track Id"],
+		["MusicBrainzRecordingId", "MusicBrainz Recording Id", "MusicBrainz Track Id"],
+		["MusicBrainzTrackId", "org.musicbrainz:MusicBrainz Recording Id", "MusicBrainz Track Id"],
+	];
+
+	// "The atom type for each metadata item atom should be set equal to the index of the key" (QTFF, "Metadata item
+	// atom"), so the item under the new name has that name's key, the fourth, and stands where the old item stood. The
+	// old key stays, as every key a set leaves without an item does: the other items keep their indexes.
+	[TestMethod]
+	[DynamicData (nameof (RenamedFreeformFields))]
+	public void KeyedList_FieldSetUnderItsNewName_StaysBetweenItsNeighbours (string property, string oldKey, string newKey)
+	{
+		string[] keys = ["title", oldKey, "artist"];
+		var title = TestBuilders.Mp4.CreateMdtaItem (1, "T");
+		var artist = TestBuilders.Mp4.CreateMdtaItem (3, "A");
+		var data = Keyed (keys, title, TestBuilders.Mp4.CreateMdtaItem (2, "Old-value"), artist);
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("Old-value", Get (file.Tag!, property));
+
+		Set (file.Tag!, property, "New");
+
+		var rendered = file.Render (data).ToArray ();
+		CollectionAssert.AreEqual (Keyed ([.. keys, newKey], title, TestBuilders.Mp4.CreateMdtaItem (4, "New"), artist), rendered);
+		Assert.AreEqual ("New", Get (Mp4File.Read (rendered).File!.Tag!, property));
+
+		Set (file.Tag!, property, null);
+		CollectionAssert.AreEqual (Keyed (keys, title, artist), file.Render (data).ToArray ());
+	}
+
+	// The current name has an item of its own: the field stays in that item's place, and the old item goes.
+	[TestMethod]
+	public void KeyedList_FieldUnderBothNames_StaysWhereItsCurrentNameIs ()
+	{
+		string[] keys = ["title", "replaygain_track_gain", "artist", "REPLAYGAIN_TRACK_GAIN"];
+		var title = TestBuilders.Mp4.CreateMdtaItem (1, "T");
+		var artist = TestBuilders.Mp4.CreateMdtaItem (3, "A");
+		var data = Keyed (keys, title, TestBuilders.Mp4.CreateMdtaItem (2, "-6.5 dB"), artist, TestBuilders.Mp4.CreateMdtaItem (4, "-9.0 dB"));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("-6.5 dB", file.Tag!.ReplayGainTrackGain);
+
+		file.Tag.ReplayGainTrackGain = "-1.0 dB";
+
+		CollectionAssert.AreEqual (Keyed (keys, title, TestBuilders.Mp4.CreateMdtaItem (2, "-1.0 dB"), artist), file.Render (data).ToArray ());
+	}
+
+	// The same in moov/meta beside a udta/meta: the item under the current name keeps its own place there.
+	[TestMethod]
+	public void BothMetas_FieldUnderBothNamesInMovieMeta_StaysWhereItsCurrentNameIs ()
+	{
+		string[] keys = ["com.apple.quicktime.title", "replaygain_track_gain", "com.apple.quicktime.artist", "REPLAYGAIN_TRACK_GAIN"];
+		var encoder = TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"));
+		var title = TestBuilders.Mp4.CreateMdtaItem (1, "T");
+		var artist = TestBuilders.Mp4.CreateMdtaItem (3, "A");
+		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload (keys),
+			[title, TestBuilders.Mp4.CreateMdtaItem (2, "-6.5 dB"), artist, TestBuilders.Mp4.CreateMdtaItem (4, "-9.0 dB")],
+			inMovie: true, udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (encoder));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("-6.5 dB", file.Tag!.ReplayGainTrackGain);
+
+		file.Tag.ReplayGainTrackGain = "-1.0 dB";
+
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", [.. title, .. TestBuilders.Mp4.CreateMdtaItem (2, "-1.0 dB"), .. artist])), "moov/meta");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("keys", TestBuilders.Mp4.KeysPayload (keys))), "moov/meta keys");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", [.. encoder, .. TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", "-1.0 dB")])), "udta/meta");
+	}
+
+	// QTFF gives the movie metadata precedence over user data, so a field read from moov/meta is written there and to
+	// udta/meta (BothMetas_MovieMetaWinsForItsFieldsAndASetWritesThere). The same holds when the set renames it:
+	// moov/meta gets the item under the new name's key where the old item was, and udta/meta the iTunes freeform item.
+	[TestMethod]
+	[DynamicData (nameof (RenamedFreeformFields))]
+	public void BothMetas_FieldSetUnderItsNewName_IsWrittenToBoth (string property, string oldKey, string newKey)
+	{
+		string[] keys = ["com.apple.quicktime.title", oldKey, "com.apple.quicktime.artist"];
+		var encoder = TestBuilders.Mp4.CreateIlstChild ("©too", 1, Encoding.UTF8.GetBytes ("Lavf"));
+		var title = TestBuilders.Mp4.CreateMdtaItem (1, "T");
+		var artist = TestBuilders.Mp4.CreateMdtaItem (3, "A");
+		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload (keys),
+			[title, TestBuilders.Mp4.CreateMdtaItem (2, "Old-value"), artist], inMovie: true, udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (encoder));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("Old-value", Get (file.Tag!, property));
+
+		Set (file.Tag!, property, "New");
+
+		var rendered = file.Render (data).ToArray ();
+		var written = TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", newKey, "New");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", [.. title, .. TestBuilders.Mp4.CreateMdtaItem (4, "New"), .. artist])), "moov/meta");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("keys", TestBuilders.Mp4.KeysPayload ([.. keys, newKey]))), "moov/meta keys");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", [.. encoder, .. written])), "udta/meta");
+		Assert.AreEqual (2, Count (rendered, "ilst"u8));
+		Assert.AreEqual ("New", Get (Mp4File.Read (rendered).File!.Tag!, property));
+
+		// Cleared, it is in neither; set again, it is in both once more, as a field that keeps its name is
+		// (BothMetas_ClearedThenSetFieldStaysInMovieMeta).
+		Set (file.Tag!, property, null);
+		var cleared = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (cleared, TestBuilders.Mp4.CreateBox ("ilst", [.. title, .. artist])), "moov/meta");
+		Assert.AreEqual (1, Count (cleared, TestBuilders.Mp4.CreateBox ("ilst", encoder)), "udta/meta");
+
+		Set (file.Tag!, property, "Again");
+		var again = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (again, TestBuilders.Mp4.CreateBox ("ilst", [.. title, .. TestBuilders.Mp4.CreateMdtaItem (4, "Again"), .. artist])), "moov/meta");
+		Assert.AreEqual (1, Count (again, TestBuilders.Mp4.CreateBox ("ilst", [.. encoder, .. TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", newKey, "Again")])), "udta/meta");
+	}
+
+	// udta/meta holds an item under the old name or under the new one beside moov/meta's old-named item: one set
+	// leaves one item in each meta, both with the new value.
+	[TestMethod]
+	[DataRow ("REPLAYGAIN_TRACK_GAIN")]
+	[DataRow ("replaygain_track_gain")]
+	public void BothMetas_FieldInBoth_ASetLeavesOneItemInEach (string udtaName)
+	{
+		string[] keys = ["com.apple.quicktime.title", "REPLAYGAIN_TRACK_GAIN"];
+		var title = TestBuilders.Mp4.CreateMdtaItem (1, "T");
+		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload (keys),
+			[TestBuilders.Mp4.CreateMdtaItem (2, "Old-movie"), title], inMovie: true,
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", udtaName, "Old-udta")));
+		var file = Mp4File.Read (data).File!;
+
+		file.Tag!.ReplayGainTrackGain = "-1.0 dB";
+
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", [.. TestBuilders.Mp4.CreateMdtaItem (3, "-1.0 dB"), .. title])), "moov/meta");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("keys", TestBuilders.Mp4.KeysPayload ([.. keys, "replaygain_track_gain"]))), "moov/meta keys");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", "replaygain_track_gain", "-1.0 dB"))), "udta/meta");
+		Assert.AreEqual (-1, rendered.AsSpan ().IndexOf ("Old-"u8));
+	}
+
+	// moov/meta does not hold the field: the set writes it to udta/meta, where it was read, and leaves moov/meta and
+	// its keys as they are.
+	[TestMethod]
+	[DataRow ("ReplayGainTrackGain", "com.apple.iTunes", "REPLAYGAIN_TRACK_GAIN", "replaygain_track_gain")]
+	[DataRow ("MusicBrainzReleaseId", "org.musicbrainz", "MusicBrainz Album Id", "MusicBrainz Album Id")]
+	public void BothMetas_FieldOnlyInUserData_ASetUnderItsNewNameLeavesMovieMetaAlone (string property, string mean, string oldName, string newName)
+	{
+		var movieIlst = TestBuilders.Mp4.CreateBox ("ilst", TestBuilders.Mp4.CreateMdtaItem (1, "T"));
+		var movieKeys = TestBuilders.Mp4.CreateBox ("keys", TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title"));
+		var data = TestBuilders.Mp4.CreateWithKeyedMeta ("mdta", TestBuilders.Mp4.KeysPayload ("com.apple.quicktime.title"),
+			[TestBuilders.Mp4.CreateMdtaItem (1, "T")], inMovie: true,
+			udtaExtra: TestBuilders.Mp4.CreateIlstMetaBox (TestBuilders.Mp4.CreateFreeformAtom (mean, oldName, "Old-value")));
+		var file = Mp4File.Read (data).File!;
+		Assert.AreEqual ("Old-value", Get (file.Tag!, property));
+
+		Set (file.Tag!, property, "New");
+
+		var rendered = file.Render (data).ToArray ();
+		Assert.AreEqual (1, Count (rendered, movieIlst), "moov/meta");
+		Assert.AreEqual (1, Count (rendered, movieKeys), "moov/meta keys");
+		Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateBox ("ilst", TestBuilders.Mp4.CreateFreeformAtom ("com.apple.iTunes", newName, "New"))), "udta/meta");
+	}
+
 	// The types of the first ilst's items.
 	static uint[] ItemTypes (byte[] file)
 	{
