@@ -361,4 +361,49 @@ public class Id3v2HeaderTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Render_ValidHeader_Creates10Bytes ()
+	{
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.None, 1024);
+
+		var data = header.Render ();
+
+		Assert.AreEqual (10, data.Length);
+		Assert.IsTrue (data.StartsWith ("ID3"u8));
+	}
+
+	[TestMethod]
+	public void RenderFooter_Creates10BytesWithMagic3DI ()
+	{
+		// ID3v2.4 footer uses "3DI" magic (reverse of "ID3")
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer, 1024);
+
+		var footer = header.RenderFooter ();
+
+		Assert.AreEqual (10, footer.Length);
+		Assert.AreEqual ((byte)'3', footer[0]);
+		Assert.AreEqual ((byte)'D', footer[1]);
+		Assert.AreEqual ((byte)'I', footer[2]);
+	}
+
+	[TestMethod]
+	public void RenderFooter_PreservesVersionAndSize ()
+	{
+		var header = new Id3v2Header (4, 0, Id3v2HeaderFlags.Footer, 5000);
+
+		var footer = header.RenderFooter ();
+
+		// Version bytes at offset 3-4
+		Assert.AreEqual (4, footer[3]);
+		Assert.AreEqual (0, footer[4]);
+		// Flags at offset 5
+		Assert.AreEqual (0x10, footer[5]); // Footer flag
+										   // Syncsafe size at offset 6-9 (5000 = 0x00, 0x00, 0x27, 0x08)
+		Assert.AreEqual (0, footer[6]);
+		Assert.AreEqual (0, footer[7]);
+		Assert.AreEqual (39, footer[8]);  // (5000 >> 7) & 0x7F = 39
+		Assert.AreEqual (8, footer[9]);   // 5000 & 0x7F = 8
+	}
 }

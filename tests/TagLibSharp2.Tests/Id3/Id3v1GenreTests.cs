@@ -176,4 +176,67 @@ public class Id3v1GenreTests
 
 		Assert.IsEmpty (wrong, string.Join ("; ", wrong));
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void GetName_Index0_ReturnsBlues ()
+	{
+		Assert.AreEqual ("Blues", Id3v1Genre.GetName (0));
+	}
+
+	[TestMethod]
+	public void GetName_StandardGenres_ReturnCorrectNames ()
+	{
+		// Test a selection of standard ID3v1 genres (0-79)
+		Assert.AreEqual ("Classic Rock", Id3v1Genre.GetName (1));
+		Assert.AreEqual ("Country", Id3v1Genre.GetName (2));
+		Assert.AreEqual ("Jazz", Id3v1Genre.GetName (8));
+		Assert.AreEqual ("Metal", Id3v1Genre.GetName (9));
+		Assert.AreEqual ("Rock", Id3v1Genre.GetName (17));
+		Assert.AreEqual ("Pop", Id3v1Genre.GetName (13));
+		Assert.AreEqual ("Hip-Hop", Id3v1Genre.GetName (7));
+		Assert.AreEqual ("Classical", Id3v1Genre.GetName (32));
+		Assert.AreEqual ("Hard Rock", Id3v1Genre.GetName (79));
+	}
+
+	[TestMethod]
+	public void GetIndex_Blues_Returns0 ()
+	{
+		Assert.AreEqual ((byte)0, Id3v1Genre.GetIndex ("Blues"));
+	}
+
+	[TestMethod]
+	public void GetIndex_StandardGenres_ReturnsCorrectIndices ()
+	{
+		Assert.AreEqual ((byte)1, Id3v1Genre.GetIndex ("Classic Rock"));
+		Assert.AreEqual ((byte)8, Id3v1Genre.GetIndex ("Jazz"));
+		Assert.AreEqual ((byte)9, Id3v1Genre.GetIndex ("Metal"));
+		Assert.AreEqual ((byte)13, Id3v1Genre.GetIndex ("Pop"));
+		Assert.AreEqual ((byte)32, Id3v1Genre.GetIndex ("Classical"));
+	}
+
+	[TestMethod]
+	public void GetName_GenresWithSpecialCharacters_ReturnCorrectNames ()
+	{
+		// Test genres with special characters
+		Assert.AreEqual ("R&B", Id3v1Genre.GetName (14));
+		Assert.AreEqual ("Jazz+Funk", Id3v1Genre.GetName (29));
+		Assert.AreEqual ("Pop/Funk", Id3v1Genre.GetName (62));
+		Assert.AreEqual ("Rock & Roll", Id3v1Genre.GetName (78));
+		Assert.AreEqual ("Drum & Bass", Id3v1Genre.GetName (127));
+	}
+
+	[TestMethod]
+	public void GetIndex_GenresWithSpecialCharacters_ReturnsCorrectIndices ()
+	{
+		Assert.AreEqual ((byte)14, Id3v1Genre.GetIndex ("R&B"));
+		Assert.AreEqual ((byte)29, Id3v1Genre.GetIndex ("Jazz+Funk"));
+		Assert.AreEqual ((byte)78, Id3v1Genre.GetIndex ("Rock & Roll"));
+	}
+
+	[TestMethod]
+	public void GetName_LastValidIndex_ReturnsPsybient ()
+	{
+		Assert.AreEqual ("Psybient", Id3v1Genre.GetName (191));
+	}
 }

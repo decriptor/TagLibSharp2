@@ -341,4 +341,60 @@ public class Id3v1TagTests
 		tag = new Id3v1Tag { Track = 1 };
 		Assert.IsFalse (tag.IsEmpty);
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Render_BasicTag_Creates128Bytes ()
+	{
+		var tag = new Id3v1Tag {
+			Title = "Test",
+			Artist = "Artist",
+			Album = "Album"
+		};
+
+		var data = tag.Render ();
+
+		Assert.AreEqual (128, data.Length);
+		Assert.IsTrue (data.StartsWith ("TAG"u8));
+	}
+
+	[TestMethod]
+	public void Render_Version11_IncludesTrackNumber ()
+	{
+		var tag = new Id3v1Tag {
+			Title = "Test",
+			Track = 7
+		};
+
+		var data = tag.Render ();
+
+		Assert.AreEqual (128, data.Length);
+		Assert.AreEqual (0, data[125]); // Null separator
+		Assert.AreEqual (7, data[126]); // Track number
+	}
+
+	[TestMethod]
+	public void Render_LongField_Truncates ()
+	{
+		var tag = new Id3v1Tag {
+			Title = new string ('X', 50) // Longer than 30
+		};
+
+		var data = tag.Render ();
+
+		// Should still be 128 bytes, title truncated to 30
+		Assert.AreEqual (128, data.Length);
+	}
+
+	[TestMethod]
+	public void GenreIndex_StandardGenres_MapCorrectly ()
+	{
+		Assert.AreEqual ("Blues", Id3v1Genre.GetName (0));
+		Assert.AreEqual ("Classic Rock", Id3v1Genre.GetName (1));
+		Assert.AreEqual ("Country", Id3v1Genre.GetName (2));
+		Assert.AreEqual ("Dance", Id3v1Genre.GetName (3));
+		Assert.AreEqual ("Disco", Id3v1Genre.GetName (4));
+		Assert.AreEqual ("Rock", Id3v1Genre.GetName (17));
+		Assert.AreEqual ("Pop", Id3v1Genre.GetName (13));
+	}
 }

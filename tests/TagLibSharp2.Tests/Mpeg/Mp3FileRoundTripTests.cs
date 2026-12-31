@@ -293,4 +293,50 @@ public class Mp3FileRoundTripTests
 		Assert.AreEqual ("New Title", reloaded.Title);
 		Assert.AreEqual ("New Artist", reloaded.Artist);
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void AllMetadataFields_SurviveRoundTrip ()
+	{
+		// Arrange
+		var original = TestBuilders.Mpeg.CreateMp3WithId3v2 (title: "Original");
+
+		var result = Mp3File.Read (original);
+		Assert.IsTrue (result.IsSuccess, $"Parse failed: {result.Error}");
+		var file = result.File!;
+
+		// Set all standard metadata fields
+		file.Title = "Round Trip Title";
+		file.Artist = "Round Trip Artist";
+		file.Album = "Round Trip Album";
+		file.Year = "2025";
+		file.Genre = "Rock";
+		file.Track = 5;
+		file.DiscNumber = 1;
+		file.Composer = "Composer Name";
+		file.Comment = "This is a comment";
+
+		// Set TotalTracks and TotalDiscs via Id3v2Tag directly
+		file.Id3v2Tag!.TotalTracks = 12;
+		file.Id3v2Tag.TotalDiscs = 2;
+
+		// Act
+		var written = file.Render (original);
+		var result2 = Mp3File.Read (written.Span);
+		Assert.IsTrue (result2.IsSuccess, $"Second parse failed: {result2.Error}");
+		var reloaded = result2.File!;
+
+		// Assert
+		Assert.AreEqual ("Round Trip Title", reloaded.Title);
+		Assert.AreEqual ("Round Trip Artist", reloaded.Artist);
+		Assert.AreEqual ("Round Trip Album", reloaded.Album);
+		Assert.AreEqual ("2025", reloaded.Year);
+		Assert.AreEqual ("Rock", reloaded.Genre);
+		Assert.AreEqual (5u, reloaded.Track);
+		Assert.AreEqual (12u, reloaded.Id3v2Tag!.TotalTracks);
+		Assert.AreEqual (1u, reloaded.DiscNumber);
+		Assert.AreEqual (2u, reloaded.Id3v2Tag.TotalDiscs);
+		Assert.AreEqual ("Composer Name", reloaded.Composer);
+		Assert.AreEqual ("This is a comment", reloaded.Comment);
+	}
 }

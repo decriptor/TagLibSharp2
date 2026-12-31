@@ -368,4 +368,23 @@ public class UniqueFileIdFrameTests
 		Assert.IsNotNull (result.Tag.GetUniqueFileId ("http://musicbrainz.org"));
 		Assert.IsNotNull (result.Tag.GetUniqueFileId ("http://cddb.com"));
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void FrameId_IsUFID ()
+	{
+		// Verify the constant value matches ID3v2 spec
+		var frameId = UniqueFileIdFrame.FrameId;
+		Assert.AreEqual (4, frameId.Length);
+		Assert.IsTrue (frameId.All (c => char.IsUpper (c)));
+	}
+
+	[TestMethod]
+	public void MusicBrainzOwner_IsValidUrl ()
+	{
+		// Verify the constant value is a valid URL for MusicBrainz
+		var owner = UniqueFileIdFrame.MusicBrainzOwner;
+		Assert.IsTrue (owner.StartsWith ("http://", StringComparison.Ordinal));
+		Assert.IsTrue (owner.Contains ("musicbrainz", StringComparison.OrdinalIgnoreCase));
+	}
 }

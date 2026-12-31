@@ -724,4 +724,19 @@ public class MpegAudioPropertiesTests
 	static BinaryData CreateDataWithId3v2Prefix (int id3Size, BinaryData mp3Data) =>
 		// A v2.4 tag of id3Size bytes, its body all padding, then the MP3 data
 		new ([.. TestBuilders.Id3v2.CreateTagWithPadding (4, id3Size - 10), .. mp3Data.ToArray ()]);
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Bitrate_Vbr_CalculatesAverage ()
+	{
+		// 4096 frames, 500000 bytes audio data
+		// Average bitrate = (bytes * 8) / duration
+		var data = CreateMp3WithXingHeader (4096, 44100, 1152, byteCount: 500000);
+
+		MpegAudioProperties.TryParse (data, 0, out var props);
+
+		// duration = 4096 * 1152 / 44100 = 107.0 sec
+		// avg bitrate = 500000 * 8 / 107.0 = ~37.4 kbps
+		Assert.IsTrue (props!.Bitrate > 30 && props.Bitrate < 50);
+	}
 }

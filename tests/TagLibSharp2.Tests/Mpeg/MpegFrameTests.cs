@@ -609,4 +609,53 @@ public class MpegFrameTests
 
 		Assert.AreEqual (kbps, frame!.Bitrate, $"{name} index {index}");
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	[DataRow (0x10, 32)]  // Index 1
+	[DataRow (0x20, 40)]  // Index 2
+	[DataRow (0x30, 48)]  // Index 3
+	[DataRow (0x40, 56)]  // Index 4
+	[DataRow (0x50, 64)]  // Index 5
+	[DataRow (0x60, 80)]  // Index 6
+	[DataRow (0x70, 96)]  // Index 7
+	[DataRow (0x80, 112)] // Index 8
+	[DataRow (0x90, 128)] // Index 9
+	[DataRow (0xA0, 160)] // Index 10
+	[DataRow (0xB0, 192)] // Index 11
+	[DataRow (0xC0, 224)] // Index 12
+	[DataRow (0xD0, 256)] // Index 13
+	[DataRow (0xE0, 320)] // Index 14
+	public void Bitrate_Mpeg1Layer3_AllValidIndexes (int byte2, int expectedBitrate)
+	{
+		byte[] data = [0xFF, 0xFB, (byte)byte2, 0x00];
+
+		MpegFrame.TryParse (new BinaryData (data), 0, out var frame);
+
+		Assert.AreEqual (expectedBitrate, frame!.Bitrate);
+	}
+
+	[TestMethod]
+	[DataRow (0x10, 8)]   // Index 1 - MPEG2 L3 bitrates are different
+	[DataRow (0x20, 16)]  // Index 2
+	[DataRow (0x30, 24)]  // Index 3
+	[DataRow (0x40, 32)]  // Index 4
+	[DataRow (0x50, 40)]  // Index 5
+	[DataRow (0x60, 48)]  // Index 6
+	[DataRow (0x70, 56)]  // Index 7
+	[DataRow (0x80, 64)]  // Index 8
+	[DataRow (0x90, 80)]  // Index 9
+	[DataRow (0xA0, 96)]  // Index 10
+	[DataRow (0xB0, 112)] // Index 11
+	[DataRow (0xC0, 128)] // Index 12
+	[DataRow (0xD0, 144)] // Index 13
+	[DataRow (0xE0, 160)] // Index 14
+	public void Bitrate_Mpeg2Layer3_AllValidIndexes (int byte2, int expectedBitrate)
+	{
+		byte[] data = [0xFF, 0xF3, (byte)byte2, 0x00]; // MPEG2 Layer3
+
+		MpegFrame.TryParse (new BinaryData (data), 0, out var frame);
+
+		Assert.AreEqual (expectedBitrate, frame!.Bitrate);
+	}
 }

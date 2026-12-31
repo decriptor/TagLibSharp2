@@ -1026,4 +1026,94 @@ public class Id3v2TagTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.IsEmpty (result.Tag!.Frames);
 	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void Read_TagWithTitleFrame_ParsesTitle ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Title, TestConstants.Metadata.Title, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Title, result.Tag!.Title);
+	}
+
+	[TestMethod]
+	public void Read_TagWithArtistFrame_ParsesArtist ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Artist, TestConstants.Metadata.Artist, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Artist, result.Tag!.Artist);
+	}
+
+	[TestMethod]
+	public void Read_TagWithAlbumFrame_ParsesAlbum ()
+	{
+		var data = TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Album, TestConstants.Metadata.Album, TestConstants.Id3v2.Version4);
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess);
+		Assert.AreEqual (TestConstants.Metadata.Album, result.Tag!.Album);
+	}
+
+	[TestMethod]
+	public void IsEmpty_WithFrames_ReturnsFalse ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
+
+		Assert.IsFalse (tag.IsEmpty);
+	}
+
+	[TestMethod]
+	public void Render_WithPadding_IncludesPadding ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "X" };
+
+		var data = tag.Render (paddingSize: 100);
+
+		// Should include padding in total size
+		Assert.IsGreaterThan (100, data.Length);
+	}
+
+	[TestMethod]
+	public void Render_WithFooter_Includes10ByteFooter ()
+	{
+		// ID3v2.4 only - footer is 10 bytes with "3DI" magic
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
+
+		var dataWithoutFooter = tag.Render (paddingSize: 0, withFooter: false);
+		var dataWithFooter = tag.Render (paddingSize: 0, withFooter: true);
+
+		// Footer adds exactly 10 bytes
+		Assert.AreEqual (dataWithoutFooter.Length + 10, dataWithFooter.Length);
+	}
+
+	[TestMethod]
+	public void Render_WithFooter_EndsWithMagic3DI ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
+
+		var data = tag.Render (paddingSize: 0, withFooter: true);
+
+		// Footer magic "3DI" at end
+		Assert.AreEqual ((byte)'3', data[data.Length - 10]);
+		Assert.AreEqual ((byte)'D', data[data.Length - 9]);
+		Assert.AreEqual ((byte)'I', data[data.Length - 8]);
+	}
+
+	[TestMethod]
+	public void Render_WithFooter_SetsFooterFlagInHeader ()
+	{
+		var tag = new Id3v2Tag (Id3v2Version.V24) { Title = "Test" };
+
+		var data = tag.Render (paddingSize: 0, withFooter: true);
+
+		// Header flags at offset 5, footer flag is 0x10 (bit 4)
+		Assert.IsTrue ((data[5] & 0x10) != 0, "Footer flag should be set in header");
+	}
 }
