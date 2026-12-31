@@ -192,6 +192,31 @@ public class WavFileRoundTripTests
 	}
 
 	[TestMethod]
+	public void RenderOfARenderedFile_WithNoEdit_IsByteIdentical ()
+	{
+		// Arrange
+		var original = TestBuilders.Wav.CreateMinimal ();
+
+		// Act: Write multiple times
+		WavFile.TryRead (original, out var file1);
+		Assert.IsNotNull (file1);
+		file1.Id3v2Tag = new Id3v2Tag { Title = "Title", Artist = "Artist" };
+		var written1 = file1.Render ();
+
+		WavFile.TryRead (written1, out var file2);
+		Assert.IsNotNull (file2);
+		var written2 = file2.Render ();
+
+		WavFile.TryRead (written2, out var file3);
+		Assert.IsNotNull (file3);
+		var written3 = file3.Render ();
+
+		// A file this library wrote, read and written again with no edit, is the same bytes.
+		CollectionAssert.AreEqual (written1.ToArray (), written2.ToArray ());
+		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray ());
+	}
+
+	[TestMethod]
 	public void MultipleWrites_NoSignificantDataGrowth ()
 	{
 		// Arrange
