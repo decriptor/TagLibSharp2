@@ -153,7 +153,15 @@ public class Mp4MultiValueTests
 
 			// The item is gone from the saved file, not only from the object.
 			Assert.AreNotEqual (-1, Find (input, "©ART"), "the input has no ©ART item");
-			Assert.AreEqual (-1, Find (file.Render (input).ToArray (), "©ART"), "a cleared list left its ©ART item in the saved file");
+			var rendered = file.Render (input).ToArray ();
+			// A failed render is no bytes, in which nothing is found: the file is read again first.
+			Assert.IsGreaterThan (0, rendered.Length, "the render failed");
+			var again = MediaFile.ReadFromData (rendered, Path);
+			Assert.IsTrue (again.IsSuccess, again.Error);
+			Assert.AreEqual (MediaFormat.Mp4, again.Format);
+			// With its last item gone the file may hold no tag at all.
+			Assert.IsEmpty (((Mp4File)again.File!).Tag?.Performers ?? []);
+			Assert.AreEqual (-1, Find (rendered, "©ART"), "a cleared list left its ©ART item in the saved file");
 		}
 	}
 

@@ -34,9 +34,10 @@ public sealed class Mp4PresentationDurationTests
 	}
 
 	// A version 1 tkhd holds 64-bit times, so its duration follows two 8-byte times, the track ID and a reserved word:
-	// 28 bytes into the box body, where a version 0 tkhd has it at 20 (ISO/IEC 14496-12 §8.3.2.2). The track lasts 7500
-	// units of the movie's 1000 Hz clock, 7.5 s; its media is 442368/44100 = 10.03 s, and its track ID is 1, so neither
-	// the media duration nor a field read at the version 0 offset gives 7.5 s.
+	// 28 bytes into the box body, where a version 0 tkhd has it at 20 (ISO/IEC 14496-12 §8.3.2.2). The movie's clock is
+	// 1,000,000,000 Hz and the track lasts 5,000,000,000 units, 5 s, which 32 bits do not hold: its low 32 bits are
+	// 705,032,704, 0.705 s. The one edit lasts as long. The movie lasts 6,000,000,000 units, 6 s, the media is
+	// 442368/44100 = 10.03 s, and the track ID is 1, so only the whole 64-bit track duration gives 5 s.
 	[TestMethod]
 	public void EditList_WithAVersion1TrackHeader_DurationIsItsSixtyFourBitDuration ()
 	{
@@ -53,15 +54,18 @@ public sealed class Mp4PresentationDurationTests
 			TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateSmhd (), TestBuilders.Mp4.CreateDinf (), stbl));
 		var trak = TestBuilders.Mp4.CreateContainerBox (
 			"trak",
-			TestBuilders.Mp4.CreateTkhd (1, 7500, version: 1, volume: 0x0100),
-			TestBuilders.Mp4.CreateContainerBox ("edts", TestBuilders.Mp4.CreateEditListBox ((7500, 1024))),
+			TestBuilders.Mp4.CreateTkhd (1, 5_000_000_000, version: 1, volume: 0x0100),
+			TestBuilders.Mp4.CreateContainerBox ("edts", TestBuilders.Mp4.CreateEditListBox64 ((5_000_000_000, 1024))),
 			mdia);
-		var file = Mp4LayoutBuilder.Movie (1000, 7500, [trak], (int)samples);
+		byte[] file = [
+			.. TestBuilders.Mp4.CreateFtyp ("isom", 512, "isom", "mp41"),
+			.. TestBuilders.Mp4.CreateContainerBox ("moov", TestBuilders.Mp4.CreateMvhd (6_000_000_000, 1_000_000_000, version: 1), trak),
+			.. TestBuilders.Mp4.CreateBox ("mdat", new byte[samples])];
 
 		var read = Mp4File.Read (file);
 
 		Assert.IsTrue (read.IsSuccess, read.Error);
-		Assert.AreEqual (7.5, read.File!.Properties.Duration.TotalSeconds, 0.0005);
+		Assert.AreEqual (TimeSpan.FromSeconds (5), read.File!.Properties.Duration);
 	}
 
 	// The audio stream's duration: ffprobe 9.1 `-select_streams a:0 -show_entries stream=duration`, tolerance 1 ms.

@@ -89,12 +89,16 @@ public sealed class Mp4WrittenItemTests
 
 		var saved = SaveWith (tag => tag.Title = Value);
 
-		byte[] handler = [.. "hdlr"u8, 0, 0, 0, 0, 0, 0, 0, 0, .. "mdir"u8, .. "appl"u8];
-		Assert.AreEqual (1, Kit.Bytes.Count (saved, handler), $"no hdlr with handler mdir and manufacturer appl: {Convert.ToHexString (saved)}");
-		// meta is a FullBox: its version and flags, then the hdlr box (size, type).
+		// meta is a FullBox: its type, its version and flags, then its first box, which is the whole hdlr box: size 33,
+		// "hdlr", version and flags, pre_defined, "mdir", "appl", two zero reserved words and an empty name.
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, "meta"u8), "one meta box");
 		var meta = saved.AsSpan ().IndexOf ("meta"u8);
-		Assert.AreEqual (12, saved.AsSpan (meta).IndexOf ("hdlr"u8), "the hdlr box is not the first box of the meta box, after its version and flags");
 		CollectionAssert.AreEqual (new byte[] { 0, 0, 0, 0 }, saved[(meta + 4)..(meta + 8)], "the meta box's version and flags");
+		byte[] handler = [
+			0, 0, 0, 33, .. "hdlr"u8, 0, 0, 0, 0, 0, 0, 0, 0, .. "mdir"u8, .. "appl"u8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+		CollectionAssert.AreEqual (handler, TestBuilders.Mp4.CreateMetaHdlr (), "the Kit's handler box is the one written out here");
+		CollectionAssert.AreEqual (handler, saved[(meta + 8)..(meta + 8 + handler.Length)], $"the first box of meta is not that handler: {Convert.ToHexString (saved)}");
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, "hdlr"u8) - Kit.Bytes.Count (input, "hdlr"u8), "one handler box is added");
 	}
 
 	// A cover is one data atom of type 13 (JPEG) or 14 (PNG) holding the image bytes. ExifTool 13.71 prints
