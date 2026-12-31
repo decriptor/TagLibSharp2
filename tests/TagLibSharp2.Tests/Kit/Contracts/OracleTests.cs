@@ -136,6 +136,25 @@ public sealed class OracleTests
 	public void SamplesIn_AFileWithNoneOfTheText_HasNone () =>
 		Assert.IsEmpty (ReadBackContract.SamplesIn ([.. FormatRegistry.Named ("mp3.v24").Bytes, .. "Title 2021 eng Rock v-Moo"u8], "ascii"));
 
+	// A fixed sample that does not name its member is looked for when it is long enough to be in no file by chance: the
+	// ISRC, a MusicBrainz identifier and the feed URL (TagMemberSamples). A short one, a year or a language code, is not.
+	[TestMethod]
+	[DataRow ("USRC17607839", "Isrc")]
+	[DataRow ("b1a9c0e9-d987-4042-ae91-78d6a3267d69", "MusicBrainzTrackId")]
+	[DataRow ("https://example.com/feed", "PodcastFeedUrl")]
+	public void SamplesIn_AFixedSampleLongEnoughToBeDistinctive_IsFound (string text, string member)
+	{
+		foreach (var encoding in new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode }) {
+			var found = ReadBackContract.SamplesIn ([1, .. encoding.GetBytes (text), 2], "ascii");
+
+			Assert.HasCount (1, found, $"{encoding.WebName}: {string.Join ("; ", found)}");
+			Assert.AreEqual (member, found[0].Member, encoding.WebName);
+		}
+
+		// One character short of the sample is not the sample.
+		Assert.IsEmpty (ReadBackContract.SamplesIn (System.Text.Encoding.UTF8.GetBytes (text[..^1]), "ascii"));
+	}
+
 	// "v-Mood" is the ASCII sample of Mood, "Ünï-日本-Mood" its unicode one and "Ünï-Mood" its Latin-1 one
 	// (TagMemberSamples). The encoding named is the first that gives the bytes: UTF-8 for ASCII text in Latin-1, and
 	// UTF-16 for either byte order.

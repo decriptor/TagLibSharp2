@@ -37,10 +37,11 @@ public sealed class ReadBackContract
 	const string DiscNumberInvented = "cleared DiscNumber: the tag still reports 1 after it was set to <null>";
 	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 2 after it was set to <null>";
 
-	// The value a member is set to: its TagMemberSamples value, but a disc number of 2 of 3 (there 1 of 2).
+	// The value a member is set to: its TagMemberSamples value, but a disc number of 2 of 4 (there 1 of 2). No other
+	// number sample is 2 or 4 (the track is 3 of 9), so a writer that puts one number where another belongs shows.
 	internal static object Sample (PropertyInfo member, string samples) => member.Name switch {
 		nameof (Tag.DiscNumber) => 2u,
-		nameof (Tag.TotalDiscs) => 3u,
+		nameof (Tag.TotalDiscs) => 4u,
 		_ => TagMemberSamples.Sample (member, samples),
 	};
 
@@ -241,7 +242,7 @@ public sealed class ReadBackContract
 
 	/// <summary>
 	/// The text samples of <paramref name="samples"/> that <paramref name="file"/> holds, found on the bytes and not
-	/// through the library: each free-text sample (one that names its member) is looked for in UTF-8, in UTF-16 of either
+	/// through the library: each distinctive sample (IsDistinctive) is looked for in UTF-8, in UTF-16 of either
 	/// byte order and in Latin-1, and reported once, with the first of those encodings it is found in (UTF-16 without
 	/// its byte order: text in one order holds most of the same text in the other, a byte on). Encodings that
 	/// give a sample the same bytes (an ASCII sample in UTF-8 and in Latin-1) are looked for once. A sample Latin-1
@@ -249,6 +250,14 @@ public sealed class ReadBackContract
 	/// One sample may be the start of another (<c>v-Album</c> of <c>v-AlbumArtist</c>), so an occurrence that lies
 	/// inside an occurrence of a longer sample is the longer one's, and is not counted.
 	/// </summary>
+	// A sample the scan looks for is text no file holds by chance: one that names its member (v-Title), or a fixed one
+	// of at least DistinctiveLength characters (an ISRC, an identifier, a URL). A short fixed one (a year, a language
+	// code, a genre name) can be in a file for another reason, and is left to the read-back comparison.
+	const int DistinctiveLength = 12;
+
+	static bool IsDistinctive (PropertyInfo member, string text) =>
+		text.Contains (member.Name, StringComparison.Ordinal) || text.Length >= DistinctiveLength;
+
 	internal static List<(string Member, string Text)> SamplesIn (byte[] file, string samples)
 	{
 		var matches = new List<(int Start, int End, string Member, string Sample, string Text)> ();
@@ -258,7 +267,7 @@ public sealed class ReadBackContract
 				string[] list => list,
 				_ => Array.Empty<string> (),
 			};
-			foreach (var text in texts.Where (text => text.Contains (member.Name, StringComparison.Ordinal))) {
+			foreach (var text in texts.Where (text => IsDistinctive (member, text))) {
 				var patterns = TextEncodings.Select (encoding => (encoding.Name, Bytes: encoding.Encoding.GetBytes (text))).DistinctBy (pattern => Convert.ToHexString (pattern.Bytes));
 				foreach (var (encoding, bytes) in patterns) {
 					for (var from = 0; file.AsSpan (from).IndexOf (bytes) is >= 0 and var at; from += at + 1)
