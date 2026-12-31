@@ -57,6 +57,61 @@ public class CombinedTagTests
 	}
 
 	/// <summary>
+	/// A frame that is there and holds no text is not a value: "Text uses the first non-empty value so a blank ID3v2
+	/// frame falls through to ID3v1" (the <see cref="CombinedTag"/> remarks). The first test above has no frame at all,
+	/// which a view that only skipped null would pass too.
+	/// </summary>
+	[TestMethod]
+	public void Title_EmptyFrameInTheFirstTag_FallsThroughToTheLaterTag ()
+	{
+		var primary = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTagWithTextFrame ("TIT2", "", version: 4)).Tag!;
+		Assert.AreEqual ("", primary.Title, "the fixture holds an empty title frame");
+		var secondary = new Id3v1Tag { Title = "Song" };
+
+		Assert.AreEqual ("Song", new CombinedTag (primary, secondary).Title);
+	}
+
+	/// <summary>
+	/// The same through a file, as rippers and tag cleaners leave them: an ID3v2.4 tag whose TIT2 is empty, forty
+	/// MPEG frames and an ID3v1 tag titled "Song". Measured on these bytes, ffprobe 9.1 (TAG:title=Song) and MediaInfo
+	/// 26.12 (Title: Song) show the ID3v1 title; ExifTool 13.71 lists both tags' titles.
+	/// </summary>
+	[TestMethod]
+	public void Mp3_EmptyId3v2TitleFrame_ShowsTheId3v1Title ()
+	{
+		byte[] bytes = [
+			.. TestBuilders.Id3v2.CreateTagWithTextFrame ("TIT2", "", version: 4),
+			.. TagLibSharp2.Tests.Aac.AacTestBuilder.Mp3Frames (40),
+			.. TestBuilders.Id3v1.CreateTag (title: "Song")];
+
+		var file = TagLibSharp2.Mpeg.Mp3File.Read (bytes).File!;
+
+		Assert.AreEqual ("", file.Id3v2Tag!.Title, "the ID3v2 tag holds an empty title frame");
+		Assert.AreEqual ("Song", file.Id3v1Tag!.Title);
+		Assert.AreEqual ("Song", file.Tag!.Title);
+	}
+
+	/// <summary>
+	/// The same for an APEv2 item with an empty value in front of an ID3v1 tag, the pair a raw AAC file's view reads.
+	/// </summary>
+	[TestMethod]
+	public void Aac_EmptyApeTitleItem_ShowsTheId3v1Title ()
+	{
+		var ape = new TagLibSharp2.Ape.ApeTag ();
+		ape.SetValue ("Title", "");
+		byte[] bytes = [
+			.. TagLibSharp2.Tests.Aac.AacTestBuilder.Adts (4),
+			.. ape.Render ().Span,
+			.. TestBuilders.Id3v1.CreateTag (title: "Song")];
+
+		var file = TagLibSharp2.Aac.AacFile.Read (bytes).File!;
+
+		Assert.AreEqual ("", file.ApeTag!.Title, "the APE tag holds an empty title item");
+		Assert.AreEqual ("Song", file.Id3v1Tag!.Title);
+		Assert.AreEqual ("Song", file.Tag!.Title);
+	}
+
+	/// <summary>
 	/// A null tag in the priority list is skipped. This supports the common
 	/// case where a file is being read and one of the tag blocks is absent.
 	/// </summary>
@@ -242,14 +297,21 @@ public class CombinedTagTests
 	}
 
 	/// <summary>
-	/// ID3v2 TCMP is the compilation flag. False is a real value, not "missing",
-	/// so a later tag must not override it.
+	/// The compilation flag of the first tag is the view's, whether that tag stores the flag as 0 or does not store
+	/// it: the rule <see cref="CombinedTag"/> documents ("IsCompilation uses the first tag's value, including
+	/// false"). TCMP is iTunes' frame, a text frame holding "1" or "0"; it is in no ID3v2 specification.
 	/// </summary>
 	[TestMethod]
-	public void IsCompilation_PrimaryFalseWins ()
+	[DataRow ("0", DisplayName = "TCMP of 0 in the first tag")]
+	[DataRow (null, DisplayName = "no TCMP in the first tag")]
+	public void IsCompilation_PrimaryFalseWins (string? tcmp)
 	{
-		var primary = new Id3v2Tag { IsCompilation = false };
+		var primary = tcmp is null
+			? new Id3v2Tag { IsCompilation = false }
+			: Id3v2Tag.Read (TestBuilders.Id3v2.CreateTagWithTextFrame ("TCMP", tcmp, version: 4)).Tag!;
+		Assert.AreEqual (tcmp, primary.GetTextFrame ("TCMP"), "the fixture stores the flag as the row says");
 		var secondary = new Id3v2Tag { IsCompilation = true };
+		Assert.AreEqual ("1", secondary.GetTextFrame ("TCMP"));
 
 		Assert.IsFalse (new CombinedTag (primary, secondary).IsCompilation);
 	}
