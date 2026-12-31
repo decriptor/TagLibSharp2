@@ -128,9 +128,10 @@ public partial class MatroskaFileTests
 		[("target 50 and 30 TITLE", "set album, then title")] = (NewTitle, NewAlbum, [NewAlbum, NewTitle], []),
 		[("target 50 and 30 TITLE", "set title, then album")] = (NewTitle, NewAlbum, [NewAlbum, NewTitle], []),
 
-		[("target 70 TITLE", "set album")] = (null, NewAlbum, ["Coll"], [NewAlbum]),
-		[("target 70 TITLE", "clear album")] = (null, null, ["Coll"], []),
-		[("target 70 TITLE", "write back album")] = (null, null, ["Coll"], []),
+		// Nothing nearer holds a TITLE, so the collection's is the title, as ffprobe, MediaInfo and exiftool show it (#329).
+		[("target 70 TITLE", "set album")] = ("Coll", NewAlbum, ["Coll"], [NewAlbum]),
+		[("target 70 TITLE", "clear album")] = ("Coll", null, ["Coll"], []),
+		[("target 70 TITLE", "write back album")] = ("Coll", null, ["Coll"], []),
 		[("target 70 TITLE", "set album, then title")] = (NewTitle, NewAlbum, ["Coll", NewTitle], [NewAlbum]),
 		[("target 70 TITLE", "set title, then album")] = (NewTitle, NewAlbum, ["Coll", NewTitle], [NewAlbum]),
 
@@ -165,7 +166,7 @@ public partial class MatroskaFileTests
 		[("target 50 TITLE, untargeted ALBUM", "set album, then clear it")] = (OldAlbum, null, [OldAlbum], []),
 		[("target 30 TITLE", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),
 		[("target 50 and 30 TITLE", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),
-		[("target 70 TITLE", "set album, then clear it")] = (null, null, ["Coll"], []),
+		[("target 70 TITLE", "set album, then clear it")] = ("Coll", null, ["Coll"], []),
 		[("segment title, no Tags", "set album, then clear it")] = (OldTitle, null, [], []),
 		[("untargeted TITLE, target 50 TITLE", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),
 		[("target 50 TITLE, untargeted TITLE", "set album, then clear it")] = (OldTitle, null, [OldTitle], []),

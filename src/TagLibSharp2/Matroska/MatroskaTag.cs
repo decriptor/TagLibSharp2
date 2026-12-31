@@ -48,7 +48,11 @@ public sealed class MatroskaTag : Tag
 	public override string? Title {
 		get => FirstOf (TitlesRead ());
 		set {
-			if (IsWriteBackAt (value, TitlesRead (), TrackLevel, "TITLE"))
+			// A title read from the collection or above is not one a clear removes: nothing nearer holds a TITLE, so null
+			// and "" are checked against no title, as they were before that title was read (#329), and take nothing with
+			// them.
+			var held = string.IsNullOrEmpty (value) && ReadsCollectionTitle () ? [] : TitlesRead ();
+			if (IsWriteBackAt (value, held, TrackLevel, "TITLE"))
 				return;
 			// ffmpeg's untargeted TITLE is the title, beside a segment title too, so it takes the new one in place: no
 			// reader is left showing the old one (exiftool shows the first TITLE, ffprobe and MediaInfo the last, and
@@ -84,8 +88,9 @@ public sealed class MatroskaTag : Tag
 	/// <summary>
 	/// The titles Title reads, the first of which it returns; its setter's write-back check reads the same list.
 	/// TITLE at 30 is the track, and an empty one blocks every broader title. The segment title is the file
-	/// title. Otherwise the most specific file-level TITLE below a collection still displays, so a part,
-	/// edition, or lone album title is not a blank name. At 50, ffmpeg's untargeted TITLE comes before an
+	/// title. Otherwise the most specific file-level TITLE still displays, so a part, edition, lone album, volume
+	/// or collection title is not a blank name: a tag "also applies to all Targets with numerically smaller
+	/// TargetTypeValues" (tagging.html, "Target Types"; #329). At 50, ffmpeg's untargeted TITLE comes before an
 	/// explicit album TITLE, which <see cref="Album"/> reads, whichever Tag is first.
 	/// </summary>
 	string[] TitlesRead ()
@@ -94,11 +99,16 @@ public sealed class MatroskaTag : Tag
 			return AllAt (TrackLevel, "TITLE");
 		if (!string.IsNullOrEmpty (_segmentTitle))
 			return [_segmentTitle!];
-		if (MostSpecificFileTitleBelowCollection () is not ulong level)
+		if (MostSpecificFileTitle () is not ulong level)
 			return [];
 		var untargeted = level == AlbumLevel ? UntargetedTitles () : [];
 		return untargeted.Length > 0 ? untargeted : AllAt (level, "TITLE");
 	}
+
+	// Whether Title reads a TITLE at the collection level or above: no track TITLE, no segment title, and none nearer.
+	bool ReadsCollectionTitle () =>
+		!HasFileLevelName (TrackLevel, "TITLE") && string.IsNullOrEmpty (_segmentTitle)
+		&& MostSpecificFileTitle () is >= CollectionLevel;
 
 	string[] UntargetedTitles () => TextsOf (ValuesWhere (IsUntargeted, "TITLE"));
 
@@ -141,7 +151,7 @@ public sealed class MatroskaTag : Tag
 	// Whether Title reads ffmpeg's untargeted TITLE: no track TITLE, no segment title, and no narrower TITLE.
 	bool ReadsUntargetedTitle () =>
 		!HasFileLevelName (TrackLevel, "TITLE") && string.IsNullOrEmpty (_segmentTitle)
-		&& MostSpecificFileTitleBelowCollection () == AlbumLevel && UntargetedTitles ().Length > 0;
+		&& MostSpecificFileTitle () == AlbumLevel && UntargetedTitles ().Length > 0;
 
 	static string? FirstOf (string[] values) => values.Length > 0 ? values[0] : null;
 
@@ -244,6 +254,8 @@ public sealed class MatroskaTag : Tag
 	/// numerically smaller TargetTypeValues"), so before it changes or goes, the title shown is kept at target
 	/// 30, and the Tags with a narrower <c>TITLE</c> are moved after the album's. A clear removes every album
 	/// source, after keeping the title the same way; ffmpeg's untargeted <c>TITLE</c> is no album source, and stays.
+	/// That includes one with no text that leaves the file untitled: removed, a broader <c>TITLE</c> would become
+	/// the title.
 	/// </para>
 	/// </remarks>
 	public override string? Album {
@@ -258,7 +270,9 @@ public sealed class MatroskaTag : Tag
 				// Only an explicit target-50 TITLE is an album TITLE; ffmpeg's untargeted one is the title (#221).
 				if (hasExplicit) {
 					KeepTrackTitle ();
+					var untitled = UntargetedTagsLeavingNoTitle ();
 					SetValue (AlbumLevel, "TITLE", null, [], ["ALBUM_SORT"], shadows: false);
+					KeepUntargetedTitles (untitled);
 				}
 
 				WriteFlatAlbum (null);
@@ -1142,11 +1156,11 @@ public sealed class MatroskaTag : Tag
 		}
 	}
 
-	ulong? MostSpecificFileTitleBelowCollection ()
+	ulong? MostSpecificFileTitle ()
 	{
 		ulong? best = null;
 		foreach (var block in _blocks) {
-			if (!block.IsFileLevel || block.Level >= CollectionLevel || !block.HasName ("TITLE"))
+			if (!block.IsFileLevel || !block.HasName ("TITLE"))
 				continue;
 			if (best is null || block.Level < best)
 				best = block.Level;
@@ -2280,6 +2294,45 @@ public sealed class MatroskaTag : Tag
 		var shown = FirstOf (TitlesRead ());
 		if (!string.IsNullOrEmpty (shown))
 			SetValue (TrackLevel, "TITLE", shown, [], ["TITLE_SORT"], shadows: false);
+	}
+
+	/// <summary>
+	/// The untargeted Tags, each with its SimpleTags as they are, when the TITLEs at 50 are still the nearest after
+	/// <see cref="KeepTrackTitle"/>, which keeps a title they give at 30: so they read as no title. That is an
+	/// untargeted TITLE that holds no text and is the default (RFC 9559 §5.1.8.1.2.4), beside an album TITLE that is
+	/// not. It is not the album's, and it is what stops a broader TITLE from being the title, so a clear of the album
+	/// leaves it (<see cref="KeepUntargetedTitles"/>). Otherwise none.
+	/// </summary>
+	List<(TagBlock Block, SimpleTag[] Tags)> UntargetedTagsLeavingNoTitle ()
+	{
+		var held = new List<(TagBlock, SimpleTag[])> ();
+		if (MostSpecificFileTitle () != AlbumLevel)
+			return held;
+		foreach (var block in _blocks) {
+			if (IsUntargeted (block))
+				held.Add ((block, block.Tags.ToArray ()));
+		}
+
+		return held;
+	}
+
+	// Puts back the TITLEs a clear of the album took from the untargeted Tags, each where it was: the clear only
+	// removes SimpleTags, so what is left of a Tag is in the order it had.
+	static void KeepUntargetedTitles (List<(TagBlock Block, SimpleTag[] Tags)> held)
+	{
+		foreach (var (block, tags) in held) {
+			var merged = new List<SimpleTag> (tags.Length);
+			var left = 0;
+			foreach (var tag in tags) {
+				if (tag.Name == "TITLE")
+					merged.Add (tag);
+				else if (left < block.Tags.Count && ReferenceEquals (block.Tags[left], tag))
+					merged.Add (block.Tags[left++]);
+			}
+
+			block.Tags.Clear ();
+			block.Tags.AddRange (merged);
+		}
 	}
 
 	/// <summary>

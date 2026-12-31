@@ -58,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A track whose sample sizes are in the compact `stz2` box (ISO/IEC 14496-12 §8.7.3.3), with 4-, 8- or 16-bit entries, reports its measured bitrate; it reported the bitrate the codec declares. A hybrid fragmented file counts such a track's `moov` samples in its duration, and a chapter track with `stz2` sizes is read (#342)
 - A fragmented file whose `stsz` table declares samples the box does not hold is not taken for a hybrid: its duration is the header's, or the fragments' when the header has none, where it was the two added up (#342)
 
+#### Matroska
+
+- A `TITLE` at the collection level (`TargetTypeValue` 70) or above is read as `Title` when no nearer level and no segment title holds one, as a `TITLE` at 40, 50 or 60 already was and as ffprobe, MediaInfo and ExifTool show it; it read null. Writing is unchanged: a title set over it is written at 30 and the collection's `TITLE` stays, and null removes the track's own `TITLE`, so `Title` then reads the collection's again (#329)
+- Clearing `Album` leaves an untargeted `TITLE` that holds no text where it is what keeps the file untitled (a default one beside an explicit target-50 `TITLE` with `TagDefault` 0): removed with the album, it let a volume's or a collection's `TITLE` become the title (#329)
+
 ## [0.7.0] - 2026-12-15
 
 > [!IMPORTANT]
