@@ -124,6 +124,13 @@ static class TagMemberSamples
 	/// <summary>Whether <paramref name="description"/>, from <see cref="Describe(object?)"/>, is a member that holds nothing.</summary>
 	public static bool IsNothing (string description) => description is "<null>" or "[]" or "False" or "pictures:";
 
+	/// <summary>
+	/// Whether <paramref name="value"/>, a member's value, is a member that holds nothing: what
+	/// <see cref="IsNothing(string)"/> says of its description, but for a list of empty strings, which holds its
+	/// entries and is described like a list of none.
+	/// </summary>
+	public static bool IsNothing (object? value) => value is not string[] { Length: > 0 } && IsNothing (Describe (value));
+
 	/// <summary>A comparable text form of a member's value; null tag reads as unset.</summary>
 	public static string Describe (PropertyInfo p, Tag? tag) => Describe (tag is null ? null : p.GetValue (tag));
 

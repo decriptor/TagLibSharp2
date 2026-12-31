@@ -133,6 +133,73 @@ public sealed class OracleTests
 		Assert.IsEmpty (TagSignatures.Of ("ID3\u0005\0\0\0\0\0\0"u8.ToArray ()));
 
 	[TestMethod]
+	public void SamplesIn_AFileWithNoneOfTheText_HasNone () =>
+		Assert.IsEmpty (ReadBackContract.SamplesIn ([.. FormatRegistry.Named ("mp3.v24").Bytes, .. "Title 2021 eng Rock v-Moo"u8], "ascii"));
+
+	// A fixed sample that does not name its member is looked for when it is long enough to be in no file by chance: the
+	// ISRC, a MusicBrainz identifier and the feed URL (TagMemberSamples). A short one, a year or a language code, is not.
+	[TestMethod]
+	[DataRow ("USRC17607839", "Isrc")]
+	[DataRow ("b1a9c0e9-d987-4042-ae91-78d6a3267d69", "MusicBrainzTrackId")]
+	[DataRow ("https://example.com/feed", "PodcastFeedUrl")]
+	public void SamplesIn_AFixedSampleLongEnoughToBeDistinctive_IsFound (string text, string member)
+	{
+		foreach (var encoding in new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode }) {
+			var found = ReadBackContract.SamplesIn ([1, .. encoding.GetBytes (text), 2], "ascii");
+
+			Assert.HasCount (1, found, $"{encoding.WebName}: {string.Join ("; ", found)}");
+			Assert.AreEqual (member, found[0].Member, encoding.WebName);
+		}
+
+		// One character short of the sample is not the sample.
+		Assert.IsEmpty (ReadBackContract.SamplesIn (System.Text.Encoding.UTF8.GetBytes (text[..^1]), "ascii"));
+	}
+
+	// "v-Mood" is the ASCII sample of Mood, "Ünï-日本-Mood" its unicode one and "Ünï-Mood" its Latin-1 one
+	// (TagMemberSamples). The encoding named is the first that gives the bytes: UTF-8 for ASCII text in Latin-1, and
+	// UTF-16 for either byte order.
+	[TestMethod]
+	[DataRow ("ascii", "v-Mood", "utf-8", "utf-8")]
+	[DataRow ("ascii", "v-Mood", "iso-8859-1", "utf-8")]
+	[DataRow ("ascii", "v-Mood", "utf-16", "utf-16")]
+	[DataRow ("ascii", "v-Mood", "utf-16BE", "utf-16")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-8", "utf-8")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16", "utf-16")]
+	[DataRow ("unicode", "Ünï-日本-Mood", "utf-16BE", "utf-16")]
+	[DataRow ("latin1", "Ünï-Mood", "utf-8", "utf-8")]
+	[DataRow ("latin1", "Ünï-Mood", "iso-8859-1", "iso-8859-1")]
+	public void SamplesIn_ASampleInTheBytes_IsFoundOnce (string samples, string text, string encoding, string named)
+	{
+		// Twice, and odd bytes before it, so a UTF-16 search cannot rely on alignment or count occurrences.
+		var held = System.Text.Encoding.GetEncoding (encoding).GetBytes (text);
+		byte[] file = [1, 2, 3, .. held, 4, .. held];
+
+		var found = ReadBackContract.SamplesIn (file, samples);
+
+		Assert.HasCount (1, found, string.Join ("; ", found));
+		Assert.AreEqual (("Mood", $"\"{text}\" ({named})"), found[0]);
+	}
+
+	// The sample of Album starts those of AlbumArtist and AlbumArtistSort: text is the sample of the longest that is
+	// there, and of a shorter one only where that stands by itself.
+	[TestMethod]
+	[DataRow ("v-AlbumArtistSort", "AlbumArtistSort")]
+	[DataRow ("v-AlbumArtist.", "AlbumArtist")]
+	[DataRow ("v-Album and more", "Album")]
+	[DataRow ("v-AlbumArtistSort v-Album and more", "Album,AlbumArtistSort")]
+	[DataRow ("v-Album v-AlbumArtist v-AlbumArtistSort", "Album,AlbumArtist,AlbumArtistSort")]
+	public void SamplesIn_ASampleThatStartsALongerOne_IsFoundOnlyWhereItStandsByItself (string held, string members)
+	{
+		foreach (var encoding in new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode }) {
+			var found = ReadBackContract.SamplesIn ([1, .. encoding.GetBytes (held), 2], "ascii");
+
+			var named = encoding == System.Text.Encoding.UTF8 ? "utf-8" : "utf-16";
+			Assert.AreEqual (members, string.Join (",", found.Select (sample => sample.Member)), encoding.WebName);
+			Assert.IsTrue (found.All (sample => sample.Text == $"\"v-{sample.Member}\" ({named})"), encoding.WebName + ": " + string.Join ("; ", found));
+		}
+	}
+
+	[TestMethod]
 	public void ClearLeftovers_AFileThatComesBackAsItWas_HasNone () =>
 		Assert.IsEmpty (ReadBackContract.ClearLeftovers ("mp3.bare", FormatRegistry.Named ("mp3.bare").Bytes, FormatRegistry.Named ("mp3.bare").Bytes, SaveTarget.Source));
 
