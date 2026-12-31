@@ -144,11 +144,12 @@ public static class AsfTestBuilder
 		FilePropertiesObject (null, fileSize, playDuration, prerollMs, bitrate);
 
 	/// <summary>
-	/// Creates a File Properties Object with a zero File ID whose Send Duration differs from its Play Duration (both
-	/// in 100-nanosecond units), so a reader that takes the wrong one of the two shows (ASF specification, section 3.2).
+	/// Creates a File Properties Object whose File ID is the Header Object GUID, as <see cref="CreateDataObject"/>
+	/// writes it, and whose Send Duration differs from its Play Duration (both in 100-nanosecond units), so a reader
+	/// that takes the wrong one of the two shows (ASF specification, section 3.2).
 	/// </summary>
 	public static byte[] CreateFilePropertiesObject (ulong playDuration, ulong sendDuration, ulong prerollMs, uint bitrate, ulong fileSize) =>
-		FilePropertiesObject (null, fileSize, playDuration, prerollMs, bitrate, sendDuration);
+		FilePropertiesObject (AsfGuids.HeaderObject, fileSize, playDuration, prerollMs, bitrate, sendDuration);
 
 	static byte[] FilePropertiesObject (AsfGuid? fileId, ulong fileSize, ulong playDuration, ulong prerollMs, uint bitrate, ulong? sendDuration = null)
 	{

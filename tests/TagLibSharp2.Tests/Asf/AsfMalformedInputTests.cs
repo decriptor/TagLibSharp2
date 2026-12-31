@@ -98,6 +98,26 @@ public class AsfMalformedInputTests
 		Assert.AreEqual ("Truncated at descriptor 0 name length", result.Error);
 	}
 
+	[TestMethod]
+	public void DescriptorNameLongerThanTheData_ReturnsFailure ()
+	{
+		// Count 0xCA00 (little-endian 00 CA), then a Descriptor Name Length of 0x3B9A (9A 3B) and no name.
+		var result = AsfExtendedContentDescription.Parse ([0x00, 0xCA, 0x9A, 0x3B]);
+
+		Assert.IsFalse (result.IsSuccess);
+		Assert.AreEqual ("Truncated at descriptor 0 name", result.Error);
+	}
+
+	[TestMethod]
+	public void DescriptorNameCutShort_ReturnsFailure ()
+	{
+		// One descriptor whose name is declared as 16 bytes, of which 2 are present.
+		var result = AsfExtendedContentDescription.Parse ([0x01, 0x00, 0x10, 0x00, 0x41, 0x00]);
+
+		Assert.IsFalse (result.IsSuccess);
+		Assert.AreEqual ("Truncated at descriptor 0 name", result.Error);
+	}
+
 	// ═══════════════════════════════════════════════════════════════
 	// Invalid Encoding Tests
 	// ═══════════════════════════════════════════════════════════════

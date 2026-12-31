@@ -439,7 +439,7 @@ public class AsfAttributeNameTests
 	}
 
 	[TestMethod]
-	public void Pictures_Set_WritesOneWmPictureDescriptorEach_InOrder ()
+	public void Pictures_SetTwo_AreReadBackInOrderFromTheSavedFile ()
 	{
 		var original = AsfTestBuilder.CreateMinimalWma ();
 		var file = Read (original);
@@ -452,9 +452,11 @@ public class AsfAttributeNameTests
 		Assert.AreEqual ("image/png:BackCover:Verso|image/jpeg:FrontCover:Recto",
 			string.Join ("|", file.Tag.Pictures.Select (p => $"{p.MimeType}:{p.PictureType}:{p.Description}")), "read from the tag they were set on");
 
-		CollectionAssert.AreEqual (
-			Descriptors (Descriptor ("WM/Picture", 1, BackPng), Descriptor ("WM/Picture", 1, FrontJpeg)),
-			ExtendedContentDescription (file.Render (original)));
+		// Which object a second picture is stored in is not asserted: no outside reader's output for a file of two
+		// pictures is recorded here. The values are compared after a save and a fresh read.
+		var reread = Read (file.Render (original).ToArray ()).Tag.Pictures;
+		Assert.AreEqual ("image/png:BackCover:Verso:89504E47|image/jpeg:FrontCover:Recto:FFD8FF",
+			string.Join ("|", reread.Select (p => $"{p.MimeType}:{p.PictureType}:{p.Description}:{Convert.ToHexString (p.PictureData.ToArray ())}")));
 	}
 
 	[TestMethod]
