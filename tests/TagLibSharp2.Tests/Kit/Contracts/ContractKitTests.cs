@@ -711,13 +711,11 @@ public sealed class ContractKitTests
 
 	/// <summary>
 	/// A read-back row that a known failure covers still has the file its cleared save wrote looked through: with a
-	/// sample's text left in that file the row fails, and is not inconclusive under the known failure (#370 through an
-	/// ID3v2 tag and through a view, #384 in MP4). The text is planted in the bytes the check is given, since no writer
+	/// sample's text left in that file the row fails, and is not inconclusive under the known failure (#384 in MP4).
+	/// The text is planted in the bytes the check is given, since no writer
 	/// leaves it today.
 	/// </summary>
 	[TestMethod]
-	[DataRow ("mp3.bare", "Id3v2Tag.v4", 370, 1)]
-	[DataRow ("mp3.v24", "view", 370, 1)]
 	[DataRow ("m4a", "view", 384, 2)]
 	public void ReadBack_ARowWithAKnownFailure_FailsWhenItsClearedFileStillHoldsASample (string fixtureName, string variant, int issue, int disc)
 	{
@@ -766,8 +764,7 @@ public sealed class ContractKitTests
 	}
 
 	// A corpus file is held to none of this, as before: it may hold a sample's text already (here after the audio,
-	// where every save keeps it), and its cleared step is compared with the object's report alone, so the disc number
-	// an ID3v2 tag keeps (#370) does not fail its row. A built fixture that holds a sample fails (the test above).
+	// where every save keeps it), and its cleared step is compared with the object's report alone. A built fixture that holds a sample fails (the test above).
 	[TestMethod]
 	public void ReadBack_ACorpusFile_IsNotHeldToTheClearedChecksOfABuiltFixture ()
 	{
@@ -778,14 +775,14 @@ public sealed class ContractKitTests
 	}
 
 	/// <summary>
-	/// The disc number the rows set is 2, and the 1 that #370 explains is the one an ID3v2 tag invents when its total is
-	/// cleared. A tag that ignored <c>DiscNumber = null</c> would keep the 2: here the clear is made to do nothing by
-	/// clearing the member with the value it holds, and the row fails where it is otherwise inconclusive under #370.
+	/// The disc number the rows set is 2. A tag that ignored <c>DiscNumber = null</c> would keep the 2: here the clear is
+	/// made to do nothing by clearing the member with the value it holds, and the row, which passes as it is now that an
+	/// ID3v2 tag invents no 1 when its total is cleared (#370), fails for the 2.
 	/// </summary>
 	[TestMethod]
 	[DataRow ("mp3.bare", "Id3v2Tag.v4")]
 	[DataRow ("mp3.v24", "view")]
-	public void ReadBack_ADiscNumberTheClearLeaves_IsNotTheOneId3v2Invents (string fixtureName, string variant)
+	public void ReadBack_ADiscNumberTheClearLeaves_FailsTheRow (string fixtureName, string variant)
 	{
 		var fixture = FormatRegistry.Named (fixtureName);
 		var row = ReadBackRowOf (fixtureName, variant);
@@ -793,7 +790,7 @@ public sealed class ContractKitTests
 		var asItIs = ReadBackOutcome (fixture, row);
 		var ignored = ReadBackOutcome (fixture, row, cleared: member => member.Name == "DiscNumber" ? ReadBackContract.Sample (member, "ascii") : TagMemberSamples.Cleared (member));
 
-		Assert.AreEqual (UnitTestOutcome.Inconclusive, asItIs.Outcome, asItIs.Message);
+		Assert.AreEqual (UnitTestOutcome.Passed, asItIs.Outcome, asItIs.Message);
 		Assert.AreEqual (UnitTestOutcome.Failed, ignored.Outcome, ignored.Message);
 		var lines = KnownFailureAttribute.Problems (ignored.Failure!);
 		Assert.HasCount (1, lines, ignored.Failure);
@@ -829,17 +826,17 @@ public sealed class ContractKitTests
 		Assert.AreEqual ("cleared PerformersRole: the tag still reports 1 value(s) [] after it was set to []", string.Join ("; ", held));
 	}
 
-	// The entries for the disc number that outlives a null say the number: 1 where ID3v2 invents it (#370), the 2 that
-	// was set where MP4 keeps it (#384). A row that ends with another number, or a fraction that starts with it, is not
+	// The entry for the disc number that outlives a null says the number: the 2 that was set, where MP4 keeps it
+	// (#384). A row that ends with another number, or a fraction that starts with it, is not
 	// that failure. None of them takes a corpus row, on which the cleared step that shows the failure does not run.
 	[TestMethod]
 	public void ReadBack_AnotherDiscNumberKept_IsNotTheKnownFailure ()
 	{
-		var entries = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Issue is 370 or 384).ToList ();
+		var entries = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Issue is 384).ToList ();
 
-		Assert.HasCount (3, entries);
+		Assert.HasCount (1, entries);
 		foreach (var entry in entries) {
-			var number = entry.Issue == 370 ? "1" : "2";
+			var number = "2";
 			Assert.IsTrue (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {number} after it was set to <null>"), entry.Expect);
 			foreach (var other in new[] { number == "1" ? "2" : "1", "3", number + "2", number + "00", number + ".5", $"\"{number}\"", "2" + number })
 				Assert.IsFalse (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {other} after it was set to <null>"), $"{entry.Expect} explains {other}");

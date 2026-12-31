@@ -31,10 +31,8 @@ public sealed class ReadBackContract
 {
 	static readonly IReadOnlyList<PropertyInfo> Members = TagMemberSamples.Settable;
 
-	// What the cleared step says of the disc number after a null: ID3v2 invents a 1 when the total is cleared (#370), and
-	// MP4 keeps the number that was set (#384). The number set is 2, so a number that is kept is not taken for the 1 that
-	// is invented. The value is followed by the rest of the sentence, so the text is in no line that reports 12 or 1.5.
-	const string DiscNumberInvented = "cleared DiscNumber: the tag still reports 1 after it was set to <null>";
+	// What the cleared step says of the disc number after a null: MP4 keeps the number that was set (#384). The value is
+	// followed by the rest of the sentence, so the text is in no line that reports 22 or 2.5.
 	const string DiscNumberKept = "cleared DiscNumber: the tag still reports 2 after it was set to <null>";
 
 	// The value a member is set to: its TagMemberSamples value, but a disc number of 2 of 4 (there 1 of 2). No other
@@ -45,12 +43,6 @@ public sealed class ReadBackContract
 		_ => TagMemberSamples.Sample (member, samples),
 	};
 
-	// The built fixtures whose view writes its numbers to an ID3v2 tag, and those that take an ID3v2 tag, which are
-	// these and four more. Each is named, so no entry matches a corpus row: the cleared step that shows the failure
-	// does not run on a corpus file.
-	const string Id3v2Views = "aac|aac.bare|aif|aif.id3|aifc.ima4|dff|dff.bare|dsf|dsf.bare|mp3.bare|mp3.v23|mp3.v23.other|mp3.v24|mp3.v24+v1|mpg|mpg.bare"
-		+ "|wav|wav.fact|wav.fact.nobyterate|wav.id3v23";
-	const string Id3v2Fixtures = Id3v2Views + "|aac.ape|avi|mp3.v1|wav.info";
 	static readonly string[] CustomValue = ["c1"];
 
 	/// <summary>
@@ -79,10 +71,6 @@ public sealed class ReadBackContract
 	[DynamicData (nameof (Rows))]
 	[KnownFailure (306, "mp3.v1|corpus:taglib-samples/sample_v1_only.mp3", "view", "*", "*", "unicode",
 		Expect = "has a character Latin-1 cannot hold", Why = "an MP3 with only an ID3v1 tag refuses a save of a value ID3v1 cannot hold")]
-	[KnownFailure (370, Id3v2Fixtures, "Id3v2Tag|Id3v2Tag.v3|Id3v2Tag.v4",
-		Expect = DiscNumberInvented, Why = "TotalDiscs = null on an ID3v2 tag with no TPOS writes TPOS \"1\"; the members are cleared by name, DiscNumber before TotalDiscs")]
-	[KnownFailure (370, Id3v2Views, "view",
-		Expect = DiscNumberInvented, Why = "the same, through the view of a file whose view writes an ID3v2 tag")]
 	[KnownFailure (384, "m4a|m4a.*", "*",
 		Expect = DiscNumberKept, Why = "DiscNumber = null on an MP4 tag whose disk atom holds a total keeps the number")]
 	public void EverySetValue_ReadsBackAsTheObjectReportsIt (string fixtureName, string variantName, string saveName, string readName, string samples) =>

@@ -46,7 +46,14 @@ public sealed class SaveSequenceTests
 	/// a seed that reaches another bug is not hidden, and <see cref="KnownSequenceFailures_EachStillHappens"/> fails
 	/// an entry once its bug is fixed.
 	/// </summary>
-	internal static readonly KnownSequenceFailure[] Known = [];
+	internal static readonly KnownSequenceFailure[] Known = [
+		// The save before dropped the emptied ID3v2 tag from the file and the object kept it, so the view still writes
+		// into it beside the new APE tag; a fresh read has the APE tag alone.
+		new (406, "aac", "*", "new:ApeTag", SequenceProperty.BytesFreshShorter, "an ID3v2 tag a save dropped as empty stays in the object, and a later edit through the view writes it again") {
+			AfterASaveOnly = true,
+			Expect = "a fresh read is shorter",
+		},
+	];
 
 	// The formats whose stored ID3v2 tag the sequences write, built and from the corpus.
 	const string Id3v2Carriers = KnownIssues.Id3v2CarrierFamilies + "|" + KnownIssues.CorpusId3v2;

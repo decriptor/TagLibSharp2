@@ -549,17 +549,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			return uint.TryParse (trackStr, out var track) ? track : null;
 		}
-		set {
-			if (value is null) {
-				SetTextFrame ("TRCK", null);
-				return;
-			}
-
-			var text = value.Value.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			if (TotalTracks is uint total)
-				text = text + "/" + total.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			SetTextFrame ("TRCK", text);
-		}
+		set => SetNumberAndTotal ("TRCK", value, TotalTracks);
 	}
 
 	/// <inheritdoc/>
@@ -586,17 +576,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			return uint.TryParse (discStr, out var disc) ? disc : null;
 		}
-		set {
-			if (value is null) {
-				SetTextFrame ("TPOS", null);
-				return;
-			}
-
-			var text = value.Value.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			if (TotalDiscs is uint total)
-				text = text + "/" + total.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			SetTextFrame ("TPOS", text);
-		}
+		set => SetNumberAndTotal ("TPOS", value, TotalDiscs);
 	}
 
 	/// <inheritdoc/>
@@ -848,20 +828,14 @@ public sealed partial class Id3v2Tag : Tag
 #else
 			var slashIndex = trackStr!.IndexOf ('/', StringComparison.Ordinal);
 #endif
-			if (slashIndex > 0) {
+			if (slashIndex >= 0) {
 				var totalPart = trackStr.Substring (slashIndex + 1);
 				if (uint.TryParse (totalPart, out var total))
 					return total;
 			}
 			return null;
 		}
-		set {
-			var currentTrack = Track ?? 1;
-			if (value.HasValue)
-				SetTextFrame ("TRCK", $"{currentTrack}/{value.Value}");
-			else
-				SetTextFrame ("TRCK", currentTrack.ToString (System.Globalization.CultureInfo.InvariantCulture));
-		}
+		set => SetNumberAndTotal ("TRCK", Track, value);
 	}
 
 	/// <inheritdoc/>
@@ -876,20 +850,25 @@ public sealed partial class Id3v2Tag : Tag
 #else
 			var slashIndex = discStr!.IndexOf ('/', StringComparison.Ordinal);
 #endif
-			if (slashIndex > 0) {
+			if (slashIndex >= 0) {
 				var totalPart = discStr.Substring (slashIndex + 1);
 				if (uint.TryParse (totalPart, out var total))
 					return total;
 			}
 			return null;
 		}
-		set {
-			var currentDisc = DiscNumber ?? 1;
-			if (value.HasValue)
-				SetTextFrame ("TPOS", $"{currentDisc}/{value.Value}");
-			else
-				SetTextFrame ("TPOS", currentDisc.ToString (System.Globalization.CultureInfo.InvariantCulture));
-		}
+		set => SetNumberAndTotal ("TPOS", DiscNumber, value);
+	}
+
+	// Writes TRCK or TPOS as "number/total", "number", or "/total" for a total with no number, as the APEv2 "Track" item
+	// holds one: the ID3v2 frames documents define the total only as an extension of the number, and a number nobody set
+	// is not written. With neither part the text is empty, which removes the frame.
+	void SetNumberAndTotal (string frameId, uint? number, uint? total)
+	{
+		var text = number?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "";
+		if (total is uint count)
+			text += "/" + count.ToString (System.Globalization.CultureInfo.InvariantCulture);
+		SetTextFrame (frameId, text);
 	}
 
 	/// <inheritdoc/>

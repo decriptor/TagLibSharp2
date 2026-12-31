@@ -54,7 +54,7 @@ public sealed class ApeTagTotalsTests
 	static Stored Row (string? text, Read read, After number7, After total9, After noNumber, After noTotal, Read? mp4 = null, After? writeBack = null, bool loneTotal = false) =>
 		new (text, read, number7, total9, noNumber, noTotal, loneTotal ? null : read, read, mp4 ?? read, writeBack, loneTotal);
 
-	// Id3 null: the copy into ID3v2 is LoneTotal_CopiedIntoId3v2_StaysALoneTotal (#370). Mp4 number null beside a total
+	// Id3 null: the copy into ID3v2 is LoneTotal_CopiedIntoId3v2_StaysALoneTotal. Mp4 number null beside a total
 	// with no number is not asserted (AnyNumber): the number Mp4Tag reports there is its own rule, not this branch's.
 	// A part that reads as no number writes back as null, which removes its text.
 	static readonly Stored[] Table = [
@@ -676,10 +676,10 @@ public sealed class ApeTagTotalsTests
 		from text in LoneTotals
 		select new object[] { part, text };
 
-	// A lone total copies as a lone total. Asserted through the members: #370 leaves open what ID3v2 writes for one.
-	[ContractTestMethod]
+	// A lone total copies as a lone total. Asserted through the members: what ID3v2 writes for one is pinned in
+	// Id3v2LoneTotalTests.
+	[TestMethod]
 	[DynamicData (nameof (LoneTotalRows))]
-	[KnownFailure (370, "*", "*", Why = "ID3v2 invents number 1 for a lone total", Expect = "reads number 1, total 12")]
 	public void LoneTotal_CopiedIntoId3v2_StaysALoneTotal (Part part, string text)
 	{
 		var target = new Id3v2Tag ();
@@ -723,7 +723,7 @@ public sealed class ApeTagTotalsTests
 
 	// CopyTo copies the values that are not null (Tag.CopyTo): a part the source reads replaces the target's, and a part
 	// it does not read leaves the target's as it is. What the source reads is the contract's input, whatever it was
-	// handed (#370: ID3v2 reads a number beside a lone total).
+	// handed.
 	[TestMethod]
 	[DynamicData (nameof (CopyIntoRows))]
 	public void CopyTo_IntoAnApeTag_ReplacesThePartsTheSourceReads (Part part, string kind, Read holds, string? held)
