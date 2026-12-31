@@ -274,17 +274,23 @@ sealed class RecordingFileSystem (IFileSystem inner) : IFileSystem, IFileSystemT
 /// </summary>
 sealed class FlushRecordingFileStream : FileStream
 {
-	public FlushRecordingFileStream (string path)
+	readonly Action? _onFlushToDisk;
+
+	public FlushRecordingFileStream (string path, Action? onFlushToDisk = null)
 		: base (path, FileMode.Create, FileAccess.ReadWrite, FileShare.None)
 	{
+		_onFlushToDisk = onFlushToDisk;
 	}
 
 	public bool FlushedToDisk { get; private set; }
 
 	public override void Flush (bool flushToDisk)
 	{
-		if (flushToDisk)
+		if (flushToDisk) {
 			FlushedToDisk = true;
+			_onFlushToDisk?.Invoke ();
+		}
+
 		base.Flush (flushToDisk);
 	}
 
@@ -310,7 +316,7 @@ sealed class FlushOrderingFileSystem (List<string> events) : IFileSystem, IFileS
 
 	public Stream OpenReadWrite (string path) => _inner.OpenReadWrite (path);
 
-	public Stream Create (string path) => _inner.Create (path);
+	public Stream Create (string path) => new FlushRecordingFileStream (path, () => events.Add ("flush-to-disk"));
 
 	public byte[] ReadAllBytes (string path) => _inner.ReadAllBytes (path);
 
@@ -863,6 +869,33 @@ public sealed class AtomicFileWriterTests
 			Assert.HasCount (2, events);
 			Assert.AreEqual ("flush-to-disk", events[0]);
 			Assert.AreEqual ("move", events[1]);
+			CollectionAssert.AreEqual (new byte[] { 1, 2, 3 }, File.ReadAllBytes (destination));
+		} finally {
+			Directory.Delete (dir, true);
+		}
+	}
+
+	// A save that streams its file (WriteStream, which the path saves of the audio formats write through) flushes
+	// the temporary file to disk before it takes the destination's name, as its summary says ("A FileStream is
+	// flushed to disk first"): a rename that reaches the disk before the data leaves an empty or partial file
+	// under the destination's name after a crash.
+	[TestMethod]
+	public void WriteStream_FlushesToDiskBeforeTheMove ()
+	{
+		var dir = Path.Combine (Path.GetTempPath (), "tls-" + Guid.NewGuid ().ToString ("N"));
+		Directory.CreateDirectory (dir);
+		try {
+			var destination = Path.Combine (dir, "song.bin");
+			var events = new List<string> ();
+			var fs = new FlushOrderingFileSystem (events);
+
+			var result = AtomicFileWriter.WriteStream (destination, fs, stream => {
+				stream.Write ([1, 2, 3]);
+				events.Add ("written");
+			});
+
+			Assert.IsTrue (result.IsSuccess, result.Error);
+			CollectionAssert.AreEqual ((string[])["written", "flush-to-disk", "move"], events);
 			CollectionAssert.AreEqual (new byte[] { 1, 2, 3 }, File.ReadAllBytes (destination));
 		} finally {
 			Directory.Delete (dir, true);

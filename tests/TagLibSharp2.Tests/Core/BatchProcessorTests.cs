@@ -11,6 +11,11 @@ public class BatchProcessorTests
 {
 	static readonly string[] EmptyPaths = [];
 	static readonly string[] SinglePath = ["file.mp3"];
+	static readonly string[] FourPaths = ["a.mp3", "b.mp3", "c.mp3", "d.mp3"];
+	static readonly string[] FourPathsLastToFirst = ["d.mp3", "c.mp3", "b.mp3", "a.mp3"];
+	static readonly string[] FourPathsUpperCase = ["A.MP3", "B.MP3", "C.MP3", "D.MP3"];
+	static readonly int[] OneToFour = [1, 2, 3, 4];
+	static readonly string[] TwoPaths = ["first.mp3", "second.mp3"];
 
 	[TestMethod]
 	public async Task ProcessAsync_ProcessesAllFiles ()
@@ -76,6 +81,53 @@ public class BatchProcessorTests
 		public void Report (BatchProgress value) => Interlocked.Increment (ref _count);
 	}
 
+	// The result at an index is the one for the path at that index, whatever order the operations finish in. Here
+	// they finish last to first: each waits for its own gate, and a gate is opened only once the operation let
+	// through before it has reported its progress, which it does after its result is stored. With operations that
+	// finish at once, as in the test above, results kept in the order they finish would pass too.
+	[TestMethod]
+	public async Task ProcessAsync_OperationsFinishingLastToFirst_ResultsStayInPathOrder ()
+	{
+		var paths = FourPaths;
+		var gates = paths.ToDictionary (path => path, _ => new TaskCompletionSource (TaskCreationOptions.RunContinuationsAsynchronously));
+		var progress = new OrderedProgress ();
+
+		var processing = BatchProcessor.ProcessAsync (
+			paths,
+			async (path, ct) => {
+				await gates[path].Task;
+				return path.ToUpperInvariant ();
+			},
+			maxDegreeOfParallelism: paths.Length,
+			progress: progress);
+		foreach (var path in FourPathsLastToFirst) {
+			gates[path].SetResult ();
+			// A deadlock guard, not a measure: the wait ends as soon as the report is made.
+			Assert.IsTrue (await progress.Reported.WaitAsync (TimeSpan.FromMinutes (1)), "no progress report for " + path);
+		}
+
+		var results = await processing;
+
+		CollectionAssert.AreEqual (FourPathsLastToFirst, progress.Reports.Select (r => r.CurrentPath).ToArray (), "the operations finished last to first");
+		CollectionAssert.AreEqual (OneToFour, progress.Reports.Select (r => r.Completed).ToArray ());
+		CollectionAssert.AreEqual (paths, results.Select (r => r.Path).ToArray ());
+		CollectionAssert.AreEqual (FourPathsUpperCase, results.Select (r => r.Value).ToArray ());
+	}
+
+	sealed class OrderedProgress : IProgress<BatchProgress>
+	{
+		public List<BatchProgress> Reports { get; } = [];
+
+		public SemaphoreSlim Reported { get; } = new (0);
+
+		public void Report (BatchProgress value)
+		{
+			lock (Reports)
+				Reports.Add (value);
+			Reported.Release ();
+		}
+	}
+
 	[TestMethod]
 	public async Task ProcessAsync_LimitsParallelism ()
 	{
@@ -115,6 +167,42 @@ public class BatchProcessorTests
 
 		Assert.HasCount (3, results);
 		Assert.IsTrue (results.All (r => r.IsSuccess));
+	}
+
+	// The same for the synchronous entry: the first path's operation does not return until the second path's result
+	// has been stored and reported, so the second finishes first, and the results are still in path order.
+	[TestMethod]
+	public void Process_SecondPathFinishingFirst_ResultsStayInPathOrder ()
+	{
+		using var secondReported = new ManualResetEventSlim ();
+		var progress = new SignalOn ("second.mp3", secondReported);
+
+		var results = BatchProcessor.Process (
+			TwoPaths,
+			path => {
+				// A deadlock guard, not a measure: the wait ends as soon as the report is made.
+				if (path == "first.mp3" && !secondReported.Wait (TimeSpan.FromMinutes (1)))
+					throw new TimeoutException ("the second path was not processed while the first waited");
+				return path.ToUpperInvariant ();
+			},
+			maxDegreeOfParallelism: 2,
+			progress: progress);
+
+		Assert.HasCount (2, results);
+		Assert.IsNull (results[0].Error, results[0].Error?.Message);
+		Assert.AreEqual ("first.mp3", results[0].Path);
+		Assert.AreEqual ("FIRST.MP3", results[0].Value);
+		Assert.AreEqual ("second.mp3", results[1].Path);
+		Assert.AreEqual ("SECOND.MP3", results[1].Value);
+	}
+
+	sealed class SignalOn (string path, ManualResetEventSlim signal) : IProgress<BatchProgress>
+	{
+		public void Report (BatchProgress value)
+		{
+			if (value.CurrentPath == path)
+				signal.Set ();
+		}
 	}
 
 	[TestMethod]
