@@ -263,4 +263,17 @@ public class BextTagTests
 		Assert.AreEqual (original.CodingHistory, parsed.CodingHistory);
 	}
 
+	// A tag rendered by itself has no file to refuse the save, so a character Latin-1 cannot hold is written as '?'
+	// (0x3F), never as another letter, and a Latin-1 character as its one byte. EBU Tech 3285: Description is the first
+	// 256 bytes of the chunk and CodingHistory starts at byte 602 of version 1 and 2 chunks.
+	[TestMethod]
+	public void Render_ACharacterLatin1CannotHold_IsWrittenAsAQuestionMark ()
+	{
+		var tag = new BextTag { Description = "\u0100\u00E9\u0141z", CodingHistory = "h\u0100\u00FF\u0152" };
+
+		var data = tag.Render ().ToArray ();
+
+		Assert.AreEqual ("3FE93F7A00", Convert.ToHexString (data, 0, 5), "Description");
+		Assert.AreEqual ("683FFF3F0D0A", Convert.ToHexString (data, 602, data.Length - 602), "CodingHistory");
+	}
 }

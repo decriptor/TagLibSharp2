@@ -245,6 +245,125 @@ public class WavFileSavePreservationTests
 		Assert.AreEqual ("Retitled", WavFile.Read (saved).File?.InfoTag?.Title);
 	}
 
+	// EBU Tech 3285 v2 calls every bext text field ASCII ("ASCII string (maximum 256 characters)", "10 ASCII
+	// characters", "Unrestricted ASCII characters"); this library reads a byte above 0x7F as its Latin-1 character. The
+	// chunk below holds such a byte in each of the six text fields: 0xE9 in the names, 0xB7 between the items of the date
+	// and the time ("The separator between the items can be anything").
+	static byte[] CreateBextWithLatin1InEveryTextField ()
+	{
+		var bext = TestBuilders.Wav.BextPayload (
+			[(byte)'C', (byte)'a', (byte)'f', 0xE9, (byte)' ', (byte)'s', (byte)'e', (byte)'t'],
+			[(byte)'R', (byte)'e', (byte)'n', 0xE9, (byte)'e'],
+			codingHistory: [(byte)'A', (byte)'=', (byte)'P', (byte)'C', (byte)'M', (byte)',', (byte)'T', (byte)'=', (byte)'c', (byte)'a', (byte)'f', 0xE9, (byte)'\r', (byte)'\n']);
+		new byte[] { (byte)'R', 0xE9, (byte)'f', (byte)'-', (byte)'0', (byte)'7' }.CopyTo (bext, 288);
+		new byte[] { (byte)'2', (byte)'0', (byte)'2', (byte)'4', 0xB7, (byte)'0', (byte)'5', 0xB7, (byte)'1', (byte)'7' }.CopyTo (bext, 320);
+		new byte[] { (byte)'0', (byte)'9', 0xB7, (byte)'4', (byte)'1', 0xB7, (byte)'0', (byte)'3' }.CopyTo (bext, 330);
+		return bext;
+	}
+
+	static byte[] SavedBext (WavFile wav, MockFileSystem fs)
+	{
+		var save = wav.SaveToFile ("/clip.wav", fs);
+		Assert.IsTrue (save.IsSuccess, save.Error);
+		Assert.IsTrue (RiffFile.TryParse (new BinaryData (fs.ReadAllBytes ("/clip.wav")), out var riff));
+		return riff.GetChunk ("bext")!.Value.Data.ToArray ();
+	}
+
+	// Read from the path, which loads the samples, or from a stream, which leaves them for the save to copy.
+	static WavFile ReadClip (byte[] bext, out MockFileSystem fs, bool fromStream = false)
+	{
+		fs = new MockFileSystem ();
+		var clip = CreateWaveWithChunks (("bext", bext));
+		fs.AddFile ("/clip.wav", clip);
+		var read = fromStream ? WavFile.Read (new MemoryStream (clip, writable: false), "/clip.wav", fs) : WavFile.ReadFromFile ("/clip.wav", fs);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		Assert.AreEqual ("Caf\u00E9 set", read.File!.BextTag!.Description);
+		return read.File;
+	}
+
+	// #386: the fields were read as Latin-1 and written as ASCII, so an edit of another field wrote each of these
+	// bytes as '?'. Only the eight bytes of the time reference at 338, which is the edit, may differ.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void SaveToFile_BextTimeReferenceEdit_KeepsTheBytesOfEveryTextField (bool fromStream)
+	{
+		var bext = CreateBextWithLatin1InEveryTextField ();
+		var wav = ReadClip (bext, out var fs, fromStream);
+
+		wav.BextTag!.TimeReference = 0x0102030405060708;
+
+		var expected = (byte[])bext.Clone ();
+		new byte[] { 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01 }.CopyTo (expected, 338);
+		Assert.AreEqual (Convert.ToHexString (expected), Convert.ToHexString (SavedBext (wav, fs)));
+	}
+
+	// A field that is set is written in the encoding it is read in, one byte a character: U+00FF, the last one Latin-1
+	// holds, is 0xFF and U+00E5 is 0xE5, and the fields that were not set keep their bytes.
+	[TestMethod]
+	[DataRow (false)]
+	[DataRow (true)]
+	public void SaveToFile_BextTextSetToLatin1_WritesOneByteACharacter (bool fromStream)
+	{
+		var bext = CreateBextWithLatin1InEveryTextField ();
+		var wav = ReadClip (bext, out var fs, fromStream);
+
+		wav.BextTag!.Originator = "Zo\u00FF";
+		wav.BextTag.CodingHistory = "A=PCM,T=\u00E5r";
+
+		var expected = bext.AsSpan (0, 602).ToArray ().Concat (new byte[] { (byte)'A', (byte)'=', (byte)'P', (byte)'C', (byte)'M', (byte)',', (byte)'T', (byte)'=', 0xE5, (byte)'r', (byte)'\r', (byte)'\n' }).ToArray ();
+		expected.AsSpan (256, 32).Clear ();
+		new byte[] { (byte)'Z', (byte)'o', 0xFF }.CopyTo (expected, 256);
+		Assert.AreEqual (Convert.ToHexString (expected), Convert.ToHexString (SavedBext (wav, fs)));
+	}
+
+	public static IEnumerable<object[]> BextTextFields ()
+	{
+		yield return ["Description", (Action<BextTag, string>)((tag, text) => tag.Description = text), 0, 256];
+		yield return ["Originator", (Action<BextTag, string>)((tag, text) => tag.Originator = text), 256, 32];
+		yield return ["OriginatorReference", (Action<BextTag, string>)((tag, text) => tag.OriginatorReference = text), 288, 32];
+		yield return ["OriginationDate", (Action<BextTag, string>)((tag, text) => tag.OriginationDate = text), 320, 10];
+		yield return ["OriginationTime", (Action<BextTag, string>)((tag, text) => tag.OriginationTime = text), 330, 8];
+		yield return ["CodingHistory", (Action<BextTag, string>)((tag, text) => tag.CodingHistory = text), 602, int.MaxValue];
+	}
+
+	// A character past U+00FF, here U+0100, has no byte in a bext field. As for an ID3v1 field (Id3v1Tag.Latin1Refusal), the save
+	// fails and names the field, the file is left as it was, and Render throws; it is not written as '?'.
+	[TestMethod]
+	[DynamicData (nameof (BextTextFields))]
+	public async Task SaveToFile_BextTextLatin1CannotHold_IsRefused (string name, Action<BextTag, string> set, int offset, int size)
+	{
+		var original = CreateWaveWithChunks (("bext", CreateBextWithLatin1InEveryTextField ()));
+		var wav = ReadClip (CreateBextWithLatin1InEveryTextField (), out var fs);
+		var text = "Dvo\u0100\u00E1k";
+		set (wav.BextTag!, text);
+		var message = $"Cannot save the WAV file: its bext chunk stores Latin-1 text, and {name} ('{text}') has a character Latin-1 cannot hold.";
+
+		var save = wav.SaveToFile ("/clip.wav", fs);
+		Assert.IsFalse (save.IsSuccess);
+		Assert.AreEqual (message, save.Error);
+		var saveAsync = await wav.SaveToFileAsync ("/clip.wav", fs);
+		Assert.IsFalse (saveAsync.IsSuccess);
+		Assert.AreEqual (message, saveAsync.Error);
+		var saveOver = wav.SaveToFile (fs);
+		Assert.AreEqual (message, saveOver.Error);
+		var saveOverAsync = await wav.SaveToFileAsync (fs);
+		Assert.AreEqual (message, saveOverAsync.Error);
+		CollectionAssert.AreEqual (original, fs.ReadAllBytes ("/clip.wav"));
+		Assert.AreEqual (message, Assert.ThrowsExactly<InvalidOperationException> (() => wav.Render ()).Message);
+
+		// The last character the field writes is refused. The first it does not write is cut off, as any text past the
+		// field's size was and is, so it cannot become '?' and the save succeeds.
+		if (size == int.MaxValue)
+			return;
+		set (wav.BextTag!, new string ('x', size - 1) + "\u0100");
+		Assert.IsFalse (wav.SaveToFile ("/clip.wav", fs).IsSuccess);
+		set (wav.BextTag!, new string ('x', size) + "\u0100");
+		var expected = CreateBextWithLatin1InEveryTextField ();
+		expected.AsSpan (offset, size).Fill ((byte)'x');
+		Assert.AreEqual (Convert.ToHexString (expected), Convert.ToHexString (SavedBext (wav, fs)));
+	}
+
 	[TestMethod]
 	public void Read_ChunkSizeNearIntMax_DoesNotThrow ()
 	{
