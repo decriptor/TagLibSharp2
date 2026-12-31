@@ -217,5 +217,25 @@ public sealed class BuilderTests
 
 		// The audio is given one way or the other.
 		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: 100, frameDataBytes: 100));
+
+		// The refusal names the largest section and its own size, not another parameter or the sum.
+		foreach (var (name, build) in new (string, Action)[] {
+			("frameDataBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (frameDataBytes: uint.MaxValue)),
+			("seekTableBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (seekTableBytes: uint.MaxValue)),
+			("waveHeaderBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: uint.MaxValue)),
+			("terminatingBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (terminatingBytes: uint.MaxValue)),
+			("descriptorBytes", () => TestBuilders.MonkeysAudio.CreateNewFormat (descriptorBytes: uint.MaxValue)),
+		}) {
+			var refused = Assert.ThrowsExactly<ArgumentOutOfRangeException> (build);
+			Assert.AreEqual (name, refused.ParamName);
+			Assert.AreEqual ((long)uint.MaxValue, refused.ActualValue, name);
+		}
+
+		var audio = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (trailingBytes: int.MaxValue));
+		Assert.AreEqual ("trailingBytes", audio.ParamName);
+		Assert.AreEqual ((long)int.MaxValue, audio.ActualValue);
+		var both = Assert.ThrowsExactly<ArgumentOutOfRangeException> (() => TestBuilders.MonkeysAudio.CreateNewFormat (waveHeaderBytes: Half, terminatingBytes: Half + 1));
+		Assert.AreEqual ("terminatingBytes", both.ParamName);
+		Assert.AreEqual ((long)Half + 1, both.ActualValue);
 	}
 }

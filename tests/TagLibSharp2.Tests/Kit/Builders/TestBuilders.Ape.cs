@@ -347,8 +347,18 @@ public static partial class TestBuilders
 			// The bytes written for the frames, and the whole file, counted in 64 bits: five 32-bit sizes cannot overflow one.
 			var frameBytes = frameDataBytes ?? (uint)(trailingBytes ?? 100);
 			var fileBytes = Math.Max (descriptorBytes, (long)DescriptorSize) + HeaderSize + seekTableBytes + waveHeaderBytes + frameBytes + terminatingBytes;
-			if (fileBytes > MaxFileBytes)
-				throw new ArgumentOutOfRangeException (nameof (frameDataBytes), fileBytes, $"The sections make a file of {fileBytes} bytes, and the builder writes no more than {MaxFileBytes}.");
+			if (fileBytes > MaxFileBytes) {
+				// The largest section is the one named, with its own size: the limit is on their sum.
+				(string Name, long Bytes)[] sections = [
+					(nameof (descriptorBytes), descriptorBytes),
+					(nameof (seekTableBytes), seekTableBytes),
+					(nameof (waveHeaderBytes), waveHeaderBytes),
+					(frameDataBytes is null ? nameof (trailingBytes) : nameof (frameDataBytes), frameBytes),
+					(nameof (terminatingBytes), terminatingBytes),
+				];
+				var largest = sections.MaxBy (section => section.Bytes);
+				throw new ArgumentOutOfRangeException (largest.Name, largest.Bytes, $"The sections make a file of {fileBytes} bytes, and the builder writes no more than {MaxFileBytes}.");
+			}
 
 			using var builder = new BinaryDataBuilder ();
 
