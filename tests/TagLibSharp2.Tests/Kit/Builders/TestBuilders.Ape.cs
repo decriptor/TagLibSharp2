@@ -266,6 +266,9 @@ public static partial class TestBuilders
 		const int DescriptorSize = 52;
 		const int HeaderSize = 24;
 
+		/// <summary>The longest new-format file <see cref="CreateNewFormat"/> writes: 16 MiB, far more than a fixture needs.</summary>
+		public const int MaxFileBytes = 1 << 24;
+
 		/// <summary>
 		/// Creates a minimal valid Monkey's Audio file (new format >=3980).
 		/// </summary>
@@ -290,7 +293,10 @@ public static partial class TestBuilders
 		/// Builds a new-format (3.98 and later) Monkey's Audio file (Monkey's Audio header): "MAC ", the version, the
 		/// 52-byte APE_DESCRIPTOR, then the 24-byte APE_HEADER and <paramref name="trailingBytes"/> zero bytes of
 		/// audio. The defaults are the fixture the Monkey's Audio tests read: a descriptor that is 52 bytes from the
-		/// start of the file, 100 frames, and a 4410-block final frame.
+		/// start of the file, 100 frames, and a 4410-block final frame. That fixture declares 1000 bytes of frame data
+		/// whatever <paramref name="trailingBytes"/> is; a file whose descriptor agrees with its bytes gives
+		/// <paramref name="frameDataBytes"/> instead. Every section size given is both the descriptor's field and the
+		/// number of zero bytes written, so a size the builder cannot write is refused.
 		/// </summary>
 		/// <param name="version">The file version, such as 3990.</param>
 		/// <param name="sampleRate">The sample rate.</param>
@@ -301,7 +307,22 @@ public static partial class TestBuilders
 		/// <param name="blocksPerFrame">Blocks per frame.</param>
 		/// <param name="finalFrameBlocks">Blocks in the final frame.</param>
 		/// <param name="descriptorBytes">The descriptor bytes field, the offset of the header. Zeros pad the descriptor out to it.</param>
-		/// <param name="trailingBytes">Zero bytes of audio after the header.</param>
+		/// <param name="trailingBytes">
+		/// Zero bytes of audio after the header, under a frame data bytes field of 1000; null is 100 of them. Not to be
+		/// given with <paramref name="frameDataBytes"/>.
+		/// </param>
+		/// <param name="seekTableBytes">The seek table bytes field, and the zero bytes written after the header for it.</param>
+		/// <param name="waveHeaderBytes">The WAV header bytes field, and the zero bytes written after the seek table for it.</param>
+		/// <param name="frameDataBytes">
+		/// The frame data bytes field, and the zero bytes written for the frames in place of
+		/// <paramref name="trailingBytes"/>; or null for a field of 1000 and <paramref name="trailingBytes"/> zero bytes.
+		/// </param>
+		/// <param name="terminatingBytes">The terminating data bytes field, and the zero bytes written after the frames for it.</param>
+		/// <exception cref="ArgumentException">Both <paramref name="trailingBytes"/> and <paramref name="frameDataBytes"/> are given.</exception>
+		/// <exception cref="ArgumentOutOfRangeException">
+		/// <paramref name="trailingBytes"/> is negative, or the sections together make a file longer than
+		/// <see cref="MaxFileBytes"/>.
+		/// </exception>
 		public static byte[] CreateNewFormat (
 			int version = 3990,
 			int sampleRate = 44100,
@@ -312,8 +333,23 @@ public static partial class TestBuilders
 			uint blocksPerFrame = 73728,
 			uint finalFrameBlocks = 4410,
 			uint descriptorBytes = DescriptorSize,
-			int trailingBytes = 100)
+			int? trailingBytes = null,
+			uint seekTableBytes = 0,
+			uint waveHeaderBytes = 0,
+			uint? frameDataBytes = null,
+			uint terminatingBytes = 0)
 		{
+			if (trailingBytes is not null && frameDataBytes is not null)
+				throw new ArgumentException ("Give the frame data as trailingBytes or as frameDataBytes, not both.", nameof (trailingBytes));
+			if (trailingBytes < 0)
+				throw new ArgumentOutOfRangeException (nameof (trailingBytes), trailingBytes, "The audio cannot be fewer than no bytes.");
+
+			// The bytes written for the frames, and the whole file, counted in 64 bits: five 32-bit sizes cannot overflow one.
+			var frameBytes = frameDataBytes ?? (uint)(trailingBytes ?? 100);
+			var fileBytes = Math.Max (descriptorBytes, (long)DescriptorSize) + HeaderSize + seekTableBytes + waveHeaderBytes + frameBytes + terminatingBytes;
+			if (fileBytes > MaxFileBytes)
+				throw new ArgumentOutOfRangeException (nameof (frameDataBytes), fileBytes, $"The sections make a file of {fileBytes} bytes, and the builder writes no more than {MaxFileBytes}.");
+
 			using var builder = new BinaryDataBuilder ();
 
 			// Magic "MAC ", version, padding
@@ -324,13 +360,13 @@ public static partial class TestBuilders
 			// Descriptor bytes (offset where the header starts), header bytes, seek table bytes, wave header bytes
 			builder.AddUInt32LE (descriptorBytes);
 			builder.AddUInt32LE (HeaderSize);
-			builder.AddUInt32LE (0);
-			builder.AddUInt32LE (0);
+			builder.AddUInt32LE (seekTableBytes);
+			builder.AddUInt32LE (waveHeaderBytes);
 
 			// Audio data bytes (low, high), terminating data bytes
-			builder.AddUInt32LE (1000);
+			builder.AddUInt32LE (frameDataBytes ?? 1000);
 			builder.AddUInt32LE (0);
-			builder.AddUInt32LE (0);
+			builder.AddUInt32LE (terminatingBytes);
 
 			// MD5 (16 bytes), then padding to reach the descriptor size
 			builder.AddZeros (16);
@@ -348,7 +384,11 @@ public static partial class TestBuilders
 			builder.AddUInt16LE ((ushort)channels);
 			builder.AddUInt32LE ((uint)sampleRate);
 
-			builder.AddZeros (trailingBytes);
+			// The seek table, the WAV header, the frames and the terminating data, in the order the descriptor lists them.
+			builder.AddZeros ((int)seekTableBytes);
+			builder.AddZeros ((int)waveHeaderBytes);
+			builder.AddZeros ((int)frameBytes);
+			builder.AddZeros ((int)terminatingBytes);
 			return builder.ToArray ();
 		}
 
