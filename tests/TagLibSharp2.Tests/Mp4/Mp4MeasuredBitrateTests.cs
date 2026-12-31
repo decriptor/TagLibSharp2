@@ -2,8 +2,6 @@
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
-using System.Runtime.InteropServices;
-using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
 using TagLibSharp2.Tests.Kit;
@@ -19,24 +17,6 @@ namespace TagLibSharp2.Tests.Mp4;
 [TestCategory ("Mp4")]
 public class Mp4MeasuredBitrateTests
 {
-	sealed class Builder
-	{
-		readonly List<byte> _bytes = [];
-
-		public byte[] ToArray () => _bytes.ToArray ();
-
-		public void Box (string type, Action<Builder>? children = null, byte[]? payload = null)
-		{
-			var start = _bytes.Count;
-			_bytes.AddRange (new byte[4]);
-			_bytes.AddRange (Encoding.Latin1.GetBytes (type));
-			if (payload is not null)
-				_bytes.AddRange (payload);
-			children?.Invoke (this);
-			BinaryPrimitives.WriteUInt32BigEndian (CollectionsMarshal.AsSpan (_bytes).Slice (start), (uint)(_bytes.Count - start));
-		}
-	}
-
 	static byte[] U32 (params uint[] values)
 	{
 		var bytes = new byte[values.Length * 4];
@@ -45,43 +25,36 @@ public class Mp4MeasuredBitrateTests
 		return bytes;
 	}
 
-	static byte[] Concat (params byte[][] parts) => [.. parts.SelectMany (part => part)];
-
 	// An audio track with an "Opus" sample entry (no codec bitrate field), a 48000 Hz timescale, an empty sample
 	// table, and no duration in mvhd or mdhd, like a fragmented file.
 	static byte[] Fragmented (byte[] tfhd, byte[][] truns, int mdatBytes, uint trackId = 1, uint trexSize = 0, uint trexDuration = 0)
 	{
-		var b = new Builder ();
-		b.Box ("ftyp", payload: Concat ("iso5"u8.ToArray (), U32 (0), "iso5"u8.ToArray ()));
-		b.Box ("moov", moov => {
-			moov.Box ("mvhd", payload: Concat (U32 (0, 0, 0, 48000, 0), new byte[80]));
-			moov.Box ("trak", trak => {
-				trak.Box ("tkhd", payload: Concat (U32 (3, 0, 0, trackId), new byte[68]));
-				trak.Box ("mdia", mdia => {
-					mdia.Box ("mdhd", payload: Concat (U32 (0, 0, 0, 48000, 0), [0x55, 0xC4, 0, 0]));
-					mdia.Box ("hdlr", payload: Concat (U32 (0, 0), "soun"u8.ToArray (), new byte[13]));
-					mdia.Box ("minf", minf => minf.Box ("stbl", stbl => {
-						stbl.Box ("stsd", stsd => stsd.Box ("Opus", payload:
-							Concat (new byte[6], [0, 1], new byte[8], [0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])),
-							payload: U32 (0, 1));
-						stbl.Box ("stsz", payload: U32 (0, 0, 0));
-					}));
-				});
-			});
-			moov.Box ("mvex", mvex => mvex.Box ("trex", payload: U32 (0, trackId, 1, trexDuration, trexSize, 0)));
-		});
-		foreach (var trun in truns) {
-			b.Box ("moof", moof => {
-				moof.Box ("mfhd", payload: U32 (0, 1));
-				moof.Box ("traf", traf => {
-					traf.Box ("tfhd", payload: tfhd);
-					traf.Box ("trun", payload: trun);
-				});
-			});
-		}
+		var stbl = TestBuilders.Mp4.CreateBox ("stbl", [
+			.. TestBuilders.Mp4.CreateBox ("stsd", [
+				.. U32 (0, 1),
+				.. TestBuilders.Mp4.CreateBox ("Opus", [.. new byte[6], 0, 1, .. new byte[8], 0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])]),
+			.. TestBuilders.Mp4.CreateBox ("stsz", U32 (0, 0, 0))]);
+		var mdia = TestBuilders.Mp4.CreateBox ("mdia", [
+			.. TestBuilders.Mp4.CreateBox ("mdhd", [.. U32 (0, 0, 0, 48000, 0), 0x55, 0xC4, 0, 0]),
+			.. TestBuilders.Mp4.CreateBox ("hdlr", [.. U32 (0, 0), .. "soun"u8, .. new byte[13]]),
+			.. TestBuilders.Mp4.CreateBox ("minf", stbl)]);
+		var moov = TestBuilders.Mp4.CreateBox ("moov", [
+			.. TestBuilders.Mp4.CreateBox ("mvhd", [.. U32 (0, 0, 0, 48000, 0), .. new byte[80]]),
+			.. TestBuilders.Mp4.CreateBox ("trak", [
+				.. TestBuilders.Mp4.CreateBox ("tkhd", [.. U32 (3, 0, 0, trackId), .. new byte[68]]),
+				.. mdia]),
+			.. TestBuilders.Mp4.CreateBox ("mvex", TestBuilders.Mp4.CreateBox ("trex", U32 (0, trackId, 1, trexDuration, trexSize, 0)))]);
+		var moofs = truns.SelectMany (trun => TestBuilders.Mp4.CreateBox ("moof", [
+			.. TestBuilders.Mp4.CreateBox ("mfhd", U32 (0, 1)),
+			.. TestBuilders.Mp4.CreateBox ("traf", [
+				.. TestBuilders.Mp4.CreateBox ("tfhd", tfhd),
+				.. TestBuilders.Mp4.CreateBox ("trun", trun)])]));
 
-		b.Box ("mdat", payload: new byte[mdatBytes]);
-		return b.ToArray ();
+		return [
+			.. TestBuilders.Mp4.CreateBox ("ftyp", [.. "iso5"u8, .. U32 (0), .. "iso5"u8]),
+			.. moov,
+			.. moofs,
+			.. TestBuilders.Mp4.CreateBox ("mdat", new byte[mdatBytes])];
 	}
 
 	// tfhd with default-base-is-moof (0x20000) and no defaults, for track 1.
@@ -119,7 +92,7 @@ public class Mp4MeasuredBitrateTests
 	public void Fragmented_DefaultsFromTfhdAndTrex_StandForMissingEntries ()
 	{
 		// tfhd default_sample_duration (0x8) and default_sample_size (0x10); trun with only a sample count
-		var tfhd = Concat (U32 (0x20000 | 0x8 | 0x10, 1), U32 (960, 100));
+		byte[] tfhd = [.. U32 (0x20000 | 0x8 | 0x10, 1), .. U32 (960, 100)];
 		var trun = U32 (0, 50);
 		var fromTfhd = Fragmented (tfhd, [trun, trun], mdatBytes: 10000);
 		var fromTrex = Fragmented (Tfhd (), [trun, trun], mdatBytes: 10000, trexSize: 100, trexDuration: 960);
@@ -181,7 +154,7 @@ public class Mp4MeasuredBitrateTests
 	public void Hostile_DefaultsTimesCount_PastWhatFits_KeepsNoBitrate ()
 	{
 		// 2^32 - 1 samples of 2^32 - 1 bytes and ticks from tfhd: the products pass 2^63
-		var tfhd = Concat (U32 (0x20000 | 0x8 | 0x10, 1), U32 (uint.MaxValue, uint.MaxValue));
+		byte[] tfhd = [.. U32 (0x20000 | 0x8 | 0x10, 1), .. U32 (uint.MaxValue, uint.MaxValue)];
 		var file = Fragmented (tfhd, [U32 (0, uint.MaxValue)], mdatBytes: 1000);
 
 		Assert.AreEqual (0, Mp4File.Read (file).File!.Properties.Bitrate);
@@ -247,26 +220,25 @@ public class Mp4MeasuredBitrateTests
 
 	static byte[] Progressive (uint mvhdTimescale, uint mvhdDuration, uint mdhdTimescale, uint mdhdDuration, uint sampleSize, uint sampleCount)
 	{
-		var b = new Builder ();
-		b.Box ("ftyp", payload: Concat ("M4A "u8.ToArray (), U32 (0), "M4A "u8.ToArray ()));
-		b.Box ("moov", moov => {
-			moov.Box ("mvhd", payload: Concat (U32 (0, 0, 0, mvhdTimescale, mvhdDuration), new byte[80]));
-			moov.Box ("trak", trak => {
-				trak.Box ("tkhd", payload: Concat (U32 (3, 0, 0, 1), new byte[68]));
-				trak.Box ("mdia", mdia => {
-					mdia.Box ("mdhd", payload: Concat (U32 (0, 0, 0, mdhdTimescale, mdhdDuration), [0x55, 0xC4, 0, 0]));
-					mdia.Box ("hdlr", payload: Concat (U32 (0, 0), "soun"u8.ToArray (), new byte[13]));
-					mdia.Box ("minf", minf => minf.Box ("stbl", stbl => {
-						stbl.Box ("stsd", stsd => stsd.Box ("Opus", payload:
-							Concat (new byte[6], [0, 1], new byte[8], [0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])),
-							payload: U32 (0, 1));
-						stbl.Box ("stsz", payload: U32 (0, sampleSize, sampleCount));
-					}));
-				});
-			});
-		});
-		b.Box ("mdat", payload: new byte[sampleSize * sampleCount]);
-		return b.ToArray ();
+		var stbl = TestBuilders.Mp4.CreateBox ("stbl", [
+			.. TestBuilders.Mp4.CreateBox ("stsd", [
+				.. U32 (0, 1),
+				.. TestBuilders.Mp4.CreateBox ("Opus", [.. new byte[6], 0, 1, .. new byte[8], 0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])]),
+			.. TestBuilders.Mp4.CreateBox ("stsz", U32 (0, sampleSize, sampleCount))]);
+		var mdia = TestBuilders.Mp4.CreateBox ("mdia", [
+			.. TestBuilders.Mp4.CreateBox ("mdhd", [.. U32 (0, 0, 0, mdhdTimescale, mdhdDuration), 0x55, 0xC4, 0, 0]),
+			.. TestBuilders.Mp4.CreateBox ("hdlr", [.. U32 (0, 0), .. "soun"u8, .. new byte[13]]),
+			.. TestBuilders.Mp4.CreateBox ("minf", stbl)]);
+		var moov = TestBuilders.Mp4.CreateBox ("moov", [
+			.. TestBuilders.Mp4.CreateBox ("mvhd", [.. U32 (0, 0, 0, mvhdTimescale, mvhdDuration), .. new byte[80]]),
+			.. TestBuilders.Mp4.CreateBox ("trak", [
+				.. TestBuilders.Mp4.CreateBox ("tkhd", [.. U32 (3, 0, 0, 1), .. new byte[68]]),
+				.. mdia])]);
+
+		return [
+			.. TestBuilders.Mp4.CreateBox ("ftyp", [.. "M4A "u8, .. U32 (0), .. "M4A "u8]),
+			.. moov,
+			.. TestBuilders.Mp4.CreateBox ("mdat", new byte[sampleSize * sampleCount])];
 	}
 
 	[TestMethod]

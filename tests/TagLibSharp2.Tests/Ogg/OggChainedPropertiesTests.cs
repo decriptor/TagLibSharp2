@@ -107,15 +107,8 @@ public sealed class OggChainedPropertiesTests
 		var link3 = BuildOpusLink (0x1003, 312, (48000 * 5) + 312, 40000, "Link 3");
 		byte[] chain = [.. link1, .. link2, .. link3];
 
-		// Audio page sizes exclude OpusHead + OpusTags pages of all 3 links.
-		var audioPage1 = OggPageHelper.BuildOggPage ([new byte[16000]], OggPageFlags.EndOfStream, (48000 * 2) + 312, 0x1001, 2).Length;
-		var audioPage2 = OggPageHelper.BuildOggPage ([new byte[24000]], OggPageFlags.EndOfStream, (48000 * 3) + 400, 0x1002, 2).Length;
-		var audioPage3 = OggPageHelper.BuildOggPage ([new byte[40000]], OggPageFlags.EndOfStream, (48000 * 5) + 312, 0x1003, 2).Length;
-		var expectedBitrate = (int)Math.Round ((audioPage1 + audioPage2 + audioPage3) * 8.0 / 10.0 / 1000.0);
-
 		var fromSpan = OggOpusFile.Read (chain).File!;
 		Assert.AreEqual (10.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
-		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
 
 		// The audio bytes by hand, with no page the library built. A page is 27 bytes, a lacing value for each 255
 		// bytes of a packet and one for its rest, and the packets (RFC 3533 §6). TestBuilders.Opus.AudioPackets gives a
@@ -123,7 +116,7 @@ public sealed class OggChainedPropertiesTests
 		//   link 1: 96312 samples, 101 packets: 100 of 158 bytes and one of 200; 101 lacing values; 27 + 101 + 16000 = 16128
 		//   link 2: 144400 samples, 151 packets: 150 of 158 bytes and one of 300 (255 + 45); 152 values; 27 + 152 + 24000 = 24179
 		//   link 3: 240312 samples, 251 packets: 250 of 159 bytes and one of 250; 251 values; 27 + 251 + 40000 = 40278
-		// 80585 bytes over 10 s are 64468 bits a second, 64 kbps. The six header pages are not audio (RFC 7845 §3).
+		// 80585 bytes * 8 / 10 s = 64468 bps, / 1000 = 64.468, truncated: 64 kbps. The six header pages are not audio (RFC 7845 §3).
 		Assert.AreEqual (80585L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Opus)!.Value.AudioBytes);
 		Assert.AreEqual (TimeSpan.FromSeconds (10), fromSpan.Properties.Duration, "(96312 - 312) + (144400 - 400) + (240312 - 312) samples at 48 kHz (RFC 7845 §4.3)");
 		Assert.AreEqual (64, fromSpan.Properties.Bitrate);
@@ -217,25 +210,14 @@ public sealed class OggChainedPropertiesTests
 		var link2 = BuildOggFlacLink (0x3002, 48000, 0, 48000 * 3, 30000, "F2");
 		byte[] chain = [.. link1, .. link2];
 
-		var audioPacket1 = new byte[20000];
-		audioPacket1[0] = 0xFF;
-		audioPacket1[1] = 0xF8;
-		var audioPacket2 = new byte[30000];
-		audioPacket2[0] = 0xFF;
-		audioPacket2[1] = 0xF8;
-		var audioBytes = OggPageHelper.BuildOggPage ([audioPacket1], OggPageFlags.EndOfStream, 44100 * 2, 0x3001, 2).Length
-			+ OggPageHelper.BuildOggPage ([audioPacket2], OggPageFlags.EndOfStream, 48000 * 3, 0x3002, 2).Length;
-		var expectedBitrate = (int)Math.Round (audioBytes * 8.0 / 5.0 / 1000.0);
-
 		var fromSpan = OggFlacFile.Read (chain).File!;
 		Assert.AreEqual (5.0, fromSpan.Properties.Duration.TotalSeconds, 0.001);
-		Assert.AreEqual (expectedBitrate, fromSpan.Properties.Bitrate);
 
 		// The audio bytes by hand, with no page the library built (RFC 3533 §6: a page is 27 bytes, its lacing values
 		// and its body; a packet takes a lacing value for each 255 bytes and one for its rest):
 		//   link 1: one packet of 20000 bytes, 78 × 255 + 110, 79 lacing values: 27 + 79 + 20000 = 20106
 		//   link 2: one packet of 30000 bytes, 117 × 255 + 165, 118 lacing values: 27 + 118 + 30000 = 30145
-		// 50251 bytes over 5 s are 80401.6 bits a second, 80 kbps. The four header pages are not audio.
+		// 50251 bytes * 8 / 5 s = 80401.6 bps, / 1000 = 80.4016, truncated: 80 kbps. The four header pages are not audio.
 		Assert.AreEqual (50251L, OggWindow.TryReadChainTotals (chain, OggHeaderKind.Flac)!.Value.AudioBytes);
 		Assert.AreEqual (TimeSpan.FromSeconds (5), fromSpan.Properties.Duration, "88200 samples at 44100 Hz and 144000 at 48000 Hz");
 		Assert.AreEqual (80, fromSpan.Properties.Bitrate);
