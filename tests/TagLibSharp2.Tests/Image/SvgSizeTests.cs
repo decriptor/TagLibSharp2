@@ -56,6 +56,17 @@ public partial class SvgSizeTests
 		Assert.AreEqual (9, properties.Value.Height, name);
 	}
 
+	// An icon drawn on a 512-unit canvas and shown at 24 pixels: width and height are the size (SVG 1.1, "The svg
+	// element"), and the viewBox only maps the drawing into it. ImageMagick 7.1.2 reports 24x24 and ExifTool 13.71
+	// ImageWidth 24, ImageHeight 24.
+	[TestMethod]
+	public void Read_SvgWithWidthHeightAndADifferentViewBox_ReportsWidthAndHeight ()
+	{
+		var icon = System.Text.Encoding.UTF8.GetBytes ("""<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 512 512"></svg>""");
+
+		AssertImage (icon, "icon.svg", MediaFormat.Svg, 24, 24, "SVG");
+	}
+
 	[TestMethod]
 	public void Read_Svg_ReportsWidthOrViewBox ()
 	{

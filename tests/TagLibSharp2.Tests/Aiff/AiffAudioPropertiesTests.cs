@@ -104,6 +104,23 @@ public class AiffAudioPropertiesTests
 		Assert.AreEqual (96000, props!.SampleRate);
 	}
 
+	// The classic Macintosh rates are not whole numbers: 22254.5454... Hz (244800 / 11) and half of it. The COMM bytes
+	// here are written out: 1 channel, 1000 frames, 8 bits, then the rate as an 80-bit extended number (exponent
+	// 0x400D or 0x400C, mantissa 0xADDD1745D1745D17). The rate reads as the nearest whole number, as ffprobe 9.1 reports
+	// it (22255 and 11127). MediaInfo 26.12 drops the fraction of the first (22254), and ExifTool 13.71 shows
+	// 22254.5454545455 and 11127.2727272727.
+	[TestMethod]
+	[DataRow ((byte)0x0D, 22255)]
+	[DataRow ((byte)0x0C, 11127)]
+	public void SampleRate_NotAWholeNumber_ReadsAsTheNearestOne (byte exponentLow, int expected)
+	{
+		byte[] comm = [0x00, 0x01, 0x00, 0x00, 0x03, 0xE8, 0x00, 0x08, 0x40, exponentLow, 0xAD, 0xDD, 0x17, 0x45, 0xD1, 0x74, 0x5D, 0x17];
+
+		Assert.IsTrue (AiffAudioProperties.TryParse (new BinaryData (comm), out var props));
+
+		Assert.AreEqual (expected, props!.SampleRate);
+	}
+
 	[TestMethod]
 	public void Duration_OneSecond_CalculatedCorrectly ()
 	{
