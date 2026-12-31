@@ -9,27 +9,6 @@ namespace TagLibSharp2.Tests.Id3;
 public class Id3v1GenreTests
 {
 	[TestMethod]
-	public void GetName_Index0_ReturnsBlues ()
-	{
-		Assert.AreEqual ("Blues", Id3v1Genre.GetName (0));
-	}
-
-	[TestMethod]
-	public void GetName_StandardGenres_ReturnCorrectNames ()
-	{
-		// Test a selection of standard ID3v1 genres (0-79)
-		Assert.AreEqual ("Classic Rock", Id3v1Genre.GetName (1));
-		Assert.AreEqual ("Country", Id3v1Genre.GetName (2));
-		Assert.AreEqual ("Jazz", Id3v1Genre.GetName (8));
-		Assert.AreEqual ("Metal", Id3v1Genre.GetName (9));
-		Assert.AreEqual ("Rock", Id3v1Genre.GetName (17));
-		Assert.AreEqual ("Pop", Id3v1Genre.GetName (13));
-		Assert.AreEqual ("Hip-Hop", Id3v1Genre.GetName (7));
-		Assert.AreEqual ("Classical", Id3v1Genre.GetName (32));
-		Assert.AreEqual ("Hard Rock", Id3v1Genre.GetName (79));
-	}
-
-	[TestMethod]
 	public void GetName_WinampExtensions_ReturnCorrectNames ()
 	{
 		// Test Winamp extensions (80-191)
@@ -59,12 +38,6 @@ public class Id3v1GenreTests
 	}
 
 	[TestMethod]
-	public void GetIndex_Blues_Returns0 ()
-	{
-		Assert.AreEqual ((byte)0, Id3v1Genre.GetIndex ("Blues"));
-	}
-
-	[TestMethod]
 	public void GetIndex_CaseInsensitive_ReturnsCorrectIndex ()
 	{
 		Assert.AreEqual ((byte)0, Id3v1Genre.GetIndex ("blues"));
@@ -72,16 +45,6 @@ public class Id3v1GenreTests
 		Assert.AreEqual ((byte)0, Id3v1Genre.GetIndex ("BlUeS"));
 		Assert.AreEqual ((byte)17, Id3v1Genre.GetIndex ("rock"));
 		Assert.AreEqual ((byte)17, Id3v1Genre.GetIndex ("ROCK"));
-	}
-
-	[TestMethod]
-	public void GetIndex_StandardGenres_ReturnsCorrectIndices ()
-	{
-		Assert.AreEqual ((byte)1, Id3v1Genre.GetIndex ("Classic Rock"));
-		Assert.AreEqual ((byte)8, Id3v1Genre.GetIndex ("Jazz"));
-		Assert.AreEqual ((byte)9, Id3v1Genre.GetIndex ("Metal"));
-		Assert.AreEqual ((byte)13, Id3v1Genre.GetIndex ("Pop"));
-		Assert.AreEqual ((byte)32, Id3v1Genre.GetIndex ("Classical"));
 	}
 
 	[TestMethod]
@@ -142,6 +105,117 @@ public class Id3v1GenreTests
 	}
 
 	[TestMethod]
+	public void GetName_BoundaryConditions ()
+	{
+		// First valid
+		Assert.IsNotNull (Id3v1Genre.GetName (0));
+
+		// Last valid
+		Assert.IsNotNull (Id3v1Genre.GetName (191));
+
+		// First invalid
+		Assert.IsNull (Id3v1Genre.GetName (192));
+
+		// Max byte value
+		Assert.IsNull (Id3v1Genre.GetName (255));
+	}
+
+	// The name of every index, 0 to 191, as ffprobe 9.1, ExifTool 13.71 and MediaInfo 26.12 all show it for a file
+	// whose ID3v1 tag holds that genre byte (192 files of MPEG frames and a tag, one for each index). The three agree
+	// on 186 names. They differ on six, which are null here and not checked: 40 (AlternRock, Alt. Rock), 59 (Gangsta,
+	// Gangsta Rap), 84 (Fast Fusion, Fast-Fusion), 129 (Hardcore Techno, Hardcore), 133 (Negerpunk, Afro-Punk) and
+	// 146 (Jpop, JPop). Two more are null because this library spells them as the first Winamp list did and no
+	// decision is made: 67 (the readers show Psychedelic, this library Psychadelic) and 123 (A Cappella, A capella).
+	static readonly string?[] ReaderNames = [
+		"Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age",
+		"Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska",
+		"Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion",
+		"Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise", null, "Bass",
+		"Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic", "Darkwave",
+		"Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", null,
+		"Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", null, "Rave",
+		"Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll",
+		"Hard Rock", "Folk", "Folk-Rock", "National Folk", "Swing", null, "Bebop", "Latin", "Revival", "Celtic",
+		"Bluegrass", "Avantgarde", "Gothic Rock", "Progressive Rock", "Psychedelic Rock", "Symphonic Rock", "Slow Rock",
+		"Big Band", "Chorus", "Easy Listening", "Acoustic", "Humour", "Speech", "Chanson", "Opera", "Chamber Music",
+		"Sonata", "Symphony", "Booty Bass", "Primus", "Porn Groove", "Satire", "Slow Jam", "Club", "Tango", "Samba",
+		"Folklore", "Ballad", "Power Ballad", "Rhythmic Soul", "Freestyle", "Duet", "Punk Rock", "Drum Solo", null,
+		"Euro-House", "Dance Hall", "Goa", "Drum & Bass", "Club-House", null, "Terror", "Indie", "BritPop", null,
+		"Polsk Punk", "Beat", "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover", "Contemporary Christian",
+		"Christian Rock", "Merengue", "Salsa", "Thrash Metal", "Anime", null, "Synthpop", "Abstract", "Art Rock",
+		"Baroque", "Bhangra", "Big Beat", "Breakbeat", "Chillout", "Downtempo", "Dub", "EBM", "Eclectic", "Electro",
+		"Electroclash", "Emo", "Experimental", "Garage", "Global", "IDM", "Illbient", "Industro-Goth", "Jam Band",
+		"Krautrock", "Leftfield", "Lounge", "Math Rock", "New Romantic", "Nu-Breakz", "Post-Punk", "Post-Rock",
+		"Psytrance", "Shoegaze", "Space Rock", "Trop Rock", "World Music", "Neoclassical", "Audiobook", "Audio Theatre",
+		"Neue Deutsche Welle", "Podcast", "Indie Rock", "G-Funk", "Dubstep", "Garage Rock", "Psybient",
+	];
+
+	[TestMethod]
+	public void GetName_EveryIndexTheReadersAgreeOn_IsTheirName ()
+	{
+		Assert.HasCount (192, ReaderNames);
+		Assert.AreEqual (184, ReaderNames.Count (name => name is not null));
+		var wrong = new List<string> ();
+		for (var index = 0; index < ReaderNames.Length; index++) {
+			if (ReaderNames[index] is { } name && Id3v1Genre.GetName ((byte)index) != name)
+				wrong.Add ($"{index}: {Id3v1Genre.GetName ((byte)index)}, the readers show {name}");
+		}
+
+		Assert.IsEmpty (wrong, string.Join ("; ", wrong));
+	}
+
+	// The way back: a genre name another tool wrote finds its index, so it survives into an ID3v1 tag.
+	[TestMethod]
+	public void GetIndex_EveryNameTheReadersAgreeOn_IsItsIndex ()
+	{
+		var wrong = new List<string> ();
+		for (var index = 0; index < ReaderNames.Length; index++) {
+			if (ReaderNames[index] is { } name && Id3v1Genre.GetIndex (name) != index)
+				wrong.Add ($"{name}: {Id3v1Genre.GetIndex (name)}, not {index}");
+		}
+
+		Assert.IsEmpty (wrong, string.Join ("; ", wrong));
+	}
+
+	// As on main: the tests the layout and table tests above also cover, kept beside them.
+	[TestMethod]
+	public void GetName_Index0_ReturnsBlues ()
+	{
+		Assert.AreEqual ("Blues", Id3v1Genre.GetName (0));
+	}
+
+	[TestMethod]
+	public void GetName_StandardGenres_ReturnCorrectNames ()
+	{
+		// Test a selection of standard ID3v1 genres (0-79)
+		Assert.AreEqual ("Classic Rock", Id3v1Genre.GetName (1));
+		Assert.AreEqual ("Country", Id3v1Genre.GetName (2));
+		Assert.AreEqual ("Jazz", Id3v1Genre.GetName (8));
+		Assert.AreEqual ("Metal", Id3v1Genre.GetName (9));
+		Assert.AreEqual ("Rock", Id3v1Genre.GetName (17));
+		Assert.AreEqual ("Pop", Id3v1Genre.GetName (13));
+		Assert.AreEqual ("Hip-Hop", Id3v1Genre.GetName (7));
+		Assert.AreEqual ("Classical", Id3v1Genre.GetName (32));
+		Assert.AreEqual ("Hard Rock", Id3v1Genre.GetName (79));
+	}
+
+	[TestMethod]
+	public void GetIndex_Blues_Returns0 ()
+	{
+		Assert.AreEqual ((byte)0, Id3v1Genre.GetIndex ("Blues"));
+	}
+
+	[TestMethod]
+	public void GetIndex_StandardGenres_ReturnsCorrectIndices ()
+	{
+		Assert.AreEqual ((byte)1, Id3v1Genre.GetIndex ("Classic Rock"));
+		Assert.AreEqual ((byte)8, Id3v1Genre.GetIndex ("Jazz"));
+		Assert.AreEqual ((byte)9, Id3v1Genre.GetIndex ("Metal"));
+		Assert.AreEqual ((byte)13, Id3v1Genre.GetIndex ("Pop"));
+		Assert.AreEqual ((byte)32, Id3v1Genre.GetIndex ("Classical"));
+	}
+
+	[TestMethod]
 	public void GetName_GenresWithSpecialCharacters_ReturnCorrectNames ()
 	{
 		// Test genres with special characters
@@ -164,21 +238,5 @@ public class Id3v1GenreTests
 	public void GetName_LastValidIndex_ReturnsPsybient ()
 	{
 		Assert.AreEqual ("Psybient", Id3v1Genre.GetName (191));
-	}
-
-	[TestMethod]
-	public void GetName_BoundaryConditions ()
-	{
-		// First valid
-		Assert.IsNotNull (Id3v1Genre.GetName (0));
-
-		// Last valid
-		Assert.IsNotNull (Id3v1Genre.GetName (191));
-
-		// First invalid
-		Assert.IsNull (Id3v1Genre.GetName (192));
-
-		// Max byte value
-		Assert.IsNull (Id3v1Genre.GetName (255));
 	}
 }

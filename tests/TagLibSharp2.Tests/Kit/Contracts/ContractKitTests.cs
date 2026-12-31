@@ -683,4 +683,169 @@ public sealed class ContractKitTests
 		CollectionAssert.Contains (invariant, "R128TrackGainDb=0.5");
 		CollectionAssert.AreEqual (invariant, described);
 	}
+
+	static readonly MethodInfo ReadBackRow = typeof (ReadBackContract).GetMethod (nameof (ReadBackContract.EverySetValue_ReadsBackAsTheObjectReportsIt))!;
+
+	// The first ASCII read-back row of a built fixture through a variant.
+	static object[] ReadBackRowOf (string fixtureName, string variant) =>
+		ReadBackContract.Rows ().First (row => (string)row[0] == fixtureName && (string)row[1] == variant && (string)row[4] == "ascii");
+
+	// What the runner reports for a read-back row run on a built fixture: the row is run, and the method's known
+	// failures that match it are applied to how it ended (ContractTestMethodAttribute.ExecuteAsync does the same with
+	// the result).
+	static (UnitTestOutcome Outcome, string? Message, string? Failure) ReadBackOutcome (ContractFixture fixture, object[] row,
+		Func<byte[], byte[]>? clearedFile = null, Func<PropertyInfo, object?>? cleared = null)
+	{
+		var outcome = UnitTestOutcome.Passed;
+		string? failure = null;
+		try {
+			ReadBackContract.Check (fixture, (string)row[1], (string)row[2], (string)row[3], (string)row[4], clearedFile, cleared);
+		} catch (AssertFailedException ex) {
+			(outcome, failure) = (UnitTestOutcome.Failed, ex.Message);
+		}
+
+		var known = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Matches (row)).ToList ();
+		var (applied, message) = ContractTestMethodAttribute.Apply (known, outcome, failure, corpus: false);
+		return (applied, message, failure);
+	}
+
+	/// <summary>
+	/// A read-back row that a known failure covers still has the file its cleared save wrote looked through: with a
+	/// sample's text left in that file the row fails, and is not inconclusive under the known failure (#370 through an
+	/// ID3v2 tag and through a view, #384 in MP4). The text is planted in the bytes the check is given, since no writer
+	/// leaves it today.
+	/// </summary>
+	[TestMethod]
+	[DataRow ("mp3.bare", "Id3v2Tag.v4", 370, 1)]
+	[DataRow ("mp3.v24", "view", 370, 1)]
+	[DataRow ("m4a", "view", 384, 2)]
+	public void ReadBack_ARowWithAKnownFailure_FailsWhenItsClearedFileStillHoldsASample (string fixtureName, string variant, int issue, int disc)
+	{
+		var fixture = FormatRegistry.Named (fixtureName);
+		var row = ReadBackRowOf (fixtureName, variant);
+
+		var asItIs = ReadBackOutcome (fixture, row);
+		var withText = ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8]);
+
+		Assert.AreEqual (UnitTestOutcome.Inconclusive, asItIs.Outcome, asItIs.Message);
+		StringAssert.Contains (asItIs.Message, $"known failure #{issue} ", StringComparison.Ordinal);
+		Assert.AreEqual (UnitTestOutcome.Failed, withText.Outcome, withText.Message);
+		StringAssert.Contains (withText.Message, "the row fails otherwise than its Expect", StringComparison.Ordinal);
+		StringAssert.Contains (withText.Message, $"cleared DiscNumber: the tag still reports {disc} after it was set to <null>", StringComparison.Ordinal);
+		StringAssert.Contains (withText.Message, "cleared Mood: the saved file still holds \"v-Mood\" (utf-8)", StringComparison.Ordinal);
+	}
+
+	// A row no known failure covers fails the same way, and passes as it is.
+	[TestMethod]
+	public void ReadBack_ARowWithNoKnownFailure_FailsWhenItsClearedFileStillHoldsASample ()
+	{
+		var fixture = FormatRegistry.Named ("flac");
+		var row = ReadBackRowOf ("flac", "view");
+
+		var asItIs = ReadBackOutcome (fixture, row);
+		var withText = ReadBackOutcome (fixture, row, written => [.. written, .. "v-Mood"u8]);
+
+		Assert.AreEqual (UnitTestOutcome.Passed, asItIs.Outcome, asItIs.Message);
+		Assert.AreEqual (UnitTestOutcome.Failed, withText.Outcome, withText.Message);
+		StringAssert.Contains (withText.Failure, "1 problem(s)", StringComparison.Ordinal);
+		StringAssert.Contains (withText.Failure, "cleared Mood: the saved file still holds \"v-Mood\" (utf-8)", StringComparison.Ordinal);
+	}
+
+	// A built fixture that holds a sample before anything is set fails its row for that, whatever the row would find:
+	// here the text is after the audio, where every save keeps it, and the same file without it passes (the test above).
+	[TestMethod]
+	public void ReadBack_ABuiltFixtureThatAlreadyHoldsASample_FailsForTheFixture ()
+	{
+		var fixture = new ContractFixture ("flac+sample", ".flac", () => [.. FormatRegistry.Named ("flac").Bytes, .. "v-Mood"u8]);
+
+		var (outcome, _, failure) = ReadBackOutcome (fixture, ReadBackRowOf ("flac", "view"));
+
+		Assert.AreEqual (UnitTestOutcome.Failed, outcome);
+		StringAssert.EndsWith (failure, "flac+sample holds \"v-Mood\" (utf-8), the ascii sample of Mood, before anything is set: change the fixture or the sample", StringComparison.Ordinal);
+		Assert.IsFalse (failure!.Contains ("problem(s)", StringComparison.Ordinal), failure);
+	}
+
+	// A corpus file is held to none of this, as before: it may hold a sample's text already (here after the audio,
+	// where every save keeps it), and its cleared step is compared with the object's report alone, so the disc number
+	// an ID3v2 tag keeps (#370) does not fail its row. A built fixture that holds a sample fails (the test above).
+	[TestMethod]
+	public void ReadBack_ACorpusFile_IsNotHeldToTheClearedChecksOfABuiltFixture ()
+	{
+		var fixture = new ContractFixture ("corpus:kit/mp3.v24+sample.mp3", ".mp3", () => [.. FormatRegistry.Named ("mp3.v24").Bytes, .. "v-Mood"u8], fromCorpus: true);
+		var row = ReadBackRowOf ("mp3.v24", "view");
+
+		ReadBackContract.Check (fixture, (string)row[1], (string)row[2], (string)row[3], (string)row[4]);
+	}
+
+	/// <summary>
+	/// The disc number the rows set is 2, and the 1 that #370 explains is the one an ID3v2 tag invents when its total is
+	/// cleared. A tag that ignored <c>DiscNumber = null</c> would keep the 2: here the clear is made to do nothing by
+	/// clearing the member with the value it holds, and the row fails where it is otherwise inconclusive under #370.
+	/// </summary>
+	[TestMethod]
+	[DataRow ("mp3.bare", "Id3v2Tag.v4")]
+	[DataRow ("mp3.v24", "view")]
+	public void ReadBack_ADiscNumberTheClearLeaves_IsNotTheOneId3v2Invents (string fixtureName, string variant)
+	{
+		var fixture = FormatRegistry.Named (fixtureName);
+		var row = ReadBackRowOf (fixtureName, variant);
+
+		var asItIs = ReadBackOutcome (fixture, row);
+		var ignored = ReadBackOutcome (fixture, row, cleared: member => member.Name == "DiscNumber" ? ReadBackContract.Sample (member, "ascii") : TagMemberSamples.Cleared (member));
+
+		Assert.AreEqual (UnitTestOutcome.Inconclusive, asItIs.Outcome, asItIs.Message);
+		Assert.AreEqual (UnitTestOutcome.Failed, ignored.Outcome, ignored.Message);
+		var lines = KnownFailureAttribute.Problems (ignored.Failure!);
+		Assert.HasCount (1, lines, ignored.Failure);
+		Assert.AreEqual ("  cleared DiscNumber: the tag still reports 2 after it was set to <null>", lines[0].TrimEnd ('\r'));
+	}
+
+	// A tag whose list still has an entry after the clear, though an empty one, which describes as an empty list does.
+	sealed class TagThatKeepsAnEmptyRole : Tag
+	{
+		public override TagTypes TagType => TagTypes.None;
+		public override string? Title { get; set; }
+		public override string? Artist { get; set; }
+		public override string? Album { get; set; }
+		public override string? Year { get; set; }
+		public override string? Comment { get; set; }
+		public override string? Genre { get; set; }
+		public override uint? Track { get; set; }
+		public override string[]? PerformersRole { get => [""]; set { } }
+		public override BinaryData Render () => BinaryData.Empty;
+		public override void Clear () { }
+	}
+
+	[TestMethod]
+	public void ReadBack_AListOfOneEmptyStringAfterTheClear_IsStillHeld ()
+	{
+		var tag = new TagThatKeepsAnEmptyRole ();
+		foreach (var member in TagMemberSamples.Settable)
+			member.SetValue (tag, TagMemberSamples.Cleared (member));
+
+		var held = ReadBackContract.StillHeld (tag);
+
+		Assert.AreEqual ("[]", TagMemberSamples.Describe (tag.PerformersRole));
+		Assert.AreEqual ("cleared PerformersRole: the tag still reports 1 value(s) [] after it was set to []", string.Join ("; ", held));
+	}
+
+	// The entries for the disc number that outlives a null say the number: 1 where ID3v2 invents it (#370), the 2 that
+	// was set where MP4 keeps it (#384). A row that ends with another number, or a fraction that starts with it, is not
+	// that failure. None of them takes a corpus row, on which the cleared step that shows the failure does not run.
+	[TestMethod]
+	public void ReadBack_AnotherDiscNumberKept_IsNotTheKnownFailure ()
+	{
+		var entries = ReadBackRow.GetCustomAttributes<KnownFailureAttribute> ().Where (entry => entry.Issue is 370 or 384).ToList ();
+
+		Assert.HasCount (3, entries);
+		foreach (var entry in entries) {
+			var number = entry.Issue == 370 ? "1" : "2";
+			Assert.IsTrue (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {number} after it was set to <null>"), entry.Expect);
+			foreach (var other in new[] { number == "1" ? "2" : "1", "3", number + "2", number + "00", number + ".5", $"\"{number}\"", "2" + number })
+				Assert.IsFalse (entry.ExplainsLine ($"  cleared DiscNumber: the tag still reports {other} after it was set to <null>"), $"{entry.Expect} explains {other}");
+			Assert.IsFalse (entry.ExplainsLine ($"  cleared TotalDiscs: the tag still reports {number} after it was set to <null>"), entry.Expect);
+			foreach (var corpus in new[] { "corpus:song.mp3", "corpus:song.m4a", "corpus:m4a.x", "corpus:mp3.v24" })
+				Assert.IsFalse (entry.Matches ([corpus, entry.Row[1].Split ('|')[0]]), $"#{entry.Issue} takes {corpus}");
+		}
+	}
 }

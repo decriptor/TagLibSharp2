@@ -400,6 +400,30 @@ public class Id3v2InflateBudgetTests
 		Assert.AreEqual (12, written.Count (f => f.Body.Length == 1 + MiB && f.Body[0] == 0), "frames re-encoded in ISO-8859-1");
 	}
 
+	// The save's size check renders the tag only when a bound on its size could pass the limit (#275). For a tag with a
+	// 10 MiB cover the check allocates nothing (measured: 0 bytes): the bound is arithmetic on the frames' sizes and
+	// rents nothing from the array pool, so the pool's state cannot change the count.
+	// A check that rendered the tag would allocate the cover twice over, 20 MiB, in arrays that are never pooled (the
+	// picture frame's content and the rendered tag): measured with the check made to render, 20,973,560 bytes. The
+	// bound, 64 KiB, is 320 times under that.
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void SizeCheck_LargeCoverThatFits_DoesNotRenderTheTag (byte version)
+	{
+		var cover = new byte[10 * MiB];
+		cover[0] = 0xFF; cover[1] = 0xD8;
+		var written = new Id3v2Tag ((Id3v2Version)version) { Title = "Title" };
+		written.AddPicture (new TagLibSharp2.Id3.Id3v2.Frames.PictureFrame ("image/jpeg", PictureType.FrontCover, "", cover));
+		var tag = Id3v2Tag.Read (written.Render ().Span).Tag!;
+		Assert.HasCount (1, tag.Pictures);
+		Assert.IsNull (Id3v2Tag.SizeRefusal (tag), "the tag fits, and the first call pays for anything one-off");
+
+		var check = Bounds.AllocatedBytes (() => Id3v2Tag.SizeRefusal (tag));
+
+		Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
+	}
+
 	// The save's size check renders the tag only when a bound on its size could pass the limit (#275): the check itself
 	// allocates next to nothing for a tag with a 10 MB cover, and a save allocates one render of the tag and the copy of
 	// the audio, as main does, not a second render.

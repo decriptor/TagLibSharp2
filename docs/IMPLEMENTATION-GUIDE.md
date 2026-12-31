@@ -178,6 +178,9 @@ Four further rules come up in nearly every review:
   contract finds a bug outside your change, file it and mark the rows `[KnownFailure (issue, ...) { Expect = ... }]`,
   where `Expect` is what the failure says, so the entry cannot hide a second bug in the same rows; never narrow the
   contract to make it pass. Every save of a built fixture must succeed.
+  On a built fixture the read-back contract's cleared step asks more than the object's own report: every cleared
+  member reports nothing, and no sample text is in the saved bytes. A corpus file may already hold any text, so
+  its rows make neither check.
   *Past example:* a picture set on an ID3v2.3 tag did not read back through this library (#255) for a year,
   because no test wrote every value through every tag version and read it back. The read-back contract finds
   it in every carrier at once.

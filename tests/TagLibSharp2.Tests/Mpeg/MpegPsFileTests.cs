@@ -242,12 +242,17 @@ public sealed class MpegPsFileTests
 		Assert.AreEqual (192, audio.Bitrate);
 	}
 
+	// ATSC A/52 Table 5.8, audio coding mode: 0 is 1+1 (two channels), 1 is 1/0, 2 is 2/0, 3 is 3/0, 4 is 2/1, 5 is 3/1,
+	// 6 is 2/2 and 7 is 3/2, front/rear full-bandwidth channels, without the LFE channel.
 	[TestMethod]
-	[DataRow (1, 1)]
 	[DataRow (0, 2)]
+	[DataRow (1, 1)]
 	[DataRow (2, 2)]
 	[DataRow (3, 3)]
+	[DataRow (4, 3)]
+	[DataRow (5, 4)]
 	[DataRow (6, 4)]
+	[DataRow (7, 5)]
 	public void Read_Ac3Acmod_MapsTheChannelCount (int acmod, int channels)
 	{
 		var data = ProgramStream (new Options { Mpeg2 = true, AudioKind = Audio.Ac3, Ac3Acmod = acmod });
