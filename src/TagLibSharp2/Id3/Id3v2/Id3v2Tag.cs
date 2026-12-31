@@ -866,7 +866,7 @@ public sealed partial class Id3v2Tag : Tag
 	// number, and a number nobody set is not written. Setting a part to the number it reads changes nothing, except in
 	// a CopyTo, which writes the digits. Null removes the text of its part. A change leaves one frame holding one
 	// value, as every text setter does: a second frame of the ID, one that could not be read, and the strings around
-	// the value read all go. Null for a part with no text changes nothing only when there is no other frame to remove.
+	// the value read all go. Null for a part with no text changes nothing only when there is none of those to remove.
 	void SetNumberOrTotal (string frameId, bool total, uint? value, uint? current)
 	{
 		var raw = GetRawTextFrame (frameId) ?? "";
@@ -885,7 +885,7 @@ public sealed partial class Id3v2Tag : Tag
 #endif
 		var number = slash < 0 ? read : read.Substring (0, slash);
 		var rest = slash < 0 ? "" : read.Substring (slash + 1);
-		if (value is null ? (total ? rest : number).Length == 0 && HoldsNoOtherFrame (frameId) : IsWriteBack (value, current))
+		if (value is null ? (total ? rest : number).Length == 0 && read.Length == raw.Length && HoldsNoOtherFrame (frameId) : IsWriteBack (value, current))
 			return;
 
 		var part = value?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "";

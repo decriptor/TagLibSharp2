@@ -54,7 +54,7 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// 3/         | 3      | null  | 7/         | 3/13       | gone          | same         | same
 /// /          | null   | null  | 7/         | /13        | same          | same         | same
 /// 3/9 NUL x  | 3      | 9     | 7/9        | 3/13       | /9            | 3            | same
-/// 3 NUL x    | 3      | null  | 7          | 3/13       | gone          | same         | same
+/// 3 NUL x    | 3      | null  | 7          | 3/13       | gone          | 3            | 3
 /// NUL 3/9    | 3      | 9     | 7/9        | 3/13       | /9            | 3            | same
 /// NUL NUL    | null   | null  | 7          | /13        | same          | same         | same
 /// </code>
@@ -69,8 +69,8 @@ namespace TagLibSharp2.Tests.Id3.Id3v2;
 /// <item>ID3v2's own: the value read is the first string of the frame that is not empty (ID3v2.4.0 frames §4.2: a
 /// text frame holds strings a NUL separates). A change leaves one frame holding one string, as every text setter does: the
 /// strings around the value read go, and so do a second frame of the ID and one that could not be read, so no reader
-/// finds a number or a total that was replaced or cleared. Null for a part with no text removes those other frames
-/// too, and changes nothing when there are none. A frame of only empty strings is read as its terminators (Id3v2TrailingTerminatorTests): it holds no
+/// finds a number or a total that was replaced or cleared. Null for a part with no text removes those other strings
+/// and frames too ("3 NUL x" with a null total is left as "3"), and changes nothing when there are none. A frame of only empty strings is read as its terminators (Id3v2TrailingTerminatorTests): it holds no
 /// text. The text is written in the encoding the tag's version writes, where an APEv2 item keeps its bytes. A space is part of the text, and a part with
 /// spaces around its digits reads as its number, as <see cref="uint.TryParse(string, out uint)"/> reads it.</item>
 /// </list>
@@ -162,7 +162,7 @@ public class Id3v2LoneTotalTests
 		("3/", "7/", "3/13", Gone, Same, Same),
 		("/", "7/", "/13", Same, Same, Same),
 		("3/9\0x", "7/9", "3/13", "/9", "3", Same),
-		("3\0x", "7", "3/13", Gone, Same, Same),
+		("3\0x", "7", "3/13", Gone, "3", "3"),
 		("\03/9", "7/9", "3/13", "/9", "3", Same),
 		("\0\0", "7", "/13", Same, Same, Same),
 	];
@@ -216,6 +216,8 @@ public class Id3v2LoneTotalTests
 		["\0/9"] = (null, 9),
 		["\03"] = (3, null),
 		["\0\0"] = (null, null),
+		["/12\07/15"] = (null, 12),
+		["3\07/15"] = (3, null),
 		["3/9"] = (3, 9),
 		["5/9"] = (5, 9),
 		["5/12"] = (5, 12),
@@ -364,6 +366,22 @@ public class Id3v2LoneTotalTests
 		var noTotal = Two ();
 		part.SetTotal (noTotal, null);
 		AssertFrame (part, version, "/12", Gone, noTotal);
+	}
+
+	// One frame holding two strings, the first a total alone and the second with a number: null on the first string's
+	// empty number leaves the first string alone in the frame, so the second string's 7 is not left for a reader of
+	// every string.
+	[TestMethod]
+	[DynamicData (nameof (Mp4Rows))]
+	public void SecondStringOfTheFrame_ANullOnAnEmptyPartRemovesIt (Part part, byte version)
+	{
+		var number = TagOf (part, "/12\07/15", version);
+		part.SetNumber (number, null);
+		AssertFrame (part, version, "/12\07/15", "/12", number);
+
+		var total = TagOf (part, "3\07/15", version);
+		part.SetTotal (total, null);
+		AssertFrame (part, version, "3\07/15", "3", total);
 	}
 
 	// A CopyTo replaces what the target holds: the strings behind the target's first value go, as they do for a set.
