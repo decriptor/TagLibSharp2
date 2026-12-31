@@ -722,6 +722,40 @@ public class Mp4ChapterTests
 		Assert.AreEqual (TimeSpan.FromSeconds (4.5), file.Chapters[2].EndTime);
 	}
 
+	// Three text samples of 18 bytes (a 2-byte length, 4 bytes of title and a 12-byte encd box) whose size and duration
+	// only a trex gives: the tfhd has no defaults and the trun lists none.
+	internal static Mp4ChapterTestBuilder.Options TrexDefaults ((uint, uint, uint)[] trex) => new () {
+		Track = [("Ch A", 900), ("Ch B", 900), ("Ch C", 900)],
+		Fragment = Mp4ChapterTestBuilder.FragmentBase.TrexDefaults,
+		Trex = trex,
+	};
+
+	public static IEnumerable<object[]> TrexOrders => [
+		[new (uint, uint, uint)[] { (1, 0, 0), (2, 900, 18), (2, 1500, 6) }],
+		// A trex for another track between the two.
+		[new (uint, uint, uint)[] { (2, 900, 18), (1, 0, 0), (2, 1500, 6) }],
+		// One trex, as the standard has it.
+		[new (uint, uint, uint)[] { (1, 0, 0), (2, 900, 18) }],
+	];
+
+	[TestMethod]
+	[DynamicData (nameof (TrexOrders))]
+	public void Read_FragmentedChapterTrack_TwoTrexForTheTrack_TheFirstGivesTheDefaults ((uint, uint, uint)[] trex)
+	{
+		// A track has one trex (§8.8.3). Of two, the first gives the default sample duration and size (#402), 900 ticks
+		// of 1/600 s and 18 bytes here, as ffprobe 9.1 lists these files' chapters: 0 to 1.5 s "Ch A", 1.5 to 3 s
+		// "Ch B", 3 to 4.5 s "Ch C".
+		var data = Mp4ChapterTestBuilder.Build (TrexDefaults (trex));
+		using var stream = new MemoryStream (data);
+		var fromStream = MediaFile.Read (stream, "x.m4a");
+		Assert.IsTrue (fromStream.IsSuccess, fromStream.Error);
+
+		foreach (var file in new[] { Mp4ChapterTestBuilder.ReadFile (data), (Mp4File)fromStream.File! }) {
+			AssertChapters (file.Chapters, (0, "Ch A"), (1.5, "Ch B"), (3, "Ch C"));
+			Assert.AreEqual (TimeSpan.FromSeconds (4.5), file.Chapters[2].EndTime);
+		}
+	}
+
 	[TestMethod]
 	[DataRow (false)]
 	[DataRow (true)]

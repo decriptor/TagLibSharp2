@@ -174,13 +174,15 @@ internal static class Mp4SampleTable
 	}
 
 	/// <summary>The trex defaults (sample duration and size) of a trex box body that names <paramref name="trackId"/>.</summary>
-	public static void ApplyTrex (ReadOnlySpan<byte> trex, uint trackId, ref uint defaultDuration, ref uint defaultSize)
+	/// <returns>Whether the box names the track and gave its defaults.</returns>
+	public static bool ApplyTrex (ReadOnlySpan<byte> trex, uint trackId, ref uint defaultDuration, ref uint defaultSize)
 	{
 		if (trex.Length < 20 || BinaryPrimitives.ReadUInt32BigEndian (trex.Slice (4)) != trackId)
-			return;
+			return false;
 
 		defaultDuration = BinaryPrimitives.ReadUInt32BigEndian (trex.Slice (12));
 		defaultSize = BinaryPrimitives.ReadUInt32BigEndian (trex.Slice (16));
+		return true;
 	}
 
 	/// <summary>The sample bytes and sample durations (in the track's timescale) of a track's movie fragments.</summary>

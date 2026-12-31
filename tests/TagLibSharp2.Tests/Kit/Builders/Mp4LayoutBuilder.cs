@@ -230,6 +230,33 @@ public static class Mp4LayoutBuilder
 			TestBuilders.Mp4.CreateFullBox ("mfhd", 0, 0, Words (sequence)),
 			Traf (trackId, samples, sampleDuration, sampleSize));
 
+	/// <summary>
+	/// A moof (ISO/IEC 14496-12 §8.8.4) of an mfhd and one traf for <paramref name="trackId"/> that leaves the sample
+	/// duration and size to the trex: a tfhd with default-base-is-moof and no defaults, and a trun of
+	/// <paramref name="samples"/> samples with only a data_offset, to the body of an mdat that follows the moof.
+	/// </summary>
+	public static byte[] Fragment (uint sequence, uint trackId, uint samples)
+	{
+		byte[] Moof (uint dataOffset) =>
+			TestBuilders.Mp4.CreateContainerBox (
+				"moof",
+				TestBuilders.Mp4.CreateFullBox ("mfhd", 0, 0, Words (sequence)),
+				TestBuilders.Mp4.CreateContainerBox (
+					"traf",
+					TestBuilders.Mp4.CreateFullBox ("tfhd", 0, 0x20000, Words (trackId)),
+					TestBuilders.Mp4.CreateFullBox ("trun", 0, 0x1, Words (samples, dataOffset))));
+
+		// data_offset is from the start of the moof (default-base-is-moof) to the first byte after the mdat header.
+		return Moof ((uint)Moof (0).Length + 8);
+	}
+
+	/// <summary>
+	/// A trex (ISO/IEC 14496-12 §8.8.3) for <paramref name="trackId"/>: sample description 1, the default sample
+	/// duration and size, and default sample flags of 0.
+	/// </summary>
+	public static byte[] Trex (uint trackId, uint sampleDuration, uint sampleSize) =>
+		TestBuilders.Mp4.CreateFullBox ("trex", 0, 0, Words (trackId, 1, sampleDuration, sampleSize, 0));
+
 	/// <summary>An mvex (ISO/IEC 14496-12 §8.8.1) of one trex per track ID, each with no defaults.</summary>
 	public static byte[] Mvex (params uint[] trackIds) =>
 		TestBuilders.Mp4.CreateContainerBox ("mvex", [.. trackIds.Select (id => TestBuilders.Mp4.CreateFullBox ("trex", 0, 0, Words (id, 1, 0, 0, 0)))]);

@@ -118,6 +118,20 @@ public class Mp4AudioPropertiesParserObsoleteTests
 	}
 
 	[TestMethod]
+	public void Parse_TwoTrexForTheAudioTrack_TheLastStillGivesTheDefaults ()
+	{
+		// Mp4File reads the first trex of a track now (#402); this parser reads the last, as in 0.7.0, which gives these
+		// values for these bytes: 50 samples of 2,400 ticks and 300 bytes, then of 960 ticks and 100 bytes, at 48,000 Hz.
+		var lastIsLonger = Mp4AudioPropertiesParser.Parse (Mp4TrackExtendsTests.Audio ((1, 960, 100), (1, 2400, 300)));
+		var lastIsShorter = Mp4AudioPropertiesParser.Parse (Mp4TrackExtendsTests.Audio ((1, 2400, 300), (2, 4800, 150), (1, 960, 100)));
+
+		Assert.AreEqual (TimeSpan.FromSeconds (2.5), lastIsLonger.Duration);
+		Assert.AreEqual (48, lastIsLonger.Bitrate);
+		Assert.AreEqual (TimeSpan.FromSeconds (1), lastIsShorter.Duration);
+		Assert.AreEqual (40, lastIsShorter.Bitrate);
+	}
+
+	[TestMethod]
 	public void Parse_DataThatIsNoMp4_IsEmpty ()
 	{
 		Assert.AreEqual (AudioProperties.Empty, Mp4AudioPropertiesParser.Parse ([]));
