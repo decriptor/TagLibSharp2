@@ -41,6 +41,12 @@ public class Mp4GnreTests
 		var last = Id3v1Genre.Count - 1;
 		Assert.AreEqual (Id3v1Genre.GetName ((byte)last), ReadGenre (last + 1));
 		Assert.IsNull (ReadGenre (last + 2));
+
+		// The same in literals, not from this library's table: the last genre of the Winamp list is 191, "Psybient", so
+		// gnre 192 reads as it (ExifTool and MediaInfo show Psybient for a gnre of 192, measured for the audit in #350)
+		// and 193 names nothing.
+		Assert.AreEqual ("Psybient", ReadGenre (192));
+		Assert.IsNull (ReadGenre (193));
 	}
 
 	[TestMethod]

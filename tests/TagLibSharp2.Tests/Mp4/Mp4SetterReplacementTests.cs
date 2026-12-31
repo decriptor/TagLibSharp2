@@ -236,8 +236,29 @@ public class Mp4SetterReplacementTests
 		Assert.AreEqual (0, Count (file.Render (data).ToArray (), TestBuilders.Mp4.CreateFourCc (atom)));
 	}
 
+	// Where each name comes from:
+	// - The MusicBrainz names under com.apple.iTunes are Picard's (Picard documentation, "Tag Mapping", MP4 column); the
+	//   recording ID is "MusicBrainz Track Id" there.
+	// - The same names under org.musicbrainz, and "MusicBrainz Recording Id", are what this library wrote before 0.8.0
+	//   (#364): no other writer uses them, and they are read and replaced so an old file loses its stale item.
+	// - The lowercase replaygain_* names are the ones in taglib-samples/sample_replaygain.m4a, which ExifTool lists
+	//   (measured for the audit in #350). Picard writes them in upper case; that spelling is not read (the audit's finding
+	//   in #350, not fixed here) and has no row.
+	// - "ORIGINAL YEAR", R128_TRACK_GAIN, R128_ALBUM_GAIN and date_tagged are this library's own choice: Picard's table
+	//   has no MP4 name for them and no reader is known to show them. Their rows pin only that a set replaces the item
+	//   the getter reads.
 	[TestMethod]
 	[DataRow ("GaplessInfo", "com.apple.iTunes", "iTunSMPB")]
+	[DataRow ("MusicBrainzRecordingId", "com.apple.iTunes", "MusicBrainz Track Id")]
+	[DataRow ("MusicBrainzReleaseId", "com.apple.iTunes", "MusicBrainz Album Id")]
+	[DataRow ("MusicBrainzArtistId", "com.apple.iTunes", "MusicBrainz Artist Id")]
+	[DataRow ("MusicBrainzAlbumArtistId", "com.apple.iTunes", "MusicBrainz Album Artist Id")]
+	[DataRow ("MusicBrainzReleaseGroupId", "com.apple.iTunes", "MusicBrainz Release Group Id")]
+	[DataRow ("MusicBrainzWorkId", "com.apple.iTunes", "MusicBrainz Work Id")]
+	[DataRow ("MusicBrainzDiscId", "com.apple.iTunes", "MusicBrainz Disc Id")]
+	[DataRow ("MusicBrainzReleaseStatus", "com.apple.iTunes", "MusicBrainz Album Status")]
+	[DataRow ("MusicBrainzReleaseType", "com.apple.iTunes", "MusicBrainz Album Type")]
+	[DataRow ("MusicBrainzReleaseCountry", "com.apple.iTunes", "MusicBrainz Album Release Country")]
 	[DataRow ("MusicBrainzTrackId", "org.musicbrainz", "MusicBrainz Track Id")]
 	[DataRow ("MusicBrainzReleaseId", "org.musicbrainz", "MusicBrainz Album Id")]
 	[DataRow ("MusicBrainzArtistId", "org.musicbrainz", "MusicBrainz Artist Id")]
@@ -284,6 +305,11 @@ public class Mp4SetterReplacementTests
 		Assert.AreEqual (1, Count (rendered, "----"u8));
 		Assert.AreEqual (-1, rendered.AsSpan ().IndexOf ("Old-"u8));
 		Assert.AreEqual ("New", Get (Mp4File.Read (rendered).File!.Tag!, property));
+
+		// A name under com.apple.iTunes is the one written: the item on disk is that mean, that name and one UTF-8 data
+		// atom. (A pre-0.8.0 name is replaced by Picard's; Kit/Golden/PicardTagMappingTests has where it goes.)
+		if (mean == "com.apple.iTunes")
+			Assert.AreEqual (1, Count (rendered, TestBuilders.Mp4.CreateFreeformAtom (mean, name, "New")), $"{property} is not written as ----:{mean}:{name}");
 
 		Set (file.Tag!, property, null);
 		Assert.AreEqual (0, Count (file.Render (data).ToArray (), "----"u8));

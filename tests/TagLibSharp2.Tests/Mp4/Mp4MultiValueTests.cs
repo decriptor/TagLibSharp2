@@ -146,9 +146,22 @@ public class Mp4MultiValueTests
 	{
 		foreach (var clear in new string[]?[] { null, [], [""] }) {
 			var file = (Mp4File)MediaFile.ReadFromData (WithItem ("©ART", "One", "Two"), Path).File!;
+			var input = WithItem ("©ART", "One", "Two");
 			file.Tag!.Performers = clear!;
 			Assert.IsEmpty (file.Tag.Performers);
 			Assert.IsNull (file.Tag.Artist);
+
+			// The item is gone from the saved file, not only from the object.
+			Assert.AreNotEqual (-1, Find (input, "©ART"), "the input has no ©ART item");
+			var rendered = file.Render (input).ToArray ();
+			// A failed render is no bytes, in which nothing is found: the file is read again first.
+			Assert.IsGreaterThan (0, rendered.Length, "the render failed");
+			var again = MediaFile.ReadFromData (rendered, Path);
+			Assert.IsTrue (again.IsSuccess, again.Error);
+			Assert.AreEqual (MediaFormat.Mp4, again.Format);
+			// With its last item gone the file may hold no tag at all.
+			Assert.IsEmpty (((Mp4File)again.File!).Tag?.Performers ?? []);
+			Assert.AreEqual (-1, Find (rendered, "©ART"), "a cleared list left its ©ART item in the saved file");
 		}
 	}
 
@@ -219,6 +232,14 @@ public class Mp4MultiValueTests
 
 		var reread = (Mp4File)MediaFile.ReadFromData (fs.ReadAllBytes (Path), Path).File!;
 		CollectionAssert.AreEqual (OfOneTwo, reread.Tag!.Performers);
+
+		// On disk: the keyed item (its type is the key's index, 1) holds one data atom per value, as an iTunes item does
+		// (ffprobe shows two data atoms as "One;Two").
+		byte[] item = [0, 0, 0, 1,
+			.. TestBuilders.Mp4.CreateBox ("data", [0, 0, 0, Utf8, 0, 0, 0, 0, .. "One"u8]),
+			.. TestBuilders.Mp4.CreateBox ("data", [0, 0, 0, Utf8, 0, 0, 0, 0, .. "Two"u8])];
+		Assert.AreEqual (1, Kit.Bytes.Count (fs.ReadAllBytes (Path), item), "the keyed item does not hold the two values as two data atoms");
+		Assert.AreEqual (0, Kit.Bytes.Count (fs.ReadAllBytes (Path), "Old"u8), "the replaced value is still in the file");
 	}
 
 	[TestMethod]
