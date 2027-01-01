@@ -11,6 +11,7 @@ public class BatchProcessorTests
 {
 	static readonly string[] EmptyPaths = [];
 	static readonly string[] SinglePath = ["file.mp3"];
+	static readonly string[] ThreePaths = ["one.mp3", "two.mp3", "three.mp3"];
 	static readonly string[] FourPaths = ["a.mp3", "b.mp3", "c.mp3", "d.mp3"];
 	static readonly string[] FourPathsLastToFirst = ["d.mp3", "c.mp3", "b.mp3", "a.mp3"];
 	static readonly string[] FourPathsUpperCase = ["A.MP3", "B.MP3", "C.MP3", "D.MP3"];
@@ -125,6 +126,91 @@ public class BatchProcessorTests
 				Reports.Add (value);
 			Reported.Release ();
 		}
+	}
+
+	// Cancellation part way: with one operation at a time, the operation that runs first cancels the token. Which path
+	// that is, is the scheduler's choice, and an operation that was waiting for its turn may still be let through with
+	// the cancelled token, so each operation records that it ran and no count of them is expected. Whatever ran, every
+	// path has its result: a path that ran has what its operation did, and one that never ran is cancelled.
+	// ProcessAsync_TokenCancelledBeforeTheCall_ReturnsEveryPathAsCancelled is the case where none runs, on every run.
+	[TestMethod]
+	[DataRow (false, DisplayName = "the cancelling operation returns its value")]
+	[DataRow (true, DisplayName = "the cancelling operation throws the cancellation")]
+	public async Task ProcessAsync_CancelledByTheFirstOperation_EveryPathHasItsResult (bool throws)
+	{
+		using var cts = new CancellationTokenSource ();
+		var ran = new List<string> ();
+
+		var results = await BatchProcessor.ProcessAsync (
+			ThreePaths,
+			(path, ct) => {
+				lock (ran)
+					ran.Add (path);
+				cts.Cancel ();
+				if (throws)
+					ct.ThrowIfCancellationRequested ();
+				return Task.FromResult (path.ToUpperInvariant ());
+			},
+			maxDegreeOfParallelism: 1,
+			cancellationToken: cts.Token);
+
+		Assert.IsNotEmpty (ran);
+		CollectionAssert.AreEqual (ThreePaths, results.Select (r => r.Path).ToArray ());
+		foreach (var result in results) {
+			var finished = ran.Contains (result.Path) && !throws;
+			Assert.AreEqual (finished, result.IsSuccess, result.Path);
+			Assert.AreEqual (!finished, result.IsCancelled, result.Path);
+			Assert.AreEqual (finished ? result.Path.ToUpperInvariant () : null, result.Value, result.Path);
+			Assert.IsNull (result.Error, result.Path);
+		}
+	}
+
+	// Cancelled before the call: the method returns, no operation runs, and every path is reported as cancelled.
+	[TestMethod]
+	public async Task ProcessAsync_TokenCancelledBeforeTheCall_ReturnsEveryPathAsCancelled ()
+	{
+		using var cts = new CancellationTokenSource ();
+		cts.Cancel ();
+		var ran = 0;
+		var progress = new RecordingProgress ();
+
+		var results = await BatchProcessor.ProcessAsync (
+			ThreePaths,
+			(path, ct) => {
+				Interlocked.Increment (ref ran);
+				return Task.FromResult (path);
+			},
+			progress: progress,
+			cancellationToken: cts.Token);
+
+		Assert.AreEqual (0, ran);
+		Assert.AreEqual (0, progress.Count, "an operation that never ran reports no progress, as before");
+		CollectionAssert.AreEqual (ThreePaths, results.Select (r => r.Path).ToArray ());
+		CollectionAssert.AreEqual (ThreePaths.Select (BatchResult<string>.Cancelled).ToArray (), results.ToArray ());
+		Assert.IsTrue (results.All (r => r.Value is null && r.Error is null));
+	}
+
+	// TransformTagsAsync runs on ProcessAsync, so it reports a file it never read the same way.
+	[TestMethod]
+	public async Task TransformTagsAsync_TokenCancelledBeforeTheCall_ReturnsEveryPathAsCancelled ()
+	{
+		using var cts = new CancellationTokenSource ();
+		cts.Cancel ();
+		var read = 0;
+
+		var results = await BatchProcessor.TransformTagsAsync<object, Tag> (
+			ThreePaths,
+			(path, ct) => {
+				Interlocked.Increment (ref read);
+				return Task.FromResult<(object file, Tag tag)?> (null);
+			},
+			tag => tag.Title = "never",
+			(file, path, ct) => Task.CompletedTask,
+			cancellationToken: cts.Token);
+
+		Assert.AreEqual (0, read);
+		CollectionAssert.AreEqual (ThreePaths.Select (BatchResult<bool>.Cancelled).ToArray (), results.ToArray ());
+		Assert.IsTrue (results.All (r => !r.Value && r.Error is null));
 	}
 
 	[TestMethod]

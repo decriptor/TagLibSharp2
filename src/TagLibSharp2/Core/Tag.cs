@@ -1563,6 +1563,8 @@ public abstract class Tag
 				Queue (writes, AmazonId, static t => t.AmazonId, static (t, v) => t.AmazonId = v);
 			if (IsCompilation)
 				Queue (writes, true, static t => t.IsCompilation, static (t, v) => t.IsCompilation = v);
+			if (PodcastFeedUrl is not null)
+				Queue (writes, PodcastFeedUrl, static t => t.PodcastFeedUrl, static (t, v) => t.PodcastFeedUrl = v);
 
 			// Classical music metadata
 			if (Work is not null)
