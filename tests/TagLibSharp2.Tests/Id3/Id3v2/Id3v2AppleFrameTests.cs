@@ -193,4 +193,55 @@ public class Id3v2AppleFrameTests
 		var urls = string.Join (" | ", Id3v2Tag.Read (tag.Render ().ToArray ()).Tag!.UrlFrames.Select (f => f.Id + " " + f.Url));
 		Assert.AreEqual ("WOAR https://a.example.org | WFED https://new.example.org/feed | WOAR https://b.example.org", urls);
 	}
+
+	// A WFED frame of one NUL reads as an empty URL. Ahead of a frame that holds one, it names no feed.
+	static Id3v2Tag BlankThenFeed (byte version) => Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (version,
+		TestBuilders.Id3v2.CreateFrame ("WFED", [0], version),
+		TestBuilders.Id3v2.CreateUrlFrame ("WFED", "https://two.example.org/feed", version))).Tag!;
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_BlankFrameFirst_ReadsTheFrameThatHoldsAUrl (byte version)
+	{
+		Assert.AreEqual ("https://two.example.org/feed", BlankThenFeed (version).PodcastFeedUrl);
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_BlankFrameFirst_ACopyCarriesTheUrl (byte version)
+	{
+		var target = new TagLibSharp2.Xiph.VorbisComment { PodcastFeedUrl = "https://old.example.org/feed" };
+
+		BlankThenFeed (version).CopyTo (target);
+
+		Assert.AreEqual ("https://two.example.org/feed", target.PodcastFeedUrl);
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3, null)]
+	[DataRow ((byte)4, null)]
+	[DataRow ((byte)3, "")]
+	[DataRow ((byte)4, "")]
+	public void PodcastFeedUrl_BlankFrameFirst_AClearLeavesNone (byte version, string? cleared)
+	{
+		var tag = BlankThenFeed (version);
+
+		tag.PodcastFeedUrl = cleared;
+
+		Assert.AreEqual ("", FeedFrames (tag));
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_BlankFrameFirst_ASetLeavesOne (byte version)
+	{
+		var tag = BlankThenFeed (version);
+
+		tag.PodcastFeedUrl = "https://new.example.org/feed";
+
+		Assert.AreEqual ("https://new.example.org/feed", FeedFrames (tag));
+	}
 }

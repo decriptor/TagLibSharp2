@@ -644,7 +644,18 @@ public sealed partial class Id3v2Tag : Tag
 	/// Reads from Apple's proprietary WFED frame used for podcast feeds.
 	/// </remarks>
 	public override string? PodcastFeedUrl {
-		get => GetUrl ("WFED");
+		get {
+			// The first frame that holds a URL: an empty one ahead of it names no feed.
+			string? first = null;
+			for (var i = 0; i < _urlFrames.Count; i++) {
+				if (_urlFrames[i].Id != "WFED")
+					continue;
+				if (_urlFrames[i].Url.Length > 0)
+					return _urlFrames[i].Url;
+				first ??= _urlFrames[i].Url;
+			}
+			return first;
+		}
 		set {
 			if (IsWriteBack (value, PodcastFeedUrl))
 				return;
