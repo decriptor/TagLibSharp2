@@ -82,13 +82,13 @@ public static class BatchProcessor
 			var index = i;
 			var path = pathList[i];
 
-			// The token is not given to Task.Run: a task cancelled before it starts could not report its path.
+			// A task cancelled before it starts, or before its turn, never runs its operation and cannot report its
+			// path, so every path starts as cancelled and its operation's outcome replaces that.
+			results[i] = BatchResult<T>.Cancelled (path);
 			tasks[i] = Task.Run (async () => {
 				try {
 					await semaphore.WaitAsync (cancellationToken).ConfigureAwait (false);
 				} catch (OperationCanceledException) {
-					// Cancelled before its turn: the operation never ran.
-					results[index] = BatchResult<T>.Cancelled (path);
 					return;
 				}
 				try {
@@ -104,7 +104,7 @@ public static class BatchProcessor
 					var count = Interlocked.Increment (ref completed);
 					progress?.Report (new BatchProgress (count, pathList.Count, path));
 				}
-			}, CancellationToken.None);
+			}, cancellationToken);
 		}
 
 		try {

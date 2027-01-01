@@ -646,8 +646,19 @@ public sealed partial class Id3v2Tag : Tag
 	public override string? PodcastFeedUrl {
 		get => GetUrl ("WFED");
 		set {
-			if (!IsWriteBack (value, PodcastFeedUrl))
-				SetUrl ("WFED", value);
+			if (IsWriteBack (value, PodcastFeedUrl))
+				return;
+			// A change leaves one WFED frame: a second one would show its old URL to a reader that takes the last,
+			// and to this one after a clear.
+			var kept = false;
+			RemoveAllPlaced (_urlFrames, f => {
+				if (f.Id != "WFED")
+					return false;
+				var extra = kept;
+				kept = true;
+				return extra;
+			});
+			SetUrl ("WFED", value);
 		}
 	}
 
