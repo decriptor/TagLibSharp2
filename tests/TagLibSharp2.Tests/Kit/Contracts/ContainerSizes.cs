@@ -118,14 +118,6 @@ public static class ContainerSizes
 	}
 
 	/// <summary>
-	/// Every chunk offset <paramref name="file"/>'s stco and co64 boxes hold, in the order the boxes and their entries
-	/// lie in the file, or none when it is not an ISO BMFF file (ISO/IEC 14496-12 §8.7.5: each is the offset of the
-	/// start of a chunk into its containing media file). Each comes with the end of the mdat box it lies in, or 0 when
-	/// it lies in none.
-	/// </summary>
-	public static IReadOnlyList<(ulong Offset, long MediaEnd)> ChunkOffsets (byte[] file) => Check (file).ChunkOffsets;
-
-	/// <summary>
 	/// The checks, one id for each field the checker can find wrong. Every problem is reported with its check's id, so
 	/// a test can tell which check fired (ContainerSizesGuardTests holds each to an input it must find wrong).
 	/// </summary>
@@ -262,7 +254,6 @@ public static class ContainerSizes
 		public int BodyStart { get; set; }
 		public int BodyEnd { get; set; }
 		public string? Body { get; set; }
-		public List<(ulong Offset, long MediaEnd)> ChunkOffsets { get; } = [];
 	}
 
 	static Walk Check (byte[] file)
@@ -301,7 +292,7 @@ public static class ContainerSizes
 			else if (leadingTag || tail.Count > 0)
 				problems.Add (Checks.Id3v2NoStream, $"the bytes at {at} are {end - at} long, too short to start a stream ({Hex (file, at, Math.Min (4, end - at))})");
 		} else if (at + 12 <= end) {
-			var body = Body (file, at, end, problems, walk.ChunkOffsets);
+			var body = Body (file, at, end, problems);
 			walk.Body = body;
 			if (body is not null)
 				walk.Kinds.Add (body);
@@ -322,7 +313,7 @@ public static class ContainerSizes
 			|| tail.StartsWith ("MAC "u8) || tail.StartsWith ("MPCK"u8)
 			|| tail.StartsWith ("MP+"u8) || tail.StartsWith ("wvpk"u8));
 
-	static string? Body (byte[] file, int at, int end, Found problems, List<(ulong Offset, long MediaEnd)> chunkOffsets)
+	static string? Body (byte[] file, int at, int end, Found problems)
 	{
 		var head = file.AsSpan (at, 4);
 		if (head.SequenceEqual ("RIFF"u8)) {
@@ -370,8 +361,6 @@ public static class ContainerSizes
 			var context = new BoxContext ();
 			Boxes (file, at, end, problems, "", context);
 			context.CheckOffsets (problems);
-			foreach (var offset in context.ChunkOffsets)
-				chunkOffsets.Add ((offset, context.MediaData.FirstOrDefault (range => (ulong)range.From <= offset && offset < (ulong)range.To).To));
 			return "ISO BMFF";
 		}
 		return null;

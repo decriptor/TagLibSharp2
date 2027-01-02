@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Tests.Kit.Contracts;
@@ -430,21 +431,26 @@ public sealed class FormatRegistryTests
 	public void NotIdentity_NamesBuiltFixtures () =>
 		CollectionAssert.IsSubsetOf (NotIdentity.Keys.ToList (), FormatRegistry.Built.Select (fixture => fixture.Name).ToList ());
 
-	// m4a.faststart is what its comment says: the moov before the mdat, the mdat last, and two chunk offsets that name
-	// the two halves of the sound (ISO/IEC 14496-12 §8.7.5).
+	// m4a.faststart is what its comment says: the moov before the mdat, the mdat last, and an stco (ISO/IEC 14496-12
+	// §8.7.5: version and flags, an entry count, then 32-bit file offsets) of two entries that name the two halves of
+	// the sound.
 	[TestMethod]
 	public void FastStartFixture_HasItsMoovFirst_AndChunkOffsetsThatNameItsSound ()
 	{
 		var file = FormatRegistry.Named ("m4a.faststart").Bytes;
 		var sound = Core.SpanSaveKit.Sound (256);
+		var mdat = file.AsSpan ().IndexOf ("mdat"u8);
+		var stco = file.AsSpan ().IndexOf ("stco"u8);
 
-		var chunks = ContainerSizes.ChunkOffsets (file);
-
-		Assert.IsLessThan (file.AsSpan ().IndexOf ("mdat"u8), file.AsSpan ().IndexOf ("moov"u8));
-		Assert.HasCount (2, chunks);
-		CollectionAssert.AreEqual (sound[..128], file.AsSpan ((int)chunks[0].Offset, 128).ToArray ());
-		CollectionAssert.AreEqual (sound[128..], file.AsSpan ((int)chunks[1].Offset, 128).ToArray ());
-		Assert.AreEqual (file.Length, chunks[1].MediaEnd);
+		Assert.IsLessThan (mdat, file.AsSpan ().IndexOf ("moov"u8));
+		Assert.AreEqual (file.Length, mdat + 4 + sound.Length, "the mdat's sound ends the file");
+		Assert.AreEqual (1, Bytes.Count (file, "stco"u8), "one stco box");
+		Assert.AreEqual (2u, BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 8)), "the stco's entry count");
+		var first = (int)BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 12));
+		var second = (int)BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 16));
+		Assert.AreEqual (mdat + 4, first, "the first chunk is the mdat's first byte");
+		Assert.AreEqual (first + 128, second, "the second chunk is 128 bytes on");
+		CollectionAssert.AreEqual (sound, file.AsSpan (first, 256).ToArray (), "the two chunks are the sound");
 	}
 
 	static MediaFormat Format (ContractFixture fixture)

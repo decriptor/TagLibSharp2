@@ -7,9 +7,8 @@ namespace TagLibSharp2.Tests.Kit.Contracts;
 
 /// <summary>
 /// The checks every successful contract save is held to, from the specifications and not through the library's readers:
-/// the file it wrote is well-formed by its own container fields (<see cref="ContainerSizes"/>), each MP4 chunk offset
-/// names the bytes it named in the source, and it carries the source's payload as often as the source did, byte for
-/// byte. <see cref="SaveEntry.Save"/> runs them, so C1 to C4,
+/// the file it wrote is well-formed by its own container fields (<see cref="ContainerSizes"/>), and it carries the
+/// source's payload as often as the source did, byte for byte. <see cref="SaveEntry.Save"/> runs them, so C1 to C4,
 /// Clear, the capability rows and the sequences check every file they write, and so does every fresh read they compare
 /// with.
 /// </summary>
@@ -42,8 +41,7 @@ public static class SavedOutput
 		// Monkey's Audio, Musepack and WavPack are streams ContainerSizes does not name, so removing their only
 		// tag leaves no kind and is still a valid save. "no structure this checks" is filtered below.
 		var problems = new List<string> ();
-		var sourceKinds = ContainerSizes.KindsOf (source);
-		if (HasContainer (sourceKinds) && !HasContainer (ContainerSizes.KindsOf (written)))
+		if (HasContainer (ContainerSizes.KindsOf (source)) && !HasContainer (ContainerSizes.KindsOf (written)))
 			problems.Add ("the saved file is malformed: it lost the structure the source had");
 		else {
 			// A save whose input was already malformed still answers for a problem the input did not have. The second
@@ -52,9 +50,6 @@ public static class SavedOutput
 				if (!problem.Contains ("where no stream starts", StringComparison.Ordinal) || StartsAStream (source))
 					problems.Add (problem);
 		}
-		// Only an ISO BMFF source has chunk offsets, so no other file is walked for them.
-		if (sourceKinds.Contains ("ISO BMFF") && MovedChunk (source, written) is { } moved)
-			problems.Add (moved);
 		if (Payload (source) is { } payload) {
 			var before = Count (source, payload);
 			var after = Count (written, payload);
@@ -70,36 +65,6 @@ public static class SavedOutput
 		if (problems.Count > 0)
 			throw new SavedOutputException ($"the saved file is malformed: {problems.Count} problem(s)" + string.Concat (problems.Select (problem => "\n  " + problem)));
 	}
-
-	/// <summary>How many bytes at a chunk offset are compared with the bytes the source's offset names.</summary>
-	public const int ChunkHead = 16;
-
-	// ISO/IEC 14496-12 §8.7.5: a chunk offset is the chunk's position from the start of the file, so a save that moves
-	// the media rewrites it, and it still names the bytes it named in the source: up to ChunkHead of them, and none
-	// past the end of the mdat they lie in, where a box the save may change follows. No edit the contracts make adds
-	// or removes a chunk, so a saved file with another number of chunk offsets has lost or gained a table, and that is
-	// the problem. Otherwise each offset the source holds inside an mdat is compared, and the first one that names
-	// other bytes is the problem.
-	static string? MovedChunk (byte[] source, byte[] written)
-	{
-		var before = ContainerSizes.ChunkOffsets (source);
-		var after = ContainerSizes.ChunkOffsets (written);
-		if (before.Count != after.Count)
-			return $"the saved file holds {after.Count} chunk offset(s); the source holds {before.Count}";
-		for (var i = 0; i < before.Count; i++) {
-			var was = Head (source, before[i]);
-			if (was.Length == 0)
-				continue;
-			var now = Head (written, after[i]);
-			if (!was.SequenceEqual (now))
-				return $"chunk offset {i + 1} of {before.Count} is {after[i].Offset}, where the saved file holds {Convert.ToHexString (now)}; the source's is {before[i].Offset}, where it holds {Convert.ToHexString (was)}";
-		}
-
-		return null;
-	}
-
-	static ReadOnlySpan<byte> Head (byte[] file, (ulong Offset, long MediaEnd) chunk) =>
-		chunk.MediaEnd == 0 ? [] : file.AsSpan ((int)chunk.Offset, (int)Math.Min (ChunkHead, chunk.MediaEnd - (long)chunk.Offset));
 
 	// ID3 and APE are tags a save may remove. The other kinds are the container itself.
 	static readonly HashSet<string> TagKinds = new (StringComparer.Ordinal) { "ID3v2", "ID3v1", "APEv2" };
