@@ -4,6 +4,7 @@
 using TagLibSharp2.Ape;
 using TagLibSharp2.Core;
 using TagLibSharp2.Musepack;
+using TagLibSharp2.Tests.Kit;
 
 namespace TagLibSharp2.Tests.Musepack;
 
@@ -225,6 +226,10 @@ public class MusepackFileRoundTripTests
 		Assert.IsTrue (
 			Math.Abs (size3 - size2) <= maxDelta,
 			$"Size grew unexpectedly from {size2} to {size3}");
+
+		// Writing back what was read changes nothing: each later write, made with no edit, is the write before it.
+		CollectionAssert.AreEqual (written1, written2, "the second write");
+		CollectionAssert.AreEqual (written2, written3, "the third write");
 	}
 
 	[TestMethod]
@@ -238,10 +243,10 @@ public class MusepackFileRoundTripTests
 		var tag = file.EnsureApeTag ();
 
 		// Set metadata with various Unicode characters
-		tag.Title = "Titulo";
-		tag.Artist = "Artist Name";
-		tag.Album = "Album Name";
-		tag.Comment = "Unicode test";
+		tag.Title = "日本語";
+		tag.Artist = "Ελληνικά";
+		tag.Album = "Русский";
+		tag.Comment = "😀 emoji";
 
 		// Act
 		var written = file.Render (original);
@@ -250,9 +255,14 @@ public class MusepackFileRoundTripTests
 		var reloaded = result2.File!.ApeTag!;
 
 		// Assert
-		Assert.AreEqual ("Titulo", reloaded.Title);
-		Assert.AreEqual ("Artist Name", reloaded.Artist);
-		Assert.AreEqual ("Album Name", reloaded.Album);
-		Assert.AreEqual ("Unicode test", reloaded.Comment);
+		Assert.AreEqual ("日本語", reloaded.Title);
+		Assert.AreEqual ("Ελληνικά", reloaded.Artist);
+		Assert.AreEqual ("Русский", reloaded.Album);
+		Assert.AreEqual ("😀 emoji", reloaded.Comment);
+		// An APEv2 text item's value is UTF-8 (APEv2 specification, item value). The title's three characters, U+65E5,
+		// U+672C and U+8A9E, are three bytes each: the item is its nine-byte value size, no flags, the key and a null,
+		// then those bytes.
+		var title = TestBuilders.Ape.CreateItem ("Title", 0, [0xE6, 0x97, 0xA5, 0xE6, 0x9C, 0xAC, 0xE8, 0xAA, 0x9E]);
+		Assert.AreEqual (1, Bytes.Count (written, title), "the title item, once");
 	}
 }

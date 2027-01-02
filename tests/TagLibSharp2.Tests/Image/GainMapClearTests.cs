@@ -84,6 +84,15 @@ public class GainMapClearTests
 		var gainMap = packets[1].Descendants (Rdf + "Description").Single ();
 		foreach (var name in new[] { "Version", "GainMapMin", "GainMapMax", "Gamma", "OffsetSDR", "OffsetHDR", "HDRCapacityMin", "HDRCapacityMax", "BaseRenditionIsHDR" })
 			Assert.IsNotNull (gainMap.Attribute (Hdrgm + name), name);
+		// Each parameter keeps the value the gain map's packet gave it (UltraHdrGainMap), as text.
+		(string Name, string Value)[] parameters = [
+			("Version", "1.0"), ("GainMapMin", "-0.57609993"), ("GainMapMax", "4.7090998"), ("Gamma", "1"),
+			("OffsetSDR", "0.015625"), ("OffsetHDR", "0.015625"), ("HDRCapacityMin", "0"), ("HDRCapacityMax", "4.7090998"),
+			("BaseRenditionIsHDR", "False"),
+		];
+		foreach (var (name, value) in parameters)
+			Assert.AreEqual (value, gainMap.Attribute (Hdrgm + name)?.Value, name);
+		Assert.AreEqual (parameters.Length, gainMap.Attributes ().Count (a => a.Name.Namespace == Hdrgm), "no other hdrgm property");
 		Assert.IsFalse (packets.Any (p => p.Descendants (Dc + "creator").Any ()));
 	}
 

@@ -41,6 +41,10 @@ public class AviFileTests
 		Assert.AreEqual ("PCM", audio.Codec);
 	}
 
+	// The dmlh dwTotalFrames counts every frame in the file (OpenDML AVI File Format Extensions 1.02, "Extended AVI
+	// Header (dmlh)"), so this file is 25 frames at 25 a second, 1 s. The readers differ for these bytes: MediaInfo
+	// 26.12 reports 1 s (General Duration 1000), ffprobe 9.1 goes by strh and ExifTool 13.71 by avih, and both report
+	// 0.20 s.
 	[TestMethod]
 	public void Read_OpenDml_CountsFramesPastTheFirstRiff ()
 	{
@@ -493,11 +497,17 @@ public class AviFileTests
 		Assert.AreEqual (failure.GetHashCode (), AviFileReadResult.Failure ("x").GetHashCode ());
 	}
 
+	// The second row is the shape ffmpeg 9.1 writes to a pipe (-f avi -): avih dwTotalFrames 0 and strh dwLength
+	// 0x40000000. No duration is the library's choice for a file whose lengths were never written. The readers differ
+	// for those bytes: ExifTool 13.71 reports Duration 0 s, ffprobe 9.1 takes the placeholder for a frame count
+	// (nb_frames 1073741824) and MediaInfo 26.12 counts the six frames that are there (240 ms).
 	[TestMethod]
-	public void Read_UnfinalizedRiff_ReportsNoDuration ()
+	[DataRow (6u)]
+	[DataRow (0u)]
+	public void Read_UnfinalizedRiff_ReportsNoDuration (uint mainTotalFrames)
 	{
 		// A piped writer leaves RIFF size 0xFFFFFFFF and placeholder stream lengths it never patches.
-		var bytes = new AviTestBuilder { VideoLength = 0x40000000 }.Build ();
+		var bytes = new AviTestBuilder { VideoLength = 0x40000000, MainTotalFrames = mainTotalFrames }.Build ();
 		BinaryPrimitives.WriteUInt32LittleEndian (bytes.AsSpan (4), 0xFFFFFFFF);
 
 		var file = AviFile.Read (bytes).File!;
