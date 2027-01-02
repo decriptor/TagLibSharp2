@@ -457,64 +457,6 @@ public class Mp4CompatibilityTests
 	}
 
 	/// <summary>
-	/// Documents intentional deviations from other tools.
-	/// </summary>
-	/// <remarks>
-	/// This test documents deliberate implementation choices that may differ
-	/// from other MP4 tagging tools.
-	/// </remarks>
-	[TestMethod]
-	public void IntentionalDeviations_Documentation ()
-	{
-		// DOCUMENTED DESIGN DECISIONS:
-		//
-		// 1. Padding strategy: REBUILD
-		//    - We rebuild the moov/udta/meta/ilst structure on write
-		//    - This ensures consistent, compact output
-		//    - Trade-off: Slightly less efficient for small changes
-		//
-		// 2. Atom ordering: PRESERVE metadata order
-		//    - Atoms are rendered in the order they were added
-		//    - ilst atoms maintain insertion order via Dictionary
-		//
-		// 3. Unknown atom handling: PRESERVE
-		//    - Unknown ilst atoms are preserved during read/write
-		//    - Freeform atoms with unrecognized namespaces are kept
-		//
-		// 4. Genre format: TEXT ONLY
-		//    - We write ©gen (UTF-8 text), not gnre (ID3v1 genre ID)
-		//    - This provides maximum compatibility with modern tools
-		//
-		// 5. Cover art: MIME-TYPE BASED
-		//    - We detect JPEG vs PNG based on provided MIME type
-		//    - Type indicator 13 for JPEG, 14 for PNG
-		//
-		// 6. Boolean atoms (cpil, pgap): REMOVED WHEN FALSE
-		//    - Setting to false removes the atom entirely
-		//    - This matches iTunes behavior
-
-		// This test passes - it documents decisions, doesn't test behavior
-		Assert.IsTrue (true, "Documentation test");
-	}
-
-	/// <summary>
-	/// Tests handling of MP4 files created by different encoders.
-	/// </summary>
-	[TestMethod]
-	public void DifferentEncoders_Compatibility ()
-	{
-		// Test files from various sources:
-		// - iTunes
-		// - foobar2000
-		// - MediaMonkey
-		// - MusicBee
-		// - Handbrake
-		// - FFmpeg
-
-		Assert.Inconclusive ("Integration test - requires real files from various encoders");
-	}
-
-	/// <summary>
 	/// Verifies basic backward compatibility with version 0 boxes.
 	/// </summary>
 	/// <remarks>
@@ -564,36 +506,5 @@ public class Mp4CompatibilityTests
 		Assert.IsNull (result.File.Title);
 		Assert.IsNull (result.File.Artist);
 		Assert.IsNull (result.File.Album);
-	}
-
-	/// <summary>
-	/// Documents that fragmented MP4 (fMP4) is not supported.
-	/// </summary>
-	/// <remarks>
-	/// Fragmented MP4 uses:
-	/// - moof (movie fragment) boxes instead of single moov
-	/// - mfra (movie fragment random access) boxes
-	/// This format is primarily used for streaming (DASH, HLS) and is
-	/// outside the scope of a metadata tagging library.
-	///
-	/// DESIGN DECISION: Fragmented MP4 is not supported.
-	/// - The moov box in fMP4 files contains minimal data
-	/// - Metadata in fMP4 is typically stored differently
-	/// - Use cases (live streaming, VOD) don't need tagging
-	/// </remarks>
-	[TestMethod]
-	public void FragmentedMP4_NotSupported ()
-	{
-		// Document that fragmented MP4 is out of scope
-		// A fragmented MP4 would have:
-		// - An empty or minimal 'moov' box
-		// - Multiple 'moof' (movie fragment) boxes
-		// - A 'mfra' (movie fragment random access) box
-
-		// We detect fMP4 by looking for 'moof' boxes, but we focus on
-		// standard ISO base media file format with complete moov boxes.
-
-		// This test documents the design decision - fMP4 is not supported
-		Assert.IsTrue (true, "Fragmented MP4 is intentionally not supported");
 	}
 }
