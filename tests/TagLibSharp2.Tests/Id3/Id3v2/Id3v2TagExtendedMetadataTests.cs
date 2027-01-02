@@ -291,13 +291,13 @@ public class Id3v2TagExtendedMetadataTests
 	}
 
 	[TestMethod]
-	public void TotalTracks_SetWithoutTrack_SetsTrackToOne ()
+	public void TotalTracks_SetWithoutTrack_WritesTheTotalAlone ()
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V24);
 
 		tag.TotalTracks = 15;
 
-		Assert.AreEqual ("1/15", tag.GetTextFrame ("TRCK"));
+		Assert.AreEqual ("/15", tag.GetTextFrame ("TRCK"));
 	}
 
 	[TestMethod]
@@ -353,13 +353,13 @@ public class Id3v2TagExtendedMetadataTests
 	}
 
 	[TestMethod]
-	public void TotalDiscs_SetWithoutDisc_SetsDiscToOne ()
+	public void TotalDiscs_SetWithoutDisc_WritesTheTotalAlone ()
 	{
 		var tag = new Id3v2Tag (Id3v2Version.V24);
 
 		tag.TotalDiscs = 3;
 
-		Assert.AreEqual ("1/3", tag.GetTextFrame ("TPOS"));
+		Assert.AreEqual ("/3", tag.GetTextFrame ("TPOS"));
 	}
 
 	[TestMethod]
