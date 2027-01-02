@@ -211,46 +211,45 @@ public class ScanWithoutAudioTests
 			// One marker passes with most of the audio lost. Each of the sixteen Ogg audio pages holds it, and the
 			// save holds as many as the file it was read from.
 			Assert.AreEqual (Bytes.Count (original, Marker ()), Bytes.Count (written, Marker ()), "audio page bodies that were copied");
-			// The marker is twelve bytes of each page. All of the audio is there, byte for byte: what changes in a
-			// save is the tag and, in Ogg, the page headers (sequence numbers and checksums), not what the pages hold.
+			// The marker is twelve bytes of each page. All of the audio is there, byte for byte, where each file's own
+			// framing says its audio is.
 			if (original.AsSpan ().StartsWith ("OggS"u8)) {
-				var before = OggPageBodies (original);
-				var after = OggPageBodies (written);
+				// The audio pages are the last sixteen of both files. A save renumbers them and so recomputes their
+				// checksums (XiphSpec.OggPages checks those); their flags, granule positions, lacing values and bodies
+				// are the source's (RFC 3533 section 6).
+				var before = TagLibSharp2.Tests.Xiph.XiphSpec.OggPages (original);
+				var after = TagLibSharp2.Tests.Xiph.XiphSpec.OggPages (written);
 				Assert.IsGreaterThanOrEqualTo (AudioPageCount, after.Count, "pages in the save");
-				for (var i = 1; i <= AudioPageCount; i++)
-					CollectionAssert.AreEqual (before[^i], after[^i], $"the body of audio page {AudioPageCount - i + 1} of {AudioPageCount}");
+				for (var i = 1; i <= AudioPageCount; i++) {
+					var page = $"audio page {AudioPageCount - i + 1} of {AudioPageCount}";
+					Assert.AreEqual (before[^i].Flags, after[^i].Flags, page + ": flags");
+					Assert.AreEqual (before[^i].Granule, after[^i].Granule, page + ": granule position");
+					CollectionAssert.AreEqual (before[^i].Lacing, after[^i].Lacing, page + ": lacing values");
+					CollectionAssert.AreEqual (before[^i].Body, after[^i].Body, page + ": body");
+				}
 			} else {
-				Assert.IsTrue (IndexOf (written, AudioAfterId3v2 (original)) >= 0, "the audio between the tags was not copied whole");
+				CollectionAssert.AreEqual (BetweenTheTags (original), BetweenTheTags (written), "the audio between the tags");
 			}
 		}
 	}
 
-	// The body of every page: a page is "OggS", 22 more header bytes, a count of lacing values, the lacing values, and
-	// as many body bytes as they add up to (RFC 3533 section 6).
-	static List<byte[]> OggPageBodies (byte[] file)
+	// What an AAC or program stream file holds between its tags, by the tags' own sizes. Both fixtures start with an
+	// ID3v2 tag before and after the save:
+	// ten bytes of header and the size in the header's last four bytes (ID3v2.4 structure, section 3.1). An APEv2 tag at
+	// the end closes with a 32-byte footer, "APETAGEX", whose size field at byte 12 counts the items and the footer,
+	// and whose flags at byte 20 say in bit 31 whether a 32-byte header comes before the items (APEv2 specification).
+	// The program stream fixture has no tag at its end, before or after the save, so its audio runs to the last byte.
+	static byte[] BetweenTheTags (byte[] file)
 	{
-		var bodies = new List<byte[]> ();
-		for (var at = 0; at < file.Length;) {
-			Assert.IsTrue (file.AsSpan (at).StartsWith ("OggS"u8), $"a page starts at {at}");
-			var segments = file[at + 26];
-			var length = 0;
-			for (var i = 0; i < segments; i++)
-				length += file[at + 27 + i];
-			bodies.Add (file.AsSpan (at + 27 + segments, length).ToArray ());
-			at += 27 + segments + length;
+		Assert.IsTrue (file.AsSpan ().StartsWith ("ID3"u8), "an ID3v2 tag at the front");
+		var start = 10 + Syncsafe.Read (file.AsSpan (6));
+		var end = file.Length;
+		if (file.AsSpan (end - 32, 8).SequenceEqual ("APETAGEX"u8)) {
+			var hasHeader = (BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (end - 12)) & 0x80000000) != 0;
+			end -= (int)BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (end - 20)) + (hasHeader ? 32 : 0);
 		}
 
-		return bodies;
-	}
-
-	// The AAC and program stream fixtures: an ID3v2 tag, whose header gives its size in four bytes of seven bits
-	// (ID3v2.4 structure, section 3.1), then the audio, then for AAC the APEv2 tag AacWithFrames ends with.
-	static byte[] AudioAfterId3v2 (byte[] file)
-	{
-		Assert.IsTrue (file.AsSpan ().StartsWith ("ID3"u8));
-		var start = 10 + ((file[6] << 21) | (file[7] << 14) | (file[8] << 7) | file[9]);
-		var tail = new ApeTag { Album = "Tail" }.Render ().ToArray ();
-		var end = file.AsSpan ().EndsWith (tail) ? file.Length - tail.Length : file.Length;
+		Assert.IsTrue (start < end, $"audio from {start} to {end}");
 		return file.AsSpan (start, end - start).ToArray ();
 	}
 
@@ -418,11 +417,11 @@ public class ScanWithoutAudioTests
 		Marker ().CopyTo (body, 10);
 		using var pages = new MemoryStream ();
 		for (var i = 0; i < AudioPageCount; i++) {
-			var flags = i == AudioPageCount - 1 ? OggPageFlags.EndOfStream : OggPageFlags.None;
-			var page = TestBuilders.Ogg.CreatePage (body, sequence + (uint)i, flags);
-			if (i == AudioPageCount - 1)
-				BinaryPrimitives.WriteUInt64LittleEndian (page.AsSpan (6), granule);
-			pages.Write (page);
+			// Each page's body says which page it is, so a page written twice or out of place shows. The last page's
+			// granule position is set when the page is built, so its checksum is the page's.
+			body[2] = (byte)i;
+			var last = i == AudioPageCount - 1;
+			pages.Write (TestBuilders.Ogg.CreatePage (body, sequence + (uint)i, last ? OggPageFlags.EndOfStream : OggPageFlags.None, granulePosition: last ? granule : 0));
 		}
 
 		return pages.ToArray ();
