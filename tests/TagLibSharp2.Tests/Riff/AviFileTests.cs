@@ -182,6 +182,27 @@ public class AviFileTests
 		Assert.AreEqual (expected, AviFile.Read (bytes).File!.AudioProperties!.Value.Codec);
 	}
 
+	// A compressed audio stream's bit rate is its format's nAvgBytesPerSec (WAVEFORMATEX, mmreg.h: the average data
+	// rate in bytes a second): MP3 at 4,000 bytes a second is 32 kb/s, whatever its sample rate and channel count say,
+	// and its wBitsPerSample is 0. The stream header agrees: blocks of 2 bytes at 2,000 a second. ffprobe 9.1 reports
+	// bit_rate=32000 for the audio stream of these bytes, and MediaInfo 26.12 a BitRate of 32000; both take it from the
+	// headers, as the audio chunks hold no MPEG frames.
+	[TestMethod]
+	public void Read_Mp3Audio_ReportsTheBitRateOfItsBytesASecond ()
+	{
+		var bytes = new AviTestBuilder {
+			AudioSampleRate = 2000,
+			AudioFormat = TestBuilders.Wav.Mp3FmtPayload (channels: 2, sampleRate: 44100, byteRate: 4000, blockAlign: 2, frameBytes: 104),
+		}.Build ();
+
+		var audio = AviFile.Read (bytes).File!.AudioProperties!.Value;
+
+		Assert.AreEqual (32, audio.Bitrate);
+		Assert.AreEqual (44100, audio.SampleRate);
+		Assert.AreEqual (2, audio.Channels);
+		Assert.AreEqual (0, audio.BitsPerSample);
+	}
+
 	// WAVE_FORMAT_EXTENSIBLE names its sub-format only when the extension is whole (cbSize 22) and the GUID is a wave
 	// format tag's (KSMedia.h, DEFINE_WAVEFORMATEX_GUID); the two bytes at its start are not a tag otherwise.
 	[TestMethod]
