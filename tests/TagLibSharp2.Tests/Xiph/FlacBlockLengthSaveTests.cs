@@ -184,10 +184,10 @@ public sealed class FlacBlockLengthSaveTests
 
 		Assert.AreNotEqual (0, rendered.Length, shape + " " + read);
 		// What the render holds, checked against the source's bytes with this class's own walk: every byte after the
-		// blocks the walk reads whole, at the end, and every block but STREAMINFO, the comment and the padding, which a
+		// blocks the walk reads whole, and no other, after the block the render flags last, and every block but STREAMINFO, the comment and the padding, which a
 		// save writes anew, and the pictures, which the test removed, as it was.
 		var after = bytes.AsSpan (WalkEnd (bytes));
-		Assert.IsTrue (rendered.AsSpan ().EndsWith (after), $"{shape} {read}: the {after.Length} bytes after the blocks read, whole, after the metadata");
+		Assert.IsTrue (rendered.AsSpan (WalkEnd (rendered)).SequenceEqual (after), $"{shape} {read}: the {after.Length} bytes after the blocks read, whole, and nothing else after the block the render flags last");
 		var kept = Blocks (rendered);
 		foreach (var (type, body) in Blocks (bytes).Where (block => block.Type is not (0 or 1 or 4 or 6)))
 			Assert.IsTrue (kept.Any (block => block.Type == type && block.Body.SequenceEqual (body)), $"{shape} {read}: block type {type}, as it was");
