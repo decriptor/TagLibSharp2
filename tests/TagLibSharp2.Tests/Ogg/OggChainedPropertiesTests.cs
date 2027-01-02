@@ -26,10 +26,7 @@ public sealed class OggChainedPropertiesTests
 		var comment = new VorbisComment { Title = title };
 		var tags = TestBuilders.Opus.CreateOpusTagsPacket (comment);
 
-		var p0 = OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0);
-		var p1 = OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1);
-		var p2 = OggPageHelper.BuildOggPage (TestBuilders.Opus.AudioPackets (audioPayloadBytes, lastGranule), OggPageFlags.EndOfStream, lastGranule, serial, 2);
-		return [.. p0, .. p1, .. p2];
+		return TestBuilders.Ogg.CreateLink (serial, [head, tags], [(TestBuilders.Opus.AudioPackets (audioPayloadBytes, lastGranule), lastGranule)]);
 	}
 
 	static byte[] BuildVorbisLink (uint serial, uint sampleRate, int bitrateNominal, ulong lastGranule, int audioPayloadBytes, string title)
@@ -39,10 +36,7 @@ public sealed class OggChainedPropertiesTests
 		byte[] comment = [0x03, .. "vorbis"u8, .. commentData, 0x01];
 		var setup = TestBuilders.Ogg.CreateSetupPacket ();
 
-		var p0 = OggPageHelper.BuildOggPage ([ident], OggPageFlags.BeginOfStream, 0, serial, 0);
-		var p1 = OggPageHelper.BuildOggPage ([comment, setup], OggPageFlags.None, 0, serial, 1);
-		var p2 = OggPageHelper.BuildOggPage ([new byte[audioPayloadBytes]], OggPageFlags.EndOfStream, lastGranule, serial, 2);
-		return [.. p0, .. p1, .. p2];
+		return TestBuilders.Ogg.CreateLink (serial, [ident, comment, setup], [([new byte[audioPayloadBytes]], lastGranule)]);
 	}
 
 	static byte[] CreateVorbisIdent (byte channels, uint sampleRate, int bitrateNominal)
@@ -73,10 +67,7 @@ public sealed class OggChainedPropertiesTests
 		audioPacket[0] = 0xFF;
 		audioPacket[1] = 0xF8;
 
-		var p0 = OggPageHelper.BuildOggPage ([mapping], OggPageFlags.BeginOfStream, 0, serial, 0);
-		var p1 = OggPageHelper.BuildOggPage ([commentBlock], OggPageFlags.None, 0, serial, 1);
-		var p2 = OggPageHelper.BuildOggPage ([audioPacket], OggPageFlags.EndOfStream, lastGranule, serial, 2);
-		return [.. p0, .. p1, .. p2];
+		return TestBuilders.Ogg.CreateLink (serial, [mapping, commentBlock], [([audioPacket], lastGranule)]);
 	}
 
 	static byte[] CreateOggFlacMapping (int sampleRate, int channels, int bitsPerSample, ulong totalSamples, ushort headerPackets)
@@ -143,19 +134,16 @@ public sealed class OggChainedPropertiesTests
 		{
 			var head = TestBuilders.Opus.CreateOpusHeadPacket (channels: 2, preSkip: 312);
 			var tags = TestBuilders.Opus.CreateOpusTagsPacket (new VorbisComment { Title = "Large" });
-			var pages = new List<byte> ();
-			pages.AddRange (OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0));
-			pages.AddRange (OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1));
 			// Each page's granule is the samples its packets complete (RFC 7845 §4); the 312 pre-skip samples are
 			// decoded too, so the last, end-of-stream page carries them and trims the end (§4.4).
+			var audioPages = new (byte[][] Packets, ulong GranulePosition)[4];
 			ulong done = 0;
 			for (uint i = 0; i < 4; i++) {
-				var flags = i == 3 ? OggPageFlags.EndOfStream : OggPageFlags.None;
 				var granule = i == 3 ? totalSamples + 312 : (i + 1) * totalSamples / 4;
-				pages.AddRange (OggPageHelper.BuildOggPage (TestBuilders.Opus.AudioPackets (50_000, granule - done), flags, granule, serial, i + 2));
+				audioPages[i] = (TestBuilders.Opus.AudioPackets (50_000, granule - done), granule);
 				done = granule;
 			}
-			return [.. pages];
+			return TestBuilders.Ogg.CreateLink (serial, [head, tags], audioPages);
 		}
 
 		byte[] chain = [.. BuildLargeLink (0x4001, 48000 * 4), .. BuildLargeLink (0x4002, 48000 * 6)];

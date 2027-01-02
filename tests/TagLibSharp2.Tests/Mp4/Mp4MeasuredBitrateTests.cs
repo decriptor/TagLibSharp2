@@ -1,10 +1,10 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
 using TagLibSharp2.Tests.Kit;
+using TagLibSharp2.Tests.Kit.Builders;
 
 namespace TagLibSharp2.Tests.Mp4;
 
@@ -17,56 +17,48 @@ namespace TagLibSharp2.Tests.Mp4;
 [TestCategory ("Mp4")]
 public class Mp4MeasuredBitrateTests
 {
-	static byte[] U32 (params uint[] values)
-	{
-		var bytes = new byte[values.Length * 4];
-		for (var i = 0; i < values.Length; i++)
-			BinaryPrimitives.WriteUInt32BigEndian (bytes.AsSpan (i * 4), values[i]);
-		return bytes;
-	}
-
 	// An audio track with an "Opus" sample entry (no codec bitrate field), a 48000 Hz timescale, an empty sample
 	// table, and no duration in mvhd or mdhd, like a fragmented file.
 	static byte[] Fragmented (byte[] tfhd, byte[][] truns, int mdatBytes, uint trackId = 1, uint trexSize = 0, uint trexDuration = 0)
 	{
 		var stbl = TestBuilders.Mp4.CreateBox ("stbl", [
 			.. TestBuilders.Mp4.CreateBox ("stsd", [
-				.. U32 (0, 1),
+				.. Mp4LayoutBuilder.Words (0, 1),
 				.. TestBuilders.Mp4.CreateBox ("Opus", [.. new byte[6], 0, 1, .. new byte[8], 0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])]),
-			.. TestBuilders.Mp4.CreateBox ("stsz", U32 (0, 0, 0))]);
+			.. TestBuilders.Mp4.CreateBox ("stsz", Mp4LayoutBuilder.Words (0, 0, 0))]);
 		var mdia = TestBuilders.Mp4.CreateBox ("mdia", [
-			.. TestBuilders.Mp4.CreateBox ("mdhd", [.. U32 (0, 0, 0, 48000, 0), 0x55, 0xC4, 0, 0]),
-			.. TestBuilders.Mp4.CreateBox ("hdlr", [.. U32 (0, 0), .. "soun"u8, .. new byte[13]]),
+			.. TestBuilders.Mp4.CreateBox ("mdhd", [.. Mp4LayoutBuilder.Words (0, 0, 0, 48000, 0), 0x55, 0xC4, 0, 0]),
+			.. TestBuilders.Mp4.CreateBox ("hdlr", [.. Mp4LayoutBuilder.Words (0, 0), .. "soun"u8, .. new byte[13]]),
 			.. TestBuilders.Mp4.CreateBox ("minf", stbl)]);
 		var moov = TestBuilders.Mp4.CreateBox ("moov", [
-			.. TestBuilders.Mp4.CreateBox ("mvhd", [.. U32 (0, 0, 0, 48000, 0), .. new byte[80]]),
+			.. TestBuilders.Mp4.CreateBox ("mvhd", [.. Mp4LayoutBuilder.Words (0, 0, 0, 48000, 0), .. new byte[80]]),
 			.. TestBuilders.Mp4.CreateBox ("trak", [
-				.. TestBuilders.Mp4.CreateBox ("tkhd", [.. U32 (3, 0, 0, trackId), .. new byte[68]]),
+				.. TestBuilders.Mp4.CreateBox ("tkhd", [.. Mp4LayoutBuilder.Words (3, 0, 0, trackId), .. new byte[68]]),
 				.. mdia]),
-			.. TestBuilders.Mp4.CreateBox ("mvex", TestBuilders.Mp4.CreateBox ("trex", U32 (0, trackId, 1, trexDuration, trexSize, 0)))]);
+			.. TestBuilders.Mp4.CreateBox ("mvex", TestBuilders.Mp4.CreateBox ("trex", Mp4LayoutBuilder.Words (0, trackId, 1, trexDuration, trexSize, 0)))]);
 		var moofs = truns.SelectMany (trun => TestBuilders.Mp4.CreateBox ("moof", [
-			.. TestBuilders.Mp4.CreateBox ("mfhd", U32 (0, 1)),
+			.. TestBuilders.Mp4.CreateBox ("mfhd", Mp4LayoutBuilder.Words (0, 1)),
 			.. TestBuilders.Mp4.CreateBox ("traf", [
 				.. TestBuilders.Mp4.CreateBox ("tfhd", tfhd),
 				.. TestBuilders.Mp4.CreateBox ("trun", trun)])]));
 
 		return [
-			.. TestBuilders.Mp4.CreateBox ("ftyp", [.. "iso5"u8, .. U32 (0), .. "iso5"u8]),
+			.. TestBuilders.Mp4.CreateBox ("ftyp", [.. "iso5"u8, .. Mp4LayoutBuilder.Words (0), .. "iso5"u8]),
 			.. moov,
 			.. moofs,
 			.. TestBuilders.Mp4.CreateBox ("mdat", new byte[mdatBytes])];
 	}
 
 	// tfhd with default-base-is-moof (0x20000) and no defaults, for track 1.
-	static byte[] Tfhd (uint trackId = 1) => U32 (0x20000, trackId);
+	static byte[] Tfhd (uint trackId = 1) => Mp4LayoutBuilder.Words (0x20000, trackId);
 
 	// trun with data_offset, sample_duration and sample_size: flags 0x301.
 	static byte[] Trun (uint duration, uint size, int count)
 	{
 		var body = new List<byte> ();
-		body.AddRange (U32 (0x301, (uint)count, 0));
+		body.AddRange (Mp4LayoutBuilder.Words (0x301, (uint)count, 0));
 		for (var i = 0; i < count; i++)
-			body.AddRange (U32 (duration, size));
+			body.AddRange (Mp4LayoutBuilder.Words (duration, size));
 		return [.. body];
 	}
 
@@ -92,8 +84,8 @@ public class Mp4MeasuredBitrateTests
 	public void Fragmented_DefaultsFromTfhdAndTrex_StandForMissingEntries ()
 	{
 		// tfhd default_sample_duration (0x8) and default_sample_size (0x10); trun with only a sample count
-		byte[] tfhd = [.. U32 (0x20000 | 0x8 | 0x10, 1), .. U32 (960, 100)];
-		var trun = U32 (0, 50);
+		byte[] tfhd = [.. Mp4LayoutBuilder.Words (0x20000 | 0x8 | 0x10, 1), .. Mp4LayoutBuilder.Words (960, 100)];
+		var trun = Mp4LayoutBuilder.Words (0, 50);
 		var fromTfhd = Fragmented (tfhd, [trun, trun], mdatBytes: 10000);
 		var fromTrex = Fragmented (Tfhd (), [trun, trun], mdatBytes: 10000, trexSize: 100, trexDuration: 960);
 
@@ -131,12 +123,12 @@ public class Mp4MeasuredBitrateTests
 	}
 
 	public static IEnumerable<object[]> HostileRuns => [
-		[U32 (0x301, uint.MaxValue, 0)], // a count with no entries
-		[U32 (0x301, 50, 0, 960, 100)], // a truncated table
-		[U32 (0x1, uint.MaxValue, 0)], // a count with no per-sample fields and no default
-		[U32 (0xFFFFFF, 10, 0)], // every flag set, nothing after the header
-		[U32 (0x301, 2, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)], // sizes past the bytes present
-		[U32 (0x301, 2, 0, 0xFFFFFFFF, 0, 0xFFFFFFFF, 0)], // durations past 2^32, sizes of 0
+		[Mp4LayoutBuilder.Words (0x301, uint.MaxValue, 0)], // a count with no entries
+		[Mp4LayoutBuilder.Words (0x301, 50, 0, 960, 100)], // a truncated table
+		[Mp4LayoutBuilder.Words (0x1, uint.MaxValue, 0)], // a count with no per-sample fields and no default
+		[Mp4LayoutBuilder.Words (0xFFFFFF, 10, 0)], // every flag set, nothing after the header
+		[Mp4LayoutBuilder.Words (0x301, 2, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)], // sizes past the bytes present
+		[Mp4LayoutBuilder.Words (0x301, 2, 0, 0xFFFFFFFF, 0, 0xFFFFFFFF, 0)], // durations past 2^32, sizes of 0
 		[new byte[] { 0, 3, 1 }], // shorter than its header
 		[Array.Empty<byte> ()]
 	];
@@ -154,17 +146,17 @@ public class Mp4MeasuredBitrateTests
 	public void Hostile_DefaultsTimesCount_PastWhatFits_KeepsNoBitrate ()
 	{
 		// 2^32 - 1 samples of 2^32 - 1 bytes and ticks from tfhd: the products pass 2^63
-		byte[] tfhd = [.. U32 (0x20000 | 0x8 | 0x10, 1), .. U32 (uint.MaxValue, uint.MaxValue)];
-		var file = Fragmented (tfhd, [U32 (0, uint.MaxValue)], mdatBytes: 1000);
+		byte[] tfhd = [.. Mp4LayoutBuilder.Words (0x20000 | 0x8 | 0x10, 1), .. Mp4LayoutBuilder.Words (uint.MaxValue, uint.MaxValue)];
+		var file = Fragmented (tfhd, [Mp4LayoutBuilder.Words (0, uint.MaxValue)], mdatBytes: 1000);
 
 		Assert.AreEqual (0, Mp4File.Read (file).File!.Properties.Bitrate);
 	}
 
 	public static IEnumerable<object[]> HostileTfhds => [
-		[U32 (0x20000 | 0x8 | 0x10, 1)], // flags name defaults the box does not hold
-		[U32 (0x20000 | 0x1, 1)], // a base_data_offset that is not there
+		[Mp4LayoutBuilder.Words (0x20000 | 0x8 | 0x10, 1)], // flags name defaults the box does not hold
+		[Mp4LayoutBuilder.Words (0x20000 | 0x1, 1)], // a base_data_offset that is not there
 		[new byte[] { 0, 0, 0 }],
-		[U32 (0x20000 | 0x1 | 0x2 | 0x8 | 0x10, 1, 0, 0, 0, 0, 0)]
+		[Mp4LayoutBuilder.Words (0x20000 | 0x1 | 0x2 | 0x8 | 0x10, 1, 0, 0, 0, 0, 0)]
 	];
 
 	[TestMethod]
@@ -222,21 +214,21 @@ public class Mp4MeasuredBitrateTests
 	{
 		var stbl = TestBuilders.Mp4.CreateBox ("stbl", [
 			.. TestBuilders.Mp4.CreateBox ("stsd", [
-				.. U32 (0, 1),
+				.. Mp4LayoutBuilder.Words (0, 1),
 				.. TestBuilders.Mp4.CreateBox ("Opus", [.. new byte[6], 0, 1, .. new byte[8], 0, 2, 0, 16, 0, 0, 0, 0, 0xBB, 0x80, 0, 0])]),
-			.. TestBuilders.Mp4.CreateBox ("stsz", U32 (0, sampleSize, sampleCount))]);
+			.. TestBuilders.Mp4.CreateBox ("stsz", Mp4LayoutBuilder.Words (0, sampleSize, sampleCount))]);
 		var mdia = TestBuilders.Mp4.CreateBox ("mdia", [
-			.. TestBuilders.Mp4.CreateBox ("mdhd", [.. U32 (0, 0, 0, mdhdTimescale, mdhdDuration), 0x55, 0xC4, 0, 0]),
-			.. TestBuilders.Mp4.CreateBox ("hdlr", [.. U32 (0, 0), .. "soun"u8, .. new byte[13]]),
+			.. TestBuilders.Mp4.CreateBox ("mdhd", [.. Mp4LayoutBuilder.Words (0, 0, 0, mdhdTimescale, mdhdDuration), 0x55, 0xC4, 0, 0]),
+			.. TestBuilders.Mp4.CreateBox ("hdlr", [.. Mp4LayoutBuilder.Words (0, 0), .. "soun"u8, .. new byte[13]]),
 			.. TestBuilders.Mp4.CreateBox ("minf", stbl)]);
 		var moov = TestBuilders.Mp4.CreateBox ("moov", [
-			.. TestBuilders.Mp4.CreateBox ("mvhd", [.. U32 (0, 0, 0, mvhdTimescale, mvhdDuration), .. new byte[80]]),
+			.. TestBuilders.Mp4.CreateBox ("mvhd", [.. Mp4LayoutBuilder.Words (0, 0, 0, mvhdTimescale, mvhdDuration), .. new byte[80]]),
 			.. TestBuilders.Mp4.CreateBox ("trak", [
-				.. TestBuilders.Mp4.CreateBox ("tkhd", [.. U32 (3, 0, 0, 1), .. new byte[68]]),
+				.. TestBuilders.Mp4.CreateBox ("tkhd", [.. Mp4LayoutBuilder.Words (3, 0, 0, 1), .. new byte[68]]),
 				.. mdia])]);
 
 		return [
-			.. TestBuilders.Mp4.CreateBox ("ftyp", [.. "M4A "u8, .. U32 (0), .. "M4A "u8]),
+			.. TestBuilders.Mp4.CreateBox ("ftyp", [.. "M4A "u8, .. Mp4LayoutBuilder.Words (0), .. "M4A "u8]),
 			.. moov,
 			.. TestBuilders.Mp4.CreateBox ("mdat", new byte[sampleSize * sampleCount])];
 	}
