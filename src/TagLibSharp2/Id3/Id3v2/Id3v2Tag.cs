@@ -549,17 +549,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			return uint.TryParse (trackStr, out var track) ? track : null;
 		}
-		set {
-			if (value is null) {
-				SetTextFrame ("TRCK", null);
-				return;
-			}
-
-			var text = value.Value.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			if (TotalTracks is uint total)
-				text = text + "/" + total.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			SetTextFrame ("TRCK", text);
-		}
+		set => SetNumberOrTotal ("TRCK", total: false, value, Track);
 	}
 
 	/// <inheritdoc/>
@@ -586,17 +576,7 @@ public sealed partial class Id3v2Tag : Tag
 
 			return uint.TryParse (discStr, out var disc) ? disc : null;
 		}
-		set {
-			if (value is null) {
-				SetTextFrame ("TPOS", null);
-				return;
-			}
-
-			var text = value.Value.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			if (TotalDiscs is uint total)
-				text = text + "/" + total.ToString (System.Globalization.CultureInfo.InvariantCulture);
-			SetTextFrame ("TPOS", text);
-		}
+		set => SetNumberOrTotal ("TPOS", total: false, value, DiscNumber);
 	}
 
 	/// <inheritdoc/>
@@ -870,20 +850,14 @@ public sealed partial class Id3v2Tag : Tag
 #else
 			var slashIndex = trackStr!.IndexOf ('/', StringComparison.Ordinal);
 #endif
-			if (slashIndex > 0) {
+			if (slashIndex >= 0) {
 				var totalPart = trackStr.Substring (slashIndex + 1);
 				if (uint.TryParse (totalPart, out var total))
 					return total;
 			}
 			return null;
 		}
-		set {
-			var currentTrack = Track ?? 1;
-			if (value.HasValue)
-				SetTextFrame ("TRCK", $"{currentTrack}/{value.Value}");
-			else
-				SetTextFrame ("TRCK", currentTrack.ToString (System.Globalization.CultureInfo.InvariantCulture));
-		}
+		set => SetNumberOrTotal ("TRCK", total: true, value, TotalTracks);
 	}
 
 	/// <inheritdoc/>
@@ -898,20 +872,70 @@ public sealed partial class Id3v2Tag : Tag
 #else
 			var slashIndex = discStr!.IndexOf ('/', StringComparison.Ordinal);
 #endif
-			if (slashIndex > 0) {
+			if (slashIndex >= 0) {
 				var totalPart = discStr.Substring (slashIndex + 1);
 				if (uint.TryParse (totalPart, out var total))
 					return total;
 			}
 			return null;
 		}
-		set {
-			var currentDisc = DiscNumber ?? 1;
-			if (value.HasValue)
-				SetTextFrame ("TPOS", $"{currentDisc}/{value.Value}");
-			else
-				SetTextFrame ("TPOS", currentDisc.ToString (System.Globalization.CultureInfo.InvariantCulture));
+		set => SetNumberOrTotal ("TPOS", total: true, value, TotalDiscs);
+	}
+
+	// Writes one part of TRCK or TPOS: the text in front of the first '/' of the value read, or the text behind it. The
+	// rule is the one the APEv2 "Track" item has (ApeTag.NumberAndTotal). The other part keeps its text, a number or
+	// not. A total with no number is "/total": the ID3v2 frames documents define the total only as an extension of the
+	// number, and a number nobody set is not written. Setting a part to the number it reads changes nothing, except in
+	// a CopyTo, which writes the digits. Null removes the text of its part. A change leaves one frame holding one
+	// value, as every text setter does: a second frame of the ID, one that could not be read, and the strings around
+	// the value read all go. Null for a part with no text changes nothing only when there is none of those to remove.
+	void SetNumberOrTotal (string frameId, bool total, uint? value, uint? current)
+	{
+		var raw = GetRawTextFrame (frameId) ?? "";
+		// The value read is the first that is not empty, as FirstTextValue finds it.
+		var start = 0;
+		while (start < raw.Length && raw[start] == '\0')
+			start++;
+		var end = raw.IndexOf ('\0', start);
+		if (end < 0)
+			end = raw.Length;
+		var read = raw.Substring (start, end - start);
+#if NETSTANDARD2_0
+		var slash = read.IndexOf ('/');
+#else
+		var slash = read.IndexOf ('/', StringComparison.Ordinal);
+#endif
+		var number = slash < 0 ? read : read.Substring (0, slash);
+		var rest = slash < 0 ? "" : read.Substring (slash + 1);
+		if (value is null ? (total ? rest : number).Length == 0 && read.Length == raw.Length && HoldsNoOtherFrame (frameId) : IsWriteBack (value, current))
+			return;
+
+		var part = value?.ToString (System.Globalization.CultureInfo.InvariantCulture) ?? "";
+		if (total)
+			rest = part;
+		else
+			number = part;
+		// A total has a separator in front of it. One with no total behind it stays when only the number is set.
+		// With nothing left of the value read the frame goes (SetTextFrame removes it for an empty text).
+		var separator = rest.Length > 0 || (!total && slash >= 0 && number.Length > 0);
+		SetTextFrame (frameId, number + (separator ? "/" : "") + rest);
+	}
+
+	// Whether the tag holds at most one text frame of this ID and none of it that could not be read.
+	bool HoldsNoOtherFrame (string frameId)
+	{
+		var frames = 0;
+		for (var i = 0; i < _frames.Count; i++) {
+			if (_frames[i].Id == frameId)
+				frames++;
 		}
+
+		for (var i = 0; i < _unreadFrames.Count; i++) {
+			if (_unreadFrames[i].Id == frameId)
+				return false;
+		}
+
+		return frames <= 1;
 	}
 
 	/// <inheritdoc/>
