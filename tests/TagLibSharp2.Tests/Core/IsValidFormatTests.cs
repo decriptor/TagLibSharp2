@@ -377,4 +377,63 @@ public class IsValidFormatTests
 		var data = new byte[] { 0x00, 0x00, 0x00, 0x00 };
 		Assert.IsFalse (MusepackFile.IsValidFormat (data));
 	}
+
+	// ═══════════════════════════════════════════════════════════════
+	// One byte off
+	// ═══════════════════════════════════════════════════════════════
+
+	/// <summary>
+	/// A header the tests above accept for each format, and where in it the bytes that mark the format are: "fLaC"
+	/// (RFC 9639 section 6), "ID3" (ID3v2.4 structure, section 3.1), the box type "ftyp" after the box size
+	/// (ISO/IEC 14496-12 section 4.3), the ASF Header Object GUID 75B22630-668E-11CF-A6D9-00AA0062CE6C as stored
+	/// (ASF specification section 3.1), "DSD " (DSF File Format Specification, DSD chunk), "wvpk" (the WavPack
+	/// block header), "MAC " (the Monkey's Audio descriptor), and "MPCK" and "MP+" (Musepack SV8 and SV7).
+	/// </summary>
+	public static IEnumerable<object[]> Markers => [
+		["flac", new byte[] { 0x66, 0x4C, 0x61, 0x43, 0x00, 0x00, 0x22, 0x00 }, 0, 4],
+		["mp3", new byte[] { 0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, 0, 3],
+		["mp4", new byte[] {
+			0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x41, 0x20,
+			0x00, 0x00, 0x00, 0x00, 0x4D, 0x34, 0x41, 0x20 }, 4, 4],
+		["asf", new byte[] {
+			0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C,
+			0x00, 0x00, 0x00, 0x00 }, 0, 16],
+		["dsf", new byte[] { 0x44, 0x53, 0x44, 0x20, 0x00, 0x00, 0x00, 0x00 }, 0, 4],
+		["wavpack", new byte[] { 0x77, 0x76, 0x70, 0x6B, 0x00, 0x00, 0x00, 0x00 }, 0, 4],
+		["ape", new byte[] { 0x4D, 0x41, 0x43, 0x20, 0x00, 0x00, 0x00, 0x00 }, 0, 4],
+		["musepack-sv8", new byte[] { 0x4D, 0x50, 0x43, 0x4B, 0x00, 0x00, 0x00, 0x00 }, 0, 4],
+		["musepack-sv7", new byte[] { 0x4D, 0x50, 0x2B, 0x00, 0x00, 0x00, 0x00, 0x00 }, 0, 3],
+	];
+
+	static bool IsValid (string format, byte[] data) => format switch {
+		"flac" => FlacFile.IsValidFormat (data),
+		"mp3" => Mp3File.IsValidFormat (data),
+		"mp4" => Mp4File.IsValidFormat (data),
+		"asf" => AsfFile.IsValidFormat (data),
+		"dsf" => DsfFile.IsValidFormat (data),
+		"wavpack" => WavPackFile.IsValidFormat (data),
+		"ape" => MonkeysAudioFile.IsValidFormat (data),
+		"musepack-sv8" or "musepack-sv7" => MusepackFile.IsValidFormat (data),
+		_ => throw new ArgumentOutOfRangeException (nameof (format)),
+	};
+
+	/// <summary>
+	/// The all-zero inputs of the tests above differ from a marker in every byte. These differ in one: each byte of
+	/// the marker in turn with its lowest bit changed, and with the bit that changes a letter's case changed.
+	/// </summary>
+	[TestMethod]
+	[DynamicData (nameof (Markers))]
+	public void IsValidFormat_OneByteOfTheMarkerChanged_ReturnsFalse (string format, byte[] valid, int markerAt, int markerLength)
+	{
+		Assert.IsTrue (IsValid (format, valid), format + ": the header as it is");
+
+		for (var at = markerAt; at < markerAt + markerLength; at++) {
+			foreach (var bit in new byte[] { 0x01, 0x20 }) {
+				var changed = (byte[])valid.Clone ();
+				changed[at] ^= bit;
+
+				Assert.IsFalse (IsValid (format, changed), $"{format}: byte {at} as 0x{changed[at]:X2}");
+			}
+		}
+	}
 }

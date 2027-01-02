@@ -148,6 +148,21 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual ((byte)0x00, builder[4]);
 	}
 
+	// A builder that was cleared keeps its buffer, and a builder of a kilobyte or more rents one that another use
+	// has written to, so the bytes AddZeros covers are not zero already. A new builder's are, which is why the test
+	// above passes whether AddZeros writes them or not.
+	[TestMethod]
+	public void AddZeros_OverBytesTheBufferHeldBefore_WritesZeros ()
+	{
+		var builder = new BinaryDataBuilder ();
+		builder.Add (0xFF, 0xFF, 0xFF, 0xFF);
+		builder.Clear ();
+
+		builder.AddZeros (4);
+
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x00, 0x00, 0x00 }, builder.ToArray ());
+	}
+
 	[TestMethod]
 	public void AddZeros_ZeroCount_DoesNothing ()
 	{
