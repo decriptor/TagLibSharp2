@@ -448,7 +448,13 @@ public class Id3v2InflateBudgetTests
 			var render = Bounds.LeastAllocatedOutsidePools (() => file.Id3v2Tag!.Render ());
 
 			var check = Bounds.LeastAllocated (() => Assert.IsNull (Id3v2Tag.SizeRefusal (file.Id3v2Tag)));
-			var save = Bounds.LeastAllocatedOutsidePools (() => Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "out.mp3")).IsSuccess));
+			// Each save writes a new file. A save over the file the save before wrote has to replace it, and on Windows
+			// the replace fails now and then while another program still holds the file just written (#382).
+			var saves = 0;
+			var save = Bounds.LeastAllocatedOutsidePools (() => {
+				var saved = file.SaveToFile (Path.Combine (directory.FullName, $"out{saves++}.mp3"));
+				Assert.IsTrue (saved.IsSuccess, saved.Error);
+			});
 
 			Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
 			Assert.IsLessThan (render + 2 * MiB, save, $"render {render} bytes, save {save} bytes");
