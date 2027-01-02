@@ -1340,7 +1340,7 @@ public abstract class Tag
 			var isrc = Isrc!.Replace ("-", "", StringComparison.Ordinal).Trim ();
 #endif
 			if (isrc.Length != 12)
-				result.AddError ("ISRC", $"ISRC must be 12 characters (found {Isrc.Length})", "Format: CCXXXYYNNNNN");
+				result.AddError ("ISRC", $"ISRC must be 12 characters (found {isrc.Length})", "Format: CCXXXYYNNNNN");
 		}
 
 		// Validate BPM

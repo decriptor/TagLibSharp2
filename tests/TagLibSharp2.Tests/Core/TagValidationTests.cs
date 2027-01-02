@@ -300,22 +300,26 @@ public class TagValidationTests
 
 	// An ISRC is twelve characters: two for the country, three for the registrant, two for the year and five for the
 	// designation; the hyphens it is printed with are not part of it (ISO 3901). One character fewer or more is an
-	// error, with the hyphens or without.
+	// error, with the hyphens or without, and the error counts the characters the rule is about: neither the hyphens
+	// nor the spaces around the value.
 	[TestMethod]
-	[DataRow ("USRC1760783", true)]
-	[DataRow ("USRC17607839", false)]
-	[DataRow ("USRC176078390", true)]
-	[DataRow ("US-RC1-76-0783", true)]
-	[DataRow ("US-RC1-76-07839", false)]
-	[DataRow ("US-RC1-76-078390", true)]
-	public void Validate_Isrc_IsAnErrorUnlessItHasTwelveCharacters (string isrc, bool error)
+	[DataRow ("USRC1760783", 11)]
+	[DataRow ("USRC17607839", 12)]
+	[DataRow ("USRC176078390", 13)]
+	[DataRow ("US-RC1-76-0783", 11)]
+	[DataRow ("US-RC1-76-07839", 12)]
+	[DataRow ("US-RC1-76-078390", 13)]
+	[DataRow ("  US-RC1-76-078 ", 10)]
+	public void Validate_Isrc_IsAnErrorUnlessItHasTwelveCharacters (string isrc, int characters)
 	{
 		var tag = new TagLibSharp2.Xiph.VorbisComment { Isrc = isrc };
 
 		var issues = tag.Validate ().AllIssues.Where (issue => issue.Field == "ISRC").ToList ();
 
-		Assert.HasCount (error ? 1 : 0, issues);
-		if (error)
+		Assert.HasCount (characters == 12 ? 0 : 1, issues);
+		if (characters != 12) {
 			Assert.AreEqual (ValidationSeverity.Error, issues[0].Severity);
+			Assert.AreEqual ($"ISRC must be 12 characters (found {characters})", issues[0].Message);
+		}
 	}
 }
