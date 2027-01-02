@@ -141,10 +141,31 @@ public sealed class OracleTests
 	public void SavedOutput_AChunkShorterThanTheHeadCompared_EndsWithItsMdat () =>
 		SavedOutput.Check (Movie ([0, 252]), [.. Movie ([0, 252]), .. TestBuilders.Mp4.CreateBox ("free", new byte[12])]);
 
-	// A save that changes how many chunks the file has (a chapter track added) has no chunk to compare each with.
+	// No edit the contracts make adds or removes a chunk. A saved file whose stco box has become a free box of the
+	// same size is well-formed and keeps its sound, and has lost the track's chunk table; one with a chunk fewer has
+	// lost a chunk.
 	[TestMethod]
-	public void SavedOutput_AnotherNumberOfChunkOffsets_IsNotCompared () =>
-		SavedOutput.Check (Movie ([0, 128]), Movie ([4]));
+	[DataRow ("free", 0)]
+	[DataRow ("short", 1)]
+	public void SavedOutput_AnotherNumberOfChunkOffsets_Fails (string fault, int left)
+	{
+		var source = Movie ([0, 128]);
+		byte[] written = [.. source];
+		if (fault == "free")
+			"free"u8.CopyTo (written.AsSpan (written.AsSpan ().IndexOf ("stco"u8)));
+		else
+			written = Movie ([0]);
+
+		var thrown = Assert.ThrowsExactly<SavedOutputException> (() => SavedOutput.Check (source, written));
+
+		Assert.AreEqual ($"the saved file is malformed: 1 problem(s)\n  the saved file holds {left} chunk offset(s); the source holds 2", thrown.Message);
+	}
+
+	// Only an ISO BMFF source is asked for its chunk offsets: a source of another kind has none to lose, whatever the
+	// saved bytes are. Here the source is the sound alone, of no structure, and the saved bytes a movie of two chunks.
+	[TestMethod]
+	public void SavedOutput_ASourceThatIsNoMovie_IsNotAskedForChunkOffsets () =>
+		SavedOutput.Check (Sound, Movie ([0, 128]));
 
 	// The source's second offset is the byte after its mdat, so it names no chunk, and what the saved file's second
 	// offset names is not compared with it.

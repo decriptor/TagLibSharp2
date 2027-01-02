@@ -58,7 +58,8 @@ public sealed class AudioPropertiesContract
 	/// follow from the sample count and the fields its builder wrote, computed by hand from each format's specification.
 	/// So the values <see cref="TagEdit_LeavesTheAudioPropertiesAsTheyWere"/> finds unchanged are the right ones to begin
 	/// with. The rows are the fixtures whose builders write sound that agrees with their headers; where ffprobe 9.1
-	/// reads the fixture, the row gives the duration it shows.
+	/// shows a duration for the fixture, the row gives it. The Ogg Vorbis and ADTS fixtures are not here: their packets
+	/// are filler no decoder accepts, so nothing but their headers says how long they are.
 	/// </summary>
 	[TestMethod]
 	// RIFF WAVE PCM: 4096 data bytes in blocks of 4 (two channels of 16 bits) are 1024 frames. ffprobe: 0.023220 s.
@@ -72,19 +73,12 @@ public sealed class AudioPropertiesContract
 	// AIFF-C ima4: COMM's numSampleFrames counts 64 packets, and a packet of 34 bytes a channel holds 64 frames (a
 	// two-byte header and 32 bytes of 4-bit samples). ffprobe: 0.092880 s.
 	[DataRow ("aifc.ima4", 4096L, 44100, 2)]
-	// ADTS (ISO/IEC 13818-7 §6.2): 8 frames of one raw data block, 1024 samples each; sampling frequency index 4 is
-	// 44100 Hz; channel configuration 2.
-	[DataRow ("aac", 8192L, 44100, 2)]
-	[DataRow ("aac.bare", 8192L, 44100, 2)]
-	[DataRow ("aac.ape", 8192L, 44100, 2)]
-	// Vorbis I §A.2: the last page's granule position, 4096, is the number of samples the stream holds.
-	[DataRow ("ogg", 4096L, 44100, 2)]
-	[DataRow ("ogg.empty", 4096L, 44100, 2)]
-	// RFC 7845 §4.4: a stream plays its last granule position less the pre-skip, 312, at 48 kHz. opus ends at 480480;
-	// the page appended to opus.empty and to each link of opus.chained is 4096 on from 480000.
+	// RFC 7845 §4.4: a stream plays its last granule position less the pre-skip, 312, at 48 kHz. The first audio
+	// page's packets decode to its granule position, 480000 (4000 CELT frames of 120 samples), and the last page's one
+	// packet to 480 more (TOC 0: one 10 ms SILK frame, RFC 6716 §3.1), which its granule position, 480480, says.
+	// opus.empty and opus.chained are not here: their last page's granule position is 4096 past 480000 for the same
+	// 480-sample packet, which §4.4 does not allow, so the specification gives them no duration.
 	[DataRow ("opus", 480168L, 48000, 2)]
-	[DataRow ("opus.empty", 483784L, 48000, 2)]
-	[DataRow ("opus.chained", 967568L, 48000, 2)]
 	// DSDIFF 1.5, the DSD sound data chunk: 4096 bytes for two channels of one bit a sample are 16384 samples a
 	// channel, at the FS chunk's 2822400 Hz. ffprobe on dff.bare: 0.005805 s.
 	[DataRow ("dff", 16384L, 2822400, 2)]

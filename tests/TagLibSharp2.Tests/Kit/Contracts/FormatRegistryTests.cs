@@ -156,11 +156,18 @@ public sealed class FormatRegistryTests
 			}
 		}
 
+		// The edits are the ones edits.cs makes, read from its table, so an edit added there is checked here.
+		var edits = System.Text.RegularExpressions.Regex.Matches (
+				File.ReadAllText (Path.Combine (Docs.DocSamples.Root, "tools", "crosscheck", "edits.cs")),
+				@"^\t\(""(\w+)"", t => ", System.Text.RegularExpressions.RegexOptions.Multiline)
+			.Select (match => match.Groups[1].Value).ToList ();
+		Assert.AreEqual ("title, artist, album, track, unicode, clear, second", string.Join (", ", edits), "the edits of tools/crosscheck/edits.cs");
+
 		var missing = tagless.Where (name => !named.Contains (name)).ToList ();
 		var extra = named.Where (name => !tagless.Contains (name)).ToList ();
 		foreach (var pattern in patterns)
 			foreach (var name in tagged)
-				foreach (var edit in new[] { "title", "artist", "album", "track", "unicode", "clear" })
+				foreach (var edit in edits)
 					if (CrossCheck.MatchesGlob ("fixture:" + name + "|" + edit + "|save|notag|-", pattern))
 						extra.Add (pattern + " matches " + name + " " + edit);
 		Assert.IsEmpty (missing, "fixtures with no tag are not allowlisted: " + string.Join (", ", missing));

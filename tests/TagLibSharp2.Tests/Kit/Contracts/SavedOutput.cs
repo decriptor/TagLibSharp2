@@ -42,7 +42,8 @@ public static class SavedOutput
 		// Monkey's Audio, Musepack and WavPack are streams ContainerSizes does not name, so removing their only
 		// tag leaves no kind and is still a valid save. "no structure this checks" is filtered below.
 		var problems = new List<string> ();
-		if (HasContainer (ContainerSizes.KindsOf (source)) && !HasContainer (ContainerSizes.KindsOf (written)))
+		var sourceKinds = ContainerSizes.KindsOf (source);
+		if (HasContainer (sourceKinds) && !HasContainer (ContainerSizes.KindsOf (written)))
 			problems.Add ("the saved file is malformed: it lost the structure the source had");
 		else {
 			// A save whose input was already malformed still answers for a problem the input did not have. The second
@@ -51,7 +52,8 @@ public static class SavedOutput
 				if (!problem.Contains ("where no stream starts", StringComparison.Ordinal) || StartsAStream (source))
 					problems.Add (problem);
 		}
-		if (MovedChunk (source, written) is { } moved)
+		// Only an ISO BMFF source has chunk offsets, so no other file is walked for them.
+		if (sourceKinds.Contains ("ISO BMFF") && MovedChunk (source, written) is { } moved)
 			problems.Add (moved);
 		if (Payload (source) is { } payload) {
 			var before = Count (source, payload);
@@ -74,15 +76,16 @@ public static class SavedOutput
 
 	// ISO/IEC 14496-12 §8.7.5: a chunk offset is the chunk's position from the start of the file, so a save that moves
 	// the media rewrites it, and it still names the bytes it named in the source: up to ChunkHead of them, and none
-	// past the end of the mdat they lie in, where a box the save may change follows. Compared when both files hold the
-	// same number of chunk offsets, for each offset the source holds inside an mdat; the first one that names other
-	// bytes is the problem.
+	// past the end of the mdat they lie in, where a box the save may change follows. No edit the contracts make adds
+	// or removes a chunk, so a saved file with another number of chunk offsets has lost or gained a table, and that is
+	// the problem. Otherwise each offset the source holds inside an mdat is compared, and the first one that names
+	// other bytes is the problem.
 	static string? MovedChunk (byte[] source, byte[] written)
 	{
 		var before = ContainerSizes.ChunkOffsets (source);
 		var after = ContainerSizes.ChunkOffsets (written);
 		if (before.Count != after.Count)
-			return null;
+			return $"the saved file holds {after.Count} chunk offset(s); the source holds {before.Count}";
 		for (var i = 0; i < before.Count; i++) {
 			var was = Head (source, before[i]);
 			if (was.Length == 0)
