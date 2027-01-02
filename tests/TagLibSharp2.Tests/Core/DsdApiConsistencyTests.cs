@@ -104,6 +104,15 @@ public class DsdApiConsistencyTests
 		// The fmt chunk's "Sample count" field, which the fixture sets to 2,822,400: one second a channel at
 		// DSD64 (DSF File Format Specification 1.01, FMT chunk).
 		Assert.AreEqual (2_822_400UL, sampleCount);
+
+		// That fixture's count is also its sampling frequency. This one's is not: one block of 4,096 bytes a channel
+		// is 32,768 one-bit samples a channel, at the same 2,822,400 Hz.
+		var oneBlock = DsfFile.Read (TestBuilders.Dsf.File (
+			TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 32_768, 4096),
+			TestBuilders.Dsf.DataChunk (new byte[2 * 4096])));
+		Assert.IsTrue (oneBlock.IsSuccess, oneBlock.Error);
+		Assert.AreEqual (32_768UL, oneBlock.File!.SampleCount);
+		Assert.AreEqual (2_822_400, oneBlock.File.SampleRate);
 	}
 
 	[TestMethod]

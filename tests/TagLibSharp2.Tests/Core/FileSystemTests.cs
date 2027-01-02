@@ -18,6 +18,9 @@ public sealed class MockFileSystem : IFileSystem
 		_files[path] = data;
 	}
 
+	/// <summary>The message of the exception an inaccessible file throws.</summary>
+	public string DeniedMessage { get; set; } = "Access denied";
+
 	public void MarkInaccessible (string path)
 	{
 		_inaccessibleFiles.Add (path);
@@ -28,7 +31,7 @@ public sealed class MockFileSystem : IFileSystem
 	public Stream OpenRead (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (path, out var data))
 			throw new FileNotFoundException ("File not found", path);
 		return new MemoryStream (data, writable: false);
@@ -37,7 +40,7 @@ public sealed class MockFileSystem : IFileSystem
 	public Stream OpenReadWrite (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (path, out var data))
 			throw new FileNotFoundException ("File not found", path);
 		return new MemoryStream (data);
@@ -46,7 +49,7 @@ public sealed class MockFileSystem : IFileSystem
 	public Stream Create (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		var stream = new Stored (this, path);
 		_files[path] = [];
 		return stream;
@@ -78,7 +81,7 @@ public sealed class MockFileSystem : IFileSystem
 	public byte[] ReadAllBytes (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (path, out var data))
 			throw new FileNotFoundException ("File not found", path);
 		return data;
@@ -93,7 +96,7 @@ public sealed class MockFileSystem : IFileSystem
 	public void WriteAllBytes (string path, ReadOnlySpan<byte> data)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		_files[path] = data.ToArray ();
 	}
 
@@ -107,14 +110,14 @@ public sealed class MockFileSystem : IFileSystem
 	public void Delete (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		_files.Remove (path);
 	}
 
 	public void Move (string sourcePath, string destinationPath)
 	{
 		if (_inaccessibleFiles.Contains (sourcePath) || _inaccessibleFiles.Contains (destinationPath))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (sourcePath, out var data))
 			throw new FileNotFoundException ("Source file not found", sourcePath);
 		_files[destinationPath] = data;
@@ -698,15 +701,16 @@ public sealed class FileHelperTests
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/protected.txt", [1, 2, 3]);
 		fs.MarkInaccessible ("/protected.txt");
+		fs.DeniedMessage = "locked by the test";
 
 		var result = FileHelper.SafeReadAllBytes ("/protected.txt", fs);
 
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
-		// The file system's own message is "Access denied" too, so the line above passes on it alone. The result
-		// names the kind of failure and then gives that message.
-		Assert.AreEqual ("Access denied: Access denied", result.Error);
+		// The result names the kind of failure and then gives the file system's message, which is the test's own
+		// here so that the two cannot be taken for each other.
+		Assert.AreEqual ("Access denied: locked by the test", result.Error);
 	}
 
 	[TestMethod]
@@ -747,14 +751,15 @@ public sealed class FileHelperTests
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/protected.txt", [1, 2, 3]);
 		fs.MarkInaccessible ("/protected.txt");
+		fs.DeniedMessage = "locked by the test";
 
 		var result = await FileHelper.SafeReadAllBytesAsync ("/protected.txt", fs);
 
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
-		// The file system's own message is "Access denied" too: the result names the kind of failure before it.
-		Assert.AreEqual ("Access denied: Access denied", result.Error);
+		// The result names the kind of failure and then gives the file system's message, the test's own here.
+		Assert.AreEqual ("Access denied: locked by the test", result.Error);
 	}
 
 	[TestMethod]
@@ -971,6 +976,7 @@ public sealed class AtomicFileWriterTests
 	{
 		var fs = new MockFileSystem ();
 		fs.MarkInaccessible ("/test.bin");
+		fs.DeniedMessage = "locked by the test";
 		byte[] data = [1, 2, 3];
 
 		var result = AtomicFileWriter.Write ("/test.bin", data, fs);
@@ -978,8 +984,8 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
-		// The file system's own message is "Access denied" too: the result names the kind of failure before it.
-		Assert.AreEqual ("Access denied: Access denied", result.Error);
+		// The result names the kind of failure and then gives the file system's message, the test's own here.
+		Assert.AreEqual ("Access denied: locked by the test", result.Error);
 		// The destination was never there, and the temporary file the bytes went to is gone again.
 		Assert.IsEmpty (fs.GetAllFiles ());
 	}

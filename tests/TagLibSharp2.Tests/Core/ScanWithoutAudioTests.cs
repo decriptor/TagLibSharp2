@@ -211,7 +211,47 @@ public class ScanWithoutAudioTests
 			// One marker passes with most of the audio lost. Each of the sixteen Ogg audio pages holds it, and the
 			// save holds as many as the file it was read from.
 			Assert.AreEqual (Bytes.Count (original, Marker ()), Bytes.Count (written, Marker ()), "audio page bodies that were copied");
+			// The marker is twelve bytes of each page. All of the audio is there, byte for byte: what changes in a
+			// save is the tag and, in Ogg, the page headers (sequence numbers and checksums), not what the pages hold.
+			if (original.AsSpan ().StartsWith ("OggS"u8)) {
+				var before = OggPageBodies (original);
+				var after = OggPageBodies (written);
+				Assert.IsGreaterThanOrEqualTo (AudioPageCount, after.Count, "pages in the save");
+				for (var i = 1; i <= AudioPageCount; i++)
+					CollectionAssert.AreEqual (before[^i], after[^i], $"the body of audio page {AudioPageCount - i + 1} of {AudioPageCount}");
+			} else {
+				Assert.IsTrue (IndexOf (written, AudioAfterId3v2 (original)) >= 0, "the audio between the tags was not copied whole");
+			}
 		}
+	}
+
+	// The body of every page: a page is "OggS", 22 more header bytes, a count of lacing values, the lacing values, and
+	// as many body bytes as they add up to (RFC 3533 section 6).
+	static List<byte[]> OggPageBodies (byte[] file)
+	{
+		var bodies = new List<byte[]> ();
+		for (var at = 0; at < file.Length;) {
+			Assert.IsTrue (file.AsSpan (at).StartsWith ("OggS"u8), $"a page starts at {at}");
+			var segments = file[at + 26];
+			var length = 0;
+			for (var i = 0; i < segments; i++)
+				length += file[at + 27 + i];
+			bodies.Add (file.AsSpan (at + 27 + segments, length).ToArray ());
+			at += 27 + segments + length;
+		}
+
+		return bodies;
+	}
+
+	// The AAC and program stream fixtures: an ID3v2 tag, whose header gives its size in four bytes of seven bits
+	// (ID3v2.4 structure, section 3.1), then the audio, then for AAC the APEv2 tag AacWithFrames ends with.
+	static byte[] AudioAfterId3v2 (byte[] file)
+	{
+		Assert.IsTrue (file.AsSpan ().StartsWith ("ID3"u8));
+		var start = 10 + ((file[6] << 21) | (file[7] << 14) | (file[8] << 7) | file[9]);
+		var tail = new ApeTag { Album = "Tail" }.Render ().ToArray ();
+		var end = file.AsSpan ().EndsWith (tail) ? file.Length - tail.Length : file.Length;
+		return file.AsSpan (start, end - start).ToArray ();
 	}
 
 	static void AssertStreamWithoutAPathDoesNotWrite (byte[] file, string name)
@@ -367,6 +407,8 @@ public class ScanWithoutAudioTests
 		return Nesting.Concat (comment, AudioPages (2, 0, firstByte: 0xFF));
 	}
 
+	const int AudioPageCount = 16;
+
 	static byte[] AudioPages (uint sequence, ulong granule, byte firstByte = 0x11)
 	{
 		// 254 * 255 fits in one page (255 lacing values). 255 * 255 needs a 256th segment.
@@ -375,10 +417,10 @@ public class ScanWithoutAudioTests
 		body[0] = firstByte;
 		Marker ().CopyTo (body, 10);
 		using var pages = new MemoryStream ();
-		for (var i = 0; i < 16; i++) {
-			var flags = i == 15 ? OggPageFlags.EndOfStream : OggPageFlags.None;
+		for (var i = 0; i < AudioPageCount; i++) {
+			var flags = i == AudioPageCount - 1 ? OggPageFlags.EndOfStream : OggPageFlags.None;
 			var page = TestBuilders.Ogg.CreatePage (body, sequence + (uint)i, flags);
-			if (i == 15)
+			if (i == AudioPageCount - 1)
 				BinaryPrimitives.WriteUInt64LittleEndian (page.AsSpan (6), granule);
 			pages.Write (page);
 		}
