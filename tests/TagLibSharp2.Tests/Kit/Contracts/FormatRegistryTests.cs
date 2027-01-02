@@ -158,10 +158,7 @@ public sealed class FormatRegistryTests
 		}
 
 		// The edits are the ones edits.cs makes, read from its table, so an edit added there is checked here.
-		var edits = System.Text.RegularExpressions.Regex.Matches (
-				File.ReadAllText (Path.Combine (Docs.DocSamples.Root, "tools", "crosscheck", "edits.cs")),
-				@"^\t\(""(\w+)"", t => ", System.Text.RegularExpressions.RegexOptions.Multiline)
-			.Select (match => match.Groups[1].Value).ToList ();
+		var edits = EditNames (File.ReadAllText (Path.Combine (Docs.DocSamples.Root, "tools", "crosscheck", "edits.cs")));
 		Assert.AreEqual ("title, artist, album, track, unicode, clear, second", string.Join (", ", edits), "the edits of tools/crosscheck/edits.cs");
 
 		var missing = tagless.Where (name => !named.Contains (name)).ToList ();
@@ -173,6 +170,39 @@ public sealed class FormatRegistryTests
 						extra.Add (pattern + " matches " + name + " " + edit);
 		Assert.IsEmpty (missing, "fixtures with no tag are not allowlisted: " + string.Join (", ", missing));
 		Assert.IsEmpty (extra, "allowlist names a fixture that has a tag, or a wildcard: " + string.Join (", ", extra));
+	}
+
+	// The name of every element of the edits table in edits.cs: each element is a parenthesised tuple at the top level
+	// of the table's braces, and its name is the string it opens with. An element that does not open with a string
+	// fails, so no edit is passed over, whatever its name or the rest of it looks like.
+	static List<string> EditNames (string source)
+	{
+		var table = source.IndexOf ("var edits = new (", StringComparison.Ordinal);
+		Assert.IsGreaterThanOrEqualTo (0, table, "edits.cs has no edits table");
+		var at = source.IndexOf ("[] {", table, StringComparison.Ordinal);
+		Assert.IsGreaterThanOrEqualTo (0, at, "the edits table has no initializer");
+		var names = new List<string> ();
+		var depth = 0;
+		for (at += 4; at < source.Length && depth >= 0; at++) {
+			var c = source[at];
+			if (c == '"') {
+				// A string literal: to its closing quote, past any escaped character.
+				for (at++; at < source.Length && source[at] != '"'; at++)
+					if (source[at] == '\\')
+						at++;
+			} else if (c is '(' or '[' or '{') {
+				if (c == '(' && depth == 0) {
+					var name = System.Text.RegularExpressions.Regex.Match (source[at..], "^\\(\\s*\"([^\"]*)\"");
+					Assert.IsTrue (name.Success, "an element of the edits table does not open with its name: " + source[at..Math.Min (source.Length, at + 40)]);
+					names.Add (name.Groups[1].Value);
+				}
+				depth++;
+			} else if (c is ')' or ']' or '}')
+				depth--;
+		}
+
+		Assert.AreEqual (-1, depth, "the edits table is not closed");
+		return names;
 	}
 
 	[TestMethod]
@@ -439,10 +469,13 @@ public sealed class FormatRegistryTests
 	{
 		var file = FormatRegistry.Named ("m4a.faststart").Bytes;
 		var sound = Core.SpanSaveKit.Sound (256);
+		var moov = file.AsSpan ().IndexOf ("moov"u8);
 		var mdat = file.AsSpan ().IndexOf ("mdat"u8);
 		var stco = file.AsSpan ().IndexOf ("stco"u8);
 
-		Assert.IsLessThan (mdat, file.AsSpan ().IndexOf ("moov"u8));
+		Assert.IsGreaterThanOrEqualTo (0, moov, "the fixture has a moov box");
+		Assert.IsGreaterThanOrEqualTo (0, mdat, "the fixture has an mdat box");
+		Assert.IsLessThan (mdat, moov, "the moov comes before the mdat");
 		Assert.AreEqual (file.Length, mdat + 4 + sound.Length, "the mdat's sound ends the file");
 		Assert.AreEqual (1, Bytes.Count (file, "stco"u8), "one stco box");
 		Assert.AreEqual (2u, BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 8)), "the stco's entry count");

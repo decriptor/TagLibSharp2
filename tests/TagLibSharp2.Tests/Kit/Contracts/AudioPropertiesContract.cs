@@ -58,8 +58,8 @@ public sealed class AudioPropertiesContract
 	/// follow from the sample count and the fields its builder wrote, computed by hand from each format's specification.
 	/// So the values <see cref="TagEdit_LeavesTheAudioPropertiesAsTheyWere"/> finds unchanged are the right ones to begin
 	/// with. The rows are the fixtures whose builders write sound that agrees with their headers; where ffprobe 9.1
-	/// shows a duration for the fixture, the row gives it. The Ogg Vorbis and ADTS fixtures are not here: their packets
-	/// are filler no decoder accepts, so nothing but their headers says how long they are.
+	/// shows a duration for the fixture, the row gives it. The Ogg Vorbis, ADTS and MP4 fixtures are not here: their
+	/// packets and samples are filler no decoder accepts, so nothing but their headers says how long they are.
 	/// </summary>
 	[TestMethod]
 	// RIFF WAVE PCM: 4096 data bytes in blocks of 4 (two channels of 16 bits) are 1024 frames. ffprobe: 0.023220 s.
@@ -83,8 +83,6 @@ public sealed class AudioPropertiesContract
 	// channel, at the FS chunk's 2822400 Hz. ffprobe on dff.bare: 0.005805 s.
 	[DataRow ("dff", 16384L, 2822400, 2)]
 	[DataRow ("dff.bare", 16384L, 2822400, 2)]
-	// ISO/IEC 14496-12 §8.6.1.2: stts gives 4 samples of 1024 ticks, and mdhd's timescale is 44100. ffprobe: 0.092880 s.
-	[DataRow ("m4a.faststart", 4096L, 44100, 2)]
 	public void BuiltFixture_ReportsTheAudioItsBuilderWrote (string fixtureName, long samples, int sampleRate, int channels)
 	{
 		var (file, _) = FormatRegistry.Named (fixtureName).Open (ReadEntry.PathRead);

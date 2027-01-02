@@ -239,7 +239,8 @@ public static class FormatRegistry
 		return TestBuilders.Id3v2.CreateTagWithBody (version, body.Length + 1024, body, 0);
 	}
 
-	// An ftyp, a moov of one AAC track and an iTunes title, then an mdat of 256 bytes of sound: four samples of 1024
+	// A layout fixture: the sound is the Kit's byte pattern, filler that is not AAC, so only the boxes are to be
+	// relied on. An ftyp, a moov of one AAC track and an iTunes title, then an mdat of 256 bytes: four samples of 1024
 	// ticks at 44100 Hz (stts) and 64 bytes each (stsz), two to a chunk (stsc), the chunks at the mdat's first and
 	// 129th byte (stco). The esds names AAC-LC at 44.1 kHz in stereo (ISO/IEC 14496-3 §1.6.2.1: object type 2,
 	// frequency index 4, channel configuration 2, which is 0x1210) and the bitrate the tables give: 256 bytes in
