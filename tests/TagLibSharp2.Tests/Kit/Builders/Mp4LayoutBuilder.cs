@@ -299,7 +299,8 @@ public static class Mp4LayoutBuilder
 			TestBuilders.Mp4.CreateFullBox ("tfhd", 0, 0x20018, Words (trackId, sampleDuration, sampleSize)),
 			TestBuilders.Mp4.CreateFullBox ("trun", 0, 0, Words (samples)));
 
-	static byte[] Words (params uint[] values)
+	/// <summary>Each value as an unsigned 32-bit integer, most significant byte first, as ISO/IEC 14496-12 writes its fields.</summary>
+	public static byte[] Words (params uint[] values)
 	{
 		var bytes = new byte[values.Length * 4];
 		for (var i = 0; i < values.Length; i++)

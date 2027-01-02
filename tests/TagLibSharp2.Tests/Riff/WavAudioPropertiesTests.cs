@@ -81,6 +81,8 @@ public class WavAudioPropertiesTests
 	{
 		var desc = WavAudioPropertiesParser.GetFormatDescription (99);
 		Assert.IsTrue (desc.StartsWith ("WAV"));
+		// The library's own label for a format code it has no name for: the code in decimal, as the fmt chunk holds it.
+		Assert.AreEqual ("WAV (99)", desc);
 	}
 
 	[TestMethod]

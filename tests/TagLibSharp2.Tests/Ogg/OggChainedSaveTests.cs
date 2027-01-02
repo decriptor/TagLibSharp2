@@ -486,14 +486,11 @@ public sealed class OggChainedSaveTests
 		var chain = new List<byte> ();
 		for (var link = 0; link < links; link++) {
 			var serial = 0x1000u + (uint)link * 0x111;
-			var headers = HeaderPackets (codec, link);
 			var audio = link > 0 || firstLinkAudio;
-			chain.AddRange (OggPageHelper.BuildOggPage ([headers[0]], OggPageFlags.BeginOfStream, 0, serial, 0));
-			chain.AddRange (OggPageHelper.BuildOggPage ([.. headers.Skip (1)], audio ? OggPageFlags.None : OggPageFlags.EndOfStream, 0, serial, 1));
-			for (var page = 0; audio && page < 3; page++) {
-				var flags = page == 2 && (link > 0 || firstLinkEnds) ? OggPageFlags.EndOfStream : OggPageFlags.None;
-				chain.AddRange (OggPageHelper.BuildOggPage ([AudioPacket (codec, link * 10 + page)], flags, (ulong)(48_000 * (page + 1)), serial, (uint)(2 + page)));
-			}
+			var audioPages = new (byte[][] Packets, ulong GranulePosition)[audio ? 3 : 0];
+			for (var page = 0; page < audioPages.Length; page++)
+				audioPages[page] = ([AudioPacket (codec, link * 10 + page)], (ulong)(48_000 * (page + 1)));
+			chain.AddRange (TestBuilders.Ogg.CreateLink (serial, HeaderPackets (codec, link), audioPages, endOfStream: !audio || link > 0 || firstLinkEnds));
 		}
 
 		return [.. chain];

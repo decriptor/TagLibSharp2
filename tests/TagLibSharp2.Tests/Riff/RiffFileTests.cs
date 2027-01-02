@@ -112,6 +112,15 @@ public class RiffFileTests
 
 		Assert.AreEqual ((byte)'R', rendered[0]);
 		Assert.AreEqual ((byte)'W', rendered[8]);
+		// RIFF (Multimedia Programming Interface and Data Specifications 1.0): "RIFF", the little-endian size of what
+		// follows it (the form type, 4, and the chunk, 8 + 4), the form type, then the chunk as its identifier, its
+		// size and its data.
+		CollectionAssert.AreEqual (
+			new byte[] {
+				(byte)'R', (byte)'I', (byte)'F', (byte)'F', 16, 0, 0, 0, (byte)'W', (byte)'A', (byte)'V', (byte)'E',
+				(byte)'t', (byte)'e', (byte)'s', (byte)'t', 4, 0, 0, 0, 1, 2, 3, 4,
+			},
+			rendered.ToArray ());
 	}
 
 	[TestMethod]

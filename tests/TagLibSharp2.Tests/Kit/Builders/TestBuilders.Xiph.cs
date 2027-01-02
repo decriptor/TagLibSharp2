@@ -482,6 +482,49 @@ public static partial class TestBuilders
 				[.. packets.SelectMany (packet => CreateSegmentTable (packet.Length))]);
 
 		/// <summary>
+		/// Creates one link of a chain, a whole logical stream (RFC 3533 §4): the first header packet alone on the
+		/// beginning-of-stream page, the other header packets together on the second page, as the Vorbis (Vorbis I
+		/// specification §A.2), Opus (RFC 7845 §3) and FLAC (https://xiph.org/flac/ogg_mapping.html) mappings place
+		/// them, then one page for each entry of <paramref name="audioPages"/>. Every page carries
+		/// <paramref name="serialNumber"/>, the sequence numbers count from 0, and the two header pages have the granule
+		/// position 0. Several links one after another make a chain.
+		/// </summary>
+		/// <param name="serialNumber">The link's stream serial number.</param>
+		/// <param name="headerPackets">The codec's header packets, at least two.</param>
+		/// <param name="audioPages">Each audio page's whole packets, at least one, and its granule position. With no
+		/// entry the link is its two header pages.</param>
+		/// <param name="endOfStream">True to set the end-of-stream flag on the link's last page.</param>
+		/// <exception cref="ArgumentException">There are fewer than two header packets, a page has no packet, or a
+		/// page's packets need more than the 255 lacing values a page holds (RFC 3533 §6).</exception>
+		public static byte[] CreateLink (
+			uint serialNumber,
+			byte[][] headerPackets,
+			(byte[][] Packets, ulong GranulePosition)[] audioPages,
+			bool endOfStream = true)
+		{
+			if (headerPackets.Length < 2)
+				throw new ArgumentException ("A link has the first header packet on one page and the others on the next.", nameof (headerPackets));
+
+			(byte[][] Packets, ulong GranulePosition)[] pages = [([headerPackets[0]], 0), (headerPackets[1..], 0), .. audioPages];
+			var link = new List<byte> ();
+			for (var i = 0; i < pages.Length; i++) {
+				var (packets, granulePosition) = pages[i];
+				if (packets.Length == 0)
+					throw new ArgumentException ($"Page {i} has no packet.", nameof (audioPages));
+				var lacingValues = packets.Sum (packet => CreateSegmentTable (packet.Length).Length);
+				if (lacingValues > 255)
+					throw new ArgumentException ($"Page {i} needs {lacingValues} lacing values and a page holds 255.", i < 2 ? nameof (headerPackets) : nameof (audioPages));
+
+				var flags = i == 0 ? OggPageFlags.BeginOfStream : OggPageFlags.None;
+				if (endOfStream && i == pages.Length - 1)
+					flags |= OggPageFlags.EndOfStream;
+				link.AddRange (CreatePageOfPackets (packets, (uint)i, flags, serialNumber, granulePosition));
+			}
+
+			return [.. link];
+		}
+
+		/// <summary>
 		/// Creates the pages of one packet that spans pages (RFC 3533 §6): full pages of 255 lacing values of 255, then a
 		/// page that ends the packet. The pages after the first carry the continuation flag. A packet that is a multiple of
 		/// 65025 bytes ends on a page of its own with the single lacing value 0.
