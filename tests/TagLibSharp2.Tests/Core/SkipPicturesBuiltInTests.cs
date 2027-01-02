@@ -70,6 +70,9 @@ public sealed class SkipPicturesBuiltInTests
 		Assert.IsNotNull (file, fixture);
 		Assert.AreEqual (0, file.Tag?.Pictures.Length ?? 0, fixture);
 		Assert.IsFalse (file.PicturesLoaded, fixture);
+		// Only the pictures are dropped. A read that lost the whole tag would have none either, so the title the
+		// fixture was built with is still read: "Hostile", and the Audible builder's own default title.
+		Assert.AreEqual (fixture == "aa" ? "A Test Book (Unabridged)" : "Hostile", file.Tag?.Title, fixture);
 	}
 
 	static void AssertSavesRefuse (object file, byte[] original, string ext)

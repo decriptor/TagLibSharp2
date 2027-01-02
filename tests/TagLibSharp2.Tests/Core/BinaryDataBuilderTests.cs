@@ -148,6 +148,21 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual ((byte)0x00, builder[4]);
 	}
 
+	// A builder that was cleared keeps its buffer, and a builder of a kilobyte or more rents one that another use
+	// has written to, so the bytes AddZeros covers are not zero already. A new builder's are, which is why the test
+	// above passes whether AddZeros writes them or not.
+	[TestMethod]
+	public void AddZeros_OverBytesTheBufferHeldBefore_WritesZeros ()
+	{
+		var builder = new BinaryDataBuilder ();
+		builder.Add (0xFF, 0xFF, 0xFF, 0xFF);
+		builder.Clear ();
+
+		builder.AddZeros (4);
+
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x00, 0x00, 0x00 }, builder.ToArray ());
+	}
+
 	[TestMethod]
 	public void AddZeros_ZeroCount_DoesNothing ()
 	{
@@ -220,6 +235,11 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual (2, builder.Length);
 		Assert.AreEqual ((byte)0xFF, builder[0]);
 		Assert.AreEqual ((byte)0xFF, builder[1]);
+
+		// -1 is the same bytes in either order. These are not: big-endian is the most significant byte first, and
+		// -2 in two's complement is FF FE.
+		CollectionAssert.AreEqual (new byte[] { 0x12, 0x34 }, new BinaryDataBuilder ().AddInt16BE (0x1234).ToArray ());
+		CollectionAssert.AreEqual (new byte[] { 0xFF, 0xFE }, new BinaryDataBuilder ().AddInt16BE (-2).ToArray ());
 	}
 
 	[TestMethod]
@@ -232,6 +252,10 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual (4, builder.Length);
 		Assert.AreEqual ((byte)0xFF, builder[0]);
 		Assert.AreEqual ((byte)0xFF, builder[3]);
+
+		// Values whose bytes differ, so the order shows: the most significant byte first.
+		CollectionAssert.AreEqual (new byte[] { 0x12, 0x34, 0x56, 0x78 }, new BinaryDataBuilder ().AddInt32BE (0x12345678).ToArray ());
+		CollectionAssert.AreEqual (new byte[] { 0xFF, 0xFF, 0xFF, 0xFE }, new BinaryDataBuilder ().AddInt32BE (-2).ToArray ());
 	}
 
 	// Integer Add Tests - Little Endian
@@ -332,6 +356,10 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual ((byte)0x7F, builder[1]);
 		Assert.AreEqual ((byte)0x7F, builder[2]);
 		Assert.AreEqual ((byte)0x7F, builder[3]);
+
+		// 0x0FFFFFFF is 7F in every byte, whatever order the groups of seven bits are written in. ID3v2.3 section 3.1
+		// gives one that is not: "a 257 bytes long tag is represented as $00 00 02 01".
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x00, 0x02, 0x01 }, new BinaryDataBuilder ().AddSyncSafeUInt32 (257).ToArray ());
 	}
 
 	[TestMethod]
@@ -370,6 +398,10 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual ((byte)'A', builder[0]);
 		Assert.AreEqual ((byte)'B', builder[1]);
 		Assert.AreEqual ((byte)'C', builder[2]);
+
+		// "ABC" is the same bytes in ASCII, ISO-8859-1 and UTF-8. In ISO-8859-1 a character is the byte of its code
+		// point: U+00E9 is E9 and U+00F1 is F1, where UTF-8 has C3 A9 and C3 B1.
+		CollectionAssert.AreEqual (new byte[] { 0xE9, 0xF1 }, new BinaryDataBuilder ().AddStringLatin1 ("\u00E9\u00F1").ToArray ());
 	}
 
 	[TestMethod]
@@ -834,6 +866,12 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual ((byte)'3', result[2]);
 		Assert.AreEqual ((byte)0x04, result[3]); // Major version
 		Assert.AreEqual ((byte)0x00, result[4]); // Minor version
+
+		// The whole header, flags and size too. 1000 is 0x3E8: in groups of seven bits 0000000 0000000 0000111
+		// 1101000, one group a byte with the top bit clear (ID3v2.4 structure, section 6.2), so 00 00 07 68.
+		CollectionAssert.AreEqual (
+			new byte[] { 0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x07, 0x68 },
+			result.ToArray ());
 	}
 
 	[TestMethod]
@@ -1010,6 +1048,10 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual (2, builder.Length);
 		Assert.AreEqual ((byte)0xFF, builder[0]);
 		Assert.AreEqual ((byte)0xFF, builder[1]);
+
+		// Values whose bytes differ, so the order shows: little-endian is the least significant byte first.
+		CollectionAssert.AreEqual (new byte[] { 0x34, 0x12 }, new BinaryDataBuilder ().AddInt16LE (0x1234).ToArray ());
+		CollectionAssert.AreEqual (new byte[] { 0xFE, 0xFF }, new BinaryDataBuilder ().AddInt16LE (-2).ToArray ());
 	}
 
 	[TestMethod]
@@ -1022,6 +1064,14 @@ public class BinaryDataBuilderTests
 		Assert.AreEqual (8, builder.Length);
 		Assert.AreEqual ((byte)0xFF, builder[0]);
 		Assert.AreEqual ((byte)0xFF, builder[7]);
+
+		// Values whose bytes differ, so the order shows: the most significant byte first.
+		CollectionAssert.AreEqual (
+			new byte[] { 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF },
+			new BinaryDataBuilder ().AddInt64BE (0x0123456789ABCDEF).ToArray ());
+		CollectionAssert.AreEqual (
+			new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE },
+			new BinaryDataBuilder ().AddInt64BE (-2).ToArray ());
 	}
 
 	[TestMethod]

@@ -14,32 +14,6 @@ namespace TagLibSharp2.Tests.Core;
 public sealed class PathSaveDisposeTests
 {
 	[TestMethod]
-	public async Task Probe_RoundTripsAFileWhenCreateSucceeds ()
-	{
-		var fs = new SaveProbeFileSystem (new byte[] { 1, 2, 3, 4 }, throwOnCreate: false);
-		using (var readWrite = fs.OpenReadWrite (SaveProbeFileSystem.SourcePath))
-			Assert.AreEqual (4, readWrite.Length);
-		CollectionAssert.AreEqual (new byte[] { 1, 2, 3, 4 }, fs.ReadAllBytes (SaveProbeFileSystem.SourcePath));
-		CollectionAssert.AreEqual (new byte[] { 1, 2, 3, 4 }, await fs.ReadAllBytesAsync (SaveProbeFileSystem.SourcePath));
-		fs.WriteAllBytes ("/copy.bin", new byte[] { 9 });
-		await fs.WriteAllBytesAsync ("/copy-async.bin", new byte[] { 8 });
-		fs.Move ("/copy.bin", "/moved.bin");
-		Assert.IsTrue (fs.FileExists ("/moved.bin"));
-		fs.Delete ("/moved.bin");
-		Assert.IsFalse (fs.FileExists ("/moved.bin"));
-		Assert.AreEqual ("a.bin", fs.GetFileName ("/dir/a.bin"));
-		Assert.AreEqual (Path.GetDirectoryName ("/dir/a.bin"), fs.GetDirectoryName ("/dir/a.bin"));
-		Assert.AreEqual (Path.Combine ("a", "b"), fs.CombinePath ("a", "b"));
-		using (var created = fs.Create ("/out.bin"))
-			created.Write (new byte[] { 7, 7 }, 0, 2);
-		CollectionAssert.AreEqual (new byte[] { 7, 7 }, fs.ReadAllBytes ("/out.bin"));
-		var missing = Assert.ThrowsExactly<FileNotFoundException> (() => fs.ReadAllBytes ("/missing.bin"));
-		Assert.AreEqual ("/missing.bin", missing.FileName);
-		Assert.ThrowsExactly<FileNotFoundException> (() => fs.OpenRead ("/missing.bin"));
-		Assert.ThrowsExactly<FileNotFoundException> (() => fs.Move ("/missing.bin", "/elsewhere.bin"));
-	}
-
-	[TestMethod]
 	public void Replace_DestinationNeverCreated_DisposesTheSource ()
 	{
 		var stream = new RecordingStream ([1, 2, 3, 4]);

@@ -46,54 +46,6 @@ public class ScanWithoutAudioTests
 	public void Read_Matroska_SkipsClusters () => AssertScan (MatroskaWithCluster (), "song.mkv");
 
 	[TestMethod]
-	public async Task CountingFileSystem_ForwardsTheMembersAScanDoesNotUse ()
-	{
-		var files = new CountingFileSystem ();
-		files.AddFile ("/song.bin", new byte[] { 1, 2, 3, 4 });
-		Assert.AreEqual ("song.bin", files.GetFileName ("/song.bin"));
-
-		await using (var created = files.Create ("/fresh.bin"))
-			Assert.AreEqual (0, created.Length);
-		Assert.IsTrue (files.FileExists ("/fresh.bin"));
-		files.Delete ("/fresh.bin");
-		Assert.IsFalse (files.FileExists ("/fresh.bin"));
-
-		await using var writable = files.OpenReadWrite ("/song.bin");
-		writable.WriteByte (9);
-		using var stream = files.OpenRead ("/song.bin");
-		Assert.IsTrue (stream.CanRead);
-		Assert.IsFalse (stream.CanWrite);
-		stream.Flush ();
-		var span = new byte[4];
-		Assert.AreEqual (4, stream.Read (span));
-		Assert.AreEqual (9, span[0]);
-		stream.Position = 1;
-		Assert.AreEqual (1, stream.Position);
-		Assert.AreEqual (0, stream.Seek (0, SeekOrigin.Begin));
-		Assert.AreEqual (1, await stream.ReadAsync (span.AsMemory (0, 1)));
-		var denied = Assert.ThrowsExactly<NotSupportedException> (() => stream.Write (span, 0, 1));
-		Assert.IsNotNull (denied);
-		var resize = Assert.ThrowsExactly<NotSupportedException> (() => stream.SetLength (1));
-		Assert.IsNotNull (resize);
-
-		var saved = Save ("not a media file", "/x", files);
-		Assert.IsFalse (saved.IsSuccess);
-		StringAssert.Contains (saved.Error, "Unsupported");
-		var asyncSaved = await SaveAsync (42, "/x", files);
-		Assert.IsFalse (asyncSaved.IsSuccess);
-		StringAssert.Contains (asyncSaved.Error, "Unsupported");
-	}
-
-	[TestMethod]
-	public void IndexOf_AndLastIndexOf_FindNothingForAnEmptyOrAbsentNeedle ()
-	{
-		Assert.AreEqual (-1, IndexOf (new byte[] { 1 }, ReadOnlySpan<byte>.Empty));
-		Assert.AreEqual (-1, IndexOf (new byte[] { 1, 2 }, new byte[] { 9 }));
-		Assert.AreEqual (-1, LastIndexOf (new byte[] { 1 }, ReadOnlySpan<byte>.Empty));
-		Assert.AreEqual (-1, LastIndexOf (new byte[] { 1, 2 }, new byte[] { 9, 9 }));
-	}
-
-	[TestMethod]
 	public async Task ReadAsync_Matroska_SkipsClusters () => await AssertScanAsync (MatroskaWithCluster (), "song.mkv");
 
 	[TestMethod]
@@ -256,7 +208,49 @@ public class ScanWithoutAudioTests
 			Assert.IsTrue (IndexOf (written, Payload ()) >= 0, "payload bytes were not copied");
 		} else {
 			Assert.IsTrue (IndexOf (written, Marker ()) >= 0, "audio page body was not copied");
+			// One marker passes with most of the audio lost. Each of the sixteen Ogg audio pages holds it, and the
+			// save holds as many as the file it was read from.
+			Assert.AreEqual (Bytes.Count (original, Marker ()), Bytes.Count (written, Marker ()), "audio page bodies that were copied");
+			// The marker is twelve bytes of each page. All of the audio is there, byte for byte, where each file's own
+			// framing says its audio is.
+			if (original.AsSpan ().StartsWith ("OggS"u8)) {
+				// The audio pages are the last sixteen of both files. A save renumbers them and so recomputes their
+				// checksums (XiphSpec.OggPages checks those); their flags, granule positions, lacing values and bodies
+				// are the source's (RFC 3533 section 6).
+				var before = TagLibSharp2.Tests.Xiph.XiphSpec.OggPages (original);
+				var after = TagLibSharp2.Tests.Xiph.XiphSpec.OggPages (written);
+				Assert.IsGreaterThanOrEqualTo (AudioPageCount, after.Count, "pages in the save");
+				for (var i = 1; i <= AudioPageCount; i++) {
+					var page = $"audio page {AudioPageCount - i + 1} of {AudioPageCount}";
+					Assert.AreEqual (before[^i].Flags, after[^i].Flags, page + ": flags");
+					Assert.AreEqual (before[^i].Granule, after[^i].Granule, page + ": granule position");
+					CollectionAssert.AreEqual (before[^i].Lacing, after[^i].Lacing, page + ": lacing values");
+					CollectionAssert.AreEqual (before[^i].Body, after[^i].Body, page + ": body");
+				}
+			} else {
+				CollectionAssert.AreEqual (BetweenTheTags (original), BetweenTheTags (written), "the audio between the tags");
+			}
 		}
+	}
+
+	// What an AAC or program stream file holds between its tags, by the tags' own sizes. Both fixtures start with an
+	// ID3v2 tag before and after the save:
+	// ten bytes of header and the size in the header's last four bytes (ID3v2.4 structure, section 3.1). An APEv2 tag at
+	// the end closes with a 32-byte footer, "APETAGEX", whose size field at byte 12 counts the items and the footer,
+	// and whose flags at byte 20 say in bit 31 whether a 32-byte header comes before the items (APEv2 specification).
+	// The program stream fixture has no tag at its end, before or after the save, so its audio runs to the last byte.
+	static byte[] BetweenTheTags (byte[] file)
+	{
+		Assert.IsTrue (file.AsSpan ().StartsWith ("ID3"u8), "an ID3v2 tag at the front");
+		var start = 10 + Syncsafe.Read (file.AsSpan (6));
+		var end = file.Length;
+		if (file.AsSpan (end - 32, 8).SequenceEqual ("APETAGEX"u8)) {
+			var hasHeader = (BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (end - 12)) & 0x80000000) != 0;
+			end -= (int)BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (end - 20)) + (hasHeader ? 32 : 0);
+		}
+
+		Assert.IsTrue (start < end, $"audio from {start} to {end}");
+		return file.AsSpan (start, end - start).ToArray ();
 	}
 
 	static void AssertStreamWithoutAPathDoesNotWrite (byte[] file, string name)
@@ -412,6 +406,8 @@ public class ScanWithoutAudioTests
 		return Nesting.Concat (comment, AudioPages (2, 0, firstByte: 0xFF));
 	}
 
+	const int AudioPageCount = 16;
+
 	static byte[] AudioPages (uint sequence, ulong granule, byte firstByte = 0x11)
 	{
 		// 254 * 255 fits in one page (255 lacing values). 255 * 255 needs a 256th segment.
@@ -420,12 +416,12 @@ public class ScanWithoutAudioTests
 		body[0] = firstByte;
 		Marker ().CopyTo (body, 10);
 		using var pages = new MemoryStream ();
-		for (var i = 0; i < 16; i++) {
-			var flags = i == 15 ? OggPageFlags.EndOfStream : OggPageFlags.None;
-			var page = TestBuilders.Ogg.CreatePage (body, sequence + (uint)i, flags);
-			if (i == 15)
-				BinaryPrimitives.WriteUInt64LittleEndian (page.AsSpan (6), granule);
-			pages.Write (page);
+		for (var i = 0; i < AudioPageCount; i++) {
+			// Each page's body says which page it is, so a page written twice or out of place shows. The last page's
+			// granule position is set when the page is built, so its checksum is the page's.
+			body[2] = (byte)i;
+			var last = i == AudioPageCount - 1;
+			pages.Write (TestBuilders.Ogg.CreatePage (body, sequence + (uint)i, last ? OggPageFlags.EndOfStream : OggPageFlags.None, granulePosition: last ? granule : 0));
 		}
 
 		return pages.ToArray ();

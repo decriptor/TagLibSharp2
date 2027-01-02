@@ -62,6 +62,9 @@ public sealed class BitrateIgnoresTagsTests
 
 		var expected = fixture.AudioBytes * 8 / fixture.Seconds / 1000;
 		Assert.AreEqual (expected, bitrate, expected * 0.03 + 1, $"{format} {tag} {entry}: an independent count of the audio gives {expected:F1} kbps");
+		// The bitrate is in whole kilobits a second, cut not rounded (BitRatePastIntTests.KbpsOfRealBitsPerSecond), so
+		// the count gives it exactly. The allowance above let through a duration that was off by a twentieth.
+		Assert.AreEqual ((int)expected, bitrate, $"{format} {tag} {entry}: an independent count of the audio gives {expected:F3} kbps");
 		Assert.AreEqual (untaggedBitrate, bitrate, $"{format} {tag} {entry}: the tag changed the bitrate");
 	}
 
@@ -235,11 +238,18 @@ public sealed class BitrateIgnoresTagsTests
 		}
 	}
 
+	// A pre-skip as real Opus files carry one: 312 is what opusenc writes.
+	const int OpusPreSkip = 312;
+
+	// Each packet starts with the TOC byte 0xFC: configuration 31, a 20 ms CELT frame, and code 0, one frame in the
+	// packet (RFC 6716 section 3.1), so a packet is 960 samples at 48 kHz and a page's granule position rises by that
+	// for each of its packets. The stream plays for its last granule position less the pre-skip (RFC 7845 section 4.3).
 	static Fixture Opus (string tag, int audioBytes, int pagePackets)
 	{
-		var head = OggPageHelper.BuildOggPage ([TestBuilders.Opus.CreateOpusHeadPacket (preSkip: 0)], OggPageFlags.BeginOfStream, 0, Serial, 0);
+		var head = OggPageHelper.BuildOggPage ([TestBuilders.Opus.CreateOpusHeadPacket (preSkip: OpusPreSkip)], OggPageFlags.BeginOfStream, 0, Serial, 0);
 		var (tagPages, next) = OggPageHelper.BuildMultiPagePacket ([.. "OpusTags"u8, .. VorbisCommentBody (tag)], OggPageFlags.None, 0, Serial, 1);
-		var (audio, seconds) = AudioPagesOf (0xFC, audioBytes, pagePackets, next, granulePerPage: 48000);
+		var (audio, _) = AudioPagesOf (0xFC, audioBytes, pagePackets, next, granulePerPage: 960 * pagePackets);
+		var seconds = (960.0 * pagePackets * audio.Count - OpusPreSkip) / 48000;
 		return new Fixture ([.. head, .. tagPages.SelectMany (page => page), .. audio.SelectMany (page => page)], audio.Sum (page => (long)page.Length), seconds, "opus");
 	}
 

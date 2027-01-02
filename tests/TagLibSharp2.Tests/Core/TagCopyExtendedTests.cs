@@ -296,6 +296,11 @@ public class TagCopyExtendedTests
 		Assert.HasCount (2, target.PerformersSort!);
 		Assert.HasCount (1, target.AlbumArtistsSort!);
 		Assert.HasCount (2, target.ComposersSort!);
+		// Each list arrives as the one that was set, in its order: two of them have two names, so a count does
+		// not tell them apart.
+		Assert.AreEqual ("Beatles, The | Dylan, Bob", string.Join (" | ", target.PerformersSort!));
+		Assert.AreEqual ("Compilation", string.Join (" | ", target.AlbumArtistsSort!));
+		Assert.AreEqual ("Lennon, John | McCartney, Paul", string.Join (" | ", target.ComposersSort!));
 	}
 
 	[TestMethod]

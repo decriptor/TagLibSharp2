@@ -101,6 +101,18 @@ public class DsdApiConsistencyTests
 
 		ulong sampleCount = result.File!.SampleCount;
 		Assert.IsTrue (sampleCount > 0);
+		// The fmt chunk's "Sample count" field, which the fixture sets to 2,822,400: one second a channel at
+		// DSD64 (DSF File Format Specification 1.01, FMT chunk).
+		Assert.AreEqual (2_822_400UL, sampleCount);
+
+		// That fixture's count is also its sampling frequency. This one's is not: one block of 4,096 bytes a channel
+		// is 32,768 one-bit samples a channel, at the same 2,822,400 Hz.
+		var oneBlock = DsfFile.Read (TestBuilders.Dsf.File (
+			TestBuilders.Dsf.FmtChunk (1, 0, 2, 2, 2822400, 1, 32_768, 4096),
+			TestBuilders.Dsf.DataChunk (new byte[2 * 4096])));
+		Assert.IsTrue (oneBlock.IsSuccess, oneBlock.Error);
+		Assert.AreEqual (32_768UL, oneBlock.File!.SampleCount);
+		Assert.AreEqual (2_822_400, oneBlock.File.SampleRate);
 	}
 
 	[TestMethod]
@@ -113,6 +125,10 @@ public class DsdApiConsistencyTests
 
 		ulong sampleCount = result.File!.SampleCount;
 		Assert.IsTrue (sampleCount > 0);
+		// DSDIFF stores no count. The fixture's DSD sound data chunk is 4,096 bytes for two channels, each byte
+		// eight one-bit samples of one channel (DSDIFF 1.5, DSD Sound Data Chunk): 4,096 x 8 / 2 = 16,384 samples
+		// a channel.
+		Assert.AreEqual (16_384UL, sampleCount);
 	}
 
 	// ===== SaveToFile API Consistency Tests =====

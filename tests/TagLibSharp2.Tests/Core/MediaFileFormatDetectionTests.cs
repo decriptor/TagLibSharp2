@@ -226,6 +226,9 @@ public class MediaFileFormatDetectionTests
 		// Assert
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
+		// The FLAC reader is the one that refuses them, and says why: two bytes follow "fLaC", where a metadata
+		// block header is four and STREAMINFO, which must come first, 34 more (RFC 9639 section 8).
+		Assert.AreEqual ("Invalid FLAC file: data too short for STREAMINFO header", result.Error);
 	}
 
 	[TestMethod]
