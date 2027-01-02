@@ -176,8 +176,9 @@ public class Mp4CompatibilityTests
 	/// </summary>
 	/// <remarks>
 	/// trkn format: 0 0 [track] [total] 0 0 (8 bytes)
-	/// disk format: 0 0 [disc] [total] 0 0 (8 bytes)
-	/// Both use big-endian 16-bit integers with padding.
+	/// disk format: 0 0 [disc] [total] (6 bytes)
+	/// Both use big-endian 16-bit integers, in a data atom of type 0 (implicit). These are the widths an iTunes file
+	/// holds (#288; measured on an iTunes-written file for the audit in #350), as in Kit/Golden/Mp4ItunesLayoutTests.
 	/// </remarks>
 	[TestMethod]
 	public void TrackAndDiscNumber_BinaryFormat_Roundtrip ()
@@ -203,6 +204,11 @@ public class Mp4CompatibilityTests
 		Assert.AreEqual (12u, reFile.TotalTracks);
 		Assert.AreEqual (1u, reFile.DiscNumber);
 		Assert.AreEqual (2u, reFile.TotalDiscs);
+
+		// On disk, written out here from the layout in the remarks: track 5 of 12 and disc 1 of 2.
+		var saved = rendered.ToArray ();
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, TestBuilders.Mp4.CreateIlstChild ("trkn", 0, [0, 0, 0, 5, 0, 12, 0, 0])), "trkn");
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, TestBuilders.Mp4.CreateIlstChild ("disk", 0, [0, 0, 0, 1, 0, 2])), "disk");
 	}
 
 	/// <summary>
@@ -272,6 +278,9 @@ public class Mp4CompatibilityTests
 
 		Assert.AreEqual (1, reFile.Pictures.Length);
 		Assert.IsTrue (reFile.Pictures[0].MimeType.Contains ("jpeg", StringComparison.OrdinalIgnoreCase));
+
+		// On disk: one covr item whose one data atom has type 13 and holds the image bytes.
+		Assert.AreEqual (1, Kit.Bytes.Count (rendered.ToArray (), TestBuilders.Mp4.CreateIlstChild ("covr", 13, TestConstants.Pictures.MinimalJpegHeader)));
 	}
 
 	/// <summary>
@@ -294,6 +303,9 @@ public class Mp4CompatibilityTests
 
 		Assert.AreEqual (1, reFile.Pictures.Length);
 		Assert.IsTrue (reFile.Pictures[0].MimeType.Contains ("png", StringComparison.OrdinalIgnoreCase));
+
+		// On disk: one covr item whose one data atom has type 14 and holds the image bytes.
+		Assert.AreEqual (1, Kit.Bytes.Count (rendered.ToArray (), TestBuilders.Mp4.CreateIlstChild ("covr", 14, TestConstants.Pictures.PngSignature)));
 	}
 
 	/// <summary>
@@ -317,6 +329,22 @@ public class Mp4CompatibilityTests
 		var reFile = reResult.File!;
 
 		Assert.AreEqual (2, reFile.Pictures.Length);
+
+		// On disk: one covr item holding two data atoms, the JPEG (type 13) then the PNG (type 14), each with its image
+		// bytes. For the saved file ExifTool 13.71 lists two CoverArt values (4 and 8 bytes) and ffprobe 9.1 two attached
+		// pictures, mjpeg then png. The locale word of each data atom is not compared: the library keeps the role there.
+		var saved = rendered.ToArray ();
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, "covr"u8), "one covr item");
+		var covr = saved.AsSpan ().IndexOf ("covr"u8);
+		var jpeg = TestConstants.Pictures.MinimalJpegHeader;
+		var png = TestConstants.Pictures.PngSignature;
+		Assert.AreEqual (8 + 16 + jpeg.Length + 16 + png.Length, (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian (saved.AsSpan (covr - 4)), "the covr item's size");
+		var first = saved.AsSpan (covr + 4, 16 + jpeg.Length);
+		var second = saved.AsSpan (covr + 4 + first.Length, 16 + png.Length);
+		CollectionAssert.AreEqual (new byte[] { 0, 0, 0, (byte)first.Length, (byte)'d', (byte)'a', (byte)'t', (byte)'a', 0, 0, 0, 13 }, first[..12].ToArray (), "the first data atom's size, name and type");
+		CollectionAssert.AreEqual (jpeg, first[16..].ToArray (), "the first data atom's image");
+		CollectionAssert.AreEqual (new byte[] { 0, 0, 0, (byte)second.Length, (byte)'d', (byte)'a', (byte)'t', (byte)'a', 0, 0, 0, 14 }, second[..12].ToArray (), "the second data atom's size, name and type");
+		CollectionAssert.AreEqual (png, second[16..].ToArray (), "the second data atom's image");
 	}
 
 	/// <summary>

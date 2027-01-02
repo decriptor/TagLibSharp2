@@ -132,6 +132,7 @@ public class Mp4ChapterTests
 		var file = Mp4ChapterTestBuilder.ReadFile (Mp4ChapterTestBuilder.Build (options));
 
 		Assert.AreEqual (3, file.Chapters.Count);
+		AssertChapters (file.Chapters, (0, "Intro"), (1.5, "Cafè über 日本"), (3.5, "Outro"));
 	}
 
 	[TestMethod]
@@ -261,6 +262,7 @@ public class Mp4ChapterTests
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (3, result.File!.Chapters.Count);
+		AssertChapters (result.File.Chapters, (0, "Intro"), (1.5, "Cafè über 日本"), (3.5, "Outro"));
 	}
 
 	[TestMethod]
