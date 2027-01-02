@@ -91,6 +91,7 @@ public sealed class RiffRealFileTests
 			CollectionAssert.AreEqual (Chunk (original, name), Chunk (saved, name), name);
 		var indexed = AviTestBuilder.ResolveIndexes (original);
 		Assert.IsNotEmpty (indexed);
+		Assert.IsFalse (indexed.Any (entry => entry.EndsWith ("unresolved", StringComparison.Ordinal)), "the original's index entries all resolve");
 		CollectionAssert.AreEqual (indexed, AviTestBuilder.ResolveIndexes (saved));
 	}
 
