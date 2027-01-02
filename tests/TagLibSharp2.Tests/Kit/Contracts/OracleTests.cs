@@ -100,6 +100,58 @@ public sealed class OracleTests
 		Assert.Contains ("does not keep its payload", thrown.Message);
 	}
 
+	// An ftyp, a free box when asked for, a moov whose stbl holds one stco, and an mdat of the sound. Each chunk is
+	// given as its distance from the mdat's first byte, and written as the file offset that is (ISO/IEC 14496-12
+	// §8.7.5).
+	static byte[] Movie (uint[] chunks, bool freeBeforeMoov = false)
+	{
+		byte[] start = [.. TestBuilders.Mp4.CreateFtyp ("isom"), .. freeBeforeMoov ? TestBuilders.Mp4.CreateBox ("free", []) : []];
+		byte[] Moov (uint soundAt) => TestBuilders.Mp4.CreateContainerBox ("moov", TestBuilders.Mp4.CreateContainerBox ("trak",
+			TestBuilders.Mp4.CreateContainerBox ("mdia", TestBuilders.Mp4.CreateContainerBox ("minf", TestBuilders.Mp4.CreateContainerBox ("stbl",
+				TestBuilders.Mp4.CreateChunkOffsetBox ([.. chunks.Select (chunk => soundAt + chunk)]))))));
+		var soundAt = (uint)(start.Length + Moov (0).Length + 8);
+		return [.. start, .. Moov (soundAt), .. TestBuilders.Mp4.CreateBox ("mdat", Sound)];
+	}
+
+	// The sound's bytes from one place, as the message prints them.
+	static string SoundHex (int from, int count) => Convert.ToHexString (Sound.AsSpan (from, count));
+
+	// The save put 8 bytes before the moov and moved each chunk offset by 8: each names the bytes it named.
+	[TestMethod]
+	public void SavedOutput_ChunkOffsetsMovedWithTheirChunks_Pass () =>
+		SavedOutput.Check (Movie ([0, 128]), Movie ([0, 128], freeBeforeMoov: true));
+
+	// The sound is 92 bytes into the file (a 20-byte ftyp, a 64-byte moov, the mdat's 8-byte header), so its chunks are
+	// at 92 and 220. An offset four bytes on names the sound from four bytes on.
+	[TestMethod]
+	[DataRow (4u, 128u, "chunk offset 1 of 2 is 96", 4, "the source's is 92", 0)]
+	[DataRow (0u, 132u, "chunk offset 2 of 2 is 224", 132, "the source's is 220", 128)]
+	public void SavedOutput_AChunkOffsetThatNamesOtherBytes_Fails (uint first, uint second, string now, int nowFrom, string was, int wasFrom)
+	{
+		var thrown = Assert.ThrowsExactly<SavedOutputException> (() => SavedOutput.Check (Movie ([0, 128]), Movie ([first, second])));
+
+		Assert.AreEqual (
+			"the saved file is malformed: 1 problem(s)\n  "
+			+ $"{now}, where the saved file holds {SoundHex (nowFrom, 16)}; {was}, where it holds {SoundHex (wasFrom, 16)}",
+			thrown.Message);
+	}
+
+	// The second chunk is the mdat's last four bytes. The box a save puts after the mdat is not part of the chunk.
+	[TestMethod]
+	public void SavedOutput_AChunkShorterThanTheHeadCompared_EndsWithItsMdat () =>
+		SavedOutput.Check (Movie ([0, 252]), [.. Movie ([0, 252]), .. TestBuilders.Mp4.CreateBox ("free", new byte[12])]);
+
+	// A save that changes how many chunks the file has (a chapter track added) has no chunk to compare each with.
+	[TestMethod]
+	public void SavedOutput_AnotherNumberOfChunkOffsets_IsNotCompared () =>
+		SavedOutput.Check (Movie ([0, 128]), Movie ([4]));
+
+	// The source's second offset is the byte after its mdat, so it names no chunk, and what the saved file's second
+	// offset names is not compared with it.
+	[TestMethod]
+	public void SavedOutput_AChunkOffsetTheSourceHoldsOutsideItsMdat_IsNotCompared () =>
+		SavedOutput.Check (Movie ([0, 256]), Movie ([0, 252]));
+
 	public static IEnumerable<object[]> Signatures () => [
 		["ID3v2", "ID3\u0004\0\0\0\0\0\0"u8.ToArray ()],
 		["APEv2", "APETAGEX"u8.ToArray ()],

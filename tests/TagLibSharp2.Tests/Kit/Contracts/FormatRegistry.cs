@@ -4,7 +4,6 @@
 using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
-using TagLibSharp2.Dff;
 using TagLibSharp2.Id3.Id3v2;
 using TagLibSharp2.Matroska;
 using TagLibSharp2.Tests.Aac;
@@ -12,6 +11,7 @@ using TagLibSharp2.Tests.Asf;
 using TagLibSharp2.Tests.Audible;
 using TagLibSharp2.Tests.Core;
 using TagLibSharp2.Tests.Image;
+using TagLibSharp2.Tests.Kit.Builders;
 using TagLibSharp2.Tests.Mpeg;
 using TagLibSharp2.Tests.Riff;
 
@@ -92,7 +92,7 @@ public static class FormatRegistry
 		new ("m4a.unmapped", ".m4a", () => GrowMdat (TestBuilders.Mp4.CreateWithIlstAtoms (
 			TestBuilders.Mp4.CreateIlstChild ("©nam", 1, "Title"u8.ToArray ()),
 			TestBuilders.Mp4.CreateIlstChild ("©url", 1, "http://example.com"u8.ToArray ())))),
-		new ("mkv", ".mkv", () => Edited (".mkv", MatroskaWithCluster, file => file.Tag!.Title = "Title")),
+		new ("mkv", ".mkv", MatroskaWithTitle),
 		new ("mkv.bare", ".mkv", Matroska),
 		new ("mkv.picture", ".mkv", MatroskaWithCover),
 		// Every real WMA header holds a Header Extension Object, which ASF §3.4 makes mandatory; ffmpeg writes an empty
@@ -135,6 +135,10 @@ public static class FormatRegistry
 			TestBuilders.Id3v2.CreateTextFrame ("TPE1", "Artist", 3),
 			TestBuilders.Id3v2.CreateTextFrame ("TYER", "2019", 3),
 			TestBuilders.Id3v2.CreateTextFrame ("TDAT", "0605", 3)), .. AacTestBuilder.Mp3Frames (100)]),
+		// The layout ffmpeg's -movflags +faststart writes, the moov before the mdat, with sample tables that name the
+		// media (#346): a save that changes the moov's length moves the mdat, and each stco entry with it (ISO/IEC
+		// 14496-12 §8.7.5).
+		new ("m4a.faststart", ".m4a", FastStartM4a),
 	];
 
 	/// <summary>The corpus files under <see cref="Corpus.Variable"/>'s roots that read, or none when it is not set.</summary>
@@ -235,6 +239,31 @@ public static class FormatRegistry
 		return TestBuilders.Id3v2.CreateTagWithBody (version, body.Length + 1024, body, 0);
 	}
 
+	// An ftyp, a moov of one AAC track and an iTunes title, then an mdat of 256 bytes of sound: four samples of 1024
+	// ticks at 44100 Hz (stts) and 64 bytes each (stsz), two to a chunk (stsc), the chunks at the mdat's first and
+	// 129th byte (stco). The esds names AAC-LC at 44.1 kHz in stereo (ISO/IEC 14496-3 §1.6.2.1: object type 2,
+	// frequency index 4, channel configuration 2, which is 0x1210) and the bitrate the tables give: 256 bytes in
+	// 4096/44100 s is 22050 bit/s.
+	static byte[] FastStartM4a ()
+	{
+		var ftyp = TestBuilders.Mp4.CreateFtyp ("M4A ", 0, "M4A ", "mp42", "isom");
+		byte[] Moov (uint firstChunk) => TestBuilders.Mp4.CreateContainerBox ("moov",
+			TestBuilders.Mp4.CreateMvhd (4096, 44100),
+			Mp4LayoutBuilder.Track (1, "soun", 44100, 4096, 4096,
+				TestBuilders.Mp4.CreateAudioSampleEntry ("mp4a", 44100, 2, TestBuilders.Mp4.CreateAacEsds (22050, 22050, 0x1210)),
+				[
+					TestBuilders.Mp4.CreateTimeToSampleBox ((4, 1024)),
+					TestBuilders.Mp4.CreateSampleToChunkRunsBox ((1, 2, 1)),
+					TestBuilders.Mp4.CreateSampleSizeBox (0, 64, 64, 64, 64),
+					TestBuilders.Mp4.CreateChunkOffsetBox (firstChunk, firstChunk + 128),
+				]),
+			TestBuilders.Mp4.CreateUdtaBox (TestBuilders.Mp4.CreateBox ("ilst", TestBuilders.Mp4.CreateIlstChild ("©nam", 1, "Title"u8.ToArray ()))));
+
+		// The first chunk starts after the ftyp, the moov and the mdat's 8-byte header.
+		var first = (uint)(ftyp.Length + Moov (0).Length + 8);
+		return [.. ftyp, .. Moov (first), .. TestBuilders.Mp4.CreateBox ("mdat", SpanSaveKit.Sound (256))];
+	}
+
 	static byte[] CompressedWav (byte[] fmt, uint samples, byte[] data) =>
 		TestBuilders.Riff.Form ("WAVE",
 			TestBuilders.Riff.Chunk ("fmt ", fmt),
@@ -249,11 +278,15 @@ public static class FormatRegistry
 		TestBuilders.Matroska.EbmlHeader (sizeWidth: 8),
 		Nesting.EbmlElement (MatroskaIds.Segment, Nesting.EbmlElement (MatroskaIds.Info, Nesting.EbmlElement (0x2AD7B1, [0x0F, 0x42, 0x40]))));
 
-	// The same with a Cluster holding a block of sound after the Info, so a save has a payload to carry.
-	static byte[] MatroskaWithCluster () => Nesting.Concat (
+	// The same with a title and a Cluster holding a block of sound, so a save has a payload to carry. The title is a
+	// Tags element between the Info and the Cluster: one Tag whose Targets name level 30, a track, and a SimpleTag of
+	// the TagName TITLE and its TagString (RFC 9559 §5.1.8; the Matroska tag specification's TITLE), laid out here
+	// and not by the library's writer.
+	static byte[] MatroskaWithTitle () => Nesting.Concat (
 		TestBuilders.Matroska.EbmlHeader (sizeWidth: 8),
 		Nesting.EbmlElement (MatroskaIds.Segment, Nesting.Concat (
 			Nesting.EbmlElement (MatroskaIds.Info, Nesting.EbmlElement (0x2AD7B1, [0x0F, 0x42, 0x40])),
+			TestBuilders.Matroska.TagsElement (TestBuilders.Matroska.TagElement (30, TestBuilders.Matroska.SimpleTag ("TITLE", "Title"))),
 			Nesting.EbmlElement (0x1F43B675, Nesting.EbmlElement (0xA3, SpanSaveKit.Sound (256))))));
 
 	// The same with a JPEG cover attachment whose FileUID is fixed, so the fixture's bytes are the same on every run
@@ -269,12 +302,14 @@ public static class FormatRegistry
 				Nesting.EbmlElement (0x46AE, [0x80, 0, 0, 0, 0, 0, 0, 1])))),
 			Nesting.EbmlElement (0x1F43B675, Nesting.EbmlElement (0xA3, SpanSaveKit.Sound (256))))));
 
-	// A DFF file given an ID3v2 title through the library's own render.
+	// A DFF file with an ID3v2.4 tag of one UTF-8 TIT2 frame in an "ID3 " chunk after the sound, the last chunk of the
+	// FRM8 container (DSDIFF 1.5 §3: every chunk is an ID, a 64-bit size and its data), laid out here and not by the
+	// library's writer.
 	static byte[] Dff ()
 	{
-		using var file = DffFile.Read (TestBuilders.Dff.CreateMinimal ()).File!;
-		file.EnsureId3v2Tag ().Title = "Title";
-		return file.Render ().ToArray ();
+		var file = TestBuilders.Dff.CreateMinimal ();
+		var tag = Id3v2 (4, TestBuilders.Id3v2.CreateTextFrame ("TIT2", "Title", 4, TextEncodingType.Utf8));
+		return TestBuilders.Dff.Insert (file, file.Length, TestBuilders.Dff.Chunk ("ID3 ", tag));
 	}
 
 	static byte[] Jpeg () => Nesting.Concat (

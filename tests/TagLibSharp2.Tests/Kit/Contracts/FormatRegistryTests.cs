@@ -423,6 +423,23 @@ public sealed class FormatRegistryTests
 	public void NotIdentity_NamesBuiltFixtures () =>
 		CollectionAssert.IsSubsetOf (NotIdentity.Keys.ToList (), FormatRegistry.Built.Select (fixture => fixture.Name).ToList ());
 
+	// m4a.faststart is what its comment says: the moov before the mdat, the mdat last, and two chunk offsets that name
+	// the two halves of the sound (ISO/IEC 14496-12 §8.7.5).
+	[TestMethod]
+	public void FastStartFixture_HasItsMoovFirst_AndChunkOffsetsThatNameItsSound ()
+	{
+		var file = FormatRegistry.Named ("m4a.faststart").Bytes;
+		var sound = Core.SpanSaveKit.Sound (256);
+
+		var chunks = ContainerSizes.ChunkOffsets (file);
+
+		Assert.IsLessThan (file.AsSpan ().IndexOf ("mdat"u8), file.AsSpan ().IndexOf ("moov"u8));
+		Assert.HasCount (2, chunks);
+		CollectionAssert.AreEqual (sound[..128], file.AsSpan ((int)chunks[0].Offset, 128).ToArray ());
+		CollectionAssert.AreEqual (sound[128..], file.AsSpan ((int)chunks[1].Offset, 128).ToArray ());
+		Assert.AreEqual (file.Length, chunks[1].MediaEnd);
+	}
+
 	static MediaFormat Format (ContractFixture fixture)
 	{
 		var read = MediaFile.ReadFromData (fixture.Bytes, fixture.SourcePath);

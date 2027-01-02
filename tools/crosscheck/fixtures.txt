@@ -25,6 +25,7 @@ gif
 jpg
 m4a
 m4a.bare
+m4a.faststart
 m4a.unmapped
 mkv
 mkv.bare

@@ -27,7 +27,7 @@ public class StreamResyncReadTests
 		// A program stream, then start codes with an ID that begins no pack.
 		["mpeg-ps near-miss start codes"] = (".mpg", size => [.. MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options { VideoFrames = 1, AudioFrames = 0, AudioKind = MpegPsTestBuilder.Audio.None }), .. Repeat ([0x00, 0x00, 0x01, 0x00], size)]),
 		// An Ogg Vorbis file, then a junk byte and an audio page, repeated.
-		["ogg junk between pages"] = (".ogg", size => [.. TestBuilders.Ogg.CreateMinimalFile (), .. Repeat ([0x00, .. OggPageHelper.BuildOggPage ([new byte[4]], OggPageFlags.None, 1, 1, 9)], size)]),
+		["ogg junk between pages"] = (".ogg", size => [.. TestBuilders.Ogg.CreateMinimalFile (), .. Repeat ([0x00, .. TestBuilders.Ogg.CreatePage (new byte[4], 9, OggPageFlags.None, granulePosition: 1)], size)]),
 	};
 
 	static byte[] Repeat (byte[] unit, int size) =>
