@@ -161,13 +161,18 @@ public class BoundsTests
 		Bounds.AssertLinearAllocation (n => new byte[n], LinearWithOneNoisyRun (10_000), 10_000, runs: 3);
 	}
 
+	// Steps of 100,000 bytes, so a few kilobytes counted from elsewhere cannot make one step three times the other.
+	// With steps of 10,000 a CI run on macOS counted 8,040 bytes more than the work allocates in the first measurement
+	// (280232 -> 282192 -> 302192, where the work allocates 272192, 282192 and 302192), which left 1,960 of the first
+	// step against 20,000 of the second (#382). Where the 8,040 bytes came from is not known: on Windows the count of
+	// one array is its size to the byte, beside threads that allocate too.
 	[TestMethod]
 	public void AssertLinearAllocation_LinearWorkBehindAFixedCost_Passes ()
 	{
 		Bounds.AssertLinearAllocation (n => new byte[n], data => {
 			GC.KeepAlive (new byte[256 * 1024]);
 			_ = (byte[])data.Clone ();
-		}, 10_000);
+		}, 100_000);
 	}
 
 	// A pool no other code rents from, so each rent below finds it empty and the pool allocates the array: 131,072
