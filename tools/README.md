@@ -176,8 +176,10 @@ look at them; a follow-up issue tracks the triage.
 `FormatRegistry.Built` fixture is missing from it: a new fixture is run through the cross-check locally, its findings
 declared, and its name added.
 
-`edits.cs` applies six edits to each input, each to a fresh read, and saves through the file's own type under `--out`:
-`title`, `artist`, `album`, `track`, `unicode` (a title with accents, a dash and Japanese) and `clear`. With `--fixtures`,
+`edits.cs` applies seven edits to each input, each to a fresh read, and saves through the file's own type under `--out`:
+`title`, `artist`, `album`, `track`, `unicode` (a title with accents, a dash and Japanese), `clear` and `second` (the
+title, saved; then that saved file read afresh, given the artist and saved over itself, so the readers judge a save of
+a file the library wrote). With `--fixtures`,
 it runs the files the Kit builds in code (`FormatRegistry.Built` of a built test assembly, read by reflection, so the tool
 shares no code with the tests) plus any files or directories passed on the command line (without silently pulling in
 `TAGLIBSHARP2_TEST_CORPUS`); without `--fixtures`, the inputs are the files and directories given, or
@@ -209,10 +211,10 @@ message>`, a tab and a reason. A library issue is cited by number; a reader's ow
 explained. A reason is required, and `check.cs` prints `# allowlist entry matched nothing` for an entry that no finding used, so a
 stale one shows (corpus entries show it in a run over the built fixtures alone).
 
-Run over the 58 built fixtures (ffmpeg 9.1, exiftool 13.55, mediainfo 26.10, flac 1.5.0): 348 edits, 311 saved (37 not
-saved: 36 where the fixture has no tag to edit, and `mp3.v1` `unicode`, which the save refuses because Latin-1 cannot
-hold the title), 167 audio hashes compared and all equal. The built FLAC fixtures are not valid FLAC frames, so `flac -t` is counted only when the input itself passes (`0` outputs on the built fixtures). 119 findings, all
-in the allowlist: 39 field/warning/unread disagreements, 40 blind `(input, tool)` pairs, 3 `reader|none|-`, 36 `save|notag`, and the one refusal (3 additional entries in `allowlist.tsv` cover older apt reader versions on Linux, where `mediainfo` is blind on `mpc` and `exiftool` warns on `wv.riff`). One known library issue accounts for the remaining library-side disagreement (`#167` for JPEG artist):
+Run over the 63 built fixtures (ffmpeg 9.1, exiftool 13.71, mediainfo 26.12 on Windows, without `flac`): 441 edits, 398
+saved (43 not saved: 42 where the fixture has no tag to edit, and `mp3.v1` `unicode`, which the save refuses because
+Latin-1 cannot hold the title), 223 audio hashes compared and all equal. The built FLAC fixtures are not valid FLAC frames, so `flac -t` is counted only when the input itself passes (`0` outputs on the built fixtures). 125 findings, all
+in the allowlist: 43 field/warning/unread disagreements, 37 blind `(input, tool)` pairs, 2 `reader|none|-`, 42 `save|notag`, and the one refusal (9 more entries in `allowlist.tsv` matched no finding in this run: they cover what other versions of the readers show, such as the older apt versions on Linux, where `mediainfo` is blind on `mpc` and `exiftool` warns on `wv.riff`). One known library issue accounts for the remaining library-side disagreement (`#167` for JPEG artist):
 
 - `avi` and `wav.info`, `unicode`: both write UTF-8 INFO text preceded by `CSET` 65001 (#300). exiftool reads the title
   correctly (while warning on code page 65001), whereas mediainfo ignores `CSET` and decodes INFO text as Windows-1252.
@@ -223,9 +225,10 @@ in the allowlist: 39 field/warning/unread disagreements, 40 blind `(input, tool)
 - Built fixtures that are stubs: the Musepack SV8 file, the header-only WavPack block, the RIFF wrapper stored as `.wv`,
   and the 128-byte MPEG-PS stub once `clear` drops its emptied ID3v2 tag (#269).
 
-No allowlist entry cites #280 to #288. Those issues are about the second save, MP4 multi-value fields, Ogg FLAC
-pictures, bitrates, ID3v2.3 multi-value frames, field order and MP4 `disk`/`tmpo`. The six edits above set one value
-of one kind each, so none of them reaches those paths. Add an edit to `edits.cs` for a path that needs one.
+No allowlist entry cites #280 to #288. Those issues are about a second save through one object, MP4 multi-value
+fields, Ogg FLAC pictures, bitrates, ID3v2.3 multi-value frames, field order and MP4 `disk`/`tmpo`. The first six edits
+set one value of one kind each, and `second` saves a saved file again after a fresh read, not one object twice, so none
+of them reaches those paths. Add an edit to `edits.cs` for a path that needs one.
 
 ## Depth tests (in the test project)
 

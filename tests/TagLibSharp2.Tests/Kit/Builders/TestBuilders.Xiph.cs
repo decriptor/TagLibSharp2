@@ -399,6 +399,7 @@ public static partial class TestBuilders
 		/// <param name="segmentTable">The lacing values, or null for the packet's own (<see cref="CreateSegmentTable"/>).
 		/// Written as given, so it can lace more or fewer bytes than the page holds.</param>
 		/// <returns>Complete Ogg page bytes.</returns>
+		/// <exception cref="ArgumentException">The page would hold more than 255 lacing values.</exception>
 		public static byte[] CreatePage (
 			byte[] data,
 			uint sequenceNumber,
@@ -408,7 +409,12 @@ public static partial class TestBuilders
 			ulong granulePosition = 0,
 			byte[]? segmentTable = null)
 		{
+			// RFC 3533 §6: the number of lacing values is one byte, so a page holds at most 255 of them. The table given
+			// is at fault, or else the data the table is made from.
+			var tableFrom = segmentTable is null ? nameof (data) : nameof (segmentTable);
 			segmentTable ??= CreateSegmentTable (data.Length);
+			if (segmentTable.Length > 255)
+				throw new ArgumentException ($"{segmentTable.Length} lacing values do not fit the one-byte count of a page.", tableFrom);
 			using var builder = new BinaryDataBuilder ();
 
 			builder.Add (TestConstants.Magic.Ogg);
@@ -1140,9 +1146,9 @@ public static partial class TestBuilders
 			for (var i = 0; i < packets; i++)
 				audio[i] = [0xF8, 0x00, 0x00];
 			return [
-				.. OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0),
-				.. OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1),
-				.. OggPageHelper.BuildOggPage (audio, OggPageFlags.EndOfStream, granule, serial, 2),
+				.. Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream, serial),
+				.. Ogg.CreatePage (tags, 1, OggPageFlags.None, serial),
+				.. Ogg.CreatePageOfPackets (audio, 2, OggPageFlags.EndOfStream, serial, granule),
 			];
 		}
 
@@ -1151,11 +1157,11 @@ public static partial class TestBuilders
 			var head = CreateOpusHeadPacket (channels: 2, preSkip: 0);
 			var tags = CreateOpusTagsPacket (new TagLibSharp2.Xiph.VorbisComment { Title = "Link" });
 			var bytes = new List<byte> ();
-			bytes.AddRange (OggPageHelper.BuildOggPage ([head], OggPageFlags.BeginOfStream, 0, serial, 0));
-			bytes.AddRange (OggPageHelper.BuildOggPage ([tags], OggPageFlags.None, 0, serial, 1));
+			bytes.AddRange (Ogg.CreatePage (head, 0, OggPageFlags.BeginOfStream, serial));
+			bytes.AddRange (Ogg.CreatePage (tags, 1, OggPageFlags.None, serial));
 			for (var i = 0; i < audioPages; i++) {
 				var flags = i == audioPages - 1 ? OggPageFlags.EndOfStream : OggPageFlags.None;
-				bytes.AddRange (OggPageHelper.BuildOggPage ([packet], flags, (ulong)(i + 1) * 960, serial, (uint)(i + 2)));
+				bytes.AddRange (Ogg.CreatePage (packet, (uint)(i + 2), flags, serial, granulePosition: (ulong)(i + 1) * 960));
 			}
 
 			return [.. bytes];
