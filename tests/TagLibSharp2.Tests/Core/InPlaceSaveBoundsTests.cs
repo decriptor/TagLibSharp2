@@ -93,14 +93,13 @@ public sealed class InPlaceSaveBoundsTests
 			var read = MediaFile.Read (path);
 			Assert.IsTrue (read.IsSuccess, read.Error);
 			var file = (IMediaFile)read.File!;
+			// Every save is checked: one that fails allocates less than one that works, and would be the least.
 			var edits = 0;
-			FileWriteResult saved = default;
-			var allocated = Bounds.LeastAllocatedOutsidePools (() => {
+			return Bounds.LeastAllocatedOutsidePools (() => {
 				Edit (file, "Saved " + edits++);
-				saved = SavePath (file, null, sync: true, DefaultFileSystem.Instance).GetAwaiter ().GetResult ();
+				var saved = SavePath (file, null, sync: true, DefaultFileSystem.Instance).GetAwaiter ().GetResult ();
+				Assert.IsTrue (saved.IsSuccess, saved.Error);
 			});
-			Assert.IsTrue (saved.IsSuccess, saved.Error);
-			return allocated;
 		} finally {
 			Directory.Delete (dir, recursive: true);
 		}
