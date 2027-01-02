@@ -100,9 +100,17 @@ public partial class MatroskaFileTests
 		var file = MatroskaFile.Read (original).File!;
 
 		Assert.IsTrue (file.Tag.SetCustomField ("MY_FIELD", "x"));
-		var again = Reopen (file, original);
+		var again = Reopen (file, original, out var saved);
 
 		AssertCustom (again.Tag.GetCustomField ("MY_FIELD"), "x");
+		// In the file the save wrote, the Tags element holds one Tag, and the Tag its Targets, which a Tag must have
+		// (RFC 9559 section 5.1.8.1.1: minOccurs 1), and then the one SimpleTag.
+		var tags = Elements (TagsBody (saved)).Where (element => element.Id == 0x7373).ToList ();
+		Assert.AreEqual (1, tags.Count, "Tag elements");
+		var children = Elements (tags[0].Data);
+		Assert.AreEqual (2, children.Count, "elements of the Tag");
+		Assert.AreEqual (0x63C0ul, children[0].Id, "the Targets element's ID");
+		CollectionAssert.AreEqual (SimpleTag ("MY_FIELD", "x"), children[1].Whole);
 	}
 
 	[TestMethod]
