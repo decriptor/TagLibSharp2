@@ -96,7 +96,8 @@ public static class Bounds
 	/// <remarks>
 	/// For work that allocates nothing and has no count to observe, such as list shifts or hash-bucket collisions, which
 	/// <see cref="AssertCallsGrowLinearly"/> and <see cref="AssertLinearAllocation"/> cannot see. It compares two times
-	/// measured on the same machine, never an absolute limit. Load from other processes only adds time, so the least of
+	/// measured on the same machine, never an absolute limit, and does not count the time a garbage collection stops the
+	/// run. Load from other processes only adds time, so the least of
 	/// <paramref name="runs"/> runs of each size, the runs of the two sizes interleaved, is the estimate; a ratio at or over
 	/// <paramref name="bound"/> is measured again, up to <paramref name="attempts"/> times, before it fails. Quadratic
 	/// work measures about 64x on every attempt; load that slows only the large runs of one attempt does not repeat across
@@ -130,16 +131,18 @@ public static class Bounds
 		Assert.Fail ($"time grew from n = {n} to 8n on every attempt:{measured} linear is about 8x, quadratic 64x, the bound {bound:F0}x");
 	}
 
-	// A full collection first, so the run does not pay for garbage other tests left: a collection's cost grows with the
-	// heap, not with the input.
+	// A full collection first, so the run does not pay for garbage other tests left, and the time the run's own
+	// collections stop it is taken off: a collection's cost grows with the heap, not with the input. A run large
+	// enough to collect took 30 to 37 times as long as a run an eighth its size that did not, for linear work (#382).
 	static double Milliseconds (Action action)
 	{
 		GC.Collect ();
 		GC.WaitForPendingFinalizers ();
+		var paused = GC.GetTotalPauseDuration ();
 		var watch = System.Diagnostics.Stopwatch.StartNew ();
 		action ();
 		watch.Stop ();
-		return watch.Elapsed.TotalMilliseconds;
+		return (watch.Elapsed - (GC.GetTotalPauseDuration () - paused)).TotalMilliseconds;
 	}
 
 	static void AssertSeriesGrowsLinearly (long one, long two, long four, double slack, long absoluteFloor, long minPercentFloor, string what, string unit)
