@@ -170,6 +170,44 @@ public class BoundsTests
 		}, 10_000);
 	}
 
+	// A pool no other code rents from, so each rent below finds it empty and the pool allocates the array: 131,072
+	// one-byte elements for a rent of 100,000. The action keeps what it rents, so the next rent finds it empty again.
+	readonly record struct OneByte (byte Value);
+
+	[TestMethod]
+	[DoNotParallelize]
+	public void LeastAllocatedOutsidePools_AnArrayThePoolAllocates_IsNotCounted ()
+	{
+		var kept = new List<OneByte[]> (16);
+		void RentAndAllocate ()
+		{
+			kept.Add (System.Buffers.ArrayPool<OneByte>.Shared.Rent (100_000));
+			GC.KeepAlive (new byte[100_000]);
+		}
+
+		var all = Bounds.LeastAllocated (RentAndAllocate);
+		var outside = Bounds.LeastAllocatedOutsidePools (RentAndAllocate);
+
+		// An array is its elements and a 24-byte header.
+		Assert.AreEqual (100_024, outside, "the action's own array and nothing else");
+		Assert.IsGreaterThanOrEqualTo (100_024 + 131_072 + 24, all, "every run rented from an empty pool");
+	}
+
+	// With the pool holding the buffer, neither count includes it.
+	[TestMethod]
+	[DoNotParallelize]
+	public void LeastAllocatedOutsidePools_ARentThePoolHolds_CountsAsLeastAllocatedDoes ()
+	{
+		static void RentReturnAndAllocate ()
+		{
+			System.Buffers.ArrayPool<byte>.Shared.Return (System.Buffers.ArrayPool<byte>.Shared.Rent (100_000));
+			GC.KeepAlive (new byte[100_000]);
+		}
+
+		Assert.AreEqual (100_024, Bounds.LeastAllocated (RentReturnAndAllocate));
+		Assert.AreEqual (100_024, Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate));
+	}
+
 	// Ubuntu CI measured these on EveryIfdWalk_IsLinearInTheEntries: the n-to-2n step is zero or negative, and
 	// treating that step as 1 made an 80-byte bump at 4n look like 80x growth.
 	[TestMethod]

@@ -81,7 +81,8 @@ public sealed class InPlaceSaveBoundsTests
 		return [.. head, .. Sound (n)];
 	}
 
-	// The least a save over the source allocates once the object describes that file, edited each time.
+	// The least a save over the source allocates once the object describes that file, edited each time. The buffers
+	// the save rents are not counted: the pool allocates up to 135 KB of them when it holds none, whatever the payload.
 	static long InPlaceSave (byte[] bytes, string extension)
 	{
 		var dir = Path.Combine (Path.GetTempPath (), "tls-inplace-" + Guid.NewGuid ().ToString ("N"));
@@ -94,7 +95,7 @@ public sealed class InPlaceSaveBoundsTests
 			var file = (IMediaFile)read.File!;
 			var edits = 0;
 			FileWriteResult saved = default;
-			var allocated = Bounds.LeastAllocated (() => {
+			var allocated = Bounds.LeastAllocatedOutsidePools (() => {
 				Edit (file, "Saved " + edits++);
 				saved = SavePath (file, null, sync: true, DefaultFileSystem.Instance).GetAwaiter ().GetResult ();
 			});

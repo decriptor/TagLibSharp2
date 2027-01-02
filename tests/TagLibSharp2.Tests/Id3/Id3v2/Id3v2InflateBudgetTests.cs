@@ -426,7 +426,8 @@ public class Id3v2InflateBudgetTests
 
 	// The save's size check renders the tag only when a bound on its size could pass the limit (#275): the check itself
 	// allocates next to nothing for a tag with a 10 MB cover, and a save allocates one render of the tag and the copy of
-	// the audio, as main does, not a second render.
+	// the audio, as main does, not a second render. The 16 MiB buffer a render rents is not counted: the pool allocates
+	// it for one measurement and not the next, which is as much as the second render this looks for.
 	[TestMethod]
 	[DataRow ((byte)3)]
 	[DataRow ((byte)4)]
@@ -444,10 +445,10 @@ public class Id3v2InflateBudgetTests
 			file.Title = "warm";
 			Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "warm.mp3")).IsSuccess);
 			file.Title = "edited";
-			var render = Bounds.LeastAllocated (() => file.Id3v2Tag!.Render ());
+			var render = Bounds.LeastAllocatedOutsidePools (() => file.Id3v2Tag!.Render ());
 
 			var check = Bounds.LeastAllocated (() => Assert.IsNull (Id3v2Tag.SizeRefusal (file.Id3v2Tag)));
-			var save = Bounds.LeastAllocated (() => Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "out.mp3")).IsSuccess));
+			var save = Bounds.LeastAllocatedOutsidePools (() => Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "out.mp3")).IsSuccess));
 
 			Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
 			Assert.IsLessThan (render + 2 * MiB, save, $"render {render} bytes, save {save} bytes");
