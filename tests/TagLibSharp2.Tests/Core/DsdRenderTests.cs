@@ -49,6 +49,12 @@ public sealed class DsdRenderTests
 		var thrown = Assert.ThrowsExactly<InvalidOperationException> (() => Render (read.File!));
 
 		Assert.Contains ("source", thrown.Message);
+		// Both messages of this class hold "source". This is the one for a stream read: it names the format, says
+		// where the sound is and what to do.
+		Assert.AreEqual (
+			$"Cannot render this {(extension == ".dsf" ? "DSF" : "DFF")} file: its sound stayed in the stream it was read from, and a render needs a " +
+			"source path to read it from. Read the file from a path, or with ReadFromData without SkipPictures.",
+			thrown.Message);
 	}
 
 	[TestMethod]
@@ -65,6 +71,12 @@ public sealed class DsdRenderTests
 		var thrown = Assert.ThrowsExactly<InvalidOperationException> (() => Render (read.File!));
 
 		Assert.Contains ("source", thrown.Message);
+		// Both messages of this class hold "source". This is the one for a source that is gone: it names the format
+		// and gives the reason the read of the source failed, with its path.
+		Assert.AreEqual (
+			$"Cannot render this {(extension == ".dsf" ? "DSF" : "DFF")} file: its sound is read from the source file, which could not be read " +
+			$"(File not found: /a{extension}).",
+			thrown.Message);
 	}
 
 	// A path render reads the sound from the source. A source cut short since the read no longer holds it: before

@@ -101,6 +101,9 @@ public class DsdApiConsistencyTests
 
 		ulong sampleCount = result.File!.SampleCount;
 		Assert.IsTrue (sampleCount > 0);
+		// The fmt chunk's "Sample count" field, which the fixture sets to 2,822,400: one second a channel at
+		// DSD64 (DSF File Format Specification 1.01, FMT chunk).
+		Assert.AreEqual (2_822_400UL, sampleCount);
 	}
 
 	[TestMethod]
@@ -113,6 +116,10 @@ public class DsdApiConsistencyTests
 
 		ulong sampleCount = result.File!.SampleCount;
 		Assert.IsTrue (sampleCount > 0);
+		// DSDIFF stores no count. The fixture's DSD sound data chunk is 4,096 bytes for two channels, each byte
+		// eight one-bit samples of one channel (DSDIFF 1.5, DSD Sound Data Chunk): 4,096 x 8 / 2 = 16,384 samples
+		// a channel.
+		Assert.AreEqual (16_384UL, sampleCount);
 	}
 
 	// ===== SaveToFile API Consistency Tests =====

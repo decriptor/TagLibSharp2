@@ -736,6 +736,9 @@ public sealed class FileHelperTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
+		// The file system's own message is "Access denied" too, so the line above passes on it alone. The result
+		// names the kind of failure and then gives that message.
+		Assert.AreEqual ("Access denied: Access denied", result.Error);
 	}
 
 	[TestMethod]
@@ -782,6 +785,8 @@ public sealed class FileHelperTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
+		// The file system's own message is "Access denied" too: the result names the kind of failure before it.
+		Assert.AreEqual ("Access denied: Access denied", result.Error);
 	}
 
 	[TestMethod]
@@ -797,6 +802,7 @@ public sealed class FileHelperTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "cancelled");
+		Assert.AreEqual ("Operation was cancelled", result.Error);
 	}
 }
 
@@ -1004,6 +1010,10 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
+		// The file system's own message is "Access denied" too: the result names the kind of failure before it.
+		Assert.AreEqual ("Access denied: Access denied", result.Error);
+		// The destination was never there, and the temporary file the bytes went to is gone again.
+		Assert.IsEmpty (fs.GetAllFiles ());
 	}
 
 	[TestMethod]
@@ -1033,6 +1043,7 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "cancelled");
+		Assert.AreEqual ("Operation was cancelled", result.Error);
 	}
 
 	[TestMethod]
@@ -1525,6 +1536,26 @@ public sealed class AtomicFileWriterTests
 		Assert.IsTrue (mock.FileExists ("/dir/notes.tmp"));
 		Assert.IsTrue (mock.FileExists ("/other/.taglib_old.tmp"));
 		CollectionAssert.AreEqual (new byte[] { 4, 5 }, mock.ReadAllBytes ("/dir/song.bin"));
+
+		// None of the names above is the name a save gives its temporary file (".taglib_", 32 hex digits, ".tmp"),
+		// so a sweep passes them over before it asks for an age. These two have that name, in a directory no other
+		// save has swept and under the test's clock: the one with an age of two days is deleted, so the sweep ran,
+		// and the one the file system has no age for is kept.
+		var dir = Path.DirectorySeparatorChar + "tls-" + Guid.NewGuid ().ToString ("N");
+		var aged = Path.Combine (dir, HexTempName ('a'));
+		var unaged = Path.Combine (dir, HexTempName ('b'));
+		mock.AddFile (aged, [7]);
+		mock.AddFile (unaged, [8]);
+		var now = new DateTime (2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+		fs.LastWrite[aged] = now.AddHours (-48);
+		using (AtomicFileWriter.OverrideSweepClockForTests (() => now, TimeSpan.FromHours (1))) {
+			var swept = AtomicFileWriter.Write (Path.Combine (dir, "song.bin"), [6], fs);
+
+			Assert.IsTrue (swept.IsSuccess, swept.Error);
+			Assert.IsFalse (mock.FileExists (aged), "the sweep deletes a temporary file two days old");
+			Assert.IsTrue (mock.FileExists (unaged), "a temporary file of unknown age is kept");
+			CollectionAssert.AreEqual (new byte[] { 8 }, mock.ReadAllBytes (unaged));
+		}
 	}
 
 	[TestMethod]

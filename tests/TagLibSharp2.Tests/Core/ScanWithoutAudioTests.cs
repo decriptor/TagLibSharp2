@@ -256,6 +256,9 @@ public class ScanWithoutAudioTests
 			Assert.IsTrue (IndexOf (written, Payload ()) >= 0, "payload bytes were not copied");
 		} else {
 			Assert.IsTrue (IndexOf (written, Marker ()) >= 0, "audio page body was not copied");
+			// One marker passes with most of the audio lost. Each of the sixteen Ogg audio pages holds it, and the
+			// save holds as many as the file it was read from.
+			Assert.AreEqual (Bytes.Count (original, Marker ()), Bytes.Count (written, Marker ()), "audio page bodies that were copied");
 		}
 	}
 

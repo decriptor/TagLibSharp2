@@ -202,6 +202,11 @@ public class CombinedTagTests
 
 		Assert.AreEqual (2, combined.Pictures.Length,
 			"duplicate front cover across tags dedupes; distinct back cover remains");
+		// Which two: the front cover once, from the first tag, then the back cover the second tag adds.
+		Assert.AreEqual (PictureType.FrontCover, combined.Pictures[0].PictureType);
+		CollectionAssert.AreEqual (sharedBytes, combined.Pictures[0].PictureData.ToArray ());
+		Assert.AreEqual (PictureType.BackCover, combined.Pictures[1].PictureType);
+		CollectionAssert.AreEqual (new byte[] { 0x03 }, combined.Pictures[1].PictureData.ToArray ());
 	}
 
 	/// <summary>
