@@ -184,14 +184,10 @@ public class AsfFileRoundTripTests
 		var written3 = file3.Render (written2);
 		var size3 = written3.Length;
 
-		// Assert: Sizes should be stable (allowing for small padding variations)
-		var maxDelta = Math.Max (size1, size2) * 0.1; // Allow 10% variance for padding
-		Assert.IsTrue (
-			Math.Abs (size2 - size1) <= maxDelta,
-			$"Size grew unexpectedly from {size1} to {size2}");
-		Assert.IsTrue (
-			Math.Abs (size3 - size2) <= maxDelta,
-			$"Size grew unexpectedly from {size2} to {size3}");
+		// Assert: nothing was edited, so each write is the length of the file it was read from.
+		Assert.AreEqual (original.Length, size1, "the first write");
+		Assert.AreEqual (original.Length, size2, "the second write");
+		Assert.AreEqual (original.Length, size3, "the third write");
 	}
 
 	[TestMethod]
