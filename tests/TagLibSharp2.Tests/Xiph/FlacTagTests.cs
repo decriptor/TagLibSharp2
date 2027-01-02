@@ -77,6 +77,36 @@ public class FlacTagTests
 			"Tag.Pictures must surface METADATA_BLOCK_PICTURE entries (Vorbis Comment spec)");
 	}
 
+	// The same, in a file no library code wrote (XiphSpec): "fLaC", STREAMINFO and a VORBIS_COMMENT block flagged last
+	// (RFC 9639 §8.1, §8.6) that holds a title and a METADATA_BLOCK_PICTURE field, whose value is the base64 (RFC 4648
+	// §4) of a PICTURE block's body (RFC 9639 §8.8), as https://wiki.xiph.org/VorbisComment#METADATA_BLOCK_PICTURE
+	// gives it. Every field of the picture differs from every other. Its 52 bytes encode with two '=' of padding.
+	[TestMethod]
+	public void Tag_Pictures_ReadsAMetadataBlockPictureFieldWrittenFromTheSpecification ()
+	{
+		byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x05];
+		var field = "METADATA_BLOCK_PICTURE=" + Convert.ToBase64String (XiphSpec.Picture (3, "image/jpeg", "Front", 300, 200, 24, 0, jpeg));
+		Assert.EndsWith ("==", field);
+		byte[] data = [
+			.. "fLaC"u8,
+			.. TestBuilders.Flac.CreateMetadataBlock (0, TestBuilders.Flac.CreateStreamInfoBody (44100, 2, 16, 88200)),
+			.. TestBuilders.Flac.CreateMetadataBlock (4, XiphSpec.CommentHeader ("Encoder 1.0", "TITLE=Dawn", field), last: true)];
+
+		var result = FlacFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.HasCount (0, result.File!.Pictures, "the file has no PICTURE block");
+		var tag = result.File.Tag!;
+		Assert.AreEqual ("Dawn", tag.Title);
+		Assert.HasCount (1, tag.Pictures);
+		var picture = tag.Pictures[0];
+		Assert.AreEqual (
+			"FrontCover image/jpeg 'Front' data FFD8FFE005",
+			$"{picture.PictureType} {picture.MimeType} '{picture.Description}' data {Convert.ToHexString (picture.PictureData.ToArray ())}");
+		var flac = Assert.IsInstanceOfType<FlacPicture> (picture);
+		Assert.AreEqual ("300x200 depth 24 colours 0", $"{flac.Width}x{flac.Height} depth {flac.ColorDepth} colours {flac.ColorCount}");
+	}
+
 	/// <summary>
 	/// Setting <see cref="FlacFile.Tag"/>.Pictures must write to the canonical FLAC
 	/// PICTURE metadata blocks (per RFC 9639 §8.8), not the legacy METADATA_BLOCK_PICTURE
@@ -154,7 +184,9 @@ public class FlacTagTests
 	/// This duplicated-storage state is a real-world pattern: some older taggers
 	/// write to both locations for compatibility, and modern libraries (TagLib,
 	/// Mutagen, Jaudiotagger) all dedupe on read so callers see one entry per
-	/// logical picture. The dedup key is (PictureType, MimeType, PictureData).
+	/// logical picture. Two pictures are the same when every field is: type, media type, description, width, height,
+	/// colour depth, colour count and data: FlacPictureWriteBackTests shows two that differ only in the description,
+	/// or only in the dimensions, as two pictures.
 	/// </remarks>
 	[TestMethod]
 	public void Tag_Pictures_DedupesWhenBothSourcesHoldSamePicture ()
