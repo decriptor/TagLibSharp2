@@ -45,6 +45,8 @@ public class MediaFileAsyncTests
 		// Assert
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
+		// The failure says what went wrong and names the path that was asked for.
+		Assert.AreEqual ("File not found: " + path, result.Error);
 	}
 
 	[TestMethod]
@@ -66,17 +68,14 @@ public class MediaFileAsyncTests
 			var cts = new CancellationTokenSource ();
 			cts.Cancel ();
 
-			// Act & Assert - cancellation might be checked at different points
-			// depending on implementation, so we just verify it doesn't throw
-			// other exceptions and handles the token gracefully
-			try {
-				var result = await MediaFile.ReadAsync (tempPath, cancellationToken: cts.Token);
-				// If it completes without checking cancellation, that's OK
-				// Some implementations may not check after file read completes
-				Assert.IsNotNull (result);
-			} catch (OperationCanceledException) {
-				// Expected when cancellation is properly checked
-			}
+			// Act - the token is cancelled before the call, so the read cannot finish first
+			var result = await MediaFile.ReadAsync (tempPath, cancellationToken: cts.Token);
+
+			// Assert - a path read reports a cancellation as a failure result, as it reports a missing file. It
+			// neither throws nor returns the file it was told not to read.
+			Assert.IsFalse (result.IsSuccess);
+			Assert.IsNull (result.File);
+			Assert.AreEqual ("Operation was cancelled", result.Error);
 		} finally {
 			File.Delete (tempPath);
 		}
@@ -102,5 +101,7 @@ public class MediaFileAsyncTests
 		// Assert
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
+		// The failure says what went wrong and names the path that was asked for.
+		Assert.AreEqual ("File not found: " + path, result.Error);
 	}
 }

@@ -18,6 +18,9 @@ public sealed class MockFileSystem : IFileSystem
 		_files[path] = data;
 	}
 
+	/// <summary>The message of the exception an inaccessible file throws.</summary>
+	public string DeniedMessage { get; set; } = "Access denied";
+
 	public void MarkInaccessible (string path)
 	{
 		_inaccessibleFiles.Add (path);
@@ -28,7 +31,7 @@ public sealed class MockFileSystem : IFileSystem
 	public Stream OpenRead (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (path, out var data))
 			throw new FileNotFoundException ("File not found", path);
 		return new MemoryStream (data, writable: false);
@@ -37,7 +40,7 @@ public sealed class MockFileSystem : IFileSystem
 	public Stream OpenReadWrite (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (path, out var data))
 			throw new FileNotFoundException ("File not found", path);
 		return new MemoryStream (data);
@@ -46,7 +49,7 @@ public sealed class MockFileSystem : IFileSystem
 	public Stream Create (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		var stream = new Stored (this, path);
 		_files[path] = [];
 		return stream;
@@ -78,7 +81,7 @@ public sealed class MockFileSystem : IFileSystem
 	public byte[] ReadAllBytes (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (path, out var data))
 			throw new FileNotFoundException ("File not found", path);
 		return data;
@@ -93,7 +96,7 @@ public sealed class MockFileSystem : IFileSystem
 	public void WriteAllBytes (string path, ReadOnlySpan<byte> data)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		_files[path] = data.ToArray ();
 	}
 
@@ -107,14 +110,14 @@ public sealed class MockFileSystem : IFileSystem
 	public void Delete (string path)
 	{
 		if (_inaccessibleFiles.Contains (path))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		_files.Remove (path);
 	}
 
 	public void Move (string sourcePath, string destinationPath)
 	{
 		if (_inaccessibleFiles.Contains (sourcePath) || _inaccessibleFiles.Contains (destinationPath))
-			throw new UnauthorizedAccessException ("Access denied");
+			throw new UnauthorizedAccessException (DeniedMessage);
 		if (!_files.TryGetValue (sourcePath, out var data))
 			throw new FileNotFoundException ("Source file not found", sourcePath);
 		_files[destinationPath] = data;
@@ -661,38 +664,6 @@ public sealed class FileSystemTests
 		var instance2 = DefaultFileSystem.Instance;
 		Assert.AreSame (instance1, instance2);
 	}
-
-	[TestMethod]
-	public void MockFileSystem_FileExists_ReturnsTrueForAddedFile ()
-	{
-		var fs = new MockFileSystem ();
-		fs.AddFile ("/test.txt", [1, 2, 3]);
-
-		Assert.IsTrue (fs.FileExists ("/test.txt"));
-		Assert.IsFalse (fs.FileExists ("/other.txt"));
-	}
-
-	[TestMethod]
-	public void MockFileSystem_ReadAllBytes_ReturnsData ()
-	{
-		var fs = new MockFileSystem ();
-		byte[] data = [1, 2, 3, 4, 5];
-		fs.AddFile ("/test.bin", data);
-
-		var result = fs.ReadAllBytes ("/test.bin");
-
-		CollectionAssert.AreEqual (data, result);
-	}
-
-	[TestMethod]
-	public void MockFileSystem_ReadAllBytes_ThrowsForInaccessible ()
-	{
-		var fs = new MockFileSystem ();
-		fs.AddFile ("/test.bin", [1]);
-		fs.MarkInaccessible ("/test.bin");
-
-		Assert.ThrowsExactly<UnauthorizedAccessException> (() => fs.ReadAllBytes ("/test.bin"));
-	}
 }
 
 [TestClass]
@@ -730,12 +701,16 @@ public sealed class FileHelperTests
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/protected.txt", [1, 2, 3]);
 		fs.MarkInaccessible ("/protected.txt");
+		fs.DeniedMessage = "locked by the test";
 
 		var result = FileHelper.SafeReadAllBytes ("/protected.txt", fs);
 
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
+		// The result names the kind of failure and then gives the file system's message, which is the test's own
+		// here so that the two cannot be taken for each other.
+		Assert.AreEqual ("Access denied: locked by the test", result.Error);
 	}
 
 	[TestMethod]
@@ -776,12 +751,15 @@ public sealed class FileHelperTests
 		var fs = new MockFileSystem ();
 		fs.AddFile ("/protected.txt", [1, 2, 3]);
 		fs.MarkInaccessible ("/protected.txt");
+		fs.DeniedMessage = "locked by the test";
 
 		var result = await FileHelper.SafeReadAllBytesAsync ("/protected.txt", fs);
 
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
+		// The result names the kind of failure and then gives the file system's message, the test's own here.
+		Assert.AreEqual ("Access denied: locked by the test", result.Error);
 	}
 
 	[TestMethod]
@@ -797,6 +775,7 @@ public sealed class FileHelperTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "cancelled");
+		Assert.AreEqual ("Operation was cancelled", result.Error);
 	}
 }
 
@@ -997,6 +976,7 @@ public sealed class AtomicFileWriterTests
 	{
 		var fs = new MockFileSystem ();
 		fs.MarkInaccessible ("/test.bin");
+		fs.DeniedMessage = "locked by the test";
 		byte[] data = [1, 2, 3];
 
 		var result = AtomicFileWriter.Write ("/test.bin", data, fs);
@@ -1004,6 +984,10 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "Access denied");
+		// The result names the kind of failure and then gives the file system's message, the test's own here.
+		Assert.AreEqual ("Access denied: locked by the test", result.Error);
+		// The destination was never there, and the temporary file the bytes went to is gone again.
+		Assert.IsEmpty (fs.GetAllFiles ());
 	}
 
 	[TestMethod]
@@ -1033,6 +1017,7 @@ public sealed class AtomicFileWriterTests
 		Assert.IsFalse (result.IsSuccess);
 		Assert.IsNotNull (result.Error);
 		StringAssert.Contains (result.Error, "cancelled");
+		Assert.AreEqual ("Operation was cancelled", result.Error);
 	}
 
 	[TestMethod]
@@ -1525,6 +1510,26 @@ public sealed class AtomicFileWriterTests
 		Assert.IsTrue (mock.FileExists ("/dir/notes.tmp"));
 		Assert.IsTrue (mock.FileExists ("/other/.taglib_old.tmp"));
 		CollectionAssert.AreEqual (new byte[] { 4, 5 }, mock.ReadAllBytes ("/dir/song.bin"));
+
+		// None of the names above is the name a save gives its temporary file (".taglib_", 32 hex digits, ".tmp"),
+		// so a sweep passes them over before it asks for an age. These two have that name, in a directory no other
+		// save has swept and under the test's clock: the one with an age of two days is deleted, so the sweep ran,
+		// and the one the file system has no age for is kept.
+		var dir = Path.DirectorySeparatorChar + "tls-" + Guid.NewGuid ().ToString ("N");
+		var aged = Path.Combine (dir, HexTempName ('a'));
+		var unaged = Path.Combine (dir, HexTempName ('b'));
+		mock.AddFile (aged, [7]);
+		mock.AddFile (unaged, [8]);
+		var now = new DateTime (2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+		fs.LastWrite[aged] = now.AddHours (-48);
+		using (AtomicFileWriter.OverrideSweepClockForTests (() => now, TimeSpan.FromHours (1))) {
+			var swept = AtomicFileWriter.Write (Path.Combine (dir, "song.bin"), [6], fs);
+
+			Assert.IsTrue (swept.IsSuccess, swept.Error);
+			Assert.IsFalse (mock.FileExists (aged), "the sweep deletes a temporary file two days old");
+			Assert.IsTrue (mock.FileExists (unaged), "a temporary file of unknown age is kept");
+			CollectionAssert.AreEqual (new byte[] { 8 }, mock.ReadAllBytes (unaged));
+		}
 	}
 
 	[TestMethod]

@@ -188,11 +188,11 @@ public class CombinedTagTests
 	{
 		var sharedBytes = new byte[] { 0x01, 0x02 };
 		var primary = new Id3v2Tag ();
-		primary.Pictures = [new FlacPicture ("image/jpeg", PictureType.FrontCover, "",
+		primary.Pictures = [new FlacPicture ("image/jpeg", PictureType.FrontCover, "first tag's",
 			new BinaryData (sharedBytes), 0, 0, 0, 0)];
 		var secondary = new Id3v2Tag ();
 		secondary.Pictures = [
-			new FlacPicture ("image/jpeg", PictureType.FrontCover, "",
+			new FlacPicture ("image/jpeg", PictureType.FrontCover, "second tag's",
 				new BinaryData (sharedBytes), 0, 0, 0, 0),
 			new FlacPicture ("image/jpeg", PictureType.BackCover, "",
 				new BinaryData (new byte[] { 0x03 }), 0, 0, 0, 0),
@@ -202,6 +202,14 @@ public class CombinedTagTests
 
 		Assert.AreEqual (2, combined.Pictures.Length,
 			"duplicate front cover across tags dedupes; distinct back cover remains");
+		// Which two: the front cover once, from the first tag, then the back cover the second tag adds. The two
+		// front covers differ only in their descriptions, which are not part of what makes them the same picture,
+		// so the description says which tag's copy was kept.
+		Assert.AreEqual (PictureType.FrontCover, combined.Pictures[0].PictureType);
+		Assert.AreEqual ("first tag's", combined.Pictures[0].Description);
+		CollectionAssert.AreEqual (sharedBytes, combined.Pictures[0].PictureData.ToArray ());
+		Assert.AreEqual (PictureType.BackCover, combined.Pictures[1].PictureType);
+		CollectionAssert.AreEqual (new byte[] { 0x03 }, combined.Pictures[1].PictureData.ToArray ());
 	}
 
 	/// <summary>

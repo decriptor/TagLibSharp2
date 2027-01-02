@@ -376,40 +376,4 @@ public sealed class PathSaveCancellationTests
 			audio[i] = (byte)(i + 1);
 		return audio;
 	}
-
-	[TestMethod]
-	public async Task Probe_ForwardsTheStore_AndAnUnseekableSourceHidesItsLength ()
-	{
-		var fs = new ProbeFileSystem ();
-		fs.Add ("/in.bin", new byte[] { 1, 2, 3, 4 });
-		CollectionAssert.AreEqual (new byte[] { 1, 2, 3, 4 }, fs.ReadAllBytes ("/in.bin"));
-		CollectionAssert.AreEqual (new byte[] { 1, 2, 3, 4 }, await fs.ReadAllBytesAsync ("/in.bin"));
-		fs.WriteAllBytes ("/out.bin", new byte[] { 5 });
-		await fs.WriteAllBytesAsync ("/out-async.bin", new byte[] { 6 });
-		using (var readWrite = fs.OpenReadWrite ("/out.bin"))
-			Assert.IsTrue (readWrite.CanRead);
-		using (var created = fs.Create ("/new.bin"))
-			created.Write (new byte[] { 7 }, 0, 1);
-		fs.Move ("/out.bin", "/moved.bin");
-		Assert.IsTrue (fs.FileExists ("/moved.bin"));
-		fs.Delete ("/moved.bin");
-		Assert.IsFalse (fs.FileExists ("/moved.bin"));
-		Assert.AreEqual ("a.bin", fs.GetFileName ("/dir/a.bin"));
-		Assert.AreEqual (Path.GetDirectoryName ("/dir/a.bin"), fs.GetDirectoryName ("/dir/a.bin"));
-		Assert.AreEqual (Path.Combine ("a", "b"), fs.CombinePath ("a", "b"));
-
-		fs.Seekable = false;
-		using var source = fs.OpenRead ("/in.bin");
-		Assert.IsFalse (source.CanSeek);
-		Assert.IsFalse (source.CanWrite);
-		Assert.IsTrue (source.CanRead);
-		Assert.ThrowsExactly<NotSupportedException> (() => _ = source.Length);
-		Assert.ThrowsExactly<NotSupportedException> (() => _ = source.Position);
-		Assert.ThrowsExactly<NotSupportedException> (() => source.Position = 0);
-		Assert.ThrowsExactly<NotSupportedException> (() => source.Seek (0, SeekOrigin.Begin));
-		Assert.ThrowsExactly<NotSupportedException> (() => source.SetLength (1));
-		Assert.ThrowsExactly<NotSupportedException> (() => source.Write (new byte[1], 0, 1));
-		source.Flush ();
-		Assert.AreEqual (1, source.Read (new byte[1], 0, 1));
-	}
 }

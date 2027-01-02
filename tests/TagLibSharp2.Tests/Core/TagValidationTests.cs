@@ -258,4 +258,64 @@ public class TagValidationTests
 
 		Assert.IsTrue (result.IsValid);
 	}
+
+	// The edges of what Validate warns about. The year and tempo ranges are the ones its warnings name to the caller,
+	// "1000-2200" and "20-999": a value on an end of a range is inside it, and the next value out is not.
+	[TestMethod]
+	[DataRow ("0999", true)]
+	[DataRow ("1000", false)]
+	[DataRow ("2200", false)]
+	[DataRow ("2201", true)]
+	public void Validate_Year_WarnsOnlyOutsideTheRangeItsWarningNames (string year, bool warns)
+	{
+		var tag = new TagLibSharp2.Xiph.VorbisComment { Year = year };
+		Assert.AreEqual (year, tag.Year, "the tag holds the year it was given");
+
+		var issues = tag.Validate ().AllIssues.Where (issue => issue.Field == "Year").ToList ();
+
+		Assert.HasCount (warns ? 1 : 0, issues);
+		if (warns) {
+			Assert.AreEqual (ValidationSeverity.Warning, issues[0].Severity);
+			Assert.AreEqual ($"Year ({year}) is outside reasonable range (1000-2200)", issues[0].Message);
+		}
+	}
+
+	[TestMethod]
+	[DataRow (19u, true)]
+	[DataRow (20u, false)]
+	[DataRow (999u, false)]
+	[DataRow (1000u, true)]
+	public void Validate_BeatsPerMinute_WarnsOnlyOutsideTheRangeItsWarningNames (uint bpm, bool warns)
+	{
+		var tag = new TagLibSharp2.Xiph.VorbisComment { BeatsPerMinute = bpm };
+
+		var issues = tag.Validate ().AllIssues.Where (issue => issue.Field == "BeatsPerMinute").ToList ();
+
+		Assert.HasCount (warns ? 1 : 0, issues);
+		if (warns) {
+			Assert.AreEqual (ValidationSeverity.Warning, issues[0].Severity);
+			Assert.AreEqual ($"BPM ({bpm}) is outside typical range (20-999)", issues[0].Message);
+		}
+	}
+
+	// An ISRC is twelve characters: two for the country, three for the registrant, two for the year and five for the
+	// designation; the hyphens it is printed with are not part of it (ISO 3901). One character fewer or more is an
+	// error, with the hyphens or without.
+	[TestMethod]
+	[DataRow ("USRC1760783", true)]
+	[DataRow ("USRC17607839", false)]
+	[DataRow ("USRC176078390", true)]
+	[DataRow ("US-RC1-76-0783", true)]
+	[DataRow ("US-RC1-76-07839", false)]
+	[DataRow ("US-RC1-76-078390", true)]
+	public void Validate_Isrc_IsAnErrorUnlessItHasTwelveCharacters (string isrc, bool error)
+	{
+		var tag = new TagLibSharp2.Xiph.VorbisComment { Isrc = isrc };
+
+		var issues = tag.Validate ().AllIssues.Where (issue => issue.Field == "ISRC").ToList ();
+
+		Assert.HasCount (error ? 1 : 0, issues);
+		if (error)
+			Assert.AreEqual (ValidationSeverity.Error, issues[0].Severity);
+	}
 }
