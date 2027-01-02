@@ -474,6 +474,54 @@ public class AsfAttributeNameTests
 		CollectionAssert.AreEqual (Descriptors (Descriptor ("Kept", 0, Text ("k"))), ExtendedContentDescription (file.Render (original)), "no picture");
 	}
 
+	// ASF_Language_List_Object, 7C4346A9-EFE0-4BFC-B229-393EDE415C85 (ASF specification §10.2), as stored, with its
+	// Object Size (33) and its data (§4.6): a Language ID Records Count of 1, then one record, a Language ID Length
+	// BYTE (6) and the Language ID "en" in UTF-16LE with its terminator. It is an object of the Header Extension
+	// Object that is neither of the two metadata objects.
+	static readonly byte[] LanguageList = [
+		0xA9, 0x46, 0x43, 0x7C, 0xE0, 0xEF, 0xFC, 0x4B, 0xB2, 0x29, 0x39, 0x3E, 0xDE, 0x41, 0x5C, 0x85,
+		0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x01, 0x00,
+		0x06, 0x65, 0x00, 0x6E, 0x00, 0x00, 0x00,
+	];
+
+	static readonly string[] ThreeValues = ["One", "Two", "Three"];
+
+	/// <summary>
+	/// A list of several values. "For tags which can be in ExtendedContentDescription (WM/Composer) write the first
+	/// value there and the rest in MetadataLibrary", of the keys that "support multiple values in Win8", WM/Genre and
+	/// WM/Composer among them (https://mutagen-specs.readthedocs.io/en/latest/asf/index.html, "Multiple Values").
+	/// The Metadata Library Object's data is a Description Records Count WORD, then per record a Language List Index
+	/// WORD, a Stream Number WORD (0: the file), a Name Length WORD, a Data Type WORD (0: Unicode string), a Data
+	/// Length DWORD, the name and the data (ASF specification §4.8). It is an object of the Header Extension Object,
+	/// whose other objects stay as they were. On the two files this test saves, exiftool 13.71 prints the attribute
+	/// three times (<c>Genre: Two</c>, <c>Genre: Three</c>, <c>Genre: One</c>, and the same for Composer), and
+	/// ffprobe 9.1 (<c>TAG:genre=One</c>, <c>TAG:composer=One</c>) and MediaInfo 26.12 (<c>Genre: One</c>,
+	/// <c>Composer: One</c>) print the first value.
+	/// </summary>
+	[TestMethod]
+	[DataRow ("Genres", "WM/Genre")]
+	[DataRow ("Composers", "WM/Composer")]
+	public void ListMember_SetThreeValues_WritesTheFirstAsADescriptorAndTheOthersAsLibraryRecords (string property, string attribute)
+	{
+		var original = AsfTestBuilder.CreateWmaFile (AsfTestBuilder.CreateHeaderExtensionObject (LanguageList));
+		var file = Read (original);
+
+		typeof (AsfTag).GetProperty (property)!.SetValue (file.Tag, ThreeValues);
+		var saved = file.Render (original);
+
+		CollectionAssert.AreEqual (Descriptors (Descriptor (attribute, 0, Text ("One"))), ExtendedContentDescription (saved), "the first value");
+		CollectionAssert.AreEqual (
+			(byte[])[0x02, 0x00, .. AsfTestBuilder.CreateMetadataRecord (attribute, "Two"), .. AsfTestBuilder.CreateMetadataRecord (attribute, "Three")],
+			ObjectData (saved, MetadataLibraryGuid), "the other values");
+
+		// The Header Extension Object holds the Language List Object as it was and the Metadata Library Object, and
+		// nothing else. ObjectData has checked its Data Size against the two.
+		var inExtension = HeaderObjects (saved).Extension;
+		Assert.AreEqual (2, inExtension.Count, "objects of the Header Extension Object");
+		Assert.AreEqual (1, inExtension.Count (o => saved.AsSpan (o.At, o.Size).SequenceEqual (LanguageList)), "the Language List Object, byte for byte");
+	}
+
 	static AsfFile Read (byte[] data)
 	{
 		var result = AsfFile.Read (data);

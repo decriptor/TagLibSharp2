@@ -1974,6 +1974,46 @@ public partial class MatroskaFileTests
 		Assert.AreEqual ("Web", tag.Album);
 	}
 
+	// A Tag whose TargetTypeValue is stored in four octets, 00 00 00 32 for 50: an Unsigned Integer Element is "from
+	// zero to eight octets" of a big-endian number (RFC 8794 section 7.2), so leading zero octets are the same value.
+	// #349's audit found this form in a file HandBrake wrote (TargetTypeValue 00000032).
+	static byte[] TagWithFourOctetLevel (byte level, params byte[][] simpleTags) =>
+		Master (0x7373, [Master (0x63C0, Element (0x68CA, [0, 0, 0, level])), .. simpleTags]);
+
+	[TestMethod]
+	public void Read_TargetTypeValueInFourOctets_IsTheLevelItsValueGives ()
+	{
+		var file = DocumentWithSegment (TagsElement (
+			TagWithFourOctetLevel (50, SimpleTag ("TITLE", "Album")),
+			TagWithFourOctetLevel (30, SimpleTag ("TITLE", "Track"))));
+
+		var tag = MatroskaFile.Read (file).File!.Tag;
+
+		Assert.AreEqual ("Track", tag.Title);
+		Assert.AreEqual ("Album", tag.Album);
+	}
+
+	[TestMethod]
+	public void Album_Set_OnATargetTypeValueInFourOctets_ReplacesThatTagsTitle ()
+	{
+		var original = DocumentWithSegment (
+			TagsElement (
+				TagWithFourOctetLevel (50, SimpleTag ("TITLE", "Album")),
+				TagWithFourOctetLevel (30, SimpleTag ("TITLE", "Track"))),
+			Cluster);
+		var file = MatroskaFile.Read (original).File!;
+
+		file.Tag.Album = "Renamed";
+		var again = Reopen (file, original, out var saved);
+
+		Assert.AreEqual ("Renamed", again.Tag.Album);
+		Assert.AreEqual ("Track", again.Tag.Title);
+		// The file still holds two Tags and the old album title is in neither: the edit found the album's Tag and did
+		// not add a second one at the same level.
+		Assert.AreEqual (2, Elements (TagsBody (saved)).Count (element => element.Id == 0x7373), "Tag elements");
+		Assert.AreEqual (0, Kit.Bytes.Count (saved, "Album"u8), "the old album title");
+	}
+
 	[TestMethod]
 	public void Read_TruncatedHeader_ReturnsFailure ()
 	{
