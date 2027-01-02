@@ -191,6 +191,161 @@ public static class Bounds
 		return least;
 	}
 
+	/// <summary>
+	/// <see cref="LeastAllocated"/>, less the arrays the shared byte and char pools allocated for the action's rents:
+	/// what the action allocates itself, whatever those pools hold.
+	/// </summary>
+	/// <remarks>
+	/// A rent that finds its bucket empty allocates the array, and whether it does is not the action's doing. The pool
+	/// drops what it holds after a full collection when memory is short, and <see cref="LeastAllocated"/> puts back
+	/// no buffer above 1 MiB, so a read that rents 16 MiB and 32 MiB counts 48 MiB more on one run than on the next
+	/// (#382). The pools report each array they allocate, on the renting thread
+	/// (<c>System.Buffers.ArrayPoolEventSource</c>), and this takes those arrays off the count, with what receiving
+	/// each report allocates. Only <see cref="System.Buffers.ArrayPool{T}.Shared"/> of bytes and of chars: an array
+	/// another pool allocates stays in the count. This does not see what the action rents, so a buffer the size of
+	/// the input, rented, is invisible to it: bound <see cref="RentedBytes"/> beside it. The listener is process-wide
+	/// while it lives: use this from a test that does not run beside others.
+	/// </remarks>
+	public static long LeastAllocatedOutsidePools (Action action, int runs = 3)
+	{
+		ArgumentNullException.ThrowIfNull (action);
+		action ();
+		using var pools = new PoolAllocations ();
+		var least = long.MaxValue;
+		for (var r = 0; r < Math.Max (runs, 1); r++) {
+			ReturnOneBufferToEachPoolBucket ();
+			var before = pools.Bytes;
+			var allocated = AllocatedBytes (action);
+			least = Math.Min (least, allocated - (pools.Bytes - before));
+		}
+
+		return least;
+	}
+
+	/// <summary>
+	/// The bytes of every array <paramref name="action"/> rents from the shared byte and char pools on this thread,
+	/// whether the pool held the array or allocated it.
+	/// </summary>
+	/// <remarks>
+	/// The other half of <see cref="LeastAllocatedOutsidePools"/>: memory the action takes from the pools, which that
+	/// count leaves out. Each rent is counted at the length of the array the pool hands out, which can be longer than
+	/// was asked for, from the pools' own events, so it is the same whatever the pools hold. The listener is process-wide
+	/// while it lives: use this from a test that does not run beside others.
+	/// </remarks>
+	public static long RentedBytes (Action action)
+	{
+		ArgumentNullException.ThrowIfNull (action);
+		using var pools = new PoolRents ();
+		action ();
+		return pools.Bytes;
+	}
+
+	const string PoolEvents = "System.Buffers.ArrayPoolEventSource";
+	static readonly int SharedBytePool = System.Buffers.ArrayPool<byte>.Shared.GetHashCode ();
+	static readonly int SharedCharPool = System.Buffers.ArrayPool<char>.Shared.GetHashCode ();
+
+	// The size in bytes of the elements of the array an event is about, when one of the two shared pools raised it,
+	// else 0. The events this reads carry the buffer's id, its length in elements and the pool's hash code first.
+	static long SharedPoolBytes (System.Diagnostics.Tracing.EventWrittenEventArgs eventData)
+	{
+		if (eventData.Payload is not { Count: >= 3 } payload || payload[1] is not int length || payload[2] is not int pool)
+			return 0;
+		return pool == SharedBytePool ? length : pool == SharedCharPool ? (long)sizeof (char) * length : 0;
+	}
+
+	/// <summary>
+	/// The bytes the shared byte and char pools allocate on the thread that made this, with what receiving a pool's
+	/// events allocates there.
+	/// </summary>
+	/// <remarks>
+	/// Event 2 (BufferAllocated) and event 6 (BufferDropped, a return to a full bucket) are the two a rent or a return
+	/// raises at this level, from any pool. Receiving either allocates, which is the listener's doing and is taken
+	/// off; the array is taken off only when a shared pool allocated it.
+	/// </remarks>
+	sealed class PoolAllocations : System.Diagnostics.Tracing.EventListener
+	{
+		const int BufferAllocated = 2;
+		const int BufferDropped = 6;
+		readonly int _thread = Environment.CurrentManagedThreadId;
+		readonly long _perEvent;
+		int _events;
+
+		public long Bytes { get; private set; }
+
+		// Measures what receiving one event allocates: 16-byte arrays are rented and held until the bucket is empty
+		// and the pool allocates three. What each of the three rents allocated beyond an array of that length
+		// allocated alone is the event; the least of the three is kept, as an allocation count can only be too high.
+		public PoolAllocations ()
+		{
+			var held = new List<byte[]> ();
+			var perEvent = long.MaxValue;
+			for (var misses = 0; misses < 3;) {
+				if (held.Count == 1 << 16)
+					throw new InvalidOperationException ("The shared array pool reported no allocation: are its events off?");
+				var events = _events;
+				var before = GC.GetAllocatedBytesForCurrentThread ();
+				var rented = System.Buffers.ArrayPool<byte>.Shared.Rent (16);
+				var allocated = GC.GetAllocatedBytesForCurrentThread () - before;
+				held.Add (rented);
+				if (_events == events)
+					continue;
+				misses++;
+				perEvent = Math.Min (perEvent, allocated - ArraySize (rented.Length));
+			}
+
+			foreach (var rented in held)
+				System.Buffers.ArrayPool<byte>.Shared.Return (rented);
+			_perEvent = perEvent;
+			Bytes = 0;
+		}
+
+		protected override void OnEventSourceCreated (System.Diagnostics.Tracing.EventSource eventSource)
+		{
+			if (eventSource.Name == PoolEvents)
+				EnableEvents (eventSource, System.Diagnostics.Tracing.EventLevel.Informational);
+		}
+
+		protected override void OnEventWritten (System.Diagnostics.Tracing.EventWrittenEventArgs eventData)
+		{
+			if (eventData.EventId is not (BufferAllocated or BufferDropped) || Environment.CurrentManagedThreadId != _thread)
+				return;
+			_events++;
+			Bytes += _perEvent;
+			if (eventData.EventId == BufferAllocated && SharedPoolBytes (eventData) is > 0 and var elements)
+				Bytes += ArraySize (elements);
+		}
+
+		// What an array of this many bytes of elements allocates: a header, then the elements, rounded up to a word.
+		static long ArraySize (long elementBytes) =>
+			Header + (elementBytes + IntPtr.Size - 1) / IntPtr.Size * IntPtr.Size;
+
+		// Measured on an array of one word, kept in a field so it is allocated on the heap and not on the stack.
+		static byte[]? s_kept;
+		static readonly long Header = AllocatedBytes (() => s_kept = new byte[IntPtr.Size]) - IntPtr.Size;
+	}
+
+	/// <summary>The bytes of the arrays the shared byte and char pools hand out on the thread that made this.</summary>
+	/// <remarks>Event 1 (BufferRented) is raised for every rent, with the length of the array handed out.</remarks>
+	sealed class PoolRents : System.Diagnostics.Tracing.EventListener
+	{
+		const int BufferRented = 1;
+		readonly int _thread = Environment.CurrentManagedThreadId;
+
+		public long Bytes { get; private set; }
+
+		protected override void OnEventSourceCreated (System.Diagnostics.Tracing.EventSource eventSource)
+		{
+			if (eventSource.Name == PoolEvents)
+				EnableEvents (eventSource, System.Diagnostics.Tracing.EventLevel.Verbose);
+		}
+
+		protected override void OnEventWritten (System.Diagnostics.Tracing.EventWrittenEventArgs eventData)
+		{
+			if (eventData.EventId == BufferRented && Environment.CurrentManagedThreadId == _thread)
+				Bytes += SharedPoolBytes (eventData);
+		}
+	}
+
 	// Rent from the largest bucket down while holding the arrays, so a small rent cannot take a larger bucket's
 	// only buffer, then return them smallest first so each bucket has one.
 	static void ReturnOneBufferToEachPoolBucket ()

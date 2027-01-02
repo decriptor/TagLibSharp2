@@ -280,6 +280,8 @@ A fix is new code, so steps (b) to (e) apply to it in full.
 | `Bounds.AssertAllocatesAtMost (limit, action)` | Fails with the count when a parse allocates past a bound. |
 | `Bounds.AssertLinearAllocation (build, run, n)` | Measures n, 2n and 4n, and fails when the second increment is more than 3× the first (linear work is 2×). This catches quadratic copies even behind a fixed cost. |
 | `Bounds.LeastAllocated (action)` | The least bytes `action` allocates after one warm-up, so a single noisy run does not set the bound. |
+| `Bounds.LeastAllocatedOutsidePools (action)` | `LeastAllocated` less the arrays the shared byte and char array pools allocate for the action's rents, so the count does not depend on what those pools hold. It does not see a rented buffer, so bound `Bounds.RentedBytes` beside it. For code that rents large buffers, in a test marked `[DoNotParallelize]`. |
+| `Bounds.RentedBytes (action)` | The bytes of every array the action rents from the shared byte and char array pools, whether the pool held it or not. A save that rents a buffer the size of its payload fails a bound on this. In a test marked `[DoNotParallelize]`. |
 | `Bytes.Count (data, needle)` | How many times a byte sequence occurs in `data`, including overlaps. |
 | `CountingStream` | Counts bytes read, reads and seeks, to pin that a stream path reads only what it needs. |
 | `Hostile.EveryTruncation (valid, read)` | Runs every prefix through `read`, then reports how many threw and the first lengths. |
