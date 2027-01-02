@@ -275,4 +275,38 @@ public class MonkeysAudioFileRoundTripTests
 			written[audio.Length..],
 			"the tag written");
 	}
+
+	/// <summary>
+	/// A title, an artist and a front cover saved onto a file with no tag are the tag another reader finds at its end:
+	/// the audio as it was, then a header, a Title item, an Artist item, a binary "Cover Art (Front)" item (the file
+	/// name, a zero byte, the image) and a footer (APE Tags Header and APE Tag Item,
+	/// https://wiki.hydrogenaud.io/index.php?title=APE_Tag_Item). ExifTool 13.71 reads the saved file as Title Saved
+	/// Title, Artist Saved Artist and CoverArtFrontDesc cover.jpg with 4 bytes of binary data; ffprobe 9.1 reads the
+	/// format tags Title=Saved Title and Artist=Saved Artist and an attached picture stream tagged
+	/// "Cover Art (Front)=cover.jpg". The audio has a seek table entry for its one frame, which ffprobe asks for.
+	/// </summary>
+	[TestMethod]
+	public void SavedTag_IsTheTagOutsideReadersRead ()
+	{
+		var audio = TestBuilders.MonkeysAudio.CreateNewFormat (
+			version: 3990, totalFrames: 1, finalFrameBlocks: 44100, seekTableBytes: 4, frameDataBytes: 3996);
+		byte[] image = [0xFF, 0xD8, 0xFF, 0xD9];
+		var read = MonkeysAudioFile.Read (audio);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		var tag = read.File!.EnsureApeTag ();
+		tag.Title = "Saved Title";
+		tag.Artist = "Saved Artist";
+		tag.Pictures = [new ApePicture ("cover.jpg", PictureType.FrontCover, new BinaryData (image))];
+
+		var saved = read.File.Render (audio);
+
+		CollectionAssert.AreEqual (audio, saved[..audio.Length], "the audio");
+		CollectionAssert.AreEqual (
+			TestBuilders.Ape.CreateItemTag (true, [
+				("Title", 0, "Saved Title"u8.ToArray ()),
+				("Artist", 0, "Saved Artist"u8.ToArray ()),
+				("Cover Art (Front)", 2, [.. "cover.jpg"u8, 0, .. image])]),
+			saved[audio.Length..],
+			"the tag written");
+	}
 }
