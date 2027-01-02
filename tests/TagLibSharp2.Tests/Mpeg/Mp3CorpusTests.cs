@@ -16,7 +16,7 @@ namespace TagLibSharp2.Tests.Mpeg;
 public sealed class Mp3CorpusTests
 {
 	// taglib-samples/sample.mp3: 11,815 bytes, written by LAME 3.99r, with an ID3v2.3 tag in front and an ID3v1 tag
-	// behind. The three readers agree on every tag value here.
+	// behind. The three readers agree on every ID3v2 value here; the ID3v1 values are as ExifTool shows that tag.
 	[TestMethod]
 	public void Corpus_SampleMp3_ReadsTheTagsTheReadersShow ()
 	{

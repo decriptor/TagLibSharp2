@@ -163,8 +163,9 @@ public class PopularimeterFrameTests
 		Assert.AreEqual (5, PopularimeterFrame.RatingToStars (255)); // 5 stars
 	}
 
-	// Both ends of each range Windows Explorer and Windows Media Player show as a number of stars: 1 to 31 is one star,
-	// 32 to 95 two, 96 to 159 three, 160 to 223 four and 224 to 255 five; 0 is no rating.
+	// Both ends of each range of the Windows convention for a POPM rating, the one whose written values are 1, 64, 128,
+	// 196 and 255: 1 to 31 reads as one star, 32 to 95 two, 96 to 159 three, 160 to 223 four and 224 to 255 five; 0 is
+	// no rating.
 	[TestMethod]
 	[DataRow (0, 0)]
 	[DataRow (1, 1)]

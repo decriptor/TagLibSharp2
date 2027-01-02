@@ -36,7 +36,7 @@ public sealed class AacCorpusTests
 		Assert.AreEqual (316, audio.FrameCount);
 		Assert.AreEqual (316 * 1024.0 / 44100, audio.Duration.TotalSeconds, 0.000001);
 		Assert.AreEqual (1261, file.Id3v2Size);
-		// The tag values ExifTool 13.71 and MediaInfo 26.12 show.
+		// ExifTool 13.71: the ID3v2.3 title and artist, and the ID3v1 album.
 		Assert.AreEqual ("AAC title", file.Id3v2Tag!.Title);
 		Assert.AreEqual ("AAC artist", file.Id3v2Tag.Artist);
 		Assert.AreEqual ("AAC album", file.Id3v1Tag!.Album);
