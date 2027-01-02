@@ -296,11 +296,12 @@ public class FlacFileTests
 		Assert.AreEqual (TimeSpan.FromSeconds (totalSamples / 44100.0), result.File!.Properties.Duration);
 	}
 
-	// The STREAMINFO values of four files of the FLAC decoder testbench, as metaflac 1.4 lists them (#351): subset/19
-	// (a sample rate of 35467 Hz), uncommon/05 (32 bits a sample, the most the 5-bit field holds), subset/43 (8
-	// channels, the most the 3-bit field holds) and uncommon/06 (768 kHz). RFC 9639 §8.2: the sample rate takes 20
-	// bits, the channels less one 3, the bits a sample less one 5 and the total samples 36; the length is the total
-	// over the rate. For subset/19 that is 353378 / 35467 = 9.9635718 s, and ffprobe prints 9.963572 for the file.
+	// The STREAMINFO values of four files of the FLAC decoder testbench, as #351's audit read them from the files with
+	// metaflac 1.4 and ffprobe: subset/19 (a sample rate of 35467 Hz), uncommon/05 (32 bits a sample, the most the
+	// 5-bit field holds), subset/43 (8 channels, the most the 3-bit field holds) and uncommon/06 (768 kHz). RFC 9639
+	// §8.2: the sample rate takes 20 bits, the channels less one 3, the bits a sample less one 5 and the total samples
+	// 36; the length is the total over the rate. For subset/19 that is 353378 / 35467 = 9.9635718 s, and ffprobe
+	// prints 9.963572 for the file.
 	[TestMethod]
 	[DataRow (35467, 2, 16, 353378UL)]
 	[DataRow (44100, 2, 32, 515577UL)]
