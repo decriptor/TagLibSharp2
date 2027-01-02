@@ -30,38 +30,23 @@ public sealed class WavInfoCharsetTests
 	[ContractTestMethod]
 	[DataRow ("Ünïcödé")]
 	[DataRow ("Ünïcödé 日本")]
-	public void InfoText_IsWindows1252_OrNamesItsCodePage (string title)
+	public void NonAsciiInfoText_IsUtf8_UnderACsetOf65001 (string title)
 	{
 		var fixture = FormatRegistry.Named ("wav.info");
 		var (result, written) = fixture.SaveElsewhere (file => file.Tag!.Title = title);
 		Assert.IsTrue (result.IsSuccess, result.Error);
 
+		// The fixture has no CSET chunk, and both titles hold a character outside ASCII, so the save writes one: code
+		// page 65001 and a country, language and dialect of 0 (MPIDS 1.0 "CSET": four 16-bit words), before LIST INFO.
+		// INAM is the title in that code page, UTF-8, as a ZSTR: its bytes and a terminating NUL (MPIDS 1.0 "INFO").
+		// "Ünïcödé" fits Windows-1252 and is written in UTF-8 all the same (#300): as Windows-1252 with no CSET, ffprobe
+		// 9.1 shows replacement characters for it (the remarks above).
 		var (_, name) = FindChunk (written!, "INAM");
 		var (csetAt, cset) = FindChunk (written!, "CSET");
-		if (cset is not null) {
-			// MPIDS 1.0 CSET is four 16-bit words: code page, country, language, dialect. Code page 0 is the
-			// spec's ISO 8859-1 default. INAM has to be that code page, and CSET has to precede LIST INFO.
-			var infoAt = FindListOffset (written!, "INFO");
-			Assert.IsGreaterThanOrEqualTo (8, cset.Length, "CSET is four 16-bit words");
-			Assert.IsTrue (infoAt < 0 || csetAt < infoAt, "CSET follows LIST INFO");
-			Assert.IsNotNull (name, "a CSET chunk with no INAM");
-			var codePage = BinaryPrimitives.ReadUInt16LittleEndian (cset);
-			var encoding = codePage switch {
-				0 or 28591 => Encoding.Latin1,
-				1252 => CodePagesEncodingProvider.Instance.GetEncoding (1252)!,
-				65001 => Encoding.UTF8,
-				_ => CodePagesEncodingProvider.Instance.GetEncoding (codePage) ?? Encoding.GetEncoding (codePage),
-			};
-			Assert.AreEqual (title, encoding.GetString (name).TrimEnd ('\0'), $"INAM is not code page {codePage}");
-			return;
-		}
-
-		// Windows-1252 holds Latin-1's letters (U+00A0 to U+00FF); a title past them needs a CSET.
-		var fits = title.All (c => c < 0x80 || c is >= '\u00A0' and <= '\u00FF');
-		var windows1252 = fits ? Encoding.Latin1.GetBytes (title + "\0") : null;
-
-		Assert.IsTrue (windows1252 is not null && name is not null && name.AsSpan ().SequenceEqual (windows1252),
-			$"INAM holds {Convert.ToHexString (name ?? [])} with no CSET chunk, which other readers decode as Windows-1252");
+		Assert.IsNotNull (cset, "a title outside ASCII is written with a CSET chunk");
+		CollectionAssert.AreEqual (new byte[] { 0xE9, 0xFD, 0, 0, 0, 0, 0, 0 }, cset, "CSET names code page 65001 and no country, language or dialect");
+		Assert.IsLessThan (FindListOffset (written!, "INFO"), csetAt, "CSET precedes LIST INFO");
+		CollectionAssert.AreEqual ((byte[])[.. Encoding.UTF8.GetBytes (title), 0], name, "INAM is the title in UTF-8 and a NUL");
 	}
 
 	[TestMethod]
