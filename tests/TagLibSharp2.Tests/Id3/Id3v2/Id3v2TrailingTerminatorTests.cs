@@ -385,6 +385,9 @@ public class Id3v2TrailingTerminatorTests
 		Assert.AreEqual ("AB", tag.Frames[0].Text);
 	}
 
+	// This leniency is the library's own, kept as a decision: no specification gives a text frame that starts with a
+	// terminator a value, and the other readers do not agree on one. Measured on an MP3 with a TIT2 of 00 00 'b' 00, in
+	// v2.3 and in v2.4: ffprobe 9.1 and MediaInfo 26.12 show no title, ExifTool 13.71 shows "/b".
 	[TestMethod]
 	public void Text_LeadingNul_ReadsTheFirstNonEmptyValue ()
 	{

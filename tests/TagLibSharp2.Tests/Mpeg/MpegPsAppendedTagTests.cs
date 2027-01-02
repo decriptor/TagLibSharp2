@@ -284,6 +284,15 @@ public sealed class MpegPsAppendedTagTests
 
 		var expectedTag = file.Id3v2Tag.Render (0, withFooter: true).ToArray ();
 		CollectionAssert.AreEqual (Nesting.Concat (stream, expectedTag, ape, TestBuilders.Id3v1.CreateTag ("Old")), rendered);
+		// The tag written out by hand (id3v2.4.0-structure §3.1 and §3.4, id3v2.4.0-frames §4.2): a header with the footer
+		// flag 0x10, one TIT2 in UTF-8 (encoding $03) and the footer, with no padding, which a tag with a footer cannot have.
+		var title = TestBuilders.Id3v2.CreateFrame ("TIT2", [3, .. "New"u8], 4);
+		CollectionAssert.AreEqual (
+			Nesting.Concat (
+				TestBuilders.Id3v2.CreateHeader (4, 0, 0x10, (uint)title.Length),
+				title,
+				TestBuilders.Id3v2.CreateFooter (4, 0, 0x10, (uint)title.Length)),
+			expectedTag);
 	}
 
 	[TestMethod]
