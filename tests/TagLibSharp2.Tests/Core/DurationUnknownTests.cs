@@ -275,6 +275,9 @@ public sealed class DurationUnknownTests
 		var reads = Entries.Select (entry => Describe (bytes, ".opus", entry)).Distinct ().ToArray ();
 
 		Assert.HasCount (1, reads, string.Join (" | ", reads));
+		// And what every entry point reads is no duration: the file's last page is a header page with a granule
+		// position of 0, so nothing says how long it plays. ffprobe 9.1 reports duration=N/A for these bytes.
+		Assert.AreEqual ("Properties.Duration=00:00:00, AudioProperties.Duration=00:00:00", reads[0]);
 	}
 
 	// An end-of-stream page with a huge granule position in the middle, and a last page.
@@ -291,6 +294,14 @@ public sealed class DurationUnknownTests
 		var reads = Entries.Select (entry => Describe (bytes, extension, entry)).Distinct ().ToArray ();
 
 		Assert.HasCount (1, reads, string.Join (" | ", reads));
+
+		// And what they read is the time the last page gives, a granule position of 48,000. Vorbis counts samples at
+		// the stream's rate, the builder's 44,100 Hz: 48,000 / 44,100 s (MediaInfo 26.12 reports 1088 ms). Opus counts
+		// at 48 kHz and takes off the pre-skip, the builder's 312: (48,000 - 312) / 48,000 = 0.9935 s (RFC 7845
+		// section 4.3; ffprobe 9.1 and MediaInfo 26.12 report 1.000 s, the granule position with the pre-skip left in).
+		var seconds = extension == ".ogg" ? 48_000 / 44_100.0 : (48_000 - 312) / 48_000.0;
+		foreach (var (name, value, _) in Durations (Open (bytes, extension, "data")))
+			Assert.AreEqual (seconds, value!.Value.TotalSeconds, 1e-7, $"{extension} {name}");
 	}
 
 	static string Describe (byte[] bytes, string extension, string entry) =>
