@@ -115,6 +115,11 @@ public class OggFlacFileTests
 		Assert.AreEqual (file.SampleRate, props.SampleRate);
 		Assert.AreEqual (file.Channels, props.Channels);
 		Assert.AreEqual (file.BitsPerSample, props.BitsPerSample);
+		// What the first packet's STREAMINFO holds (RFC 9639 §8.2), as the builder was asked to write it: 48000 Hz,
+		// 2 channels, 24 bits a sample.
+		Assert.AreEqual (48000, props.SampleRate);
+		Assert.AreEqual (2, props.Channels);
+		Assert.AreEqual (24, props.BitsPerSample);
 	}
 
 	[TestMethod]

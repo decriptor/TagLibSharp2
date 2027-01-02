@@ -76,7 +76,9 @@ public class FlacFileAsyncTests
 	public async Task SaveToFileAsync_PreservesAudioData ()
 	{
 		var mockFs = new MockFileSystem ();
-		var originalData = TestBuilders.Flac.CreateWithVorbisComment (title: "Test");
+		// The audio: 300 bytes that start with a frame's sync code (RFC 9639 §9.1), after the block flagged last.
+		var frames = TestBuilders.Flac.Frames (300);
+		byte[] originalData = [.. TestBuilders.Flac.CreateWithVorbisComment (title: "Test"), .. frames];
 		var readResult = FlacFile.Read (originalData);
 		Assert.IsTrue (readResult.IsSuccess);
 
@@ -90,6 +92,12 @@ public class FlacFileAsyncTests
 		var verifyResult = await FlacFile.ReadFromFileAsync ("/output.flac", mockFs);
 		Assert.IsTrue (verifyResult.IsSuccess);
 		Assert.AreEqual ("New Title", verifyResult.File!.VorbisComment?.Title);
+
+		// The written file's blocks, walked without the library (XiphSpec.FlacBlocks, RFC 9639 §8.1), end where the
+		// audio starts, and the audio is the source's 300 bytes.
+		var written = mockFs.ReadAllBytes ("/output.flac");
+		var (_, audioOffset) = XiphSpec.FlacBlocks (written);
+		CollectionAssert.AreEqual (frames, written[audioOffset..], $"the {written.Length - audioOffset} bytes after the block flagged last");
 	}
 
 	[TestMethod]

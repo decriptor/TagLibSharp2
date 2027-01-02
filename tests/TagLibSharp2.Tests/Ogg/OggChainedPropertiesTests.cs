@@ -256,16 +256,17 @@ public sealed class OggChainedPropertiesTests
 	// (https://xiph.org/flac/ogg_mapping.html) with no page from the library's writer: the first packet (0x7F, "FLAC",
 	// version 1.0, one header packet to follow, "fLaC", STREAMINFO with that total and a block size of 4096), a
 	// VORBIS_COMMENT block flagged last, then two audio pages of frames (sync code 0xFF 0xF8, RFC 9639 §9.1) whose
-	// granule positions count the samples: two frames end at 8192, the third at 9000.
-	static byte[] SpecOggFlacLink (uint serial)
+	// granule positions count the samples: two frames end at 8192, the third at 9000. A caller may give STREAMINFO
+	// another total (0 is unknown, RFC 9639 §8.2) and the last page another granule position.
+	static byte[] SpecOggFlacLink (uint serial, ulong total = 9000, ulong lastGranule = 9000)
 	{
-		var streamInfo = TestBuilders.Flac.CreateMetadataBlock (0, TestBuilders.Flac.CreateStreamInfoBody (44100, 2, 16, 9000));
+		var streamInfo = TestBuilders.Flac.CreateMetadataBlock (0, TestBuilders.Flac.CreateStreamInfoBody (44100, 2, 16, total));
 		byte[][] audio = [[0xFF, 0xF8, 1, 1], [0xFF, 0xF8, 2, 2, 2], [0xFF, 0xF8, 3]];
 		return [
 			.. TestBuilders.Ogg.CreatePage ([0x7F, .. "FLAC"u8, 0x01, 0x00, 0x00, 0x01, .. "fLaC"u8, .. streamInfo], 0, OggPageFlags.BeginOfStream, serial),
 			.. TestBuilders.Ogg.CreatePage (TestBuilders.Flac.CreateMetadataBlock (4, Xiph.XiphSpec.CommentHeader ("Encoder", "TITLE=Link"), last: true), 1, OggPageFlags.None, serial),
 			.. TestBuilders.Ogg.CreatePageOfPackets (audio[..2], 2, OggPageFlags.None, serial, 8192),
-			.. TestBuilders.Ogg.CreatePageOfPackets (audio[2..], 3, OggPageFlags.EndOfStream, serial, 9000)];
+			.. TestBuilders.Ogg.CreatePageOfPackets (audio[2..], 3, OggPageFlags.EndOfStream, serial, lastGranule)];
 	}
 
 	// `cat a.ogg a.ogg` gives a chain whose two links share a serial number. RFC 3533 §4 wants the serial numbers of a
@@ -293,6 +294,27 @@ public sealed class OggChainedPropertiesTests
 		Assert.IsInstanceOfType (file, codec == "vorbis" ? typeof (OggVorbisFile) : typeof (OggFlacFile));
 		// To the 100 ns a TimeSpan holds; one sample is 22.7 µs.
 		Assert.AreEqual (samples / 44100.0, ((IMediaFile)file).AudioProperties!.Duration.TotalSeconds, 1e-7);
+	}
+
+	// RFC 9639 §8.2: STREAMINFO holds the "Total number of interchannel samples in the stream. A value of 0 here means
+	// the number of total samples is unknown." So a link's length is its STREAMINFO total when it has one, and its
+	// last granule position when it has none, as a file of one stream is read (OggDurationTests:
+	// OggFlacWithATotal_TakesTheDurationFromStreamInfo, OggFlacWithoutATotal_TakesTheDurationFromTheGranule). Here the
+	// two disagree in the first link, so the one that is read shows: its STREAMINFO says 9000 samples and its last
+	// page 8500. The second link has no total and its last page says 12000. 9000 + 12000 = 21000 samples at 44100 Hz;
+	// the granule positions alone give 20500, and the totals alone 9000.
+	[TestMethod]
+	[DataRow ("data")]
+	[DataRow ("stream")]
+	public void ChainedOggFlac_ALinkWithAStreamInfoTotal_LastsThatLong_AndOneWithout_ToItsLastGranule (string entry)
+	{
+		byte[] chain = [.. SpecOggFlacLink (0x7001, total: 9000, lastGranule: 8500), .. SpecOggFlacLink (0x7002, total: 0, lastGranule: 12000)];
+
+		var file = entry == "data" ? MediaFile.ReadFromData (chain, "/x.oga").File! : MediaFile.Read (new MemoryStream (chain), "/x.oga").File!;
+
+		Assert.IsInstanceOfType<OggFlacFile> (file);
+		// To the 100 ns a TimeSpan holds; one sample is 22.7 µs.
+		Assert.AreEqual (21000 / 44100.0, ((IMediaFile)file).AudioProperties!.Duration.TotalSeconds, 1e-7);
 	}
 
 	[TestMethod]

@@ -69,6 +69,36 @@ public class FlacFileTests
 		Assert.AreEqual (PictureType.FrontCover, result.File.Pictures[0].PictureType);
 	}
 
+	// A FLAC file written from RFC 9639 with no library code (XiphSpec): "fLaC", STREAMINFO, a VORBIS_COMMENT block
+	// (§8.6: a Vorbis comment header without the framing bit), a PICTURE block (§8.8) flagged last, and 200 bytes of
+	// frames. The comment's field names are in lower case, as the reference encoder's test file
+	// flac/metadata/input-SCVA.flac holds artist=1 and title=2 (metaflac 1.4, #351), and the two values differ. Every
+	// field of the picture differs from every other.
+	[TestMethod]
+	public void Read_ACommentAndAPictureWrittenFromTheSpecification_ReadsTheirFields ()
+	{
+		byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x07];
+		byte[] data = [
+			.. "fLaC"u8,
+			.. TestBuilders.Flac.CreateMetadataBlock (0, TestBuilders.Flac.CreateStreamInfoBody (44100, 2, 16, 88200)),
+			.. TestBuilders.Flac.CreateMetadataBlock (4, XiphSpec.CommentHeader ("Encoder 1.0", "artist=1", "title=2")),
+			.. TestBuilders.Flac.CreateMetadataBlock (6, XiphSpec.Picture (4, "image/png", "caf\u00E9 \u65E5", 640, 480, 8, 256, png), last: true),
+			.. TestBuilders.Flac.Frames (200)];
+
+		var result = FlacFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		var file = result.File!;
+		Assert.IsNotNull (file.VorbisComment);
+		Assert.AreEqual ("Encoder 1.0|1|2", $"{file.VorbisComment.VendorString}|{file.VorbisComment.Artist}|{file.VorbisComment.Title}");
+		Assert.HasCount (1, file.Pictures);
+		var picture = file.Pictures[0];
+		Assert.AreEqual (
+			"BackCover image/png 'caf\u00E9 \u65E5' 640x480 depth 8 colours 256 data 89504E470D0A1A0A07",
+			$"{picture.PictureType} {picture.MimeType} '{picture.Description}' {picture.Width}x{picture.Height} depth {picture.ColorDepth} colours {picture.ColorCount} data {Convert.ToHexString (picture.PictureData.ToArray ())}");
+		Assert.AreEqual (data.Length - 200, file.MetadataSize, "the metadata ends where the frames start");
+	}
+
 	[TestMethod]
 	public void Title_DelegatesToVorbisComment ()
 	{
@@ -264,6 +294,30 @@ public class FlacFileTests
 
 		Assert.IsTrue (result.IsSuccess);
 		Assert.AreEqual (TimeSpan.FromSeconds (totalSamples / 44100.0), result.File!.Properties.Duration);
+	}
+
+	// The STREAMINFO values of four files of the FLAC decoder testbench, as #351's audit read them from the files with
+	// metaflac 1.4 and ffprobe: subset/19 (a sample rate of 35467 Hz), uncommon/05 (32 bits a sample, the most the
+	// 5-bit field holds), subset/43 (8 channels, the most the 3-bit field holds) and uncommon/06 (768 kHz). RFC 9639
+	// §8.2: the sample rate takes 20 bits, the channels less one 3, the bits a sample less one 5 and the total samples
+	// 36; the length is the total over the rate. For subset/19 that is 353378 / 35467 = 9.9635718 s, and ffprobe
+	// prints 9.963572 for the file.
+	[TestMethod]
+	[DataRow (35467, 2, 16, 353378UL)]
+	[DataRow (44100, 2, 32, 515577UL)]
+	[DataRow (44100, 8, 16, 438530UL)]
+	[DataRow (768000, 2, 24, 8049619UL)]
+	public void Read_StreamInfoOfAFileOfTheDecoderTestbench_ReadsItsProperties (int sampleRate, int channels, int bitsPerSample, ulong totalSamples)
+	{
+		var data = TestBuilders.Flac.CreateWithStreamInfo (sampleRate, channels, bitsPerSample, totalSamples);
+
+		var result = FlacFile.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		var properties = result.File!.Properties;
+		Assert.AreEqual ($"{sampleRate} Hz, {channels} channels, {bitsPerSample} bits", $"{properties.SampleRate} Hz, {properties.Channels} channels, {properties.BitsPerSample} bits");
+		// To the 100 ns a TimeSpan holds; one sample of the fastest row is 1.3 µs.
+		Assert.AreEqual (totalSamples / (double)sampleRate, properties.Duration.TotalSeconds, 1e-7);
 	}
 
 	[TestMethod]
