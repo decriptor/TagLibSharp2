@@ -184,7 +184,9 @@ public class FlacTagTests
 	/// This duplicated-storage state is a real-world pattern: some older taggers
 	/// write to both locations for compatibility, and modern libraries (TagLib,
 	/// Mutagen, Jaudiotagger) all dedupe on read so callers see one entry per
-	/// logical picture. The dedup key is (PictureType, MimeType, PictureData).
+	/// logical picture. Two pictures are the same when every field is: type, media type, description, width, height,
+	/// colour depth, colour count and data: FlacPictureWriteBackTests shows two that differ only in the description,
+	/// or only in the dimensions, as two pictures.
 	/// </remarks>
 	[TestMethod]
 	public void Tag_Pictures_DedupesWhenBothSourcesHoldSamePicture ()
