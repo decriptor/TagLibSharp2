@@ -247,6 +247,36 @@ public class Id3v2TagUnsyncAndV22Tests
 		Assert.AreEqual (textEndingFF, result.Tag!.Title);
 	}
 
+	// id3v2.3.0 §5: a tag with the unsynchronisation flag has a 00 after every FF that a byte of 111x xxxx or 00 followed,
+	// so FF E0 is stored FF 00 E0 and FF 00 is stored FF 00 00; FF D8 and FF D9 are stored as they are. The frame size
+	// counts the bytes before that change and the tag size the bytes after it. A JPEG picture holds all four: its markers
+	// FF D8, FF E0 and FF D9, and FF 00 in its image data.
+	[TestMethod]
+	public void Read_UnsynchronizedV23Picture_IsTheImageBeforeUnsynchronisation ()
+	{
+		byte[] image = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, .. "JFIF"u8, 0x00, 0xFF, 0x00, 0x12, 0xFF, 0xD9];
+		byte[] stored = [0xFF, 0xD8, 0xFF, 0x00, 0xE0, 0x00, 0x10, .. "JFIF"u8, 0x00, 0xFF, 0x00, 0x00, 0x12, 0xFF, 0xD9];
+		// §4.15: encoding, MIME type, 00, picture type 3 (front cover), description "art", 00, then the image.
+		byte[] fields = [0x00, .. "image/jpeg"u8, 0x00, 0x03, .. "art"u8, 0x00];
+		byte[] frameHeader = [.. "APIC"u8, 0x00, 0x00, 0x00, (byte)(fields.Length + image.Length), 0x00, 0x00];
+		byte[] data = [
+			.. TestBuilders.Id3v2.CreateHeaderWithFlags (
+				TestConstants.Id3v2.Version3,
+				(uint)(frameHeader.Length + fields.Length + stored.Length),
+				TestConstants.Id3v2.FlagUnsynchronization),
+			.. frameHeader, .. fields, .. stored];
+
+		var result = Id3v2Tag.Read (data);
+
+		Assert.IsTrue (result.IsSuccess, result.Error);
+		Assert.HasCount (1, result.Tag!.PictureFrames);
+		var picture = result.Tag.PictureFrames[0];
+		Assert.AreEqual ("image/jpeg", picture.MimeType);
+		Assert.AreEqual (TagLibSharp2.Core.PictureType.FrontCover, picture.PictureType);
+		Assert.AreEqual ("art", picture.Description);
+		CollectionAssert.AreEqual (image, picture.PictureData.ToArray ());
+	}
+
 	// ===========================================================================
 	// Combined V2.2 + Unsynchronization Tests
 	// ===========================================================================

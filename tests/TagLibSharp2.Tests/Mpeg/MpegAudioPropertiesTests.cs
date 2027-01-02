@@ -331,9 +331,9 @@ public class MpegAudioPropertiesTests
 		Assert.AreEqual (MpegLayer.Layer3, props.Layer);
 		Assert.AreEqual (22050, props.SampleRate);
 		Assert.AreEqual (2000u, props.FrameCount);
-		// MPEG2 Layer3 has 576 samples per frame
-		// Duration = 2000 * 576 / 22050 = ~52.2 seconds
-		Assert.IsTrue (props.Duration.TotalSeconds > 52 && props.Duration.TotalSeconds < 53);
+		// MPEG-2 Layer III has 576 samples a frame (ISO/IEC 13818-3 §2.4.2.1): 2000 x 576 / 22050 = 52.2449 s. A frame
+		// more or less is 0.026 s.
+		Assert.AreEqual (52.2449, props.Duration.TotalSeconds, 0.001);
 	}
 
 	// MPEG-2 Layer III has 576 samples a frame (ISO/IEC 13818-3 §2.4.2.1): 1960 x 576 = 1,128,960 samples, / 22050 =
@@ -751,8 +751,8 @@ public class MpegAudioPropertiesTests
 
 		MpegAudioProperties.TryParse (data, 0, out var props);
 
-		// duration = 4096 * 1152 / 44100 = 107.0 sec
-		// avg bitrate = 500000 * 8 / 107.0 = ~37.4 kbps
-		Assert.IsTrue (props!.Bitrate > 30 && props.Bitrate < 50);
+		// duration = 4096 * 1152 / 44100 = 106.99755 s
+		// average = 500000 * 8 / 106.99755 = 37,384 bits a second, 37 kbps
+		Assert.AreEqual (37, props!.Bitrate);
 	}
 }
