@@ -217,6 +217,17 @@ public class BoundsTests
 		return default!;
 	}
 
+	// The least of three samples of the case wanted, each found as above. One sample can count a few kilobytes that
+	// are neither the action's nor the pool's (104,104 bytes for 100,024, three times in 2,000), as any single
+	// allocation count can; the least of three is what the Kit's other bounds compare.
+	static long LeastOfTheCaseWanted (string wanted, Func<(long Sample, bool Wanted)> take)
+	{
+		var least = long.MaxValue;
+		for (var i = 0; i < 3; i++)
+			least = Math.Min (least, SampleOfTheCaseWanted (wanted, take));
+		return least;
+	}
+
 	// Rents 64 bytes from the shared pool, keeping each array, until the pool's events show it allocated one: the
 	// bucket was empty for that rent. Returns how many arrays it rented, the last of them the allocated one, or 0 when
 	// the pool served every rent from what it held (another thread can keep returning buffers to it).
@@ -248,8 +259,8 @@ public class BoundsTests
 		}
 
 		var own = OwnArray ();
-		var all = SampleOfTheCaseWanted ("a rent the pool allocates", () => (Bounds.LeastAllocated (RentAndAllocate, runs: 1), missed));
-		var outside = SampleOfTheCaseWanted ("a rent the pool allocates", () => (Bounds.LeastAllocatedOutsidePools (RentAndAllocate, runs: 1), missed));
+		var all = LeastOfTheCaseWanted ("a rent the pool allocates", () => (Bounds.LeastAllocated (RentAndAllocate, runs: 1), missed));
+		var outside = LeastOfTheCaseWanted ("a rent the pool allocates", () => (Bounds.LeastAllocatedOutsidePools (RentAndAllocate, runs: 1), missed));
 
 		Assert.AreEqual (own, outside, "the action's own array and nothing else");
 		Assert.IsGreaterThanOrEqualTo (own + 64, all, "the pool's array is in the plain count");
@@ -272,8 +283,8 @@ public class BoundsTests
 		}
 
 		var own = OwnArray ();
-		var all = SampleOfTheCaseWanted ("a rent the pool holds", () => (Bounds.LeastAllocated (RentReturnAndAllocate, runs: 1), held));
-		var outside = SampleOfTheCaseWanted ("a rent the pool holds", () => (Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate, runs: 1), held));
+		var all = LeastOfTheCaseWanted ("a rent the pool holds", () => (Bounds.LeastAllocated (RentReturnAndAllocate, runs: 1), held));
+		var outside = LeastOfTheCaseWanted ("a rent the pool holds", () => (Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate, runs: 1), held));
 
 		Assert.AreEqual (own, all);
 		Assert.AreEqual (own, outside);
