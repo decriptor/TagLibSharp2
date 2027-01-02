@@ -234,32 +234,49 @@ public class BoundsTests
 		Assert.IsGreaterThanOrEqualTo (100_000, outside);
 	}
 
-	// Every rent from the shared pools counts at the length of the array handed out, whether the pool held the array
-	// (the second call here) or not. A private pool's rent is not the shared pools'.
+	// Every rent from the shared pools counts at the length of the array handed out, whether the pool allocated the
+	// array or held it. The 64-byte bucket is emptied first, as above, so the first rent makes the pool allocate; that
+	// array is returned and the second rent is handed the same one. A rent of chars counts two bytes a char, and a
+	// private pool's rent is not the shared pools'.
 	[TestMethod]
 	[DoNotParallelize]
-	public void RentedBytes_CountsEverySharedRent_HeldByThePoolOrNot ()
+	public void RentedBytes_CountsARentThePoolAllocates_AndARentItHolds ()
 	{
 		var bytes = System.Buffers.ArrayPool<byte>.Shared;
+		var held = new List<byte[]> (100_000);
+		for (var i = 0; i < 100_000; i++)
+			held.Add (bytes.Rent (64));
+		byte[]? allocated = null;
+		byte[]? again = null;
+
+		var rented = Bounds.RentedBytes (() => {
+			allocated = bytes.Rent (64);
+			bytes.Return (allocated);
+			again = bytes.Rent (64);
+		});
+
+		Assert.AreSame (allocated, again, "the second rent was handed the array the first returned");
+		Assert.AreEqual (2L * allocated!.Length, rented);
+		GC.KeepAlive (held);
+	}
+
+	[TestMethod]
+	[DoNotParallelize]
+	public void RentedBytes_CountsCharsAsTwoBytes_AndNoPrivatePool ()
+	{
 		var chars = System.Buffers.ArrayPool<char>.Shared;
 		var other = System.Buffers.ArrayPool<byte>.Create ();
 		long handedOut = 0;
-		void Rent ()
-		{
-			var rentedBytes = bytes.Rent (100_000);
+
+		var rented = Bounds.RentedBytes (() => {
 			var rentedChars = chars.Rent (1_000);
-			handedOut = rentedBytes.Length + (long)sizeof (char) * rentedChars.Length;
-			bytes.Return (rentedBytes);
+			handedOut = (long)sizeof (char) * rentedChars.Length;
 			chars.Return (rentedChars);
 			other.Return (other.Rent (100_000));
-		}
+		});
 
-		var first = Bounds.RentedBytes (Rent);
-		var second = Bounds.RentedBytes (Rent);
-
-		Assert.AreEqual (handedOut, first);
-		Assert.AreEqual (handedOut, second);
-		Assert.IsGreaterThanOrEqualTo (100_000 + 2_000, handedOut);
+		Assert.AreEqual (handedOut, rented);
+		Assert.IsGreaterThanOrEqualTo (2_000, handedOut);
 		Assert.AreEqual (0, Bounds.RentedBytes (() => GC.KeepAlive (new byte[100_000])));
 	}
 
