@@ -110,6 +110,70 @@ public sealed class BuilderTests
 		Assert.AreEqual (0x5EC0u, BinaryPrimitives.ReadUInt32LittleEndian (file.AsSpan (first.Length + 14)));
 	}
 
+	// RFC 3533 §6, a page header: "OggS", version 0, the flags (0x02 first page of the stream, 0x04 last), the granule
+	// position (8 bytes), the serial number, the page sequence number and the checksum (4 bytes each), all least
+	// significant byte first, then the count of lacing values and the lacing values: a packet of n bytes under 255 is
+	// the one value n. The first header packet has the first page to itself and the other two share the second, laced
+	// 01 02. Each audio page has the granule position it was given. The checksums are §6's CRC (generator 0x04C11DB7,
+	// initial value 0, no reflection) of each page as written here with its checksum field zero, worked out apart
+	// from the builder and the library.
+	[TestMethod]
+	public void OggCreateLink_WritesTheHeaderPagesThenEachAudioPage_AsRfc3533LaysAPageOut ()
+	{
+		var link = TestBuilders.Ogg.CreateLink (
+			0x0A0B0C0D,
+			[[0x01, 0x02], [0x03], [0x04, 0x05]],
+			[([[0x10, 0x11, 0x12]], 0x0102030405060708), ([[0x20], [0x21, 0x22]], 0x1112131415161718)]);
+
+		Assert.AreEqual (
+			"4F676753" + "00" + "02" + "0000000000000000" + "0D0C0B0A" + "00000000" + "3896D0F4" + "01" + "02" + "0102"
+			+ "4F676753" + "00" + "00" + "0000000000000000" + "0D0C0B0A" + "01000000" + "1193BC1B" + "02" + "0102" + "030405"
+			+ "4F676753" + "00" + "00" + "0807060504030201" + "0D0C0B0A" + "02000000" + "3159A898" + "01" + "03" + "101112"
+			+ "4F676753" + "00" + "04" + "1817161514131211" + "0D0C0B0A" + "03000000" + "8852E6F2" + "02" + "0102" + "202122",
+			Convert.ToHexString (link));
+	}
+
+	// A link with no audio page ends on its second header page: flags 0x04, or 0x00 when the link is not to end.
+	// Serial number 1, the packets AA and BB; the bytes and checksums as in the test above.
+	[TestMethod]
+	[DataRow (true, "04", "61D2D492")]
+	[DataRow (false, "00", "1EB9ABCC")]
+	public void OggCreateLink_WithNoAudioPage_EndsTheStreamOnTheSecondHeaderPageOnlyWhenAsked (bool endOfStream, string flags, string checksum)
+	{
+		var link = TestBuilders.Ogg.CreateLink (1, [[0xAA], [0xBB]], [], endOfStream);
+
+		Assert.AreEqual (
+			"4F676753" + "00" + "02" + "0000000000000000" + "01000000" + "00000000" + "53C388D0" + "01" + "01" + "AA"
+			+ "4F676753" + "00" + flags + "0000000000000000" + "01000000" + "01000000" + checksum + "01" + "01" + "BB",
+			Convert.ToHexString (link));
+	}
+
+	// RFC 3533 §6: the count of lacing values is one byte, so a page holds 255 of them. A packet of 254 * 255 + 254
+	// bytes laces as 254 values of 255 and one of 254, which fits; one of 255 * 255 bytes needs 255 values of 255 and
+	// a closing 0, which does not, on the second header page or on an audio page. A link also needs two header
+	// packets, and a page needs a packet.
+	[TestMethod]
+	public void OggCreateLink_ThrowsForAPageItCannotWrite ()
+	{
+		byte[][] headers = [[0xAA], [0xBB]];
+		var fits = new byte[(254 * 255) + 254];
+		var tooLong = new byte[255 * 255];
+
+		var link = TestBuilders.Ogg.CreateLink (1, headers, [([fits], 0)]);
+		var audio = link.AsSpan (29 + 29);
+		Assert.AreEqual (27 + 255 + fits.Length, audio.Length);
+		Assert.AreEqual ((byte)255, audio[26], "the count of lacing values");
+		Assert.AreEqual ((byte)255, audio[27 + 253]);
+		Assert.AreEqual ((byte)254, audio[27 + 254]);
+
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, headers, [([tooLong], 0)]));
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, [[0xAA], tooLong], []));
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, [[0xAA], new byte[127 * 255], new byte[128 * 255]], []));
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, [[0xAA]], [([[0x10]], 0)]));
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, [], [([[0x10]], 0)]));
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, headers, [([], 0)]));
+	}
+
 	// RFC 7845 §3: an Ogg packet of an Opus stream of N streams is N Opus packets, the first N - 1 in the
 	// self-delimiting framing of RFC 6716 Appendix B and the last in the regular framing. A code 0 packet (§3.2.2) is
 	// its TOC byte and one frame; self-delimited, the frame's length follows the TOC byte, in one byte when it is under
@@ -451,6 +515,17 @@ public sealed class BuilderTests
 		CollectionAssert.AreEqual (new byte[] { 0x06, 0x00, 0x3C, 0xD8, 0xB5, 0xDF, 0x00, 0x00, 0x01, 0x00, 0x02, 0x01, 0xAA }, descriptor[..13]);
 		Assert.AreEqual (12 + 0x0102, descriptor.Length);
 		Assert.AreEqual ((byte)0xBB, descriptor[^1]);
+	}
+
+	// ISO/IEC 14496-12 §4.2 writes a box's fields most significant byte first, so a 32-bit value is its four bytes
+	// from the highest down.
+	[TestMethod]
+	public void Mp4LayoutBuilder_Words_WritesEachValueAsFourBytesBigEndian ()
+	{
+		CollectionAssert.AreEqual (
+			new byte[] { 0x01, 0x02, 0x03, 0x04, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80 },
+			Mp4LayoutBuilder.Words (0x01020304, uint.MaxValue, 0, 0x80));
+		Assert.IsEmpty (Mp4LayoutBuilder.Words ());
 	}
 
 	[TestMethod]

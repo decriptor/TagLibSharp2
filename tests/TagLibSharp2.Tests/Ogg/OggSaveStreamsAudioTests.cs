@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using TagLibSharp2.Core;
 using TagLibSharp2.Ogg;
 using TagLibSharp2.Xiph;
@@ -19,6 +18,9 @@ public sealed class OggSaveStreamsAudioTests
 {
 	const int AudioPages = 80;
 	const int AudioPacketBytes = 8000;
+
+	// The page cut short that Build writes after its whole pages: a page header and one lacing value, no body.
+	const int CutPageBytes = 28;
 
 	[TestMethod]
 	[DataRow ("vorbis")]
@@ -104,25 +106,7 @@ public sealed class OggSaveStreamsAudioTests
 
 	// The whole pages of Build (kind), without the page cut short after them, with their serial number set to serial
 	// and their CRCs set again: one link of a chain.
-	static byte[] Link (string kind, uint serial)
-	{
-		var pages = Build (kind);
-		var offset = 0;
-		while (offset + 27 <= pages.Length) {
-			var segments = pages[offset + 26];
-			var length = 27 + segments;
-			for (var i = 0; offset + 27 + segments <= pages.Length && i < segments; i++)
-				length += pages[offset + 27 + i];
-			if (offset + length > pages.Length)
-				break;
-			BinaryPrimitives.WriteUInt32LittleEndian (pages.AsSpan (offset + 14), serial);
-			pages.AsSpan (offset + 22, 4).Clear ();
-			BinaryPrimitives.WriteUInt32LittleEndian (pages.AsSpan (offset + 22), OggCrc.Calculate (pages.AsSpan (offset, length)));
-			offset += length;
-		}
-
-		return pages[..offset];
-	}
+	static byte[] Link (string kind, uint serial) => TestBuilders.Ogg.WithSerial (Build (kind)[..^CutPageBytes], serial);
 
 	/// <summary>
 	/// The page that finishes the last header packet stays in the header prefix.
@@ -362,7 +346,7 @@ public sealed class OggSaveStreamsAudioTests
 		}
 
 		// A truncated OggS tail must be dropped, matching RenumberAudioPages.
-		var tail = new byte[28];
+		var tail = new byte[CutPageBytes];
 		tail[0] = (byte)'O';
 		tail[1] = (byte)'g';
 		tail[2] = (byte)'g';

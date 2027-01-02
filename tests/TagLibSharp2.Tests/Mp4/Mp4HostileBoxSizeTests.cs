@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Text;
 using TagLibSharp2.Core;
 using TagLibSharp2.Mp4;
+using TagLibSharp2.Tests.Kit.Builders;
 
 namespace TagLibSharp2.Tests.Mp4;
 
@@ -39,46 +40,38 @@ public class Mp4HostileBoxSizeTests
 		}
 	}
 
-	static byte[] U32 (params uint[] values)
-	{
-		var bytes = new byte[values.Length * 4];
-		for (var i = 0; i < values.Length; i++)
-			BinaryPrimitives.WriteUInt32BigEndian (bytes.AsSpan (i * 4), values[i]);
-		return bytes;
-	}
-
 	static (byte[] File, List<int> Headers) BuildFile ()
 	{
 		var b = new Builder ();
 		b.Box ("ftyp", payload: [.. "M4A "u8, 0, 0, 0, 0, .. "M4A mp42isom"u8]);
 		b.Box ("moov", moov => {
-			moov.Box ("mvhd", payload: [.. U32 (0, 0, 0, 1000, 60000), .. new byte[80]]);
+			moov.Box ("mvhd", payload: [.. Mp4LayoutBuilder.Words (0, 0, 0, 1000, 60000), .. new byte[80]]);
 			moov.Box ("trak", trak => {
 				trak.Box ("tkhd", payload: new byte[84]);
 				trak.Box ("mdia", mdia => {
-					mdia.Box ("mdhd", payload: [.. U32 (0, 0, 0, 44100, 2646000), 0x55, 0xC4, 0, 0]);
-					mdia.Box ("hdlr", payload: [.. U32 (0, 0), .. "soun"u8, .. new byte[13]]);
+					mdia.Box ("mdhd", payload: [.. Mp4LayoutBuilder.Words (0, 0, 0, 44100, 2646000), 0x55, 0xC4, 0, 0]);
+					mdia.Box ("hdlr", payload: [.. Mp4LayoutBuilder.Words (0, 0), .. "soun"u8, .. new byte[13]]);
 					mdia.Box ("minf", minf => {
 						minf.Box ("smhd", payload: new byte[8]);
 						minf.Box ("stbl", stbl => {
 							stbl.Box ("stsd", stsd => stsd.Box ("alac", alac => alac.Box ("alac", payload:
-								[.. U32 (0, 4096), 0, 16, 40, 10, 14, 2, 0, 255, .. U32 (0, 0x177000, 44100)]),
+								[.. Mp4LayoutBuilder.Words (0, 4096), 0, 16, 40, 10, 14, 2, 0, 255, .. Mp4LayoutBuilder.Words (0, 0x177000, 44100)]),
 								payload: [.. new byte[6], 0, 1, .. new byte[8], 0, 2, 0, 16, 0, 0, 0, 0, 0xAC, 0x44, 0, 0]),
-								payload: U32 (0, 1));
-							stbl.Box ("stsz", payload: U32 (0, 1000, 3, 100, 200, 300));
+								payload: Mp4LayoutBuilder.Words (0, 1));
+							stbl.Box ("stsz", payload: Mp4LayoutBuilder.Words (0, 1000, 3, 100, 200, 300));
 						});
 					});
 				});
 			});
 			moov.Box ("udta", udta => {
 				udta.Box ("meta", meta => {
-					meta.Box ("hdlr", payload: [.. U32 (0, 0), .. "mdir"u8, .. new byte[13]]);
+					meta.Box ("hdlr", payload: [.. Mp4LayoutBuilder.Words (0, 0), .. "mdir"u8, .. new byte[13]]);
 					meta.Box ("ilst", ilst => {
 						ilst.Box ("\u00a9nam", nam => {
-							nam.Box ("data", payload: [.. U32 (1, 0), .. "Title"u8]);
+							nam.Box ("data", payload: [.. Mp4LayoutBuilder.Words (1, 0), .. "Title"u8]);
 						});
 					});
-				}, payload: U32 (0));
+				}, payload: Mp4LayoutBuilder.Words (0));
 			});
 		});
 		b.Box ("mdat", payload: new byte[600]);
