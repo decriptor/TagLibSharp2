@@ -75,6 +75,43 @@ public partial class MatroskaFileTests
 		Assert.AreEqual (0, Kit.Bytes.Count (saved, SimpleTag (name, old)), $"{edit}: the old {name} is still in the file");
 	}
 
+	// The second Tag of that file, for its one track: a Targets holding the TagTrackUID, the encoder's name and the
+	// track's DURATION, whose text ends in a NUL. These are the bytes ffmpeg 9.1 wrote.
+	static byte[] FfmpegTrackTag () => Master (0x7373,
+		Master (0x63C0, Element (0x63C5, [0x2D, 0x64, 0x00, 0x48, 0x19, 0x3A, 0x39, 0x8C])),
+		SimpleTag ("ENCODER", "Lavc63.24.100 libopus"),
+		SimpleTag ("DURATION", "00:00:01.008000000\0"));
+
+	/// <summary>
+	/// The whole Tags element of <c>ffmpeg -f lavfi -i sine=duration=1 -c:a libopus -metadata artist=Old x.mka</c>
+	/// (ffmpeg 9.1): a CRC-32 element, the file's Tag and the track's Tag. ffprobe 9.1 prints ARTIST and the ENCODER
+	/// "Lavf63.16.100" as the file's tags, and the other ENCODER and DURATION as the stream's. A new artist changes
+	/// the Tags element's data, which the CRC-32 covers (RFC 8794 section 11.3.1), so the saved element holds no
+	/// CRC-32 or one computed over its new data; the track's Tag stays byte for byte.
+	/// </summary>
+	[TestMethod]
+	public async Task FfmpegTagsElement_ANewArtist_KeepsTheTracksTag_AndNoCrcOfTheOldData ()
+	{
+		var tags = WithCrc (0x1254C367, Kit.Nesting.Concat (FfmpegOrderedTag (SimpleTag ("ARTIST", "Old")), FfmpegTrackTag ()));
+		// The element is ffmpeg's, byte for byte: it starts as that file's does, and its CRC-32 is the one ffmpeg wrote.
+		CollectionAssert.AreEqual (new byte[] { 0x12, 0x54, 0xC3, 0x67, 0x40, 0x95, 0xBF, 0x84, 0x5D, 0xD3, 0xDF, 0x27 }, tags[..12], "the fixture");
+		var original = DocumentWithSegment (tags, Master (0x1F43B675, new byte[] { 1 }));
+
+		var read = MatroskaFile.Read (original).File!.Tag;
+		Assert.AreEqual ("Old", read.Artist);
+		Assert.AreEqual ("Lavf63.16.100", string.Join ("|", read.GetCustomField ("ENCODER")), "the file's ENCODER, not the track's");
+		Assert.AreEqual (0, read.GetCustomField ("DURATION").Count, "DURATION is the track's");
+
+		var saved = await EditAndSave (original, "path", tag => tag.Artist = "New");
+
+		var expected = Kit.Nesting.Concat (FfmpegOrderedTag (SimpleTag ("ARTIST", "New")), FfmpegTrackTag ());
+		// The same data after a CRC-32 element over it: the Tags element less its ID (four octets) and size (two).
+		var withCrc = WithCrc (0x1254C367, expected)[6..];
+		var written = TagsBody (saved);
+		if (!written.AsSpan ().SequenceEqual (expected) && !written.AsSpan ().SequenceEqual (withCrc))
+			Assert.Fail ($"The Tags element holds {Convert.ToHexString (written)} where {Convert.ToHexString (expected)}, alone or after a CRC-32 of it, is expected");
+	}
+
 	public static IEnumerable<object[]> DateEditCases ()
 	{
 		foreach (var entry in MatroskaEntryPoints)
