@@ -348,9 +348,22 @@ public class ApeTagTests
 		Assert.IsNotNull (rendered);
 		Assert.IsTrue (rendered.Length >= 32); // At least footer size
 
+		// APE Tags Header (https://wiki.hydrogenaud.io/index.php?title=APE_Tags_Header): "APETAGEX", the version
+		// 2000, the tag size (the footer's own 32 bytes: there is no item and the header is not counted), the item
+		// count 0, the flags (no header, and this is the footer: bits 31 and 29 clear) and 8 reserved zero bytes.
+		byte[] footer = [
+			(byte)'A', (byte)'P', (byte)'E', (byte)'T', (byte)'A', (byte)'G', (byte)'E', (byte)'X',
+			0xD0, 0x07, 0, 0,
+			32, 0, 0, 0,
+			0, 0, 0, 0,
+			0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0];
+		CollectionAssert.AreEqual (footer, rendered.ToArray ());
+
 		// Verify we can parse it back
 		var parseResult = ApeTag.Parse (rendered.Span);
 		Assert.IsTrue (parseResult.IsSuccess);
+		Assert.AreEqual (0, parseResult.Tag!.ItemCount);
 	}
 
 	[TestMethod]
@@ -411,6 +424,30 @@ public class ApeTagTests
 		Assert.AreEqual ((byte)'P', rendered[1]);
 		Assert.AreEqual ((byte)'E', rendered[2]);
 		Assert.AreEqual ((byte)'T', rendered[3]);
+
+		// APE Tags Header (https://wiki.hydrogenaud.io/index.php?title=APE_Tags_Header) and Ape Tags Flags: the
+		// header and the footer are "APETAGEX", the version 2000, the tag size, the item count, the flags and 8
+		// zero bytes. The one item is 18 bytes (value size 4, flags 0, "Title", a zero byte, "Test"), and the tag
+		// size counts the items and the footer, not the header: 18 + 32 = 50. The header's flags are 0xA0000000
+		// (bit 31, the tag contains a header; bit 29, this is the header) and the footer's 0x80000000.
+		byte[] expected = [
+			(byte)'A', (byte)'P', (byte)'E', (byte)'T', (byte)'A', (byte)'G', (byte)'E', (byte)'X',
+			0xD0, 0x07, 0, 0,
+			50, 0, 0, 0,
+			1, 0, 0, 0,
+			0, 0, 0, 0xA0,
+			0, 0, 0, 0, 0, 0, 0, 0,
+			4, 0, 0, 0,
+			0, 0, 0, 0,
+			(byte)'T', (byte)'i', (byte)'t', (byte)'l', (byte)'e', 0,
+			(byte)'T', (byte)'e', (byte)'s', (byte)'t',
+			(byte)'A', (byte)'P', (byte)'E', (byte)'T', (byte)'A', (byte)'G', (byte)'E', (byte)'X',
+			0xD0, 0x07, 0, 0,
+			50, 0, 0, 0,
+			1, 0, 0, 0,
+			0, 0, 0, 0x80,
+			0, 0, 0, 0, 0, 0, 0, 0];
+		CollectionAssert.AreEqual (expected, rendered.ToArray ());
 	}
 
 	[TestMethod]
@@ -463,7 +500,17 @@ public class ApeTagTests
 		var rendered = original.Render ();
 		var parseResult = ApeTag.Parse (rendered.Span);
 
-		// Assert
+		// Assert - a text value is "coded in UTF-8" (Ape Tags Flags, https://wiki.hydrogenaud.io/index.php?title=Ape_Tags_Flags).
+		// The first item is the title: its value size (21), flags 0, "Title", a zero byte, and the seven characters
+		// in three bytes each (U+65E5 E6 97 A5, U+672C E6 9C AC, U+8A9E E8 AA 9E, U+30BF E3 82 BF, U+30A4 E3 82 A4,
+		// U+30C8 E3 83 88, U+30EB E3 83 AB). ExifTool 13.71 and ffprobe 9.1 read an item of these bytes as this title
+		// (ApeTagBytesTests.TextValue_IsWrittenAndReadAsUtf8).
+		byte[] titleItem = [
+			21, 0, 0, 0,
+			0, 0, 0, 0,
+			(byte)'T', (byte)'i', (byte)'t', (byte)'l', (byte)'e', 0,
+			0xE6, 0x97, 0xA5, 0xE6, 0x9C, 0xAC, 0xE8, 0xAA, 0x9E, 0xE3, 0x82, 0xBF, 0xE3, 0x82, 0xA4, 0xE3, 0x83, 0x88, 0xE3, 0x83, 0xAB];
+		CollectionAssert.AreEqual (titleItem, rendered.ToArray ()[..titleItem.Length], "the title item written");
 		Assert.IsTrue (parseResult.IsSuccess);
 		Assert.AreEqual ("日本語タイトル", parseResult.Tag!.Title);
 		Assert.AreEqual ("Артист", parseResult.Tag.Artist);
@@ -1117,6 +1164,9 @@ public class ApeTagTests
 		var item = ApeTagItem.CreateText ("Title", "Test", isReadOnly: true);
 		Assert.IsTrue (item.IsReadOnly);
 		Assert.AreEqual (ApeItemType.Text, item.ItemType);
+		// Ape Tags Flags (https://wiki.hydrogenaud.io/index.php?title=Ape_Tags_Flags): bit 0 is read-only and
+		// bits 2..1 the type (0, text), so the item's flags are written as 01 00 00 00.
+		CollectionAssert.AreEqual ((byte[])[1, 0, 0, 0], item.Render ()[4..8]);
 	}
 
 	[TestMethod]
@@ -1125,6 +1175,9 @@ public class ApeTagTests
 		var item = ApeTagItem.CreateBinary ("Cover", "cover.jpg", [0xFF, 0xD8], isReadOnly: true);
 		Assert.IsTrue (item.IsReadOnly);
 		Assert.AreEqual (ApeItemType.Binary, item.ItemType);
+		// Ape Tags Flags (https://wiki.hydrogenaud.io/index.php?title=Ape_Tags_Flags): bit 0 is read-only and
+		// bits 2..1 the type (1, binary), so the item's flags are written as 03 00 00 00.
+		CollectionAssert.AreEqual ((byte[])[3, 0, 0, 0], item.Render ()[4..8]);
 	}
 
 	[TestMethod]
@@ -1133,6 +1186,9 @@ public class ApeTagTests
 		var item = ApeTagItem.CreateExternalLocator ("Link", "http://example.com", isReadOnly: true);
 		Assert.IsTrue (item.IsReadOnly);
 		Assert.AreEqual (ApeItemType.ExternalLocator, item.ItemType);
+		// Ape Tags Flags (https://wiki.hydrogenaud.io/index.php?title=Ape_Tags_Flags): bit 0 is read-only and
+		// bits 2..1 the type (2, a locator), so the item's flags are written as 05 00 00 00.
+		CollectionAssert.AreEqual ((byte[])[5, 0, 0, 0], item.Render ()[4..8]);
 	}
 
 	[TestMethod]
@@ -1340,6 +1396,10 @@ public class ApeTagTests
 		Assert.IsTrue (header.IsReadOnly);
 		Assert.IsTrue (header.IsHeader);
 		Assert.IsTrue (header.HasHeader);
+		// Ape Tags Flags (https://wiki.hydrogenaud.io/index.php?title=Ape_Tags_Flags): bit 31 "Tag contains a
+		// header", bit 29 "This is the header, not the footer" and bit 0 "Tag or Item is Read Only": 0xA0000001,
+		// written little-endian at offset 20, after the tag size (100) and the item count (5).
+		CollectionAssert.AreEqual ((byte[])[100, 0, 0, 0, 5, 0, 0, 0, 0x01, 0, 0, 0xA0], header.Render ()[12..24]);
 	}
 
 	[TestMethod]
