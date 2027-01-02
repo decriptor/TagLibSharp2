@@ -212,6 +212,29 @@ public class WavFileTests
 		Assert.IsNull (tag == "info" ? read.File.Id3v2Tag?.Title : read.File.InfoTag?.Title, "the other tag");
 	}
 
+	// Chunk data of odd size is followed by a pad byte that the size does not count (RIFF, Multimedia Programming
+	// Interface and Data Specifications 1.0), so an INFO list after 8,001 one-byte samples starts one byte past them. ffprobe 9.1 reads these bytes as duration 1.000125 with title "After", and ExifTool 13.71 as Title
+	// "After". Where a writer leaves the pad byte out, the list's header is read one byte late and is not a list:
+	// ffprobe and ExifTool show the same duration and no title (MediaInfo 26.12 finds the list and shows "After").
+	[TestMethod]
+	[DataRow (true, "After")]
+	[DataRow (false, null)]
+	public void Read_OddDataChunkThenAnInfoList_ReadsTheListAfterThePadByte (bool padded, string? title)
+	{
+		byte[] samples = [.. Enumerable.Range (0, 8001).Select (i => (byte)(i * 7))];
+		var bytes = TestBuilders.Riff.Form ("WAVE",
+			TestBuilders.Riff.Chunk ("fmt ", TestBuilders.Wav.FmtPayload (channels: 1, sampleRate: 8000, bitsPerSample: 8)),
+			TestBuilders.Riff.Chunk ("data", samples, padByte: padded ? (byte)0 : null),
+			TestBuilders.Riff.Chunk ("LIST", TestBuilders.Riff.InfoData (("INAM", "After"))));
+
+		var fromStream = MediaFile.Read (new MemoryStream (bytes)).GetFileAs<WavFile> ()!;
+		foreach (var file in new[] { WavFile.Read (bytes).File!, fromStream }) {
+			// 8,001 samples at 8,000 Hz: 1.000125 s.
+			Assert.AreEqual (TimeSpan.FromTicks (10_001_250), file.Properties.Duration);
+			Assert.AreEqual (title, file.InfoTag?.Title);
+		}
+	}
+
 	// The chunks of a RIFF/WAVE file, walked from its bytes: the RIFF size is the file length less the 8 bytes of the
 	// RIFF header, and every chunk, with its pad byte, lies inside it.
 	static List<(string Id, uint Size, byte[] Data)> TopLevelChunks (byte[] file)

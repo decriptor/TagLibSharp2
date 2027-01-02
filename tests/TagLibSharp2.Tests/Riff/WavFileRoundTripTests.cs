@@ -247,6 +247,10 @@ public class WavFileRoundTripTests
 		Assert.IsTrue (
 			Math.Abs (size3 - size2) <= maxDelta,
 			$"Size grew unexpectedly from {size2} to {size3}");
+
+		// Writing back what was read changes nothing: each later write, made with no edit, is the write before it.
+		CollectionAssert.AreEqual (written1.ToArray (), written2.ToArray (), "the second write");
+		CollectionAssert.AreEqual (written2.ToArray (), written3.ToArray (), "the third write");
 	}
 
 	[TestMethod]
