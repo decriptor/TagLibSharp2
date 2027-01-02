@@ -426,8 +426,9 @@ public class Id3v2InflateBudgetTests
 
 	// The save's size check renders the tag only when a bound on its size could pass the limit (#275): the check itself
 	// allocates next to nothing for a tag with a 10 MB cover, and a save allocates one render of the tag and the copy of
-	// the audio, as main does, not a second render. The 16 MiB buffer a render rents is not counted: the pool allocates
-	// it for one measurement and not the next, which is as much as the second render this looks for.
+	// the audio, as main does, not a second render. The buffers a render rents are not in that count: the pool allocates
+	// 16 MiB of them for one measurement and not the next, which is as much as the second render this looks for. What
+	// the save rents is compared with what one render rents in the same way, so a second render's buffers show too.
 	[TestMethod]
 	[DataRow ((byte)3)]
 	[DataRow ((byte)4)]
@@ -456,8 +457,12 @@ public class Id3v2InflateBudgetTests
 				Assert.IsTrue (saved.IsSuccess, saved.Error);
 			});
 
+			var rentedByRender = Bounds.RentedBytes (() => file.Id3v2Tag!.Render ());
+			var rentedBySave = Bounds.RentedBytes (() => Assert.IsTrue (file.SaveToFile (Path.Combine (directory.FullName, "rented.mp3")).IsSuccess));
+
 			Assert.IsLessThan (64 * 1024, check, $"the size check allocated {check} bytes");
 			Assert.IsLessThan (render + 2 * MiB, save, $"render {render} bytes, save {save} bytes");
+			Assert.IsLessThan (rentedByRender + 2 * MiB, rentedBySave, $"rented: render {rentedByRender} bytes, save {rentedBySave} bytes");
 		} finally {
 			directory.Delete (recursive: true);
 		}

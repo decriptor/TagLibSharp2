@@ -157,7 +157,8 @@ public sealed class Id3v2CompressedFrameSaveTests
 	// Keeping a frame as stored costs the read nothing beyond what it inflates: forty stacked tags, each a compressed CHAP
 	// holding a 16 MiB UTF-8 TIT3, cost about what twenty do, as without stored copies (#275). The read rents a 16 MiB
 	// and a 32 MiB buffer, which the pool allocates when it does not hold them; those are not the read's own cost, and
-	// counted they made this fail on whatever the pool held (#382: Bounds.LeastAllocatedOutsidePools).
+	// counted they made this fail on whatever the pool held (#382: Bounds.LeastAllocatedOutsidePools). What the read
+	// rents is bounded the same way beside it, so memory taken from the pool for each tag shows too.
 	[TestMethod]
 	[DoNotParallelize]
 	public void Read_StackOfCompressedChapters_CostsNoMoreThanTwentyOfThem ()
@@ -181,7 +182,11 @@ public sealed class Id3v2CompressedFrameSaveTests
 		var cost20 = Bounds.LeastAllocatedOutsidePools (() => Mp3File.Read (twenty));
 		var cost40 = Bounds.LeastAllocatedOutsidePools (() => Mp3File.Read (forty));
 
+		var rent20 = Bounds.RentedBytes (() => Mp3File.Read (twenty));
+		var rent40 = Bounds.RentedBytes (() => Mp3File.Read (forty));
+
 		Assert.IsLessThan (InflateBudget.PerSave, cost40 - cost20, $"20 tags: {cost20} bytes, 40 tags: {cost40} bytes");
+		Assert.IsLessThan (InflateBudget.PerSave, rent40 - rent20, $"rented, 20 tags: {rent20} bytes, 40 tags: {rent40} bytes");
 	}
 
 	const int StackedTags = 40;

@@ -175,27 +175,33 @@ public class BoundsTests
 		}, 100_000);
 	}
 
-	// A pool no other code rents from, so each rent below finds it empty and the pool allocates the array: 131,072
-	// one-byte elements for a rent of 100,000. The action keeps what it rents, so the next rent finds it empty again.
-	readonly record struct OneByte (byte Value);
+	// What an array of 100,000 bytes allocates, measured and not assumed: the header differs with the runtime.
+	static long OwnArray () => Bounds.LeastAllocated (() => GC.KeepAlive (new byte[100_000]));
 
+	// The 64-byte bucket of the shared pool is emptied first: 100,000 rents are held, far more than a bucket keeps.
+	// Each measured run is then given one buffer back (Bounds.LeastAllocated) and rents two, so the second finds the
+	// bucket empty and the pool allocates it.
 	[TestMethod]
 	[DoNotParallelize]
-	public void LeastAllocatedOutsidePools_AnArrayThePoolAllocates_IsNotCounted ()
+	public void LeastAllocatedOutsidePools_AnArrayTheSharedPoolAllocates_IsNotCounted ()
 	{
-		var kept = new List<OneByte[]> (16);
-		void RentAndAllocate ()
+		var pool = System.Buffers.ArrayPool<byte>.Shared;
+		var held = new List<byte[]> (100_100);
+		for (var i = 0; i < 100_000; i++)
+			held.Add (pool.Rent (64));
+		void RentTwoAndAllocate ()
 		{
-			kept.Add (System.Buffers.ArrayPool<OneByte>.Shared.Rent (100_000));
+			held.Add (pool.Rent (64));
+			held.Add (pool.Rent (64));
 			GC.KeepAlive (new byte[100_000]);
 		}
 
-		var all = Bounds.LeastAllocated (RentAndAllocate);
-		var outside = Bounds.LeastAllocatedOutsidePools (RentAndAllocate);
+		var own = OwnArray ();
+		var all = Bounds.LeastAllocated (RentTwoAndAllocate);
+		var outside = Bounds.LeastAllocatedOutsidePools (RentTwoAndAllocate);
 
-		// An array is its elements and a 24-byte header.
-		Assert.AreEqual (100_024, outside, "the action's own array and nothing else");
-		Assert.IsGreaterThanOrEqualTo (100_024 + 131_072 + 24, all, "every run rented from an empty pool");
+		Assert.AreEqual (own, outside, "the action's own array and nothing else");
+		Assert.IsGreaterThanOrEqualTo (own + 64, all, "every run rented from an empty bucket");
 	}
 
 	// With the pool holding the buffer, neither count includes it.
@@ -209,8 +215,52 @@ public class BoundsTests
 			GC.KeepAlive (new byte[100_000]);
 		}
 
-		Assert.AreEqual (100_024, Bounds.LeastAllocated (RentReturnAndAllocate));
-		Assert.AreEqual (100_024, Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate));
+		var own = OwnArray ();
+		Assert.AreEqual (own, Bounds.LeastAllocated (RentReturnAndAllocate));
+		Assert.AreEqual (own, Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate));
+	}
+
+	// Only the shared pools' arrays are taken off. A pool made with Create allocates an array of at least 100,000
+	// bytes for each rent of 100,000 it cannot serve, and that array is the code's own allocation.
+	[TestMethod]
+	[DoNotParallelize]
+	public void LeastAllocatedOutsidePools_AnArrayAPrivatePoolAllocates_IsCounted ()
+	{
+		var pool = System.Buffers.ArrayPool<byte>.Create ();
+		var held = new List<byte[]> (16);
+
+		var outside = Bounds.LeastAllocatedOutsidePools (() => held.Add (pool.Rent (100_000)));
+
+		Assert.IsGreaterThanOrEqualTo (100_000, outside);
+	}
+
+	// Every rent from the shared pools counts at the length of the array handed out, whether the pool held the array
+	// (the second call here) or not. A private pool's rent is not the shared pools'.
+	[TestMethod]
+	[DoNotParallelize]
+	public void RentedBytes_CountsEverySharedRent_HeldByThePoolOrNot ()
+	{
+		var bytes = System.Buffers.ArrayPool<byte>.Shared;
+		var chars = System.Buffers.ArrayPool<char>.Shared;
+		var other = System.Buffers.ArrayPool<byte>.Create ();
+		long handedOut = 0;
+		void Rent ()
+		{
+			var rentedBytes = bytes.Rent (100_000);
+			var rentedChars = chars.Rent (1_000);
+			handedOut = rentedBytes.Length + (long)sizeof (char) * rentedChars.Length;
+			bytes.Return (rentedBytes);
+			chars.Return (rentedChars);
+			other.Return (other.Rent (100_000));
+		}
+
+		var first = Bounds.RentedBytes (Rent);
+		var second = Bounds.RentedBytes (Rent);
+
+		Assert.AreEqual (handedOut, first);
+		Assert.AreEqual (handedOut, second);
+		Assert.IsGreaterThanOrEqualTo (100_000 + 2_000, handedOut);
+		Assert.AreEqual (0, Bounds.RentedBytes (() => GC.KeepAlive (new byte[100_000])));
 	}
 
 	// Ubuntu CI measured these on EveryIfdWalk_IsLinearInTheEntries: the n-to-2n step is zero or negative, and

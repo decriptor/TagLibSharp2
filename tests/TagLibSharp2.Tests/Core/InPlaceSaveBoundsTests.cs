@@ -49,8 +49,10 @@ public sealed class InPlaceSaveBoundsTests
 		var one = InPlaceSave (Audio[fixture] (N), Extension (fixture));
 		var four = InPlaceSave (Audio[fixture] (4 * N), Extension (fixture));
 
-		Assert.IsLessThanOrEqualTo (Ceiling, one, $"{fixture} at 1 MiB");
-		Assert.IsLessThanOrEqualTo (Ceiling, four, $"{fixture} at 4 MiB");
+		Assert.IsLessThanOrEqualTo (Ceiling, one.Allocated, $"{fixture} at 1 MiB");
+		Assert.IsLessThanOrEqualTo (Ceiling, four.Allocated, $"{fixture} at 4 MiB");
+		Assert.IsLessThanOrEqualTo (Ceiling, one.Rented, $"{fixture} at 1 MiB, rented");
+		Assert.IsLessThanOrEqualTo (Ceiling, four.Rented, $"{fixture} at 4 MiB, rented");
 	}
 
 	[TestMethod]
@@ -67,8 +69,11 @@ public sealed class InPlaceSaveBoundsTests
 		var four = InPlaceSave (Png (4 * N), ".png");
 
 		// The file is copied once more for each 3 MiB it grows, and not twice.
-		Assert.IsGreaterThanOrEqualTo (3L * N, four - one);
-		Assert.IsLessThan (6L * N, four - one);
+		Assert.IsGreaterThanOrEqualTo (3L * N, four.Allocated - one.Allocated);
+		Assert.IsLessThan (6L * N, four.Allocated - one.Allocated);
+		// The copy is the save's own array. What it rents is scratch that does not grow with the file.
+		Assert.IsLessThanOrEqualTo (Ceiling, one.Rented);
+		Assert.IsLessThanOrEqualTo (Ceiling, four.Rented);
 	}
 
 	// TestBuilders.Dsf.CreateMinimal with n bytes of sound: the DSD chunk's file size (offset 12) and the data
@@ -81,9 +86,11 @@ public sealed class InPlaceSaveBoundsTests
 		return [.. head, .. Sound (n)];
 	}
 
-	// The least a save over the source allocates once the object describes that file, edited each time. The buffers
-	// the save rents are not counted: the pool allocates up to 135 KB of them when it holds none, whatever the payload.
-	static long InPlaceSave (byte[] bytes, string extension)
+	// The least a save over the source allocates once the object describes that file, edited each time, and what one
+	// more such save rents from the shared pools. The rented buffers are not in the first count: the pool allocates
+	// them when it holds none, whatever the payload. They are in the second, 68 KB to 140 KB at either size, so a save
+	// that rents a buffer the size of its payload is over the ceiling there.
+	static (long Allocated, long Rented) InPlaceSave (byte[] bytes, string extension)
 	{
 		var dir = Path.Combine (Path.GetTempPath (), "tls-inplace-" + Guid.NewGuid ().ToString ("N"));
 		Directory.CreateDirectory (dir);
@@ -95,11 +102,14 @@ public sealed class InPlaceSaveBoundsTests
 			var file = (IMediaFile)read.File!;
 			// Every save is checked: one that fails allocates less than one that works, and would be the least.
 			var edits = 0;
-			return Bounds.LeastAllocatedOutsidePools (() => {
+			void Save ()
+			{
 				Edit (file, "Saved " + edits++);
 				var saved = SavePath (file, null, sync: true, DefaultFileSystem.Instance).GetAwaiter ().GetResult ();
 				Assert.IsTrue (saved.IsSuccess, saved.Error);
-			});
+			}
+
+			return (Bounds.LeastAllocatedOutsidePools (Save), Bounds.RentedBytes (Save));
 		} finally {
 			Directory.Delete (dir, recursive: true);
 		}
