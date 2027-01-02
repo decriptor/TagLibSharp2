@@ -176,8 +176,9 @@ public class Mp4CompatibilityTests
 	/// </summary>
 	/// <remarks>
 	/// trkn format: 0 0 [track] [total] 0 0 (8 bytes)
-	/// disk format: 0 0 [disc] [total] 0 0 (8 bytes)
-	/// Both use big-endian 16-bit integers with padding.
+	/// disk format: 0 0 [disc] [total] (6 bytes)
+	/// Both use big-endian 16-bit integers, in a data atom of type 0 (implicit). These are the widths an iTunes file
+	/// holds (#288; measured on an iTunes-written file for the audit in #350), as in Kit/Golden/Mp4ItunesLayoutTests.
 	/// </remarks>
 	[TestMethod]
 	public void TrackAndDiscNumber_BinaryFormat_Roundtrip ()
@@ -203,6 +204,11 @@ public class Mp4CompatibilityTests
 		Assert.AreEqual (12u, reFile.TotalTracks);
 		Assert.AreEqual (1u, reFile.DiscNumber);
 		Assert.AreEqual (2u, reFile.TotalDiscs);
+
+		// On disk, written out here from the layout in the remarks: track 5 of 12 and disc 1 of 2.
+		var saved = rendered.ToArray ();
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, TestBuilders.Mp4.CreateIlstChild ("trkn", 0, [0, 0, 0, 5, 0, 12, 0, 0])), "trkn");
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, TestBuilders.Mp4.CreateIlstChild ("disk", 0, [0, 0, 0, 1, 0, 2])), "disk");
 	}
 
 	/// <summary>
@@ -272,6 +278,9 @@ public class Mp4CompatibilityTests
 
 		Assert.AreEqual (1, reFile.Pictures.Length);
 		Assert.IsTrue (reFile.Pictures[0].MimeType.Contains ("jpeg", StringComparison.OrdinalIgnoreCase));
+
+		// On disk: one covr item whose one data atom has type 13 and holds the image bytes.
+		Assert.AreEqual (1, Kit.Bytes.Count (rendered.ToArray (), TestBuilders.Mp4.CreateIlstChild ("covr", 13, TestConstants.Pictures.MinimalJpegHeader)));
 	}
 
 	/// <summary>
@@ -294,6 +303,9 @@ public class Mp4CompatibilityTests
 
 		Assert.AreEqual (1, reFile.Pictures.Length);
 		Assert.IsTrue (reFile.Pictures[0].MimeType.Contains ("png", StringComparison.OrdinalIgnoreCase));
+
+		// On disk: one covr item whose one data atom has type 14 and holds the image bytes.
+		Assert.AreEqual (1, Kit.Bytes.Count (rendered.ToArray (), TestBuilders.Mp4.CreateIlstChild ("covr", 14, TestConstants.Pictures.PngSignature)));
 	}
 
 	/// <summary>
@@ -317,6 +329,22 @@ public class Mp4CompatibilityTests
 		var reFile = reResult.File!;
 
 		Assert.AreEqual (2, reFile.Pictures.Length);
+
+		// On disk: one covr item holding two data atoms, the JPEG (type 13) then the PNG (type 14), each with its image
+		// bytes. For the saved file ExifTool 13.71 lists two CoverArt values (4 and 8 bytes) and ffprobe 9.1 two attached
+		// pictures, mjpeg then png. The locale word of each data atom is not compared: the library keeps the role there.
+		var saved = rendered.ToArray ();
+		Assert.AreEqual (1, Kit.Bytes.Count (saved, "covr"u8), "one covr item");
+		var covr = saved.AsSpan ().IndexOf ("covr"u8);
+		var jpeg = TestConstants.Pictures.MinimalJpegHeader;
+		var png = TestConstants.Pictures.PngSignature;
+		Assert.AreEqual (8 + 16 + jpeg.Length + 16 + png.Length, (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian (saved.AsSpan (covr - 4)), "the covr item's size");
+		var first = saved.AsSpan (covr + 4, 16 + jpeg.Length);
+		var second = saved.AsSpan (covr + 4 + first.Length, 16 + png.Length);
+		CollectionAssert.AreEqual (new byte[] { 0, 0, 0, (byte)first.Length, (byte)'d', (byte)'a', (byte)'t', (byte)'a', 0, 0, 0, 13 }, first[..12].ToArray (), "the first data atom's size, name and type");
+		CollectionAssert.AreEqual (jpeg, first[16..].ToArray (), "the first data atom's image");
+		CollectionAssert.AreEqual (new byte[] { 0, 0, 0, (byte)second.Length, (byte)'d', (byte)'a', (byte)'t', (byte)'a', 0, 0, 0, 14 }, second[..12].ToArray (), "the second data atom's size, name and type");
+		CollectionAssert.AreEqual (png, second[16..].ToArray (), "the second data atom's image");
 	}
 
 	/// <summary>
@@ -457,64 +485,6 @@ public class Mp4CompatibilityTests
 	}
 
 	/// <summary>
-	/// Documents intentional deviations from other tools.
-	/// </summary>
-	/// <remarks>
-	/// This test documents deliberate implementation choices that may differ
-	/// from other MP4 tagging tools.
-	/// </remarks>
-	[TestMethod]
-	public void IntentionalDeviations_Documentation ()
-	{
-		// DOCUMENTED DESIGN DECISIONS:
-		//
-		// 1. Padding strategy: REBUILD
-		//    - We rebuild the moov/udta/meta/ilst structure on write
-		//    - This ensures consistent, compact output
-		//    - Trade-off: Slightly less efficient for small changes
-		//
-		// 2. Atom ordering: PRESERVE metadata order
-		//    - Atoms are rendered in the order they were added
-		//    - ilst atoms maintain insertion order via Dictionary
-		//
-		// 3. Unknown atom handling: PRESERVE
-		//    - Unknown ilst atoms are preserved during read/write
-		//    - Freeform atoms with unrecognized namespaces are kept
-		//
-		// 4. Genre format: TEXT ONLY
-		//    - We write ©gen (UTF-8 text), not gnre (ID3v1 genre ID)
-		//    - This provides maximum compatibility with modern tools
-		//
-		// 5. Cover art: MIME-TYPE BASED
-		//    - We detect JPEG vs PNG based on provided MIME type
-		//    - Type indicator 13 for JPEG, 14 for PNG
-		//
-		// 6. Boolean atoms (cpil, pgap): REMOVED WHEN FALSE
-		//    - Setting to false removes the atom entirely
-		//    - This matches iTunes behavior
-
-		// This test passes - it documents decisions, doesn't test behavior
-		Assert.IsTrue (true, "Documentation test");
-	}
-
-	/// <summary>
-	/// Tests handling of MP4 files created by different encoders.
-	/// </summary>
-	[TestMethod]
-	public void DifferentEncoders_Compatibility ()
-	{
-		// Test files from various sources:
-		// - iTunes
-		// - foobar2000
-		// - MediaMonkey
-		// - MusicBee
-		// - Handbrake
-		// - FFmpeg
-
-		Assert.Inconclusive ("Integration test - requires real files from various encoders");
-	}
-
-	/// <summary>
 	/// Verifies basic backward compatibility with version 0 boxes.
 	/// </summary>
 	/// <remarks>
@@ -564,36 +534,5 @@ public class Mp4CompatibilityTests
 		Assert.IsNull (result.File.Title);
 		Assert.IsNull (result.File.Artist);
 		Assert.IsNull (result.File.Album);
-	}
-
-	/// <summary>
-	/// Documents that fragmented MP4 (fMP4) is not supported.
-	/// </summary>
-	/// <remarks>
-	/// Fragmented MP4 uses:
-	/// - moof (movie fragment) boxes instead of single moov
-	/// - mfra (movie fragment random access) boxes
-	/// This format is primarily used for streaming (DASH, HLS) and is
-	/// outside the scope of a metadata tagging library.
-	///
-	/// DESIGN DECISION: Fragmented MP4 is not supported.
-	/// - The moov box in fMP4 files contains minimal data
-	/// - Metadata in fMP4 is typically stored differently
-	/// - Use cases (live streaming, VOD) don't need tagging
-	/// </remarks>
-	[TestMethod]
-	public void FragmentedMP4_NotSupported ()
-	{
-		// Document that fragmented MP4 is out of scope
-		// A fragmented MP4 would have:
-		// - An empty or minimal 'moov' box
-		// - Multiple 'moof' (movie fragment) boxes
-		// - A 'mfra' (movie fragment random access) box
-
-		// We detect fMP4 by looking for 'moof' boxes, but we focus on
-		// standard ISO base media file format with complete moov boxes.
-
-		// This test documents the design decision - fMP4 is not supported
-		Assert.IsTrue (true, "Fragmented MP4 is intentionally not supported");
 	}
 }

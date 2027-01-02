@@ -170,6 +170,11 @@ public class Mp4TagTests
 		Assert.IsTrue (result.IsSuccess);
 		Assert.HasCount (1, result.File!.Pictures);
 		Assert.AreEqual (PictureType.FrontCover, result.File.Pictures[0].PictureType);
+
+		// The data atom's type is 14, PNG (QuickTime File Format, well-known types): the picture is the atom's bytes
+		// under the PNG media type.
+		CollectionAssert.AreEqual (pngData, result.File.Pictures[0].PictureData.ToArray ());
+		Assert.AreEqual ("image/png", result.File.Pictures[0].MimeType);
 	}
 
 	[TestMethod]

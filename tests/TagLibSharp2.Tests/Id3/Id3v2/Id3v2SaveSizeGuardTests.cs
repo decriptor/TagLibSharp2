@@ -122,6 +122,12 @@ public class Id3v2SaveSizeGuardTests
 		// The caller's tag decides: one that fits saves, whatever the tag as read renders to; one that does not fails.
 		var current = Id3v22CarrierBuilder.Id3 (file);
 		var fits = current is null || current.TryRender () is not null;
+		// Worked out by hand: the limit is 11 bytes under what the tag as read renders to, about 6,000 bytes. The large
+		// frame is all that tag holds, so a tag without it is far under the limit: after "clear" and "assign" it is
+		// gone, and a title edit replaces it where it is the title. Where it is a comment or a chapter, the title edit
+		// adds a frame to it and the tag is over the limit.
+		var largeFrameIsTheTitle = kind is "utf8-title" or "compressed-v23-utf8-title";
+		Assert.AreEqual (edit != "title" || largeFrameIsTheTitle, fits, "whether the caller's tag fits");
 
 		var result = await Id3v2WrittenEncodingCarrierTests.SaveResultAsync (file, original, files, name, save);
 

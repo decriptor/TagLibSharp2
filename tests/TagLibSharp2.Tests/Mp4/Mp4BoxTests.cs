@@ -284,6 +284,13 @@ public class Mp4BoxTests
 
 		// Round-trip: render and re-parse
 		var rendered = result.Box.Render ();
+
+		// The render is the box that was read, byte for byte: size 1, the type, the 64-bit largesize 66 (16 + 50) and
+		// the payload (ISO/IEC 14496-12 section 4.2).
+		byte[] expected = [0, 0, 0, 1, .. "mdat"u8, 0, 0, 0, 0, 0, 0, 0, 66, .. new byte[50]];
+		CollectionAssert.AreEqual (expected, originalData, "the input is not the box described");
+		CollectionAssert.AreEqual (expected, rendered.ToArray ());
+
 		var reparsed = Mp4Box.Parse (rendered.Span);
 		Assert.IsTrue (reparsed.IsSuccess);
 		Assert.AreEqual ("mdat", reparsed.Box!.Type);

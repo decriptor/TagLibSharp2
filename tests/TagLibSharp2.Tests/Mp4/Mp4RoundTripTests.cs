@@ -177,11 +177,12 @@ public class Mp4RoundTripTests
 		Assert.IsTrue (result.IsSuccess);
 		var file = result.File!;
 
-		// Set metadata with various Unicode scripts
-		file.Title = "Titulo";
-		file.Artist = "Artist Name";
-		file.Album = "Album Name";
-		file.Comment = "Unicode test";
+		// Set metadata with various Unicode scripts: Latin with accents, Cyrillic, Japanese, and Arabic with a
+		// character outside the Basic Multilingual Plane.
+		file.Title = "Título Ünï";
+		file.Artist = "Исполнитель";
+		file.Album = "日本語のアルバム";
+		file.Comment = "مرحبا 𝄞";
 
 		// Act
 		var written = file.Render (original);
@@ -190,10 +191,15 @@ public class Mp4RoundTripTests
 		var file2 = result2.File!;
 
 		// Assert
-		Assert.AreEqual ("Titulo", file2.Title);
-		Assert.AreEqual ("Artist Name", file2.Artist);
-		Assert.AreEqual ("Album Name", file2.Album);
-		Assert.AreEqual ("Unicode test", file2.Comment);
+		Assert.AreEqual ("Título Ünï", file2.Title);
+		Assert.AreEqual ("Исполнитель", file2.Artist);
+		Assert.AreEqual ("日本語のアルバム", file2.Album);
+		Assert.AreEqual ("مرحبا 𝄞", file2.Comment);
+
+		// On disk each is one item whose data atom has type 1, UTF-8 (QuickTime File Format, well-known types).
+		var saved = written.ToArray ();
+		foreach (var (code, text) in new[] { ("©nam", "Título Ünï"), ("©ART", "Исполнитель"), ("©alb", "日本語のアルバム"), ("©cmt", "مرحبا 𝄞") })
+			Assert.AreEqual (1, Kit.Bytes.Count (saved, TestBuilders.Mp4.CreateIlstChild (code, 1, System.Text.Encoding.UTF8.GetBytes (text))), code);
 	}
 
 	[TestMethod]

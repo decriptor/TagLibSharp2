@@ -228,6 +228,13 @@ public class Mp4FileTests
 		Assert.IsTrue (reResult.IsSuccess);
 		// Audio data verification would require extracting mdat box
 		Assert.AreEqual ("New Title", reResult.File!.Title);
+
+		// The mdat box is the last box of the input and of the saved file, whole: its size, its type and the four
+		// audio bytes.
+		byte[] mdat = [0, 0, 0, 12, .. "mdat"u8, 0xAA, 0xBB, 0xCC, 0xDD];
+		CollectionAssert.AreEqual (mdat, originalData[^mdat.Length..], "the input does not end with the mdat box");
+		CollectionAssert.AreEqual (mdat, rendered.ToArray ()[^mdat.Length..], "the saved file does not end with the mdat box");
+		Assert.AreEqual (1, Kit.Bytes.Count (rendered.ToArray (), "mdat"u8), "one mdat box");
 	}
 
 	[TestMethod]

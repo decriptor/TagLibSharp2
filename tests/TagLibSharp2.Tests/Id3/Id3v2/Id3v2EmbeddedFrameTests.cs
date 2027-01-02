@@ -351,6 +351,24 @@ public class Id3v2EmbeddedFrameTests
 
 		var sub = written.Single (f => f.Id == id);
 		Assert.AreEqual (0, sub.Body[0], id + " encoding byte");
+		CollectionAssert.AreEqual (InLatin1 (body), sub.Body, id + " body");
+	}
+
+	// The same body in ISO-8859-1 (id3v2.3.0 §3.3, encoding $00), worked out from the bytes: the encoding byte is 00, and
+	// each e-acute, C3 A9 in UTF-8, is the one byte E9. It is the only character past 7F in these bodies, no body has
+	// C3 A9 outside its text, and both encodings end a string with a single 00, so every other byte stays.
+	static byte[] InLatin1 (byte[] utf8Body)
+	{
+		var latin1 = new List<byte> { 0 };
+		for (var i = 1; i < utf8Body.Length; i++) {
+			if (utf8Body[i] == 0xC3 && i + 1 < utf8Body.Length && utf8Body[i + 1] == 0xA9) {
+				latin1.Add (0xE9);
+				i++;
+			} else {
+				latin1.Add (utf8Body[i]);
+			}
+		}
+		return [.. latin1];
 	}
 
 	// A frame re-encoded for its tag's version keeps its status flags and group byte (v2.3: status 0x20 read-only,
