@@ -63,14 +63,17 @@ if (inputs.Count == 0) {
 	return 2;
 }
 
-// Each edit: the fields it sets (null: the field must read as absent afterwards).
-var edits = new (string Name, Action<Tag> Apply, Dictionary<string, string?> Expect)[] {
-	("title", t => t.Title = "Cross Title", new () { ["title"] = "Cross Title" }),
-	("artist", t => t.Performers = ["Cross Artist"], new () { ["artist"] = "Cross Artist" }),
-	("album", t => t.Album = "Cross Album", new () { ["album"] = "Cross Album" }),
-	("track", t => t.Track = 7, new () { ["track"] = "7" }),
-	("unicode", t => t.Title = "Ünïcödé – 日本語", new () { ["title"] = "Ünïcödé – 日本語" }),
-	("clear", t => t.Clear (), new () { ["title"] = null, ["artist"] = null, ["album"] = null, ["track"] = null }),
+// Each edit: the fields it sets (null: the field must read as absent afterwards). An edit with a second step is saved
+// after the first step; that saved file is then read afresh, given the second step and saved over itself. The output
+// is the second save, which must hold what both steps set.
+var edits = new (string Name, Action<Tag> Apply, Action<Tag>? Then, Dictionary<string, string?> Expect)[] {
+	("title", t => t.Title = "Cross Title", null, new () { ["title"] = "Cross Title" }),
+	("artist", t => t.Performers = ["Cross Artist"], null, new () { ["artist"] = "Cross Artist" }),
+	("album", t => t.Album = "Cross Album", null, new () { ["album"] = "Cross Album" }),
+	("track", t => t.Track = 7, null, new () { ["track"] = "7" }),
+	("unicode", t => t.Title = "Ünïcödé – 日本語", null, new () { ["title"] = "Ünïcödé – 日本語" }),
+	("clear", t => t.Clear (), null, new () { ["title"] = null, ["artist"] = null, ["album"] = null, ["track"] = null }),
+	("second", t => t.Title = "Cross Title", t => t.Performers = ["Cross Artist"], new () { ["title"] = "Cross Title", ["artist"] = "Cross Artist" }),
 };
 
 var entries = new List<Dictionary<string, object?>> ();
@@ -86,33 +89,19 @@ foreach (var (id, input) in inputs) {
 	var original = File.ReadAllBytes (input);
 	File.WriteAllBytes (Path.Combine (folder, "in" + extension), original);
 
-	foreach (var (name, apply, expect) in edits) {
+	foreach (var (name, apply, then, expect) in edits) {
 		var entry = new Dictionary<string, object?> {
 			["id"] = id, ["edit"] = name, ["input"] = Path.Combine (folder, "in" + extension), ["expect"] = expect,
 		};
 		entries.Add (entry);
 		var outputPath = Path.Combine (folder, name + extension);
 		try {
-			var read = MediaFile.ReadFromData (original, input);
-			using var disposable = read.File as IDisposable;
-			if (!read.IsSuccess || read.File is not IMediaFile file) {
-				entry["status"] = "skipped: " + (read.Error ?? "read failed");
-				continue;
-			}
-			if (file.Tag is not { } tag) {
-				entry["status"] = "skipped: no tag";
-				continue;
-			}
-
-			apply (tag);
-			var saved = ToolSupport.Save (file, original, outputPath, null);
-			if (!saved.IsSuccess) {
-				entry["status"] = "save refused: " + saved.Error;
-				continue;
-			}
-
-			entry["status"] = "ok";
-			entry["output"] = outputPath;
+			var status = SaveEdit (original, input, apply, outputPath);
+			if (status == "ok" && then is not null)
+				status = SaveEdit (File.ReadAllBytes (outputPath), outputPath, then, outputPath);
+			entry["status"] = status;
+			if (status == "ok")
+				entry["output"] = outputPath;
 		} catch (Exception ex) {
 			entry["status"] = $"save threw: {ex.GetType ().Name}: {ex.Message}";
 		}
@@ -124,6 +113,22 @@ Console.WriteLine ($"inputs={inputs.Count} edits={entries.Count} saved={entries.
 foreach (var entry in entries.Where (e => (string?)e["status"] is string s && s != "ok" && !s.StartsWith ("skipped", StringComparison.Ordinal)))
 	Console.WriteLine ($"{entry["id"]}\t{entry["edit"]}\t{entry["status"]}");
 return 0;
+
+// Reads source (the bytes of the file at sourcePath) afresh, applies the edit to its tag and saves to outputPath
+// through the file's own type. Returns the manifest status: "ok", or why there is no saved file.
+static string SaveEdit (byte[] source, string sourcePath, Action<Tag> apply, string outputPath)
+{
+	var read = MediaFile.ReadFromData (source, sourcePath);
+	using var disposable = read.File as IDisposable;
+	if (!read.IsSuccess || read.File is not IMediaFile file)
+		return "skipped: " + (read.Error ?? "read failed");
+	if (file.Tag is not { } tag)
+		return "skipped: no tag";
+
+	apply (tag);
+	var saved = ToolSupport.Save (file, source, outputPath, null);
+	return saved.IsSuccess ? "ok" : "save refused: " + saved.Error;
+}
 
 // The roots MediaFiles would open, kept with each file so two directories that hold the same relative path
 // do not share a corpus id. An empty list is the environment corpus, as MediaFiles with no paths.
