@@ -34,7 +34,7 @@ public sealed class InPlaceSaveBoundsTests
 		[".mpg"] = n => [
 			.. new Id3v2Tag { Title = "Title" }.Render ().Span,
 			.. MpegPsTestBuilder.ProgramStream (new MpegPsTestBuilder.Options {
-				VideoFrames = 1, AudioFrames = 0, AudioKind = MpegPsTestBuilder.Audio.None, PaddingBytes = n, PaddingPack = 1 })],
+				VideoFrames = 1, AudioFrames = 0, AudioKind = MpegPsTestBuilder.Audio.None, PaddingBytes = n, PaddingPack = 0 })],
 		[".untagged.dsf"] = UntaggedDsf,
 	};
 
