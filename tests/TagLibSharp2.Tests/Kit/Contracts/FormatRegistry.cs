@@ -303,7 +303,7 @@ public static class FormatRegistry
 			Nesting.EbmlElement (0x1F43B675, Nesting.EbmlElement (0xA3, SpanSaveKit.Sound (256))))));
 
 	// A DFF file with an ID3v2.4 tag of one UTF-8 TIT2 frame in an "ID3 " chunk after the sound, the last chunk of the
-	// FRM8 container (DSDIFF 1.5 §3: every chunk is an ID, a 64-bit size and its data), laid out here and not by the
+	// FRM8 container (DSDIFF 1.5 §3.2: every chunk is an ID, a 64-bit size and its data), laid out here and not by the
 	// library's writer.
 	static byte[] Dff ()
 	{
