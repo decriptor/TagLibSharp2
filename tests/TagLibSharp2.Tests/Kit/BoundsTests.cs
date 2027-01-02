@@ -178,46 +178,105 @@ public class BoundsTests
 	// What an array of 100,000 bytes allocates, measured and not assumed: the header differs with the runtime.
 	static long OwnArray () => Bounds.LeastAllocated (() => GC.KeepAlive (new byte[100_000]));
 
-	// The 64-byte bucket of the shared pool is emptied first: 100,000 rents are held, far more than a bucket keeps.
-	// Each measured run is then given one buffer back (Bounds.LeastAllocated) and rents two, so the second finds the
-	// bucket empty and the pool allocates it.
+	// The arrays the shared byte pool allocates on this thread, from the pool's own events (event 2, BufferAllocated,
+	// whose third value is the pool's hash code): how the tests below know that a rent found its bucket empty.
+	sealed class PoolMisses : System.Diagnostics.Tracing.EventListener
+	{
+		readonly int _thread = Environment.CurrentManagedThreadId;
+		readonly int _pool = System.Buffers.ArrayPool<byte>.Shared.GetHashCode ();
+
+		public int Count { get; private set; }
+
+		protected override void OnEventSourceCreated (System.Diagnostics.Tracing.EventSource eventSource)
+		{
+			if (eventSource.Name == "System.Buffers.ArrayPoolEventSource")
+				EnableEvents (eventSource, System.Diagnostics.Tracing.EventLevel.Informational);
+		}
+
+		protected override void OnEventWritten (System.Diagnostics.Tracing.EventWrittenEventArgs eventData)
+		{
+			if (eventData.EventId == 2 && Environment.CurrentManagedThreadId == _thread
+				&& eventData.Payload is { Count: >= 3 } payload && payload[2] is int pool && pool == _pool)
+				Count++;
+		}
+	}
+
+	const int Tries = 20;
+
+	// Runs a sample until one was the case wanted, which the pool decides and the test can only ask for: another
+	// thread can return a buffer to the bucket, and the pool can drop the buffers it holds after a collection.
+	static T SampleOfTheCaseWanted<T> (string wanted, Func<(T Sample, bool Wanted)> take)
+	{
+		for (var i = 0; i < Tries; i++) {
+			var (sample, was) = take ();
+			if (was)
+				return sample;
+		}
+
+		Assert.Fail ($"could not produce {wanted} in {Tries} tries");
+		return default!;
+	}
+
+	// Rents 64 bytes from the shared pool, keeping each array, until the pool's events show it allocated one: the
+	// bucket was empty for that rent. Returns how many arrays it rented, the last of them the allocated one, or 0 when
+	// the pool served every rent from what it held (another thread can keep returning buffers to it).
+	static int RentUntilThePoolAllocates (PoolMisses misses, byte[][] rented)
+	{
+		var before = misses.Count;
+		for (var i = 0; i < rented.Length; i++) {
+			rented[i] = System.Buffers.ArrayPool<byte>.Shared.Rent (64);
+			if (misses.Count > before)
+				return i + 1;
+		}
+
+		return 0;
+	}
+
+	// Each call rents until the pool allocates an array, and allocates 100,000 bytes of its own. A sample counts only
+	// when the pool's events show that allocation in the measured call.
 	[TestMethod]
 	[DoNotParallelize]
 	public void LeastAllocatedOutsidePools_AnArrayTheSharedPoolAllocates_IsNotCounted ()
 	{
-		var pool = System.Buffers.ArrayPool<byte>.Shared;
-		var held = new List<byte[]> (100_100);
-		for (var i = 0; i < 100_000; i++)
-			held.Add (pool.Rent (64));
-		void RentTwoAndAllocate ()
+		var rented = new byte[100_000][];
+		using var misses = new PoolMisses ();
+		var missed = false;
+		void RentAndAllocate ()
 		{
-			held.Add (pool.Rent (64));
-			held.Add (pool.Rent (64));
+			missed = RentUntilThePoolAllocates (misses, rented) > 0;
 			GC.KeepAlive (new byte[100_000]);
 		}
 
 		var own = OwnArray ();
-		var all = Bounds.LeastAllocated (RentTwoAndAllocate);
-		var outside = Bounds.LeastAllocatedOutsidePools (RentTwoAndAllocate);
+		var all = SampleOfTheCaseWanted ("a rent the pool allocates", () => (Bounds.LeastAllocated (RentAndAllocate, runs: 1), missed));
+		var outside = SampleOfTheCaseWanted ("a rent the pool allocates", () => (Bounds.LeastAllocatedOutsidePools (RentAndAllocate, runs: 1), missed));
 
 		Assert.AreEqual (own, outside, "the action's own array and nothing else");
-		Assert.IsGreaterThanOrEqualTo (own + 64, all, "every run rented from an empty bucket");
+		Assert.IsGreaterThanOrEqualTo (own + 64, all, "the pool's array is in the plain count");
 	}
 
-	// With the pool holding the buffer, neither count includes it.
+	// With the pool holding the buffer, neither count includes it. The rent is one the pool holds once the call
+	// before has returned it; a sample counts only when the pool's events show no allocation in the measured call.
 	[TestMethod]
 	[DoNotParallelize]
 	public void LeastAllocatedOutsidePools_ARentThePoolHolds_CountsAsLeastAllocatedDoes ()
 	{
-		static void RentReturnAndAllocate ()
+		using var misses = new PoolMisses ();
+		var held = false;
+		void RentReturnAndAllocate ()
 		{
+			var before = misses.Count;
 			System.Buffers.ArrayPool<byte>.Shared.Return (System.Buffers.ArrayPool<byte>.Shared.Rent (100_000));
+			held = misses.Count == before;
 			GC.KeepAlive (new byte[100_000]);
 		}
 
 		var own = OwnArray ();
-		Assert.AreEqual (own, Bounds.LeastAllocated (RentReturnAndAllocate));
-		Assert.AreEqual (own, Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate));
+		var all = SampleOfTheCaseWanted ("a rent the pool holds", () => (Bounds.LeastAllocated (RentReturnAndAllocate, runs: 1), held));
+		var outside = SampleOfTheCaseWanted ("a rent the pool holds", () => (Bounds.LeastAllocatedOutsidePools (RentReturnAndAllocate, runs: 1), held));
+
+		Assert.AreEqual (own, all);
+		Assert.AreEqual (own, outside);
 	}
 
 	// Only the shared pools' arrays are taken off. A pool made with Create allocates an array of at least 100,000
@@ -235,29 +294,36 @@ public class BoundsTests
 	}
 
 	// Every rent from the shared pools counts at the length of the array handed out, whether the pool allocated the
-	// array or held it. The 64-byte bucket is emptied first, as above, so the first rent makes the pool allocate; that
-	// array is returned and the second rent is handed the same one. A rent of chars counts two bytes a char, and a
-	// private pool's rent is not the shared pools'.
+	// array or held it. The action rents until the pool allocates an array, returns that one, and rents once more. A
+	// sample counts only when the pool's events show no allocation for the last rent: the pool held an array for it.
 	[TestMethod]
 	[DoNotParallelize]
 	public void RentedBytes_CountsARentThePoolAllocates_AndARentItHolds ()
 	{
 		var bytes = System.Buffers.ArrayPool<byte>.Shared;
-		var held = new List<byte[]> (100_000);
-		for (var i = 0; i < 100_000; i++)
-			held.Add (bytes.Rent (64));
-		byte[]? allocated = null;
-		byte[]? again = null;
+		var rented = new byte[100_000][];
+		using var misses = new PoolMisses ();
 
-		var rented = Bounds.RentedBytes (() => {
-			allocated = bytes.Rent (64);
-			bytes.Return (allocated);
-			again = bytes.Rent (64);
+		var (counted, handedOut) = SampleOfTheCaseWanted ("a rent the pool allocates and then a rent it holds", () => {
+			var allocatedThenHeld = false;
+			long lengths = 0;
+			var counted = Bounds.RentedBytes (() => {
+				var rents = RentUntilThePoolAllocates (misses, rented);
+				if (rents == 0)
+					return;
+				var afterTheAllocation = misses.Count;
+				bytes.Return (rented[rents - 1]);
+				var again = bytes.Rent (64);
+				allocatedThenHeld = misses.Count == afterTheAllocation;
+				lengths = again.Length;
+				for (var i = 0; i < rents; i++)
+					lengths += rented[i].Length;
+				rented[rents - 1] = again;
+			});
+			return ((counted, lengths), allocatedThenHeld);
 		});
 
-		Assert.AreSame (allocated, again, "the second rent was handed the array the first returned");
-		Assert.AreEqual (2L * allocated!.Length, rented);
-		GC.KeepAlive (held);
+		Assert.AreEqual (handedOut, counted);
 	}
 
 	[TestMethod]
