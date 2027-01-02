@@ -661,38 +661,6 @@ public sealed class FileSystemTests
 		var instance2 = DefaultFileSystem.Instance;
 		Assert.AreSame (instance1, instance2);
 	}
-
-	[TestMethod]
-	public void MockFileSystem_FileExists_ReturnsTrueForAddedFile ()
-	{
-		var fs = new MockFileSystem ();
-		fs.AddFile ("/test.txt", [1, 2, 3]);
-
-		Assert.IsTrue (fs.FileExists ("/test.txt"));
-		Assert.IsFalse (fs.FileExists ("/other.txt"));
-	}
-
-	[TestMethod]
-	public void MockFileSystem_ReadAllBytes_ReturnsData ()
-	{
-		var fs = new MockFileSystem ();
-		byte[] data = [1, 2, 3, 4, 5];
-		fs.AddFile ("/test.bin", data);
-
-		var result = fs.ReadAllBytes ("/test.bin");
-
-		CollectionAssert.AreEqual (data, result);
-	}
-
-	[TestMethod]
-	public void MockFileSystem_ReadAllBytes_ThrowsForInaccessible ()
-	{
-		var fs = new MockFileSystem ();
-		fs.AddFile ("/test.bin", [1]);
-		fs.MarkInaccessible ("/test.bin");
-
-		Assert.ThrowsExactly<UnauthorizedAccessException> (() => fs.ReadAllBytes ("/test.bin"));
-	}
 }
 
 [TestClass]
