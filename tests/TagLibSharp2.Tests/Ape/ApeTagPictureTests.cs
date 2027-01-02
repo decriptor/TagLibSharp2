@@ -149,6 +149,13 @@ public class ApeTagPictureTests
 		Assert.AreEqual (PictureType.BackCover, retrieved[1].PictureType);
 		Assert.AreEqual (PictureType.Media, retrieved[2].PictureType);
 		Assert.AreEqual (PictureType.Artist, retrieved[3].PictureType);
+
+		// The keys, read from the rendered bytes by the item layout: each picture is a binary item under
+		// "Cover Art (...)". ExifTool 13.71 and ffprobe 9.1 read covers under the first two keys
+		// (ApeTagBytesTests.Pictures_AreWrittenAsBinaryItemsOfFileNameAndImage).
+		CollectionAssert.AreEqual (
+			(string[])["Cover Art (Front)=<binary>", "Cover Art (Back)=<binary>", "Cover Art (Media)=<binary>", "Cover Art (Artist)=<binary>"],
+			ApeTagItemOrderTests.Keys (tag.Render ().ToArray ()));
 	}
 
 	// Simple IPicture implementation for testing

@@ -228,10 +228,18 @@ public class MonkeysAudioFileRoundTripTests
 			$"Size grew unexpectedly from {size2} to {size3}");
 	}
 
+	/// <summary>
+	/// A saved tag holds each value in UTF-8 (Ape Tags Flags: a text item is "text information coded in UTF-8"), in
+	/// three scripts: the Japanese title in three bytes a character, the Cyrillic artist and the Arabic album in two
+	/// (The Unicode Standard, section 3.9, table 3-6). The file's own tag has a header and a Title item, so the saved
+	/// tag has a header, the title in its place and the new items after it. ExifTool 13.71 reads the saved file as
+	/// Title 日本語タイトル, Artist Артист, Album مقطوعة موسيقية and Comment Unicode test.
+	/// </summary>
 	[TestMethod]
 	public void Unicode_AllScripts ()
 	{
 		// Arrange
+		var audio = TestBuilders.MonkeysAudio.CreateMinimal ();
 		var original = TestBuilders.MonkeysAudio.CreateWithMetadata (title: "Original");
 		var result = MonkeysAudioFile.Read (original);
 		Assert.IsTrue (result.IsSuccess);
@@ -239,9 +247,9 @@ public class MonkeysAudioFileRoundTripTests
 		var tag = file.EnsureApeTag ();
 
 		// Set metadata with various Unicode characters
-		tag.Title = "Titulo";
-		tag.Artist = "Artist Name";
-		tag.Album = "Album Name";
+		tag.Title = "日本語タイトル";
+		tag.Artist = "Артист";
+		tag.Album = "مقطوعة موسيقية";
 		tag.Comment = "Unicode test";
 
 		// Act
@@ -251,9 +259,54 @@ public class MonkeysAudioFileRoundTripTests
 		var reloaded = result2.File!.ApeTag!;
 
 		// Assert
-		Assert.AreEqual ("Titulo", reloaded.Title);
-		Assert.AreEqual ("Artist Name", reloaded.Artist);
-		Assert.AreEqual ("Album Name", reloaded.Album);
+		Assert.AreEqual ("日本語タイトル", reloaded.Title);
+		Assert.AreEqual ("Артист", reloaded.Artist);
+		Assert.AreEqual ("مقطوعة موسيقية", reloaded.Album);
 		Assert.AreEqual ("Unicode test", reloaded.Comment);
+
+		byte[] title = [0xE6, 0x97, 0xA5, 0xE6, 0x9C, 0xAC, 0xE8, 0xAA, 0x9E, 0xE3, 0x82, 0xBF, 0xE3, 0x82, 0xA4, 0xE3, 0x83, 0x88, 0xE3, 0x83, 0xAB];
+		byte[] artist = [0xD0, 0x90, 0xD1, 0x80, 0xD1, 0x82, 0xD0, 0xB8, 0xD1, 0x81, 0xD1, 0x82];
+		byte[] album = [
+			0xD9, 0x85, 0xD9, 0x82, 0xD8, 0xB7, 0xD9, 0x88, 0xD8, 0xB9, 0xD8, 0xA9, 0x20,
+			0xD9, 0x85, 0xD9, 0x88, 0xD8, 0xB3, 0xD9, 0x8A, 0xD9, 0x82, 0xD9, 0x8A, 0xD8, 0xA9];
+		CollectionAssert.AreEqual (audio, written[..audio.Length], "the audio");
+		CollectionAssert.AreEqual (
+			TestBuilders.Ape.CreateItemTag (true, [("Title", 0, title), ("Artist", 0, artist), ("Album", 0, album), ("Comment", 0, "Unicode test"u8.ToArray ())]),
+			written[audio.Length..],
+			"the tag written");
+	}
+
+	/// <summary>
+	/// A title, an artist and a front cover saved onto a file with no tag are the tag another reader finds at its end:
+	/// the audio as it was, then a header, a Title item, an Artist item, a binary "Cover Art (Front)" item (the file
+	/// name, a zero byte, the image) and a footer (APE Tags Header and APE Tag Item,
+	/// https://wiki.hydrogenaud.io/index.php?title=APE_Tag_Item). ExifTool 13.71 reads the saved file as Title Saved
+	/// Title, Artist Saved Artist and CoverArtFrontDesc cover.jpg with 4 bytes of binary data; ffprobe 9.1 reads the
+	/// format tags Title=Saved Title and Artist=Saved Artist and an attached picture stream tagged
+	/// "Cover Art (Front)=cover.jpg". The audio has a seek table entry for its one frame, which ffprobe asks for.
+	/// </summary>
+	[TestMethod]
+	public void SavedTag_IsTheTagOutsideReadersRead ()
+	{
+		var audio = TestBuilders.MonkeysAudio.CreateNewFormat (
+			version: 3990, totalFrames: 1, finalFrameBlocks: 44100, seekTableBytes: 4, frameDataBytes: 3996);
+		byte[] image = [0xFF, 0xD8, 0xFF, 0xD9];
+		var read = MonkeysAudioFile.Read (audio);
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		var tag = read.File!.EnsureApeTag ();
+		tag.Title = "Saved Title";
+		tag.Artist = "Saved Artist";
+		tag.Pictures = [new ApePicture ("cover.jpg", PictureType.FrontCover, new BinaryData (image))];
+
+		var saved = read.File.Render (audio);
+
+		CollectionAssert.AreEqual (audio, saved[..audio.Length], "the audio");
+		CollectionAssert.AreEqual (
+			TestBuilders.Ape.CreateItemTag (true, [
+				("Title", 0, "Saved Title"u8.ToArray ()),
+				("Artist", 0, "Saved Artist"u8.ToArray ()),
+				("Cover Art (Front)", 2, [.. "cover.jpg"u8, 0, .. image])]),
+			saved[audio.Length..],
+			"the tag written");
 	}
 }

@@ -58,22 +58,35 @@ public class MonkeysAudioFileTests
 	public void Parse_Version3970_ParsesCorrectly ()
 	{
 		// Version 3.97 = 3970 (old format, last version without descriptor)
-		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970);
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, sampleRate: 48000, channels: 1, compressionLevel: 3000);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (3970, result.File!.Version);
+		// The old header's own fields, which are not where a descriptor file has them: the compression level
+		// straight after the version, then the format flags, the channels and the sample rate. ExifTool 13.71
+		// reads these bytes as APEVersion 3.97, CompressionLevel 3000, Channels 1 and SampleRate 48000.
+		Assert.AreEqual (48000, result.File.SampleRate);
+		Assert.AreEqual (1, result.File.Channels);
+		Assert.AreEqual (3000, result.File.CompressionLevel);
 	}
 
 	[TestMethod]
 	public void Parse_Version3980_UsesDescriptorFormat ()
 	{
 		// Version 3.98+ uses APE_DESCRIPTOR
-		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3980);
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3980, sampleRate: 48000, channels: 1, bitsPerSample: 24, compressionLevel: 4000);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.AreEqual (3980, result.File!.Version);
+		// 3.98 is the first version with a descriptor: its header, after the 52-byte descriptor, holds the
+		// compression level, the bits per sample, the channels and the sample rate. ExifTool 13.71 reads these
+		// bytes as CompressionLevel 4000, BitsPerSample 24, Channels 1 and SampleRate 48000.
+		Assert.AreEqual (48000, result.File.SampleRate);
+		Assert.AreEqual (1, result.File.Channels);
+		Assert.AreEqual (24, result.File.BitsPerSample);
+		Assert.AreEqual (4000, result.File.CompressionLevel);
 	}
 
 	[TestMethod]
@@ -119,24 +132,30 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_CalculatesDuration ()
 	{
-		// With sample rate 44100 and enough samples for ~10 seconds
-		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, sampleRate: 44100, totalFrames: 100, blocksPerFrame: 4410);
+		// Every frame but the last holds blocks per frame, and the last holds the final frame blocks: 99 frames
+		// of 73728 blocks and one of 4410 are 99 x 73728 + 4410 = 7303482 samples. MediaInfo 26.12 reports these
+		// bytes as 165611 ms, and ffprobe 9.1 gives duration_ts 7303482 for the same header with a seek table
+		// (MonkeysAudioHeaderTests, the first new-format row). The three fields differ, so one read from another's
+		// place, or a frame too many, gives another count.
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, sampleRate: 44100, totalFrames: 100, blocksPerFrame: 73728, finalFrameBlocks: 4410);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
 		Assert.IsNotNull (result.File!.Properties);
-		// Duration should be approximately 10 seconds (100 frames * 4410 blocks / 44100 sample rate)
-		Assert.IsTrue (result.File.Properties!.Duration.TotalSeconds > 9 && result.File.Properties.Duration.TotalSeconds < 11);
+		// 7303482 / 44100 = 165.61183673... seconds, to the 100 ns a TimeSpan counts.
+		Assert.AreEqual (7303482 / 44100.0, result.File.Properties!.Duration.TotalSeconds, 0.0000002);
 	}
 
 	[TestMethod]
 	public void Parse_ExtractsCompressionLevel ()
 	{
-		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, compressionLevel: 2000); // Normal compression
+		// ExifTool 13.71 reads these bytes as CompressionLevel 4000. It is not the 2000 of the other fixtures, so a
+		// constant does not pass.
+		var data = TestBuilders.MonkeysAudio.CreateNewFormat (version: 3990, compressionLevel: 4000);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (2000, result.File!.CompressionLevel);
+		Assert.AreEqual (4000, result.File!.CompressionLevel);
 	}
 
 	[TestMethod]
@@ -152,6 +171,11 @@ public class MonkeysAudioFileTests
 		Assert.AreEqual (file.SampleRate, props.SampleRate);
 		Assert.AreEqual (file.Channels, props.Channels);
 		Assert.AreEqual (file.BitsPerSample, props.BitsPerSample);
+		// And both are the header's fields: ExifTool 13.71 reads these bytes as SampleRate 48000, Channels 2 and
+		// BitsPerSample 24.
+		Assert.AreEqual (48000, props.SampleRate);
+		Assert.AreEqual (2, props.Channels);
+		Assert.AreEqual (24, props.BitsPerSample);
 	}
 
 	[TestMethod]
@@ -331,31 +355,39 @@ public class MonkeysAudioFileTests
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsSampleRate ()
 	{
-		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, sampleRate: 44100);
+		// ExifTool 13.71 reads these bytes as SampleRate 48000. It is not the 44100 of the other fixtures, so a
+		// constant does not pass.
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, sampleRate: 48000);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (44100, result.File!.SampleRate);
+		Assert.AreEqual (48000, result.File!.SampleRate);
 	}
 
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsChannels ()
 	{
-		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, channels: 2);
+		// ExifTool 13.71 reads these bytes as Channels 1. It is not the 2 of the other fixtures, so a constant does
+		// not pass.
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, channels: 1);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (2, result.File!.Channels);
+		Assert.AreEqual (1, result.File!.Channels);
 	}
 
 	[TestMethod]
 	public void Parse_OldFormat_ExtractsBitsPerSample ()
 	{
-		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, bitsPerSample: 16);
+		// An old header has no bits per sample field: format flag 0x0008 says 24 bits. MediaInfo 26.12 reports
+		// these bytes as 24 bits, and ffprobe 9.1 gives bits_per_raw_sample 24 for an old header with the flag
+		// (MonkeysAudioHeaderTests.OldFormat_BitsPerSampleComesFromTheFormatFlags). 16 is what a reader that
+		// ignored the flags would give.
+		var data = TestBuilders.MonkeysAudio.CreateOldFormat (version: 3970, formatFlags: 0x0008, writeBitsPerSample: false);
 		var result = MonkeysAudioFile.Read (data);
 
 		Assert.IsTrue (result.IsSuccess, result.Error);
-		Assert.AreEqual (16, result.File!.BitsPerSample);
+		Assert.AreEqual (24, result.File!.BitsPerSample);
 	}
 
 	[TestMethod]
