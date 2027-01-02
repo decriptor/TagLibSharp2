@@ -163,6 +163,26 @@ public class PopularimeterFrameTests
 		Assert.AreEqual (5, PopularimeterFrame.RatingToStars (255)); // 5 stars
 	}
 
+	// Both ends of each range of the Windows convention for a POPM rating, the one whose written values are 1, 64, 128,
+	// 196 and 255: 1 to 31 reads as one star, 32 to 95 two, 96 to 159 three, 160 to 223 four and 224 to 255 five; 0 is
+	// no rating.
+	[TestMethod]
+	[DataRow (0, 0)]
+	[DataRow (1, 1)]
+	[DataRow (31, 1)]
+	[DataRow (32, 2)]
+	[DataRow (95, 2)]
+	[DataRow (96, 3)]
+	[DataRow (159, 3)]
+	[DataRow (160, 4)]
+	[DataRow (223, 4)]
+	[DataRow (224, 5)]
+	[DataRow (255, 5)]
+	public void RatingToStars_AtEachEndOfARange_IsTheRangesStars (int rating, int stars)
+	{
+		Assert.AreEqual (stars, PopularimeterFrame.RatingToStars ((byte)rating));
+	}
+
 	[TestMethod]
 	public void StarsToRating_ConvertsCorrectly ()
 	{

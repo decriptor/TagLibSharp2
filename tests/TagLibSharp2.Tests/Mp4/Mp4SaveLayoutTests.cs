@@ -71,6 +71,14 @@ public class Mp4SaveLayoutTests
 
 		Assert.IsTrue (IndexOf (rendered.Span, "CHAP"u8) >= 0);
 		Assert.IsTrue (IndexOf (rendered.Span, new byte[] { 0x00, 0x00, 0x00, 0x05 }) >= 0);
+
+		// At their own places, not anywhere in the file: the chpl box is there once, whole, and the one meta box still
+		// opens with the version and flags it was read with.
+		var saved = rendered.ToArray ();
+		Assert.AreEqual (1, Bytes.Count (saved, chpl), "the chpl box");
+		Assert.AreEqual (1, Bytes.Count (saved, "meta"u8), "one meta box");
+		var metaAt = IndexOf (saved, "meta"u8);
+		CollectionAssert.AreEqual (new byte[] { 0x00, 0x00, 0x00, 0x05 }, saved[(metaAt + 4)..(metaAt + 8)], "the meta box's version and flags");
 	}
 
 	[TestMethod]

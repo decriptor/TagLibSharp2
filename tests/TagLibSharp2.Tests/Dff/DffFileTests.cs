@@ -1649,6 +1649,21 @@ public class DffFileTests
 
 		// Assert - should handle padding correctly
 		Assert.IsTrue (result.IsSuccess, $"Failed to parse: {result.Error}");
+
+		// The same file with an ID3 chunk after the odd sound chunk. A chunk whose data size is odd is followed by one
+		// pad byte that the size does not count (DSDIFF 1.5 section 2), so the next chunk starts an even number of bytes
+		// on, and its tag is read only when the pad is stepped over.
+		var tag = TestBuilders.Id3v2.CreateTagWithFrames (TestConstants.Id3v2.Version4, TextEncodingType.Utf8, ("TIT2", "After the pad"));
+		var tagged = AppendChunk (data, TestBuilders.Dff.Chunk ("ID3 ", tag));
+		var sound = FindChunkOffset (data, "DSD ");
+		Assert.AreEqual (1023UL, BinaryPrimitives.ReadUInt64BigEndian (tagged.AsSpan (sound + 4)), "the sound chunk's size is not odd");
+		Assert.AreEqual (sound + 12 + 1023 + 1, data.Length, "the sound chunk and its pad byte do not end the first file");
+		CollectionAssert.AreEqual ("ID3 "u8.ToArray (), tagged[data.Length..(data.Length + 4)], "the ID3 chunk does not follow the pad byte");
+
+		var read = DffFile.Read (tagged);
+
+		Assert.IsTrue (read.IsSuccess, read.Error);
+		Assert.AreEqual ("After the pad", read.File!.Id3v2Tag?.Title);
 	}
 
 	[TestMethod]
@@ -1766,6 +1781,12 @@ public class DffFileTests
 		Assert.AreEqual (DffCompressionType.Dst, result.File!.CompressionType);
 		// DST chunks don't allow sample count calculation from size alone
 		// The duration may be zero or require frame parsing
+
+		// The sound chunk's 1,024 bytes would be 4,096 samples a channel as DSD. As DST they are compressed frames
+		// (DSDIFF 1.5 section 3.4), and this file has no frame count to take a length from, so the duration is unknown,
+		// which is zero.
+		Assert.AreEqual (TimeSpan.Zero, result.File.Duration);
+		Assert.AreEqual (TimeSpan.Zero, result.File.Properties!.Duration);
 	}
 
 	// A DSD file the way a writer lays it out: FVER, PROP, then a sound chunk that claims what the sample count needs
