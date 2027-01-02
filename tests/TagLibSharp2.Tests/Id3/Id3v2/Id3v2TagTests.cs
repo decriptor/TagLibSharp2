@@ -388,6 +388,21 @@ public class Id3v2TagTests
 		Assert.AreEqual ("Cover", cover.Tag.Genres[0]);
 	}
 
+	// A TCON that refers to genre 67 or 123, "(67)" in ID3v2.3 (§4.2.1) and "67" in ID3v2.4 (frames §4.2.3), reads as
+	// ffprobe 9.1, ExifTool 13.71 and MediaInfo 26.12 show it (#385).
+	[TestMethod]
+	[DataRow (TestConstants.Id3v2.Version3, "(67)", "Psychedelic")]
+	[DataRow (TestConstants.Id3v2.Version3, "(123)", "A Cappella")]
+	[DataRow (TestConstants.Id3v2.Version4, "67", "Psychedelic")]
+	[DataRow (TestConstants.Id3v2.Version4, "123", "A Cappella")]
+	public void Read_NumericGenre67Or123_IsTheNameTheReadersShow (byte version, string stored, string name)
+	{
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTagWithTextFrame (TestConstants.FrameIds.Genre, stored, version)).Tag!;
+
+		Assert.AreEqual (name, tag.Genre);
+		Assert.AreEqual (name, Assert.ContainsSingle (tag.Genres));
+	}
+
 	[TestMethod]
 	public void Read_V24NumericGenre_ResolvesId3v1Name ()
 	{

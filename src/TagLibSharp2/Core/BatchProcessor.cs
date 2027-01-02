@@ -49,7 +49,10 @@ public static class BatchProcessor
 	/// <param name="maxDegreeOfParallelism">Maximum number of concurrent operations. Defaults to processor count.</param>
 	/// <param name="progress">Optional progress reporter.</param>
 	/// <param name="cancellationToken">Cancellation token.</param>
-	/// <returns>A collection of results for each file.</returns>
+	/// <returns>
+	/// A result for each path, in the order of <paramref name="paths"/>. After a cancellation, a path whose
+	/// operation never ran is reported as cancelled, like one whose operation was cancelled.
+	/// </returns>
 	public static async Task<IReadOnlyList<BatchResult<T>>> ProcessAsync<T> (
 		IEnumerable<string> paths,
 		Func<string, CancellationToken, Task<T>> operation,
@@ -79,8 +82,15 @@ public static class BatchProcessor
 			var index = i;
 			var path = pathList[i];
 
+			// A task cancelled before it starts, or before its turn, never runs its operation and cannot report its
+			// path, so every path starts as cancelled and its operation's outcome replaces that.
+			results[i] = BatchResult<T>.Cancelled (path);
 			tasks[i] = Task.Run (async () => {
-				await semaphore.WaitAsync (cancellationToken).ConfigureAwait (false);
+				try {
+					await semaphore.WaitAsync (cancellationToken).ConfigureAwait (false);
+				} catch (OperationCanceledException) {
+					return;
+				}
 				try {
 					var result = await operation (path, cancellationToken).ConfigureAwait (false);
 					results[index] = BatchResult<T>.Success (path, result);

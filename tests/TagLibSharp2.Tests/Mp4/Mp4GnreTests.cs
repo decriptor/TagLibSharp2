@@ -27,6 +27,15 @@ public class Mp4GnreTests
 		Assert.AreEqual ("Blues", ReadGenre (1));
 	}
 
+	// gnre is the ID3v1 index plus one: 68 and 124 are genres 67 and 123, named as ffprobe 9.1, ExifTool 13.71 and
+	// MediaInfo 26.12 name those ID3v1 genre bytes (#385).
+	[TestMethod]
+	public void Gnre_Codes68And124_ReturnTheNamesTheReadersShow ()
+	{
+		Assert.AreEqual ("Psychedelic", ReadGenre (68));
+		Assert.AreEqual ("A Cappella", ReadGenre (124));
+	}
+
 	[TestMethod]
 	public void Gnre_UnmappedCode_ReturnsNull ()
 	{

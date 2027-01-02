@@ -120,4 +120,128 @@ public class Id3v2AppleFrameTests
 		Assert.AreEqual (5u, result.Tag!.MovementNumber, "MovementNumber should return index even without total");
 		Assert.IsNull (result.Tag!.MovementTotal, "MovementTotal should be null when not specified");
 	}
+
+	// Two WFED frames, as a file written by two tools can hold. The setter shows the first, so a change has to
+	// leave one frame: a second would show its old URL to a reader that takes the last, and after a clear.
+	static Id3v2Tag TwoFeedFrames (byte version) => Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (version,
+		TestBuilders.Id3v2.CreateUrlFrame ("WFED", "https://one.example.org/feed", version),
+		TestBuilders.Id3v2.CreateUrlFrame ("WFED", "https://two.example.org/feed", version))).Tag!;
+
+	static string FeedFrames (Id3v2Tag tag) => string.Join (" | ",
+		Id3v2Tag.Read (tag.Render ().ToArray ()).Tag!.UrlFrames.Where (f => f.Id == "WFED").Select (f => f.Url));
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_TwoFrames_ASetLeavesOne (byte version)
+	{
+		var tag = TwoFeedFrames (version);
+
+		tag.PodcastFeedUrl = "https://new.example.org/feed";
+
+		Assert.AreEqual ("https://new.example.org/feed", FeedFrames (tag));
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3, null)]
+	[DataRow ((byte)4, null)]
+	[DataRow ((byte)3, "")]
+	[DataRow ((byte)4, "")]
+	public void PodcastFeedUrl_TwoFrames_AClearLeavesNone (byte version, string? cleared)
+	{
+		var tag = TwoFeedFrames (version);
+
+		tag.PodcastFeedUrl = cleared;
+
+		Assert.IsNull (tag.PodcastFeedUrl);
+		Assert.AreEqual ("", FeedFrames (tag));
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_TwoFrames_WritingBackTheValueReadKeepsBoth (byte version)
+	{
+		var tag = TwoFeedFrames (version);
+
+		tag.PodcastFeedUrl = tag.PodcastFeedUrl;
+
+		Assert.AreEqual ("https://one.example.org/feed | https://two.example.org/feed", FeedFrames (tag));
+	}
+
+	[TestMethod]
+	public void PodcastFeedUrl_TwoFrames_ACopyLeavesOne ()
+	{
+		var tag = TwoFeedFrames (4);
+
+		new TagLibSharp2.Xiph.VorbisComment { PodcastFeedUrl = "https://new.example.org/feed" }.CopyTo (tag);
+
+		Assert.AreEqual ("https://new.example.org/feed", FeedFrames (tag));
+	}
+
+	[TestMethod]
+	public void PodcastFeedUrl_ASet_LeavesTheOtherUrlFrames ()
+	{
+		var tag = Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (4,
+			TestBuilders.Id3v2.CreateUrlFrame ("WOAR", "https://a.example.org", 4),
+			TestBuilders.Id3v2.CreateUrlFrame ("WFED", "https://one.example.org/feed", 4),
+			TestBuilders.Id3v2.CreateUrlFrame ("WOAR", "https://b.example.org", 4),
+			TestBuilders.Id3v2.CreateUrlFrame ("WFED", "https://two.example.org/feed", 4))).Tag!;
+
+		tag.PodcastFeedUrl = "https://new.example.org/feed";
+
+		var urls = string.Join (" | ", Id3v2Tag.Read (tag.Render ().ToArray ()).Tag!.UrlFrames.Select (f => f.Id + " " + f.Url));
+		Assert.AreEqual ("WOAR https://a.example.org | WFED https://new.example.org/feed | WOAR https://b.example.org", urls);
+	}
+
+	// A WFED frame of one NUL reads as an empty URL. Ahead of a frame that holds one, it names no feed.
+	static Id3v2Tag BlankThenFeed (byte version) => Id3v2Tag.Read (TestBuilders.Id3v2.CreateTag (version,
+		TestBuilders.Id3v2.CreateFrame ("WFED", [0], version),
+		TestBuilders.Id3v2.CreateUrlFrame ("WFED", "https://two.example.org/feed", version))).Tag!;
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_BlankFrameFirst_ReadsTheFrameThatHoldsAUrl (byte version)
+	{
+		Assert.AreEqual ("https://two.example.org/feed", BlankThenFeed (version).PodcastFeedUrl);
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_BlankFrameFirst_ACopyCarriesTheUrl (byte version)
+	{
+		var target = new TagLibSharp2.Xiph.VorbisComment { PodcastFeedUrl = "https://old.example.org/feed" };
+
+		BlankThenFeed (version).CopyTo (target);
+
+		Assert.AreEqual ("https://two.example.org/feed", target.PodcastFeedUrl);
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3, null)]
+	[DataRow ((byte)4, null)]
+	[DataRow ((byte)3, "")]
+	[DataRow ((byte)4, "")]
+	public void PodcastFeedUrl_BlankFrameFirst_AClearLeavesNone (byte version, string? cleared)
+	{
+		var tag = BlankThenFeed (version);
+
+		tag.PodcastFeedUrl = cleared;
+
+		Assert.AreEqual ("", FeedFrames (tag));
+	}
+
+	[TestMethod]
+	[DataRow ((byte)3)]
+	[DataRow ((byte)4)]
+	public void PodcastFeedUrl_BlankFrameFirst_ASetLeavesOne (byte version)
+	{
+		var tag = BlankThenFeed (version);
+
+		tag.PodcastFeedUrl = "https://new.example.org/feed";
+
+		Assert.AreEqual ("https://new.example.org/feed", FeedFrames (tag));
+	}
 }

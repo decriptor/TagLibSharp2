@@ -213,6 +213,32 @@ public class Id3v1TagTests
 		Assert.AreEqual (8, data[127]); // Jazz = genre index 8
 	}
 
+	// Genre bytes 67 and 123 read as ffprobe 9.1, ExifTool 13.71 and MediaInfo 26.12 show them (#385).
+	[TestMethod]
+	[DataRow ((byte)67, "Psychedelic")]
+	[DataRow ((byte)123, "A Cappella")]
+	public void Read_GenreByte67Or123_IsTheNameTheReadersShow (byte genre, string name)
+	{
+		var tag = Id3v1Tag.Read (TestBuilders.Id3v1.CreateTag (title: "T", artist: "A", album: "B", year: "2001", comment: "C", genre: genre)).Tag!;
+
+		Assert.AreEqual (name, tag.Genre);
+		Assert.AreEqual (genre, tag.GenreIndex);
+	}
+
+	// The spelling this library gave 67 and 123 until 0.8.0, and the one it gives now, both store the genre byte.
+	[TestMethod]
+	[DataRow ("Psychadelic", (byte)67, "Psychedelic")]
+	[DataRow ("Psychedelic", (byte)67, "Psychedelic")]
+	[DataRow ("A capella", (byte)123, "A Cappella")]
+	[DataRow ("A Cappella", (byte)123, "A Cappella")]
+	public void Render_Genre67Or123InEitherSpelling_StoresItsIndex (string set, byte genre, string read)
+	{
+		var tag = new Id3v1Tag { Genre = set };
+
+		Assert.AreEqual (genre, tag.Render ()[127]);
+		Assert.AreEqual (read, tag.Genre);
+	}
+
 	[TestMethod]
 	public void Render_UnknownGenre_SetsUndefined ()
 	{
