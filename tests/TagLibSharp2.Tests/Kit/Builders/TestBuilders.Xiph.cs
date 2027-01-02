@@ -409,10 +409,12 @@ public static partial class TestBuilders
 			ulong granulePosition = 0,
 			byte[]? segmentTable = null)
 		{
+			// RFC 3533 §6: the number of lacing values is one byte, so a page holds at most 255 of them. The table given
+			// is at fault, or else the data the table is made from.
+			var tableFrom = segmentTable is null ? nameof (data) : nameof (segmentTable);
 			segmentTable ??= CreateSegmentTable (data.Length);
-			// RFC 3533 §6: the number of lacing values is one byte, so a page holds at most 255 of them.
 			if (segmentTable.Length > 255)
-				throw new ArgumentException ($"{segmentTable.Length} lacing values do not fit the one-byte count of a page.", nameof (data));
+				throw new ArgumentException ($"{segmentTable.Length} lacing values do not fit the one-byte count of a page.", tableFrom);
 			using var builder = new BinaryDataBuilder ();
 
 			builder.Add (TestConstants.Magic.Ogg);

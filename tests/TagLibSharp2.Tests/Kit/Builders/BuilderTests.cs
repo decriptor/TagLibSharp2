@@ -181,8 +181,9 @@ public sealed class BuilderTests
 	public void OggCreatePage_RefusesMoreLacingValuesThanAPageCounts ()
 	{
 		Assert.AreEqual (255, TestBuilders.Ogg.CreatePage (new byte[255 * 255 - 1], 0, TagLibSharp2.Ogg.OggPageFlags.None)[26]);
-		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreatePage (new byte[255 * 255], 0, TagLibSharp2.Ogg.OggPageFlags.None));
-		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreatePage ([], 0, TagLibSharp2.Ogg.OggPageFlags.None, segmentTable: new byte[256]));
+		// The exception names the data when the table was made from it, and the table when one was given.
+		Assert.AreEqual ("data", Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreatePage (new byte[255 * 255], 0, TagLibSharp2.Ogg.OggPageFlags.None)).ParamName);
+		Assert.AreEqual ("segmentTable", Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreatePage ([], 0, TagLibSharp2.Ogg.OggPageFlags.None, segmentTable: new byte[256])).ParamName);
 		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Opus.TwoLinkChain (0, 256, 245_760, 1, 960));
 	}
 
