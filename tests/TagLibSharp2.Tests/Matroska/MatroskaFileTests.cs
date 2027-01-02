@@ -2012,6 +2012,10 @@ public partial class MatroskaFileTests
 		// not add a second one at the same level.
 		Assert.AreEqual (2, Elements (TagsBody (saved)).Count (element => element.Id == 0x7373), "Tag elements");
 		Assert.AreEqual (0, Kit.Bytes.Count (saved, "Album"u8), "the old album title");
+		// And each title is still a TITLE at its own level: the album's at 50 and the track's at 30.
+		Assert.IsTrue (FileTargetHas (saved, 50, "TITLE"), "TITLE at level 50");
+		Assert.IsTrue (FileTargetHas (saved, 30, "TITLE"), "TITLE at level 30");
+		Assert.IsFalse (FileTargetHas (saved, 50, "ALBUM"), "no ALBUM field at level 50");
 	}
 
 	[TestMethod]
