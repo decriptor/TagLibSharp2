@@ -1,6 +1,9 @@
 // Copyright (c) 2025-2026 Stephen Shaw and contributors
 // Licensed under the MIT License. See LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using TagLibSharp2.Core;
 
 namespace TagLibSharp2.Tests.Kit.Contracts;
@@ -156,15 +159,41 @@ public sealed class FormatRegistryTests
 			}
 		}
 
+		// The edits are the ones edits.cs makes, read from its table, so an edit added there is checked here.
+		var edits = EditNames (File.ReadAllText (Path.Combine (Docs.DocSamples.Root, "tools", "crosscheck", "edits.cs")));
+		Assert.AreEqual ("title, artist, album, track, unicode, clear, second", string.Join (", ", edits), "the edits of tools/crosscheck/edits.cs");
+
 		var missing = tagless.Where (name => !named.Contains (name)).ToList ();
 		var extra = named.Where (name => !tagless.Contains (name)).ToList ();
 		foreach (var pattern in patterns)
 			foreach (var name in tagged)
-				foreach (var edit in new[] { "title", "artist", "album", "track", "unicode", "clear" })
+				foreach (var edit in edits)
 					if (CrossCheck.MatchesGlob ("fixture:" + name + "|" + edit + "|save|notag|-", pattern))
 						extra.Add (pattern + " matches " + name + " " + edit);
 		Assert.IsEmpty (missing, "fixtures with no tag are not allowlisted: " + string.Join (", ", missing));
 		Assert.IsEmpty (extra, "allowlist names a fixture that has a tag, or a wildcard: " + string.Join (", ", extra));
+	}
+
+	// The name of every edit in edits.cs, from its syntax tree: the elements of the array the variable edits is given,
+	// each of which must be a tuple that opens with a string literal, its name. Any other element fails, so no edit is
+	// passed over, and text in a comment or a string is not an edit.
+	static List<string> EditNames (string source)
+	{
+		var root = CSharpSyntaxTree.ParseText (source).GetRoot ();
+		var tables = root.DescendantNodes ().OfType<VariableDeclaratorSyntax> ().Where (variable => variable.Identifier.ValueText == "edits").ToList ();
+		Assert.HasCount (1, tables, "edits.cs declares one variable named edits");
+		var initializer = (tables[0].Initializer?.Value as ArrayCreationExpressionSyntax)?.Initializer;
+		Assert.IsNotNull (initializer, "edits is not given an array with an initializer");
+
+		var names = new List<string> ();
+		foreach (var element in initializer.Expressions) {
+			if (element is TupleExpressionSyntax tuple && tuple.Arguments[0].Expression is LiteralExpressionSyntax name && name.Kind () == SyntaxKind.StringLiteralExpression)
+				names.Add (name.Token.ValueText);
+			else
+				Assert.Fail ("an element of the edits table is not a tuple that opens with its name: " + element);
+		}
+
+		return names;
 	}
 
 	[TestMethod]
@@ -422,6 +451,31 @@ public sealed class FormatRegistryTests
 	[TestMethod]
 	public void NotIdentity_NamesBuiltFixtures () =>
 		CollectionAssert.IsSubsetOf (NotIdentity.Keys.ToList (), FormatRegistry.Built.Select (fixture => fixture.Name).ToList ());
+
+	// m4a.faststart is what its comment says: the moov before the mdat, the mdat last, and an stco (ISO/IEC 14496-12
+	// §8.7.5: version and flags, an entry count, then 32-bit file offsets) of two entries that name the two halves of
+	// the sound.
+	[TestMethod]
+	public void FastStartFixture_HasItsMoovFirst_AndChunkOffsetsThatNameItsSound ()
+	{
+		var file = FormatRegistry.Named ("m4a.faststart").Bytes;
+		var sound = Core.SpanSaveKit.Sound (256);
+		var moov = file.AsSpan ().IndexOf ("moov"u8);
+		var mdat = file.AsSpan ().IndexOf ("mdat"u8);
+		var stco = file.AsSpan ().IndexOf ("stco"u8);
+
+		Assert.IsGreaterThanOrEqualTo (0, moov, "the fixture has a moov box");
+		Assert.IsGreaterThanOrEqualTo (0, mdat, "the fixture has an mdat box");
+		Assert.IsLessThan (mdat, moov, "the moov comes before the mdat");
+		Assert.AreEqual (file.Length, mdat + 4 + sound.Length, "the mdat's sound ends the file");
+		Assert.AreEqual (1, Bytes.Count (file, "stco"u8), "one stco box");
+		Assert.AreEqual (2u, BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 8)), "the stco's entry count");
+		var first = (int)BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 12));
+		var second = (int)BinaryPrimitives.ReadUInt32BigEndian (file.AsSpan (stco + 16));
+		Assert.AreEqual (mdat + 4, first, "the first chunk is the mdat's first byte");
+		Assert.AreEqual (first + 128, second, "the second chunk is 128 bytes on");
+		CollectionAssert.AreEqual (sound, file.AsSpan (first, 256).ToArray (), "the two chunks are the sound");
+	}
 
 	static MediaFormat Format (ContractFixture fixture)
 	{

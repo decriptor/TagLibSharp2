@@ -174,6 +174,19 @@ public sealed class BuilderTests
 		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreateLink (1, headers, [([], 0)]));
 	}
 
+	// RFC 3533 §6: page_segments, the number of lacing values, is one byte. A packet of 255 * 255 - 1 bytes laces as
+	// 254 values of 255 and a last of 254, which is 255 values; one byte more laces as 255 values of 255 and a last
+	// of 0, which a page cannot count. An Opus link's audio page has one lacing value for each three-byte packet.
+	[TestMethod]
+	public void OggCreatePage_RefusesMoreLacingValuesThanAPageCounts ()
+	{
+		Assert.AreEqual (255, TestBuilders.Ogg.CreatePage (new byte[255 * 255 - 1], 0, TagLibSharp2.Ogg.OggPageFlags.None)[26]);
+		// The exception names the data when the table was made from it, and the table when one was given.
+		Assert.AreEqual ("data", Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreatePage (new byte[255 * 255], 0, TagLibSharp2.Ogg.OggPageFlags.None)).ParamName);
+		Assert.AreEqual ("segmentTable", Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Ogg.CreatePage ([], 0, TagLibSharp2.Ogg.OggPageFlags.None, segmentTable: new byte[256])).ParamName);
+		Assert.ThrowsExactly<ArgumentException> (() => TestBuilders.Opus.TwoLinkChain (0, 256, 245_760, 1, 960));
+	}
+
 	// RFC 7845 §3: an Ogg packet of an Opus stream of N streams is N Opus packets, the first N - 1 in the
 	// self-delimiting framing of RFC 6716 Appendix B and the last in the regular framing. A code 0 packet (§3.2.2) is
 	// its TOC byte and one frame; self-delimited, the frame's length follows the TOC byte, in one byte when it is under
